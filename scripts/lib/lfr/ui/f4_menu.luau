@@ -98,7 +98,7 @@ function F4Menu.start()
     action(lights, "chirp", t("menu.chirp"), t("menu.chirp.help", keys("chirp")), "key.chirp")
     action(lights, "siren", t("menu.siren"), t("menu.siren.help", keys("siren")), "key.siren")
     action(lights, "pattern", t("menu.pattern"), t("menu.pattern.help"), "key.light_pattern")
-    action(lights, "siren_tone", siren_label(), t("menu.siren_tone.help"), "siren.next")
+    action(lights, "siren_tone", siren_label(), t("menu.siren_tone.help", keys("siren_sound")), "siren.next")
     action(lights, "yellow", yellow_label(), t("menu.yellow.help"), "lights.yellow")
     action(lights, "arrow", arrow_label(), t("menu.arrow.help"), "arrow.next")
 

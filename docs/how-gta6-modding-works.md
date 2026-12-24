@@ -35,6 +35,9 @@ not written.
   again. (seen: VISE's garage, Sorry Officer!, VISE's notes)
 - A part replaces what is in its place. One that hangs on another needs that one first: keep the order of the real car.
 - `SET_VEHICLE_FIXED` can put a car back to its factory look. Repair with the three health functions, 0 to 1. (VISE's trainer)
+- **Do not repeat the lock and key functions** (`SET_VEHICLE_DOORS_LOCKED`, `SET_VEHICLE_NEEDS_TO_BE_HOTWIRED` and the others)
+  on a car somebody stands at: an open trunk, hood or door slams shut. Once is enough, after that only look at the lock.
+  (seen, 2026-12-24: every half second, only on the patrol car; the same car was fine before and after it was ours)
 - Delete a car of ours with `_DELETE_ENTITY_DEFERRED`, once. Never touch a deleted one again: the handle leads to freed
   memory. Never delete one of the game's own cars, give it back. (VISE's trainer)
 - Best of all is a real one: a parked police car can simply be taken over. (seen, 0.2.5)
@@ -53,6 +56,11 @@ not written.
   Lowline, Buffalo, Stanier, Bison and Landstalker. (seen, 2026-12-24)
 - The lamps are called `roof_siren1` to `roof_siren12`: 1 to 4 front from left to right, 5 right side, 6 right end, 7 to 10 back
   from right to left, 11 left side, 12 left end. Their numbers in the table are the usual name hash. (checked)
+- Some bars, the Gauntlet's for one, have no extra yellow lamps: any lamp takes any colour. (seen, 2026-12-24)
+- A table is read when its lamps come on. To change what is shown without a dark moment, write into the table of a group that
+  is off and swap the two. (read in the game's code; ours not yet seen)
+- The blinkers are light groups too, left `E91D4563`, right `F9C8D7FC`, and the hazard lights `45497C0D`. In the game's code
+  the hazards and the blinkers switch each other off. (read)
 - A lamp group switched on with `_SET_LIGHTS_STATE` stays lit when the pattern changes or ends. Switch it off yourself.
   Off and on again within one tick is not noticed. (seen, 2026-12-24)
 - Light on the road: `DRAW_LIGHT_WITH_RANGE`, every tick. (seen, VIbrant)
@@ -66,6 +74,8 @@ not written.
 
 ## People
 
+- "The police ignore this one" and "the wanted system ignores this one" belong to one person, not to the player. After a change
+  of body take them back from the old one as well, or the police will come and aim and do nothing. (read; seen, 2026-12-24)
 - `_SET_PED_CAN_BE_PULLED_OUT_OF_VEHICLE` works for the player and for mission people only. (read in the game's code)
 - `SET_ALL_NEUTRAL_RANDOM_PEDS_FLEE_THIS_FRAME`, every tick, makes the street run. (read)
 - A crash at `0x62569D` while people react to a shot: one of them has no settings (`0x04EF6280` gives nothing) and the game reads

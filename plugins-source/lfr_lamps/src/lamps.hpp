@@ -1,10 +1,14 @@
-// The arrow of a police car's light bar: yellow light that runs to the left, to the right, or from the middle outwards.
+// The turn signal of a police car's light bar: yellow light that fills the bar towards the left, towards the right, or from
+// the middle outwards, holds, and goes dark, like the sequential turn signals of a car. Two ways of showing it:
+//   alone: every lamp of the bar, front and back, is part of it. For driving with the emergency lights off.
+//   else:  the back is yellow, the front flashes red on the left and blue on the right. For directing traffic.
 //
 // Every flash pattern of a car is a table in memory with an entry for each lamp: a colour number and a moment in time.
-// The game has no pattern with an arrow, so this writes one step of it after the other into the table of pattern 1, and
-// puts the old numbers back at the end. The game reads the table when the pattern's lamps come on, so they go dark for a
-// moment between two steps. Seen in game (2026-12-24): off and on again at once is too short, the old step stays. Lamps
-// that were switched on this way also stay on when the pattern changes, so they are switched off at the end.
+// The game has no pattern like that, so this writes one step of it after the other, and puts the old numbers back at the
+// end. The game reads a table when its lamps come on, never while they are on (seen in game, 2026-12-24: off and on again at
+// once is too short, the old step stays). So two tables take turns: the next step goes into the one that is dark, and
+// then the two change places. A car with only one goes dark for a moment between two steps. Lamps that were switched on
+// this way stay on whatever the pattern, so they are switched off at the end.
 //
 // The table, its checks and the lamps' names are from VIbrant 0.15.5 by Proper (GPL-3.0). Unlike there no list of car
 // models is needed: a lamp is found by its name (roof_siren1 to 12).
@@ -34,18 +38,28 @@ enum class Side : uint32_t { none = 0, left = 1, right = 2, both = 3 };
 
 constexpr uint32_t ROOF_GROUP = 0xC84B7B84;             // the lamps of flash pattern 1
 constexpr uint64_t TABLE_FAMILY = 0x0268C00593B5FC21ULL; // a table of lamps
-constexpr uint32_t LEFT_LAMP = 0x9FC888CC, RIGHT_LAMP = 0xC4F8D32C; // yellow ones, left and right of the middle
-// The back of the bar from left to right: roof_siren12, 10, the two yellow ones, 7, 6.
-constexpr uint32_t BACK = 6;
-constexpr uint32_t BACK_LAMPS[BACK] = {0x5B71746F, 0x81063F98, LEFT_LAMP, RIGHT_LAMP, 0x5A64C55A, 0x06EB1E68};
-// The other half of the bar while the arrow runs: front and sides, roof_siren1, 2, 11 and 3, 4, 5.
-constexpr uint32_t FRONT_LEFT[] = {0xA8366104, 0xBAB005F7, 0x261509B7}, FRONT_RIGHT[] = {0x123334F8, 0x2366D75F, 0xF58E7BB3};
+// The tables of the other flash patterns: one of them is the second to take turns with.
+constexpr uint32_t OTHER_GROUPS[] = {0xAF0295EA, 0x3DDD5275, 0x1B56E8B8};
+// The bar in six columns from left to right. 12 and 6 are the ends at the back, 11 and 5 the sides, the others one behind
+// the other: roof_siren1 to 4 in front, 10 to 7 at the back.
+constexpr uint32_t COLUMNS = 6;
+struct Lamp {
+    uint32_t name;
+    int8_t column;
+    bool back;
+};
+constexpr uint32_t LEFT_LAMP = 0x9FC888CC, RIGHT_LAMP = 0xC4F8D32C; // some bars have extra yellow ones by the middle
+constexpr Lamp LAMPS[] = {{0x5B71746F, 0, true}, {0x81063F98, 1, true}, {0x3DF80C81, 2, true}, {LEFT_LAMP, 2, true},
+    {RIGHT_LAMP, 3, true}, {0x744AF926, 3, true}, {0x5A64C55A, 4, true}, {0x06EB1E68, 5, true}, {0x261509B7, 0, false},
+    {0xA8366104, 1, false}, {0xBAB005F7, 2, false}, {0x3DCFBEAD, 2, false}, {0x0D756428, 3, false}, {0x123334F8, 3, false},
+    {0x2366D75F, 4, false}, {0xF58E7BB3, 5, false}};
 constexpr uint32_t STEADY_RED = 0x20000, STEADY_BLUE = 0x30000, STEADY_YELLOW = 0x40000;
 constexpr uint32_t HIGHEST_COLOR = 0x20; // the ones seen go to 0x15
 
 constexpr uint32_t MAX_GROUPS = 128, MAX_ROWS = 64, MAX_WORDS = 96, MAX_PER_ROW = 8;
-constexpr uint32_t STEP_MS = 65, PAUSE_MS = 300, DARK_MS = 30, DARK_TICKS = 2, WAIT_MS = 1500, SILENCE_MS = 2500;
-constexpr uint32_t WIDTH = 2, SWAP_STEPS = 3; // lamps lit at once; steps until red and blue change places
+constexpr uint32_t STEP_MS = 75, DARK_MS = 30, DARK_TICKS = 2, WAIT_MS = 1500, SILENCE_MS = 2500;
+constexpr uint32_t HOLD = 3, GAP = 4;  // steps with everything lit, and with everything dark
+constexpr uint32_t SWAP_STEPS = 3;     // steps until red and blue change places
 
 template <class T> T get(const uint8_t *bytes, uint32_t offset)
 {
@@ -60,8 +74,9 @@ struct Table {
     uint64_t def = 0;
     uint64_t at[MAX_WORDS]{};
     uint32_t value[MAX_WORDS]{};
-    uint8_t half[MAX_WORDS]{}; // 1 front left, 2 front right
-    int back[BACK]{-1, -1, -1, -1, -1, -1};
+    uint32_t group = 0;
+    int8_t column[MAX_WORDS]{}; // 0 = none of ours, else its column + 1, below 0 for the front
+    uint32_t back = 0;          // one bit for each column that has a lamp at the back
 };
 
 template <class Env> class Lamps {
@@ -75,7 +90,7 @@ public:
             clear();
             return;
         }
-        if (state_ != State::idle && !(car == car_))
+        if (state_ != State::idle && (!(car == car_) || alone != alone_))
             clear();
         heard_ = now;
         if (side != side_)
@@ -119,26 +134,29 @@ public:
         }
         if (state_ == State::waiting)
             return wait(now);
-        if (dark_) {
-            ++dark_ticks_;
-            if (now < next_ || dark_ticks_ < DARK_TICKS)
-                return;
-            dark_ = false;
-            if (!put())
-                return lose("the table changed");
-            env_.set_group(car_, ROOF_GROUP, true);
-            const uint32_t last = back_count() + WIDTH - 1;
-            next_ = now + (step_ >= last ? PAUSE_MS : STEP_MS);
-            step_ = step_ >= last ? 0 : step_ + 1;
-            ++steps_;
-        } else if (now >= next_) {
-            if (pattern() != 1)
-                return lose("the pattern changed");
-            dark_ = true;
-            dark_ticks_ = 0;
-            env_.set_group(car_, ROOF_GROUP, false);
+        ++ticks_;
+        if (now < next_ || ticks_ < DARK_TICKS)
+            return;
+        if (pattern() != pattern_)
+            return lose("the pattern changed");
+        if (count_ == 1 && lit_ == 0) { // only one table: dark first
+            env_.set_group(car_, tables_[0].group, false);
+            lit_ = -1;
+            ticks_ = 0;
             next_ = now + DARK_MS;
+            return;
         }
+        const int next = count_ == 1 || lit_ != 0 ? 0 : 1;
+        if (!put(static_cast<uint32_t>(next)))
+            return lose("the table changed");
+        env_.set_group(car_, tables_[next].group, true);
+        if (lit_ >= 0)
+            env_.set_group(car_, tables_[lit_].group, false);
+        lit_ = next;
+        ticks_ = 0;
+        next_ = now + STEP_MS;
+        step_ = step_ + 1 >= COLUMNS + HOLD + GAP ? 0 : step_ + 1;
+        ++steps_;
     }
 
     bool active() const { return state_ == State::on; }
@@ -178,8 +196,9 @@ private:
         return def != 0 && env_.load(def, head, sizeof(head)) && get<uint64_t>(head, 0x18) == TABLE_FAMILY;
     }
 
-    // Fills t and returns nullptr, or says what is wrong. fresh = also ask Windows whether it may be written.
-    const char *find(Table &t, bool fresh)
+    // Fills t and returns nullptr, or says what is wrong. fresh = also ask Windows whether it may be written. known = the
+    // table as it was found before, only that one is looked at.
+    const char *find(uint32_t group, Table &t, bool fresh, uint64_t known)
     {
         const uint32_t n = list();
         if (n == 0)
@@ -188,23 +207,24 @@ private:
         uint64_t def = 0;
         for (uint32_t i = 0; i < n; ++i) {
             uint64_t d = 0;
-            if (!fresh && get<uint64_t>(list_, 40 * i + 8) != table_.def)
+            if (known != 0 && get<uint64_t>(list_, 40 * i + 8) != known)
                 continue;
-            if (!head_of(i, d, head) || get<uint32_t>(head, 0x10) != ROOF_GROUP)
+            if (!head_of(i, d, head) || get<uint32_t>(head, 0x10) != group)
                 continue;
             if (def != 0)
-                return "two tables for pattern 1";
+                return "two tables for one pattern";
             def = d;
             std::memcpy(mine, head, sizeof(mine));
         }
         if (def == 0)
-            return "no table for pattern 1";
+            return "no table for this pattern";
+        t = Table{};
+        t.group = group;
         return rows(def, mine, t, fresh);
     }
 
     const char *rows(uint64_t def, const uint8_t (&head)[160], Table &t, bool fresh)
     {
-        t = Table{};
         t.def = def;
         t.type = get<uint32_t>(head, 8);
         const uint32_t count = get<uint32_t>(head, 0x90);
@@ -223,62 +243,76 @@ private:
             for (uint32_t k = 0; k < n; ++k) {
                 if ((v[k] >> 16) > HIGHEST_COLOR)
                     return "a colour looks different";
-                for (uint32_t b = 0; b < BACK; ++b)
-                    if (n == 1 && name == BACK_LAMPS[b])
-                        t.back[b] = static_cast<int>(t.words);
-                for (const uint32_t lamp : FRONT_LEFT)
-                    t.half[t.words] = name == lamp ? 1 : t.half[t.words];
-                for (const uint32_t lamp : FRONT_RIGHT)
-                    t.half[t.words] = name == lamp ? 2 : t.half[t.words];
+                for (const Lamp &l : LAMPS)
+                    if (l.name == name) {
+                        t.column[t.words] = static_cast<int8_t>(l.back ? l.column + 1 : -l.column - 1);
+                        t.back |= l.back ? 1u << l.column : 0u;
+                    }
                 t.at[t.words] = words + 4ULL * k;
                 t.value[t.words++] = v[k];
             }
         }
-        return t.back[2] < 0 || t.back[3] < 0 ? "no yellow lamps of its own" : nullptr;
+        return (t.back & (t.back - 1)) == 0 ? "no lamps at the back that are known" : nullptr;
     }
 
-    // The lamps this car has at the back, from left to right.
-    uint32_t back_count() const
+    // Is this column lit in this step? A bar without lamps at its ends starts later, at the first one it has.
+    bool lit(uint32_t column) const
     {
-        uint32_t n = 0;
-        for (const int b : table_.back)
-            n += b >= 0;
-        return n;
-    }
-
-    // Is lamp number i of n (from the left) lit in this step?
-    bool lit(uint32_t i, uint32_t n) const
-    {
-        if (side_ == Side::both) { // from the middle outwards, as long as one side takes
-            const uint32_t from_middle = i * 2 >= n ? i - n / 2 : (n - 1) / 2 - i;
-            return step_ / 2 >= from_middle && step_ < n + WIDTH - 1;
-        }
-        const uint32_t place = side_ == Side::right ? i : n - 1 - i;
-        return place <= step_ && place + WIDTH > step_;
+        if (step_ >= COLUMNS + HOLD)
+            return false;
+        if (side_ == Side::both)
+            return (column >= COLUMNS / 2 ? column - COLUMNS / 2 : COLUMNS / 2 - 1 - column) * 2 <= step_;
+        return (side_ == Side::right ? column : COLUMNS - 1 - column) <= step_;
     }
 
     void wait(uint64_t now)
     {
-        if (pattern() != 1 || !env_.group_on(car_, ROOF_GROUP)) {
+        // Alone the lamps need no pattern: the script has switched the bar off.
+        pattern_ = pattern();
+        if (!alone_ && (pattern_ != 1 || !env_.group_on(car_, ROOF_GROUP))) {
             if (now - since_ > WAIT_MS)
-                refuse("pattern 1 does not come on", false);
+                refuse("the pattern does not come on", false);
             return;
         }
-        if (const char *why = find(table_, true)) {
+        count_ = 0;
+        if (const char *why = find(ROOF_GROUP, tables_[0], true, 0)) {
             describe();
             return refuse(why, true);
         }
-        note_ = book(table_);
-        if (note_ == nullptr)
-            return refuse("too many cars with our numbers", false);
+        count_ = 1;
+        for (const uint32_t group : OTHER_GROUPS)
+            if (count_ == 1 && !env_.group_on(car_, group) && find(group, tables_[1], true, 0) == nullptr &&
+                (tables_[0].back & ~tables_[1].back) == 0 && apart())
+                count_ = 2;
+        for (uint32_t i = 0; i < count_; ++i) {
+            notes_of_[i] = book(tables_[i]);
+            if (notes_of_[i] == nullptr) {
+                if (i != 0)
+                    notes_of_[0]->used = false;
+                count_ = 0;
+                return refuse("too many cars with our numbers", false);
+            }
+        }
         state_ = State::on;
-        dark_ = false;
+        lit_ = alone_ ? -1 : 0;
         step_ = 0;
+        ticks_ = DARK_TICKS;
         next_ = now;
-        char line[80];
-        std::snprintf(line, sizeof(line), "arrow: %u lamps at the back", back_count());
+        char line[96];
+        std::snprintf(line, sizeof(line), "turn signal: columns %02X, %u table(s), %s", tables_[0].back, count_,
+            alone_ ? "whole bar" : "back only");
         env_.say(line);
         env_.answer("yes");
+    }
+
+    // Two tables that share a number in memory cannot take turns.
+    bool apart() const
+    {
+        for (uint32_t i = 0; i < tables_[0].words; ++i)
+            for (uint32_t k = 0; k < tables_[1].words; ++k)
+                if (tables_[0].at[i] == tables_[1].at[k])
+                    return false;
+        return true;
     }
 
     // The entry for this table: an old one when our numbers are still in it, so that the car's own ones are not lost.
@@ -304,53 +338,64 @@ private:
     }
 
     // The table is where it was, and holds what we put there.
-    bool same()
+    bool same(uint32_t which)
     {
-        Table t;
-        return find(t, false) == nullptr && t.def == table_.def && t.words == table_.words &&
-               std::memcmp(t.at, table_.at, 8 * t.words) == 0 && std::memcmp(t.value, note_->ours, 4 * t.words) == 0;
+        const Table &was = tables_[which];
+        return find(was.group, look_, false, was.def) == nullptr && look_.def == was.def && look_.words == was.words &&
+               std::memcmp(look_.at, was.at, 8 * was.words) == 0 &&
+               std::memcmp(look_.value, notes_of_[which]->ours, 4 * was.words) == 0;
     }
 
-    bool write(const uint32_t *wanted)
+    bool write(uint32_t which, const uint32_t *wanted)
     {
-        for (uint32_t i = 0; i < table_.words; ++i)
-            if (wanted[i] != note_->ours[i]) {
-                if (!env_.store(table_.at[i], wanted[i]))
+        const Table &t = tables_[which];
+        Note &note = *notes_of_[which];
+        for (uint32_t i = 0; i < t.words; ++i)
+            if (wanted[i] != note.ours[i]) {
+                if (!env_.store(t.at[i], wanted[i]))
                     return false;
-                note_->ours[i] = wanted[i];
+                note.ours[i] = wanted[i];
             }
         return true;
     }
 
-    bool put()
+    bool put(uint32_t which)
     {
-        if (!same())
+        if (!same(which))
             return false;
+        const Table &t = tables_[which];
+        const bool left_turn = (steps_ / SWAP_STEPS) % 2 == 0;
         uint32_t wanted[MAX_WORDS]{};
-        const uint8_t now_lit = (steps_ / SWAP_STEPS) % 2 == 0 ? 1 : 2;
-        for (uint32_t i = 0; i < table_.words && !alone_; ++i)
-            if (table_.half[i] == now_lit)
-                wanted[i] = now_lit == 1 ? STEADY_RED : STEADY_BLUE;
-        const uint32_t n = back_count();
-        uint32_t i = 0;
-        for (const int b : table_.back)
-            if (b >= 0)
-                wanted[b] = lit(i++, n) ? STEADY_YELLOW : 0;
-        return write(wanted);
+        for (uint32_t i = 0; i < t.words; ++i) {
+            const int c = t.column[i];
+            if (c == 0)
+                continue;
+            const uint32_t column = static_cast<uint32_t>((c > 0 ? c : -c) - 1);
+            const bool left = column < COLUMNS / 2;
+            if (c > 0 || alone_)
+                wanted[i] = lit(column) ? STEADY_YELLOW : 0;
+            else if (left == left_turn)
+                wanted[i] = left ? STEADY_RED : STEADY_BLUE;
+        }
+        return write(which, wanted);
     }
 
     void restore()
     {
-        if (note_ == nullptr || !env_.exists(car_) || !same() || !write(note_->before)) {
-            env_.say("could not put the lamps back now, will when a car with this table is lit again");
-        } else {
-            note_->used = false;
-            env_.say("lamps put back");
+        for (uint32_t i = 0; i < count_; ++i) {
+            const bool there = env_.exists(car_);
+            if (!there || !same(i) || !write(i, notes_of_[i]->before)) {
+                env_.say("could not put the lamps back now, will when a car with this table is lit again");
+            } else {
+                notes_of_[i]->used = false;
+                env_.say("lamps put back");
+            }
+            // Off, or they would stay lit whatever the game or the script does. The next pattern brings its own.
+            if (there)
+                env_.set_group(car_, tables_[i].group, false);
+            notes_of_[i] = nullptr;
         }
-        // Off, or they would stay lit whatever the game or the script does. The next pattern brings its own.
-        if (env_.exists(car_))
-            env_.set_group(car_, ROOF_GROUP, false);
-        note_ = nullptr;
+        count_ = 0;
     }
 
     // Something else changed the lights: put back what is possible, and start over when it is still wanted.
@@ -381,7 +426,7 @@ private:
             if (!head_of(i, d, head))
                 continue;
             const uint32_t id = get<uint32_t>(head, 0x10), count = get<uint32_t>(head, 0x90);
-            if (!env_.group_on(car_, id) || count == 0 || count > MAX_ROWS || !env_.load(get<uint64_t>(head, 0x98), row, 24 * count))
+            if (count == 0 || count > MAX_ROWS || !env_.load(get<uint64_t>(head, 0x98), row, 24 * count))
                 continue;
             int used = std::snprintf(line, sizeof(line), "table %08X type %08X:", id, get<uint32_t>(head, 8));
             for (uint32_t k = 0; k < count; ++k) {
@@ -403,13 +448,15 @@ private:
     Car car_{}, refused_{};
     bool refused_for_good_ = false;
     Side side_ = Side::none;
-    bool alone_ = false, dark_ = false;
-    uint32_t step_ = 0, steps_ = 0, dark_ticks_ = 0;
+    bool alone_ = false;
+    uint32_t step_ = 0, steps_ = 0, ticks_ = 0, pattern_ = 0;
     uint64_t heard_ = 0, since_ = 0, next_ = 0;
     uint8_t list_[40 * MAX_GROUPS]{};
-    Table table_{};
-    Note notes_[8]{};
-    Note *note_ = nullptr;
+    Table tables_[2]{}, look_{};
+    uint32_t count_ = 0; // how many tables take turns
+    int lit_ = -1;       // the one that is on, -1 = none
+    Note notes_[12]{};
+    Note *notes_of_[2]{};
 };
 
 } // namespace lfr

@@ -19,7 +19,7 @@ local Parts = require("lfr/world/car_parts")
 local RealCars = { name = "real_cars", start = nil :: any, tick = nil :: any, stop = nil :: any }
 
 local LOOK_S = 0.7
-local STATION_M = 90 -- parked this close to a station, it is one of theirs
+local STATION_M = 120 -- parked this close to a station, it is one of theirs
 local MAX_LOOKS = 5 -- for each department
 local MIN_PARTS = 10 -- fewer means the list could not be read
 local COPY_M = 8

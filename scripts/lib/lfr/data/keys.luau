@@ -6,6 +6,7 @@
 --      "DPAD_RIGHT"       a tap: fires on release, before the hold time is up
 --      "hold DPAD_RIGHT"  fires once after the hold time
 --      "double L3"        two quick taps; the single tap of that button then waits a moment
+--      "L3+R3"            both sticks pressed; neither of them does anything else then
 -- ready = false reserves a combination for a feature that comes in a later step. Nothing listens to it yet.
 -- Each id needs a line key.<id> in text/en.
 --
@@ -25,6 +26,9 @@ local list: { Types.Binding } = {
     { id = "chirp", key = "Shift+G", pad = "double L3", ready = true },
     { id = "light_pattern", key = "Shift+Q", pad = nil, ready = true },
     { id = "siren", key = "G", pad = nil, ready = true },
+    { id = "siren_sound", key = "Shift+T", pad = "L3+R3", ready = true },
+    -- The game's own blinkers are on D-pad left and right, and the light bar follows them. Both sides at once:
+    { id = "hazards", key = nil, pad = "double DPAD_DOWN", ready = true },
     -- step 3: arrest
     { id = "transport", key = "Alt+T", pad = "RB+DPAD_RIGHT", ready = false },
     -- step 5: callouts

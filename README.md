@@ -33,6 +33,9 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 | Light bar and siren together, on or off | F4 page | hold L3 |
 | Siren chirp | Shift+G | tap L3 twice |
 | Siren on or off, the light bar stays | G | F4 page |
+| Next siren sound, while the siren is on | Shift+T | L3 and R3 together |
+| Turn signal left or right | the game's own | D-pad Left or Right, the game's own |
+| Hazard lights, the light bar runs outwards | | tap D-pad Down twice |
 | Next light bar pattern | Shift+Q | F4 page |
 | Duty and settings | F4 → Extensions & Custom Menus → LFR 1 to 4 | the same menu |
 
@@ -45,7 +48,8 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 - **Patrol car.** When you start at a station, one of the cars parked there becomes yours. *Bring my patrol car* brings it to you wherever you are. Where none like it is parked, a copy is made: on the nearest street, or on open ground where there is only a motorway or nothing. It is open and the key is in it. Departments only drive certain models, so you choose among the cars known to be theirs; the same livery on white and on black counts as two. A new choice comes by itself while you are on duty. *Choose from every police car* opens the whole list. The mod learns more from officers at the wheel and from cars parked at the stations; *Copy the police car next to me* does it by hand. A police car that has no light bar in the game gets one.
 - **Gates.** The gates in the yard of a police station open for you on duty and close behind you. Needs the plugin.
 - **Respect.** On duty nobody pulls you out of your car, and after a shot people run instead of fighting you.
-- **Lights.** On duty L3 works the light bar of a police car instead of the horn, and the bar works without the siren. With the blinker on, a yellow arrow at the back runs to that side; *Yellow arrow now* in the F4 menu goes through left, right and outwards by hand. The arrow needs the plugin `plugins/lfr_lamps.asi` and a car whose lamps it knows, otherwise the game's own yellow lamps light up. The Coast Guard's Granger has no lights in the game at all. The light bar colours the road and the houses around (*Glow around the car*, on the lights page).
+- **Lights.** On duty L3 works the light bar of a police car instead of the horn, and the bar works without the siren. It colours the road and the houses around (*Glow around the car*, on the lights page). The Coast Guard's Granger has no lights in the game at all.
+- **Turn signals on the light bar.** With the emergency lights off the whole bar, front and back, fills up in yellow towards the side of the blinker, and outwards with the hazard lights. With the emergency lights on there is no yellow while you drive; below 5 mph the blinker makes an arrow at the back and the front flashes red and blue, to direct traffic. *Turn signal by hand* in the F4 menu does it without a blinker. This needs the plugin `lfr_lamps.asi`.
 - **Siren sounds.** Four other sirens instead of the game's, from *Siren sound* on the lights page, once the sound files are in `scripts/lfr/sirens` (see the note there). Heard from where the car is.
 
 Uniform, weapons, the car at the station and the map badges can be switched off in the F4 page.

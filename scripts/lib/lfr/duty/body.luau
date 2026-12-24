@@ -25,9 +25,11 @@ local OTHER_S = 1.5 -- somebody else for this long: the game moved the player it
 
 local duty, kit = State.now.duty, State.now.kit
 
-type Job = { step: string, model: string, known: { [string]: boolean }, own: string, officer: string?, waited: number }
+type Job = { step: string, model: string, known: { [string]: boolean }, own: string, officer: string?, waited: number,
+    group: number? }
 local job: Job? = nil
 local next_follow, other = 0.0, 0.0
+local group: number? = nil -- your own character's before the change
 
 local function say(id: string)
     Events.emit("notice", { topic = "body", id = id })
@@ -68,6 +70,12 @@ local function same_place(ped: string, as: string)
     end
 end
 
+-- Whose side somebody is on. The game may give the character you left another group.
+local function group_of(ped: string): number?
+    local ok, hash = Native.call("PED::GET_PED_RELATIONSHIP_GROUP_HASH", "h->u32", ped)
+    return if ok and type(hash) == "number" and hash ~= 0 then hash else nil
+end
+
 local function give_up(why: string)
     Log.info("body: " .. why)
     local j = job
@@ -89,7 +97,8 @@ local function begin()
     end
     local ok, male = Native.call("PED::IS_PED_MALE", "h->b", me)
     local model = if ok and male == false then uniform.f or uniform.m else uniform.m
-    local j: Job = { step = "make", model = model, known = {}, own = me, officer = nil, waited = 0 }
+    local j: Job = { step = "make", model = model, known = {}, own = me, officer = nil, waited = 0,
+        group = group_of(me) }
     for _, ped in Nearby.people(me) do
         j.known[ped] = true
     end
@@ -144,6 +153,7 @@ local function step(j: Job, me: string, dt: number)
         end
     elseif me == officer then
         same_place(officer, j.own)
+        group = j.group
         hide(j.own)
         show(officer)
         kit.body = { own = j.own, officer = officer }
@@ -181,6 +191,12 @@ local function back()
     if car ~= nil then
         Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", own, car, -1)
     end
+    local now = group_of(own)
+    if group ~= nil and now ~= group then
+        Native.call("PED::SET_PED_RELATIONSHIP_GROUP_HASH", "h,u32->", own, group)
+        Log.info(string.format("body: group %08X back to %08X", now or 0, group))
+    end
+    group = nil
     Log.info("body: own character again")
 end
 

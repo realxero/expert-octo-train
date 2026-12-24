@@ -21,6 +21,10 @@ local duty = State.now.duty
 local next_protect = 0.0
 local clearing: number? = nil -- seconds since we started to clear stars, nil = no stars to clear
 local exempt: string? = nil -- the ped the wanted system ignores because of us
+local ignored: string? = nil -- the ped the police ignore because of us
+local after = 0.0 -- seconds after the shift in which another body still gets its normal life back
+local freed: string? = nil
+local AFTER_S = 15
 
 -- Switches the wanted system off for one ped. Clearing the stars alone is not enough: a police station gives a new one
 -- for trespassing right away, and it blinks (seen in game, 2026-12-23). The game sets nothing back by itself, so
@@ -34,6 +38,25 @@ local function exempt_from_wanted(ped: string?)
     if ped ~= nil then
         Native.call("LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED", "h,b->", ped, true)
     end
+end
+
+-- "The police ignore this one" also belongs to one ped. While you play as an officer your own character still had it, and
+-- kept it after the shift: the police came and aimed, but did nothing (seen in game, 2026-12-24).
+local function set_ignored(ped: string?)
+    local old = ignored
+    if old ~= nil and old ~= ped and Native.exists(old) then
+        Native.call("PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", old, false)
+    end
+    ignored = ped
+    if ped ~= nil then
+        Native.call("PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", ped, true)
+    end
+end
+
+-- Everything that keeps the police off one ped, taken back. Also when it was set by the version before a reload.
+local function free(ped: string)
+    Native.call("LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED", "h,b->", ped, false)
+    Native.call("PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", ped, false)
 end
 
 -- Story pause: MISC::SET_MISSION_FLAG. Cleared only when we set it, a real mission may be using it.
@@ -81,7 +104,7 @@ local function protect(ped: string)
         exempt_from_wanted(ped)
     end
     Native.call("PLAYER::SET_MAX_WANTED_LEVEL", "i32->", 0)
-    Native.call("PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", ped, true)
+    set_ignored(ped)
     Native.call("PLAYER::CLEAR_PLAYER_WANTED_LEVEL", "h->", ped)
     pause_story(Settings.get("pause_story"))
 end
@@ -89,11 +112,15 @@ end
 local function give_back(ped: string?)
     clearing = nil
     exempt_from_wanted(nil)
+    set_ignored(nil)
     if ped ~= nil then
-        -- also when `exempt` is empty: the version before a reload may have set it
-        Native.call("LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED", "h,b->", ped, false)
-        Native.call("PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", ped, false)
+        free(ped)
     end
+    local body = State.now.kit.body
+    if body ~= nil and Native.exists(body.own) then
+        free(body.own) -- who waits for you to come back
+    end
+    freed, after = ped, AFTER_S
     Native.call("PLAYER::SET_MAX_WANTED_LEVEL", "i32->", duty.saved_wanted_cap or DEFAULT_WANTED_CAP)
     duty.saved_wanted_cap = nil
     pause_story(false)
@@ -165,11 +192,20 @@ function Duty.start()
 end
 
 function Duty.tick(dt: number)
+    local ped = State.now.player.ped
     if not duty.on then
+        -- the officer's body goes a moment after the shift: the one you come back to is freed as the player, too
+        if after > 0 then
+            after -= dt
+            if ped ~= nil and ped ~= freed then
+                freed = ped
+                free(ped)
+                Log.info("duty: the police see you as before")
+            end
+        end
         return
     end
     next_protect -= dt
-    local ped = State.now.player.ped
     if ped == nil then
         return
     end

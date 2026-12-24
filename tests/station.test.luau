@@ -536,6 +536,26 @@ T.test("car: open, with the key in it", function()
     shift(false)
 end)
 
+T.test("car: nothing is done to it while you stand next to it: that slams an open trunk shut", function()
+    fresh()
+    shift(true, "hpd", true)
+    run(Car, 3)
+    world.at[ME] = world.at[CAR]
+    run(Car, 1)
+    table.clear(calls)
+    run(Car, 5)
+    for _, name in { "SET_VEHICLE_DOORS_LOCKED", "_SET_VEHICLE_NEEDS_KEYS", "_SET_VEHICLE_NEVER_UNLOCKS", "SET_VEHICLE_NEEDS_TO_BE_HOTWIRED",
+        "SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER", "SET_VEHICLE_IS_STOLEN" } do
+        T.equal(calls["VEHICLE::" .. name], nil)
+    end
+    -- it locked itself: opened again, but not for ever
+    answers["VEHICLE::GET_VEHICLE_DOOR_LOCK_STATUS"] = function() return 2 end
+    run(Car, 5)
+    T.equal(calls["VEHICLE::SET_VEHICLE_DOORS_LOCKED"], 3)
+    answers["VEHICLE::GET_VEHICLE_DOOR_LOCK_STATUS"] = nil
+    shift(false)
+end)
+
 T.test("car: one without a light bar gets one", function()
     fresh()
     world.dark = { 777 }
@@ -565,6 +585,20 @@ local function lot(id, cars)
     end
     world.road, world.road_y = p.x + 10, p.y
 end
+
+T.test("real cars: the police Coquette in front of the station can be chosen", function()
+    fresh()
+    shift(true, "capd", true)
+    lot("capri", { { h = 95, livery = 990 } })
+    world.models[T.handle(95)] = "0x" .. string.upper(string.sub(vise.mm3_64("coquette4"), 3))
+    RealCars.look(math.huge)
+    local found = false
+    for _, look in RealCars.of("capd") do
+        found = found or look.livery == 990
+    end
+    T.truthy(found)
+    shift(false)
+end)
 
 T.test("car: the most common one parked at the station is yours, that very car", function()
     fresh()

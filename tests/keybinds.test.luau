@@ -48,6 +48,23 @@ T.test("L3: one tap, two taps and holding are three different things", function(
     T.equal(got, { "lights", "chirp", "code3" })
 end)
 
+T.test("both sticks: a combination of its own, neither of them does anything else", function()
+    local Events = require("lfr/core/events")
+    local got = {}
+    for _, id in { "lights", "code3", "chirp", "siren_sound" } do
+        Events.on("key." .. id, function() table.insert(got, id) end)
+    end
+    local function run(s) for _ = 1, math.ceil(s / 0.05) do Keybinds.tick(0.05) end end
+    T.pad_hold("L3"); run(0.1)
+    T.pad_hold("R3"); run(1)
+    T.equal(got, { "siren_sound" })
+    T.pad_release("L3"); run(0.2)
+    T.pad_release("R3"); run(0.6)
+    T.equal(got, { "siren_sound" })
+    T.pad_hold("L3"); run(0.1); T.pad_release("L3"); run(0.6)
+    T.equal(got, { "siren_sound", "lights" })
+end)
+
 T.test("changing a key: conflicts are refused, a good one is kept", function()
     local ok, why = Keybinds.set("duty", "Alt+R", nil)
     T.equal(ok, false)

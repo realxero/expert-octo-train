@@ -11,6 +11,7 @@ local Body = require("lfr/duty/body")
 
 local JASON, OFFICER, CAR = T.handle(1), T.handle(2), T.handle(3)
 local player, near, gone, frozen, seen, at, driving = JASON, {}, {}, {}, {}, {}, {}
+local groups = {} -- whose side somebody is on
 local made, refuse, notices, warped = 0, false, {}, nil
 local duty, kit = State.now.duty, State.now.kit
 Events.on("notice", function(e) table.insert(notices, e.id) end)
@@ -37,6 +38,8 @@ Native.call = function(name, _, a, b)
     elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, 0, 1, 0
     elseif name == "ENTITY::SET_ENTITY_VISIBLE" then seen[a] = b
     elseif name == "PED::SET_PED_INTO_VEHICLE" then warped = a
+    elseif name == "PED::GET_PED_RELATIONSHIP_GROUP_HASH" then return true, groups[a] or 0x6F0783F5
+    elseif name == "PED::SET_PED_RELATIONSHIP_GROUP_HASH" then groups[a] = b
     end
     return true, nil
 end
@@ -92,6 +95,16 @@ T.test("body: at the end of the shift you are yourself again, in the car you sat
     T.equal(warped, JASON)
     T.truthy(gone[OFFICER])
     driving = {}
+end)
+
+T.test("body: your own character is on the same side as before", function()
+    shift(true)
+    run(3)
+    groups[JASON] = 0xA49E591C -- the game put them with the police meanwhile
+    shift(false)
+    run(1)
+    T.equal(player, JASON)
+    T.equal(groups[JASON], 0x6F0783F5)
 end)
 
 T.test("body: refused on the way back, it is tried again until it works", function()

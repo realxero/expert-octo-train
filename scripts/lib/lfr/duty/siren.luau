@@ -12,9 +12,9 @@ local Native = require("lfr/world/native")
 local Siren = { name = "siren", start = nil :: any, tick = nil :: any, stop = nil :: any }
 
 local SAVED = "siren_tone"
--- Measured in game recordings (2026-12-24): at 0.5 ours were 16 dB louder than the game's own siren. The files are 4 dB
--- quieter since they were made to sound like one outside the car, see scripts/lfr/sirens/README.md.
-local VOLUME = { volume = 0.12, near = 8, far = 220 }
+-- As loud as the game's own siren, measured in a recording with both (2026-12-24). All files are equally loud, see
+-- tools/siren-loops.py.
+local VOLUME = { volume = 0.205, near = 8, far = 220 }
 local CAM_ORDER = 2
 
 Siren.audio = vise.audio :: any -- the tests put a stand-in here
@@ -22,6 +22,7 @@ Siren.audio = vise.audio :: any -- the tests put a stand-in here
 local tone = 1
 local broken: { [string]: boolean } = {}
 local playing: number? = nil
+local played = 0.0 -- how long this round has been going
 
 local function file(): string?
     local f = List[tone].file
@@ -46,8 +47,8 @@ end
 
 -- The ears are at the camera.
 local function listen()
-    local ok, x, y, z = Native.call("CAMERA::GET_GAMEPLAY_CAM_COORD", "->v3")
-    local ok_r, _, _, heading = Native.call("CAMERA::GET_GAMEPLAY_CAM_ROT", "i32->v3", CAM_ORDER)
+    local ok, x, y, z = Native.call("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
+    local ok_r, _, _, heading = Native.call("CAMERA::GET_FINAL_RENDERED_CAM_ROT", "i32->v3", CAM_ORDER)
     if ok and ok_r and type(x) == "number" and type(heading) == "number" then
         Siren.audio.listener(x, y, z, heading)
     end
@@ -70,7 +71,7 @@ function Siren.start()
     end)
 end
 
-function Siren.tick(_dt: number)
+function Siren.tick(dt: number)
     local lights, f = State.now.lights, file()
     local car = lights.car
     if not lights.siren or f == nil or car == nil or not Native.exists(car) then
@@ -82,12 +83,18 @@ function Siren.tick(_dt: number)
         return
     end
     listen()
+    played += dt
+    local round = List[tone].round
     if playing ~= nil and Siren.audio.playing(playing) then
         Siren.audio.move(playing, x, y, z)
-        return
+        if round == nil or played + dt / 2 < round then
+            return
+        end
+        -- the next round starts while this one fades out by itself
     end
     local ok, id = pcall(Siren.audio.play_at, f, x, y, z, VOLUME)
     playing = if ok and type(id) == "number" then id else nil
+    played = if round ~= nil and played + dt / 2 >= round and played < round + 0.5 then played - round else 0
     if playing == nil then
         broken[f] = true
         Log.info("siren: could not play " .. f .. ", the game's siren sounds instead")

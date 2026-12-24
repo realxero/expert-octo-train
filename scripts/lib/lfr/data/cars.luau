@@ -14,6 +14,7 @@ local list: { Types.Car } = {
     { id = "buffalo_3", name = "Buffalo 3", model = "buffalo6", preset = 0x6FCFC207 },
     { id = "gauntlet_1", name = "Gauntlet 1", model = "gauntlet4", preset = 0x087D0BC4 },
     { id = "gauntlet_2", name = "Gauntlet 2", model = "gauntlet4", preset = 0x829DF565 },
+    { id = "coquette", name = "Coquette", model = "coquette4", preset = 0x5E3E0034 },
     { id = "lowline_1", name = "Lowline 1", model = "lowline", preset = 0x25A217E7 },
     { id = "lowline_2", name = "Lowline 2", model = "lowline", preset = 0xFEB8CA15 },
     { id = "lowline_3", name = "Lowline 3", model = "lowline", preset = 0xF8C7DE61 },
@@ -39,6 +40,7 @@ local civilian: { [string]: number } = {
     D879B1C4 = 0x6FCF6F64, -- Montagne
     ["9079F6FE"] = 0x11597203, -- Bison
     D376E60B = 0x0E744229, -- Landstalker
+    ["3405B7E9"] = 0x4DA562B0, -- Coquette: the first of its civilian kit, as with the others
 }
 
 return {

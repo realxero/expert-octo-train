@@ -35,6 +35,7 @@ local PARTS_A_TICK = 8
 local FIT_S = 1.2 -- the game fits parts some time after it was asked to: look only then what is missing
 local ROUNDS = 3
 local ICON_S, ICON_SIZE = 0.5, 1.25
+local OPENINGS = 3 -- so often a car that locked itself is opened again
 
 local duty, kit = State.now.duty, State.now.kit
 
@@ -63,6 +64,7 @@ local order: Order? = nil
 local blip: number? = nil
 local held: string? = kit.car -- frozen until you come close. After a reload: maybe, so it is let go in any case
 local next_icon = 0.0
+local openings = 0
 local swap_in: number? = nil -- another car was chosen: bring it once the choice has settled
 local SWAP_S = 1.5
 
@@ -94,7 +96,8 @@ local function failed(o: Order, why: string, id: string)
     say(id, nil)
 end
 
--- Open, with the key in it, and not stolen: no hotwiring and no key cloning.
+-- Open, with the key in it, and not stolen: no hotwiring and no key cloning. Only when you get it, never again and again:
+-- said to a car whose trunk, hood or door is open, it slams them shut (seen in game, 2026-12-24).
 local function make_yours(car: string)
     Native.call("VEHICLE::SET_VEHICLE_DOORS_LOCKED", "h,i32->", car, 1) -- 1 = open
     Native.call("VEHICLE::_SET_VEHICLE_NEEDS_KEYS", "h,b->", car, false)
@@ -108,7 +111,7 @@ end
 local function replace(me: string, car: string, id: string, real: boolean)
     local old, old_real = kit.car, kit.car_real
     kit.car, kit.car_id, kit.car_real = car, id, real
-    next_icon = 0
+    next_icon, openings = 0, 0
     if old ~= nil and old ~= car and Native.exists(old) then
         if old_real or Native.vehicle(me) == old then
             Native.freeze(old, false)
@@ -414,10 +417,17 @@ local function step(o: Order, me: string, dt: number)
     end
 end
 
-local function key_state(car: string): string
-    local _, locked = Native.call("VEHICLE::_VEHICLE_IS_KEY_LOCKED", "h->b", car)
-    local _, stolen = Native.call("VEHICLE::IS_VEHICLE_STOLEN", "h->b", car)
-    return string.format("key locked %s, stolen %s", tostring(locked), tostring(stolen))
+-- The game can lock a car that was parked for a while. Looking does nothing to it, so that is all that is done as long as
+-- it is open.
+local function keep_open(car: string)
+    local _, needs_key = Native.call("VEHICLE::_VEHICLE_IS_KEY_LOCKED", "h->b", car)
+    local _, lock = Native.call("VEHICLE::GET_VEHICLE_DOOR_LOCK_STATUS", "h->i32", car)
+    Log.once("car.keys." .. car, string.format("car: needs a key %s, lock %s", tostring(needs_key), tostring(lock)))
+    if openings < OPENINGS and (needs_key == true or (type(lock) == "number" and lock > 1)) then
+        openings += 1
+        Log.info(string.format("car: it had locked itself (%s, %s), opened", tostring(needs_key), tostring(lock)))
+        make_yours(car)
+    end
 end
 
 -- On the map while you are not in it.
@@ -442,8 +452,7 @@ local function update_icon(me: string)
         held = nil
     end
     if m < KEYS_M and Native.vehicle(me) ~= car then
-        make_yours(car) -- again when you walk up to it: the game can lock a car that was parked for a while
-        Log.once("car.keys." .. car, "car: keys: " .. key_state(car))
+        keep_open(car)
     end
     if Native.vehicle(me) == car then
         drop_icon()

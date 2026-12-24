@@ -1,5 +1,5 @@
 // lfr_lamps.asi: what a script cannot do for Leonida First Responder. GPL-3.0, see NOTICE.md.
-//   the arrow on the light bar (lamps.hpp)
+//   the turn signals on the light bar (lamps.hpp)
 //   the list of doors and gates around you (doors.hpp)
 //   a guard for one crash of the game, see guard() below
 //

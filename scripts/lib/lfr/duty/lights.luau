@@ -20,6 +20,8 @@ local Lights: Types.Module = { name = "lights" }
 -- one that it does not have stays dark although the game says it is on. 2 is the yellow lamps, see duty/arrow.
 local PATTERNS = { 1, 3, 4, 5 }
 local HASHES = { 0x4033CB99, 0xD3E033B7, 0x30A142F2, 0x4B149EA1, 0x27C96086 }
+-- Yellow next to red and blue only at walking speed, to direct traffic: on below the first, off above the second.
+local SLOW, NOT_SLOW = 2.24, 3.6 -- m/s: 5 and 8 miles an hour
 local MUTE_S = 1
 local CHECK_S = 0.9
 local CHIRP_S = 0.8
@@ -36,6 +38,7 @@ local has_yellow = true
 local next_mute, check = 0.0, 0.0
 local amber = Lamps.OFF -- the side whose yellow lamps are on
 local has_first = true -- pattern 1, the one that can show a single side
+local slow = true
 local fixes = 0
 local steps: { { wait: number, go: (string) -> () } } = {}
 
@@ -91,6 +94,29 @@ local function silent(): boolean
     return not sound or Siren.custom()
 end
 
+local arrow = false -- the turn signal runs, which is the plugin's work
+local alone = false -- on the whole bar, the emergency lights are off
+
+local function yellow_off()
+    if arrow then
+        Lamps.clear()
+    end
+    amber, arrow, alone = Lamps.OFF, false, false
+end
+
+-- A car whose lights are yours from now on.
+local function adopt(c: string)
+    yellow_off()
+    table.clear(steps)
+    car, slow = c, true
+    Arrow.by_hand = Lamps.OFF
+    Arrow.forget()
+    read_patterns(c)
+    -- switched on with the game's own button before?
+    local lit, loud = is_on(c)
+    pattern, sound = if lit then favourite else 0, lit and loud
+end
+
 -- The car you sit in, when it is one with lights. Says why not otherwise.
 local function current(): string?
     local me = State.now.player.ped
@@ -105,12 +131,7 @@ local function current(): string?
             say("lights.none")
             return nil
         end
-        table.clear(steps)
-        car = c
-        read_patterns(c)
-        -- switched on with the game's own button before?
-        local lit, loud = is_on(c)
-        pattern, sound = if lit then favourite else 0, lit and loud
+        adopt(c)
     end
     return c
 end
@@ -119,9 +140,6 @@ local function settled()
     check, fixes = CHECK_S, 0
     Log.info(string.format("lights: pattern %d, siren %s", pattern, tostring(sound)))
 end
-
--- The running arrow is the plugin's work, on top of pattern 1.
-local arrow = false
 
 -- The game's lamp groups of the bar: pattern 1's, and those of the others (from VIbrant). Switched on by hand, as the
 -- plugin has to, a group stays lit whatever the pattern says (seen in game, 2026-12-24).
@@ -137,16 +155,9 @@ local function leftovers(c: string)
     end
 end
 
-local function yellow_off()
-    if arrow then
-        Lamps.clear()
-    end
-    amber, arrow = Lamps.OFF, false
-end
-
--- What the bar shows now.
+-- The flash pattern the bar has now. The turn signal on the whole bar needs none.
 local function shown(): number
-    return if amber == Lamps.OFF then pattern elseif arrow then 1 else Arrow.PATTERN
+    return if amber == Lamps.OFF then pattern elseif alone then 0 elseif arrow then 1 else Arrow.PATTERN
 end
 
 local function off(c: string)
@@ -180,9 +191,9 @@ end
 -- Another pattern. A lit bar goes dark when it gets one at once, so it is switched off for a moment.
 local function change(c: string, n: number)
     table.clear(steps)
-    local lit = shown() > 0
+    local lit = shown() > 0 or amber ~= Lamps.OFF
     yellow_off()
-    pattern, favourite, Arrow.by_hand = n, n, Lamps.OFF
+    pattern, favourite = n, n -- the turn signal comes back by itself, see follow_arrow
     if lit then
         bar(c, 0)
         table.insert(steps, { wait = LONG_S, go = function(now: string)
@@ -228,7 +239,7 @@ local function toggle_siren()
     -- the siren only starts from a clean state
     table.clear(steps)
     yellow_off()
-    sound, Arrow.by_hand = true, Lamps.OFF
+    sound = true
     local n = if pattern > 0 then pattern else favourite
     pattern = n
     bar(c, 0)
@@ -253,13 +264,11 @@ local function toggle_both()
     end
 end
 
--- The yellow lamps from the menu, one step on, without the siren. The next change of the lights ends it.
+-- The turn signal from the menu, one step on. It lasts until it is taken back or the lights go off.
 local function toggle_yellow()
     local c = current()
     if c == nil or not has_yellow then
         return
-    elseif sound then
-        quiet(c)
     end
     -- off, left, right, both; without the plugin only off and both
     local sides = has_first and Lamps.can(c)
@@ -278,12 +287,28 @@ local function chirp()
     Log.info("lights: chirp")
 end
 
+local function hazards()
+    local c = current()
+    if c ~= nil then
+        Arrow.hazards(c)
+    end
+end
+
+-- Another siren sound without the menu, while you hear it.
+local function next_siren()
+    if current() ~= nil and sound then
+        Events.emit("siren.next")
+    end
+end
+
 function Lights.start()
     Events.on("key.lights", toggle_lights)
     Events.on("key.light_pattern", next_pattern)
     Events.on("key.siren", toggle_siren)
     Events.on("key.code3", toggle_both)
     Events.on("key.chirp", chirp)
+    Events.on("key.hazards", hazards)
+    Events.on("key.siren_sound", next_siren)
     Events.on("lights.yellow", toggle_yellow)
     Events.on("siren.changed", function()
         if car ~= nil and sound and Native.exists(car) then
@@ -291,7 +316,7 @@ function Lights.start()
         end
     end)
     Events.on("duty.changed", function(e: any)
-        if not e.on and car ~= nil and Native.exists(car) and shown() > 0 then
+        if not e.on and car ~= nil and Native.exists(car) and (shown() > 0 or amber ~= Lamps.OFF) then
             off(car)
         end
     end)
@@ -303,38 +328,58 @@ local HORN = vise.joaat("INPUT_VEH_HORN")
 local seat: string? = nil
 local seat_is_police = false
 
-local function take_horn(me: string)
+local function look_at_seat(me: string)
     local c = Native.vehicle(me)
     if c ~= seat then
         seat = c
         seat_is_police = c ~= nil and (c == State.now.kit.car or Parts.is_emergency(c))
+        if c ~= nil and seat_is_police and c ~= car and Parts.is_emergency(c) then
+            adopt(c) -- so the bar follows the blinker without a button pressed first
+        end
     end
-    if seat_is_police then
+    if seat_is_police and State.now.pad then
         Native.call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, HORN, true)
     end
 end
 
--- The yellow lamps while the blinker or the menu wants them, and the flash pattern from before afterwards. Not with the
--- siren on: changing the pattern would interrupt it.
+local function is_slow(c: string): boolean
+    local ok, speed = Native.call("ENTITY::GET_ENTITY_SPEED", "h->f32", c)
+    if ok and type(speed) == "number" then
+        slow = speed < (if slow then NOT_SLOW else SLOW)
+    end
+    return slow
+end
+
+-- The turn signal, as long as the blinker or the menu wants it:
+--   emergency lights off   the whole bar, front and back
+--   on, at walking speed   an arrow at the back, red and blue in front: directing traffic
+--   on, faster             nothing yellow
+-- Not with the siren on: changing the pattern would interrupt it.
 local function follow_arrow(c: string)
-    if sound or not has_yellow then
+    if sound then
         return
     end
-    local want = Arrow.wanted(c, pattern > 0)
+    local want = if has_yellow then Arrow.wanted(c) else Lamps.OFF
+    local whole = pattern == 0
+    if want ~= Lamps.OFF and not whole and not is_slow(c) then
+        want = Lamps.OFF
+    end
     local runs = want ~= Lamps.OFF and has_first and Lamps.can(c)
     if want ~= Lamps.OFF and not runs then
-        want = Lamps.BOTH -- all the game has
+        -- all the game has: both sides, with white to the front. Not for a mere blinker.
+        want = if whole and Arrow.by_hand == Lamps.OFF then Lamps.OFF else Lamps.BOTH
     end
-    if want == amber and runs == arrow then
+    whole = whole and runs
+    if want == amber and runs == arrow and whole == alone then
         return
-    elseif runs and arrow then -- only the other way
+    elseif runs and arrow and whole == alone then -- only the other way
         amber = want
-        Lamps.show(c, want, pattern == 0)
+        Lamps.show(c, want, whole)
         return
     end
     yellow_off()
     bar(c, 0)
-    amber, arrow = want, runs
+    amber, arrow, alone = want, runs, whole
     if want == Lamps.OFF and pattern == 0 then
         switch(c, false)
         table.insert(steps, { wait = LONG_S, go = leftovers })
@@ -344,12 +389,14 @@ local function follow_arrow(c: string)
         if amber ~= Lamps.OFF then
             engine(now)
         end
-        bar(now, shown())
-        if arrow then
-            Lamps.show(now, amber, pattern == 0)
+        if not alone then
+            bar(now, shown())
+            mute(now, true)
         end
-        mute(now, true)
-        Log.info(string.format("lights: yellow lamps %d", amber))
+        if arrow then
+            Lamps.show(now, amber, alone)
+        end
+        Log.info(string.format("lights: turn signal %d, %s", amber, if not arrow then "the game's" elseif alone then "whole bar" else "back"))
     end })
 end
 
@@ -379,16 +426,16 @@ local function publish()
         Events.emit("arrow.changed") -- for the menu
     end
     local now = State.now.lights
-    now.car, now.flashing, now.yellow, now.siren = car, shown() > 0, amber, sound
+    now.car, now.flashing, now.yellow, now.siren = car, shown() > 0 or amber ~= Lamps.OFF, amber, sound
 end
 
 function Lights.tick(dt: number)
     publish()
-    local c = car
     local me = State.now.player.ped
-    if me ~= nil and duty.on and State.now.pad then
-        take_horn(me)
+    if me ~= nil and duty.on then
+        look_at_seat(me)
     end
+    local c = car
     if c == nil then
         return
     elseif not Native.exists(c) then
@@ -424,7 +471,7 @@ function Lights.tick(dt: number)
 end
 
 function Lights.stop(reason: string)
-    if reason ~= "shutdown" and car ~= nil and shown() > 0 and Native.exists(car) then
+    if reason ~= "shutdown" and car ~= nil and (shown() > 0 or amber ~= Lamps.OFF) and Native.exists(car) then
         off(car)
     end
 end

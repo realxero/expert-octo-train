@@ -4,17 +4,12 @@ The recordings are not part of this mod. They come with [VIbrant](https://github
 them from siren packs: its credits say that they are not under its GPL-3.0 licence and that the names of the people who
 recorded them are not known.
 
-To use them, take the files from your own VIbrant download and put them here as:
+To use them, take the recordings from your own VIbrant download and let the script make the four files:
 
-| File | From VIbrant |
-| --- | --- |
-| `wail.wav` | `WAIL.wav` |
-| `sweep.wav` | `SWEEP.wav`, repeated to about 6 seconds |
-| `altsweep.wav` | `ALTSWEEP.wav`, repeated to about 6 seconds |
-| `warning.wav` | `POLICE_WARNING.wav`, repeated to about 6 seconds |
+`python3 tools/siren-loops.py <VIbrant's folder VIbrant-Sirens> scripts/lfr/sirens`
 
-To make them sound like a siren outside the car, as the game's own does, and not like one next to your ear:
-
-`ffmpeg -i in.wav -af "highpass=f=350,lowpass=f=2600:p=1,lowpass=f=3400:p=1,aecho=0.9:0.55:38|73|121:0.28|0.18|0.10" out.wav`
+It finds where each recording can run into its own start without a click, repeats it for two minutes, makes it sound like a
+siren outside the car, as the game's own does, and makes all four equally loud. It prints the length of a round for
+`scripts/lib/lfr/data/sirens.luau`: after that time the next round starts while the last one fades out.
 
 Without them the game's own siren sounds.

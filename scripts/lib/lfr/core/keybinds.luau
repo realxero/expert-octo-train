@@ -61,6 +61,9 @@ function Keybinds.parse_pad(text: any): PadChord?
         return if BUTTONS[button_only] and (how == "hold" or how == "double")
             then { button = button_only, with = nil, hold = how == "hold", double = how == "double" } else nil
     end
+    if text == "L3+R3" then
+        return { button = "R3", with = "L3", hold = false, double = false }
+    end
     local with, button = string.match(text, "^([LR]B)%+([%w_]+)$")
     if with ~= nil and button ~= nil then
         return if BUTTONS[button] then { button = button, with = with, hold = false, double = false } else nil
@@ -237,7 +240,22 @@ local function tap(button: string)
     end
 end
 
+local sticks = false -- both pressed and already done
+
+-- Both sticks: a combination of its own, so neither a tap nor a hold of one of them.
+local function read_sticks()
+    local both = vise.input.pad_is_down("L3") and vise.input.pad_is_down("R3")
+    if both and not sticks then
+        tapped["L3"] = nil
+        tapped["R3"] = nil
+        down.L3, down.R3 = { t = 0, spent = true }, { t = 0, spent = true }
+        fire_pad("R3", "L3", false)
+    end
+    sticks = both
+end
+
 local function read_pad(dt: number)
+    read_sticks()
     for button, left in tapped do
         if down[button] == nil then
             tapped[button] = left - dt

@@ -49,6 +49,27 @@ T.test("siren: plays while it is on, follows the car, starts over at the end, an
     T.truthy(sounds.stopped)
 end)
 
+T.test("siren: the next round starts before the last one ends, without stopping it", function()
+    table.clear(sounds)
+    local first = require("lfr/data/sirens")[1]
+    local round = first.round
+    T.truthy(round > 60)
+    first.round = 2
+    lights.siren = true
+    Siren.tick(0.02)
+    T.equal(#sounds, 1)
+    sounds.stopped = nil
+    for _ = 1, 97 do Siren.tick(0.02) end
+    T.equal(#sounds, 1)
+    for _ = 1, 4 do Siren.tick(0.02) end
+    T.equal(#sounds, 2)
+    for _ = 1, 50 do Siren.tick(0.02) end
+    T.equal(#sounds, 2)
+    T.equal(sounds.stopped, nil)
+    lights.siren, first.round = false, round
+    Siren.tick(0.02)
+end)
+
 T.test("siren: another sound from the menu, the last one is the game's own", function()
     T.equal(Siren.tone(), "siren.wail")
     for _ = 1, 4 do Events.emit("siren.next") end

@@ -1,6 +1,6 @@
 --!strict
--- The running yellow arrow. A script cannot do that: the plugin lfr_lamps.asi does, and this module talks to it. Without the
--- plugin, or in a car whose lamps it does not know, can() says no and the game's own yellow pattern is used.
+-- The turn signal on the light bar. A script cannot do that: the plugin lfr_lamps.asi does, and this module talks to it.
+-- Without the plugin, or in a car whose lamps it does not know, can() says no and the game's own yellow pattern is used.
 --
 -- To the plugin: "hello", or "<side: 1 left, 2 right, 3 outwards> <alone> <car as 32 hex digits>", said again every second while it is wanted.
 -- Back: "ready", "off" (another version of the game), "yes", "no" (not this car), "lost" (the game changed the lights).
@@ -33,7 +33,7 @@ function Lamps.can(c: string): boolean
     return ready and #c == 16 and not refused[c]
 end
 
--- only = the red and blue lamps stay dark.
+-- only = the whole bar is yellow, front and back. Otherwise the front flashes red and blue.
 function Lamps.show(c: string, s: number, only: boolean)
     if c ~= car then
         losses = 0

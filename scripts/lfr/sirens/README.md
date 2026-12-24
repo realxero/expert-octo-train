@@ -13,4 +13,8 @@ To use them, take the files from your own VIbrant download and put them here as:
 | `altsweep.wav` | `ALTSWEEP.wav`, repeated to about 6 seconds |
 | `warning.wav` | `POLICE_WARNING.wav`, repeated to about 6 seconds |
 
+To make them sound like a siren outside the car, as the game's own does, and not like one next to your ear:
+
+`ffmpeg -i in.wav -af "highpass=f=350,lowpass=f=2600:p=1,lowpass=f=3400:p=1,aecho=0.9:0.55:38|73|121:0.28|0.18|0.10" out.wav`
+
 Without them the game's own siren sounds.

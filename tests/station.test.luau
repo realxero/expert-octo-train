@@ -577,7 +577,7 @@ T.test("car: the most common one parked at the station is yours, that very car",
     T.equal(calls["VISE::_CREATE_VEHICLE"], nil)
     T.truthy(calls["VEHICLE::_SET_VEHICLE_NEEDS_KEYS"])
     T.equal(#RealCars.of("pgpd"), 2)
-    T.equal(require("lfr/core/store").get("real_cars"), nil)
+    T.equal(#require("lfr/core/store").get("real_cars").pgpd, 2) -- kept, so the next shift can start with them
     shift(false)
     T.truthy(world.let_go[T.handle(22)])
     T.equal(world.gone[T.handle(22)], nil)

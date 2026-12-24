@@ -9,6 +9,8 @@ local list: { Types.Setting } = {
     { id = "patrol_car", default = true },
     { id = "any_car", default = false },
     { id = "glow", default = true },
+    { id = "gates", default = true },
+    { id = "bystanders", default = true },
     { id = "station_icons", default = true },
     { id = "pause_story", default = true },
 }

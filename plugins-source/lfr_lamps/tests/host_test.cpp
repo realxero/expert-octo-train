@@ -1,6 +1,6 @@
 // Loads the finished lfr_lamps.asi like VISE does and gives it a very small game: the code it looks for, one car and the
 // lamp table of its light bar. Usage: host_test <path to lfr_lamps.asi>
-#include "../src/lamps.hpp"
+#include "../src/doors.hpp"
 
 #include <vise.h>
 #include <windows.h>
@@ -13,9 +13,13 @@ static int failures = 0;
 static uint8_t *game;
 static vise_tick_fn tick;
 static vise_event_fn event;
-static std::string answers, logs;
+static std::string answers, logs, doors;
 static bool ready = false, group = true;
 static int left = 0, right = 0;
+static vise_event_fn door_event;
+static bool (*hooked)(const uint8_t *, const uint8_t *);
+static int asked = 0;
+static bool the_original(const uint8_t *, const uint8_t *) { return ++asked, true; }
 
 static uint32_t words[4] = {0x000C0000, 0x000C34CC, 0x000C0000, 0x00050000}; // white, left, right, red
 
@@ -31,12 +35,26 @@ static vise_status_t VISE_CALL host_has(void *, vise_str_view_t name, int32_t *o
     *out = text(name) != "natives" || ready;
     return VISE_OK;
 }
-static vise_status_t VISE_CALL host_on(void *, vise_str_view_t, vise_event_fn fn, void *, vise_handle_t *h) { event = fn; h->id = 2; return VISE_OK; }
+static vise_status_t VISE_CALL host_on(void *, vise_str_view_t name, vise_event_fn fn, void *, vise_handle_t *h)
+{
+    (text(name) == "lfr:doors" ? door_event : event) = fn;
+    h->id = 2;
+    return VISE_OK;
+}
+static vise_status_t VISE_CALL host_hook(void *, const vise_hook_desc_v1 *d, vise_handle_t *h)
+{
+    CHECK(d->size == sizeof(*d) && d->target_rva == 0x625430 && std::memcmp(game + d->target_rva, d->expected, d->expected_len) == 0);
+    hooked = reinterpret_cast<bool (*)(const uint8_t *, const uint8_t *)>(d->detour);
+    *d->original = reinterpret_cast<void *>(&the_original);
+    h->id = 3;
+    return VISE_OK;
+}
+static vise_status_t VISE_CALL host_unhook(void *, vise_handle_t) { hooked = nullptr; return VISE_OK; }
 static vise_status_t VISE_CALL host_off(void *, vise_handle_t) { event = nullptr; return VISE_OK; }
 static vise_status_t VISE_CALL host_emit(void *, vise_str_view_t name, vise_str_view_t json, uint32_t)
 {
-    CHECK(text(name) == "lfr:lamps.answer");
-    answers += text(json);
+    CHECK(text(name) == "lfr:lamps.answer" || text(name) == "lfr:doors.answer");
+    (text(name) == "lfr:doors.answer" ? doors : answers) += text(json);
     return VISE_OK;
 }
 static vise_status_t VISE_CALL host_image(void *, vise_target_image_info_v1 *i)
@@ -81,6 +99,9 @@ static void build_game()
     copy(0x00C51680, "564883ec20e8465c7eff4885c0741e4889c6488b00badbcd23944889f1ff500884c074094889f04883c4205ec331f6ebf3");
     copy(0x04E9DBE0, "89c82500003e003d00000400753a81e1ffff01000faf0de903d205488b05ee03d20583c11c0fb70448483dffff00007417488b0de803d205"
                      "480faf81c8010000480381c0010000c331c0c3");
+    copy(0x00625430, "4156565755534883ec204885d2");
+    copy(0x04EF6280, "89c82500003e003d000006000f94c00fb6c0c3"); // a person has settings, nobody else does
+    copy(0x01FBBAC0, "5657534883ec20c5f857c0488b4150488902488b4158488942084883c4205b5f5ec3"); // the handle is in the object
     copy(0x0006CCB3, "8b476c4885c00f843b0100004c8b6770");
     copy(0x0006BD30, "85c9742189c94889d048c1e103488d0c89488b500844394210");
     // what the first one calls: the handle's entity. mov rax, <entity>; ret
@@ -126,6 +147,31 @@ static void build_game()
         set(rows + 24 * i + 16, address(w + 4 * i));
         set(w + 4 * i, words[i]);
     }
+    // two doors, one without an object; the object's handle is 7, 8
+    uint8_t *map = data + 0x4000, *door = data + 0x5000, *far_door = data + 0x5200, *pool = data + 0x5400, *items = data + 0x5600;
+    put<uint32_t>(0x7C22880, 1);
+    put<uint64_t>(0x7C22888, address(map));
+    std::memset(map, 0x80, 16);
+    map[2] = 0x2B, map[5] = 0x11;
+    set(map + 16 + 2 * 16, uint64_t{0x2E8CBCD62682752B});
+    set(map + 24 + 2 * 16, address(door));
+    set(map + 16 + 5 * 16, uint64_t{0x1111111111111111});
+    set(map + 24 + 5 * 16, address(far_door));
+    set(door + 0x10, uint64_t{0x2E8CBCD62682752B});
+    set(door + 0x2C, uint32_t{0x20001});
+    set(door + 0x34, uint32_t{0x010010C3});
+    set(door + 0xEA, uint16_t{0x3800}); // a half
+    set(far_door + 0x10, uint64_t{0x1111111111111111});
+    set(far_door + 0x2C, uint32_t{0x1FFFF});
+    put<uint64_t>(0xABBE2E8, address(pool));
+    set(pool, address(items));
+    set(pool + 8, uint32_t{0x110});
+    set(pool + 12, uint32_t{4});
+    set(pool + 40, address(pool + 0x80));
+    set(pool + 48, uint32_t{0x40000000});
+    set(pool + 0x80 + 4, uint32_t{0x40020000});
+    set(items + 0x110 + 0x50, uint64_t{7});
+    set(items + 0x110 + 0x58, uint64_t{8});
 }
 
 int main(int argc, char **argv)
@@ -136,7 +182,7 @@ int main(int argc, char **argv)
     uint32_t *lamps = nullptr;
     { // the words live in the game's data
         const uint64_t component = reinterpret_cast<uint64_t (*)(uint32_t)>(game + 0x04E9DBE0)(0x00040005);
-        CHECK(lfr::read<uint32_t>(component + 0x6C) == 1);
+        CHECK(lfr::get<uint32_t>(reinterpret_cast<const uint8_t *>(component), 0x6C) == 1);
         lamps = reinterpret_cast<uint32_t *>(component - 0x400 + 0x900);
     }
     const HMODULE dll = LoadLibraryA(argv[1]);
@@ -157,6 +203,8 @@ int main(int argc, char **argv)
     host.subscribe_event = host_on;
     host.unsubscribe_event = host_off;
     host.emit_event = host_emit;
+    host.register_hook = host_hook;
+    host.unregister_hook = host_unhook;
     vise_plugin_info_v1 info{};
     CHECK(init(&host, &info) == VISE_OK && tick != nullptr && event != nullptr);
     const auto send = [](const char *s) { event(nullptr, {"lfr:lamps", 9}, {s, std::strlen(s)}); };
@@ -181,14 +229,32 @@ int main(int argc, char **argv)
     send("\"1 0 zz\"");
     send("nonsense");
     run(2500, "\"1 0 88776655443322119900000000000000\"");
-    CHECK(answers == "\"ready\"\"yes\"" && left >= 2 && right == 0);
+    CHECK(answers == "\"ready\"\"yes\"" && left >= 2 && right >= 2); // it runs, so both take turns
     run(1500, "\"2 0 88776655443322119900000000000000\"");
-    CHECK(right >= 1);
     send("\"0 0 88776655443322119900000000000000\"");
     run(20, nullptr);
-    CHECK(words[0] == 0x000C0000 && words[1] == 0x000C34CC && words[2] == 0x000C0000 && words[3] == 0x00050000 && group);
+    CHECK(words[0] == 0x000C0000 && words[1] == 0x000C34CC && words[2] == 0x000C0000 && words[3] == 0x00050000 && !group);
+
+    door_event(nullptr, {"lfr:doors", 9}, {"", 0});
+    CHECK(doors == "\"2E8CBCD62682752B 010010C3 500 07000000000000000800000000000000;\"");
+
+    // the guard: people with settings go on to the game, one without joins in with nobody
+    CHECK(hooked != nullptr);
+    if (hooked != nullptr) {
+        alignas(16) uint8_t person[0x100]{}, mind[0x20]{};
+        const uint64_t p = address(person);
+        std::memcpy(mind + 8, &p, 8);
+        uint32_t id = 0x00060001;
+        std::memcpy(person + 0x9C, &id, 4);
+        CHECK(hooked(mind, person) && asked == 1);
+        id = 0x00040001;
+        std::memcpy(person + 0x9C, &id, 4);
+        CHECK(!hooked(mind, person) && asked == 1);
+        CHECK(hooked(mind, nullptr) && asked == 2);
+        run(20, nullptr);
+    }
     end(&host);
-    CHECK(tick == nullptr && event == nullptr);
+    CHECK(tick == nullptr && hooked == nullptr);
     std::printf("%s%d failed\n", logs.c_str(), failures);
     return failures == 0 ? 0 : 1;
 }

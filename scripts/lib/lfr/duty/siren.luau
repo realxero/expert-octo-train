@@ -12,7 +12,9 @@ local Native = require("lfr/world/native")
 local Siren = { name = "siren", start = nil :: any, tick = nil :: any, stop = nil :: any }
 
 local SAVED = "siren_tone"
-local VOLUME = { volume = 0.5, near = 8, far = 220 }
+-- Measured in game recordings (2026-12-24): at 0.5 ours were 16 dB louder than the game's own siren. The files are 4 dB
+-- quieter since they were made to sound like one outside the car, see scripts/lfr/sirens/README.md.
+local VOLUME = { volume = 0.12, near = 8, far = 220 }
 local CAM_ORDER = 2
 
 Siren.audio = vise.audio :: any -- the tests put a stand-in here

@@ -1,8 +1,8 @@
 --!strict
--- The yellow lamps of one side only. A script cannot do that: the plugin lfr_lamps.asi does, and this module talks to it.
--- Without the plugin, or in a car whose lamps it does not know, can() says no and both sides light up as before.
+-- The running yellow arrow. A script cannot do that: the plugin lfr_lamps.asi does, and this module talks to it. Without the
+-- plugin, or in a car whose lamps it does not know, can() says no and the game's own yellow pattern is used.
 --
--- To the plugin: "hello", or "<side> <alone> <car as 32 hex digits>", said again every second while it is wanted.
+-- To the plugin: "hello", or "<side: 1 left, 2 right, 3 outwards> <alone> <car as 32 hex digits>", said again every second while it is wanted.
 -- Back: "ready", "off" (another version of the game), "yes", "no" (not this car), "lost" (the game changed the lights).
 local Types = require("lfr/core/types")
 local Log = require("lfr/core/log")

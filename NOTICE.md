@@ -28,6 +28,10 @@ Added in 0.4.0:
 
 - the plugin `plugins-source/lfr_lamps`: how the table of a light bar is found, checked and refreshed, and the names of its yellow lamps, are from [VIbrant](https://github.com/properrrr/VIbrant) 0.15.5 by Proper (GPL-3.0)
 
+Added in 0.5.0:
+
+- how the game's doors are listed, unlocked and opened (`plugins-source/lfr_lamps/src/doors.hpp`, `duty/gates.luau`) is from [VISE](https://github.com/letilav0/VISE)'s notes on world doors, Copyright (c) letilav0 and contributors (MIT)
+
 The siren recordings that VIbrant ships are not included, see `scripts/lfr/sirens/README.md`.
 
 Some station positions are from the GTA VI Landmarks Data by [gtadb.org](https://map.gtadb.org) and contributors (CC BY 4.0), by way of Kerosene.

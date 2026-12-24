@@ -1,11 +1,15 @@
-// lfr_lamps.asi: yellow lamps on one side of the light bar, for Leonida First Responder. GPL-3.0, see NOTICE.md.
+// lfr_lamps.asi: what a script cannot do for Leonida First Responder. GPL-3.0, see NOTICE.md.
+//   the arrow on the light bar (lamps.hpp)
+//   the list of doors and gates around you (doors.hpp)
+//   a guard for one crash of the game, see guard() below
 //
 // The script asks with the VISE event "lfr:lamps":  "hello"  or  "<side 0-3> <alone 0/1> <the car's handle, 32 hex digits>"
 // The answer is the event "lfr:lamps.answer":       "ready", "yes", "no" or "lost"
+// "lfr:doors" (any payload) is answered by "lfr:doors.answer" with the text of doors().
 //
 // Finding a car's light component follows VIbrant 0.15.5 by Proper (GPL-3.0): two functions of the game, checked byte by
 // byte first. On another version of the game nothing matches and the plugin says "off".
-#include "lamps.hpp"
+#include "doors.hpp"
 
 #include <vise.h>
 
@@ -14,6 +18,8 @@
 #endif
 #define NOMINMAX
 #include <windows.h>
+
+#include <atomic>
 
 namespace {
 
@@ -37,6 +43,12 @@ constexpr uint32_t LIST_LOOP = 0x0006CCB3, LIST_LOOKUP = 0x0006BD30;
 constexpr uint8_t LOOP_CODE[] = {0x8b, 0x47, 0x6c, 0x48, 0x85, 0xc0, 0x0f, 0x84, 0x3b, 0x01, 0x00, 0x00, 0x4c, 0x8b, 0x67, 0x70};
 constexpr uint8_t LOOKUP_CODE[] = {0x85, 0xc9, 0x74, 0x21, 0x89, 0xc9, 0x48, 0x89, 0xd0, 0x48, 0xc1, 0xe1, 0x03, 0x48, 0x8d, 0x0c, 0x89,
     0x48, 0x8b, 0x50, 0x08, 0x44, 0x39, 0x42, 0x10};
+
+// people's settings, 0 when somebody has none, and the game's own way from an object to its handle
+constexpr uint32_t FLAGS_OF_PERSON = 0x04EF6280, HANDLE_OF_OBJECT = 0x01FBBAC0, MAY_JOIN = 0x00625430;
+constexpr uint8_t FLAGS_CODE[] = {0x89, 0xc8, 0x25, 0x00, 0x00, 0x3e, 0x00, 0x3d, 0x00, 0x00, 0x06, 0x00};
+constexpr uint8_t HANDLE_CODE[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0xc5, 0xf8, 0x57, 0xc0};
+constexpr uint8_t JOIN_CODE[] = {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x85, 0xd2};
 
 const vise_host_api_v1 *g_host = nullptr;
 uint64_t g_base = 0;  // 0 = not checked yet, or not our version of the game
@@ -68,12 +80,13 @@ bool region(uint64_t address, uint32_t bytes, MEMORY_BASIC_INFORMATION &m)
     return address + bytes <= reinterpret_cast<uint64_t>(m.BaseAddress) + m.RegionSize;
 }
 
-bool readable(uint64_t address, uint32_t bytes)
+// Reading through Windows instead of directly: a bad address gives false and never a crash, and it costs a fraction of
+// asking about the page each time (that made the game stutter for 17 ms, seen in game 2026-12-24).
+bool load(uint64_t address, void *to, uint32_t bytes)
 {
-    MEMORY_BASIC_INFORMATION m{};
-    return region(address, bytes, m) && (m.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0 &&
-           (m.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
-                         PAGE_EXECUTE_WRITECOPY)) != 0;
+    SIZE_T done = 0;
+    return address >= 0x10000 && ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void *>(address), to, bytes, &done) != 0 &&
+           done == bytes;
 }
 
 bool code_is(uint32_t offset, const uint8_t *bytes, uint32_t n)
@@ -97,11 +110,26 @@ uint64_t native(uint64_t hash, Car car, uint32_t group, uint64_t on, uint32_t co
 }
 
 struct Game {
-    bool readable(uint64_t address, uint32_t bytes) { return ::readable(address, bytes); }
+    MEMORY_BASIC_INFORMATION page{}; // the last one asked about: a table's numbers lie together
+
+    bool load(uint64_t address, void *to, uint32_t bytes) { return ::load(address, to, bytes); }
+    bool store(uint64_t address, uint32_t value)
+    {
+        SIZE_T done = 0;
+        return WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void *>(address), &value, 4, &done) != 0 && done == 4;
+    }
     bool writable(uint64_t address, uint32_t bytes)
     {
-        MEMORY_BASIC_INFORMATION m{};
-        return region(address, bytes, m) && m.Protect == PAGE_READWRITE && m.Type == MEM_PRIVATE;
+        const uint64_t start = reinterpret_cast<uint64_t>(page.BaseAddress);
+        if ((address < start || address + bytes > start + page.RegionSize) && !region(address, bytes, page))
+            return false;
+        return page.State == MEM_COMMIT && page.Protect == PAGE_READWRITE && page.Type == MEM_PRIVATE;
+    }
+    Car handle_of(uint64_t object)
+    {
+        alignas(16) Car out;
+        reinterpret_cast<void (*)(uint64_t, Car *, uint32_t)>(g_base + HANDLE_OF_OBJECT)(object, &out, 2);
+        return out;
     }
     bool exists(Car car) { return static_cast<uint32_t>(native(DOES_ENTITY_EXIST, car, 0, 0, 2)) != 0; }
     uint64_t lights(Car car)
@@ -110,9 +138,9 @@ struct Game {
             return 0;
         alignas(16) const Car handle = car;
         const uint64_t entity = reinterpret_cast<uint64_t (*)(const Car *)>(g_base + ENTITY_OF_HANDLE)(&handle);
-        if (!::readable(entity, 0xA0))
+        uint32_t id = 0;
+        if (entity == 0 || !load(entity + 0x9C, &id, 4))
             return 0;
-        const uint32_t id = lfr::read<uint32_t>(entity + 0x9C);
         if ((id & 0x003E0000u) != 0x00040000u) // not a vehicle
             return 0;
         return reinterpret_cast<uint64_t (*)(uint32_t)>(g_base + LIGHTS_OF_ENTITY)(id);
@@ -125,7 +153,38 @@ struct Game {
 
 Game g_game;
 lfr::Lamps<Game> g_lamps(g_game);
-vise_handle_t g_tick{}, g_event{};
+vise_handle_t g_tick{}, g_event{}, g_door_event{}, g_hook{};
+
+// The game crashed once while people around a shot looked at each other (2026-12-24, reading 0x15 at 0x62569D). The
+// function asks whether one person would join in with another. It takes the settings of the first one and reads them
+// without looking whether there are any, and one of them had none. That one joins in with nobody now.
+using MayJoin = bool (*)(const uint8_t *, const uint8_t *);
+MayJoin g_may_join = nullptr;
+std::atomic<uint32_t> g_saves{0};
+uint32_t g_told = 0;
+
+bool guard(const uint8_t *mind, const uint8_t *other)
+{
+    if (mind != nullptr && other != nullptr) {
+        const uint64_t person = lfr::get<uint64_t>(mind, 8) & ~15ULL;
+        if (person != 0) {
+            const uint32_t id = lfr::get<uint32_t>(reinterpret_cast<const uint8_t *>(person), 0x9C);
+            if (reinterpret_cast<const void *(*)(uint32_t)>(g_base + FLAGS_OF_PERSON)(id) == nullptr) {
+                ++g_saves;
+                return false;
+            }
+        }
+    }
+    return g_may_join(mind, other);
+}
+
+void VISE_CALL on_doors(void *, vise_str_view_t, vise_str_view_t)
+{
+    if (g_base == 0)
+        return;
+    const std::string json = "\"" + lfr::doors(g_game, g_base) + "\"";
+    g_host->emit_event(g_host->ctx, view("lfr:doors.answer"), {json.data(), json.size()}, VISE_EVENT_EMIT_DEFERRED | VISE_EVENT_EMIT_EXCLUDE_SELF);
+}
 
 int digit(char c)
 {
@@ -136,6 +195,21 @@ bool has(const vise_host_api_v1 *host, const char *capability)
 {
     int32_t present = 0;
     return host->query_capability(host->ctx, view(capability), &present) == VISE_OK && present != 0;
+}
+
+void put_guard()
+{
+    if (!has(g_host, "hooks") || g_host->register_hook == nullptr)
+        return;
+    vise_hook_desc_v1 d{};
+    d.size = sizeof(d);
+    d.target_rva = MAY_JOIN;
+    d.detour = reinterpret_cast<void *>(&guard);
+    d.original = reinterpret_cast<void **>(&g_may_join);
+    d.expected = JOIN_CODE;
+    d.expected_len = sizeof(JOIN_CODE);
+    const vise_status_t st = g_host->register_hook(g_host->ctx, &d, &g_hook);
+    log_line(st == VISE_OK ? VISE_LOG_INFO : VISE_LOG_WARN, st == VISE_OK ? "crash guard in place" : "no crash guard: VISE refused it");
 }
 
 // The plugin loads before the game is ready, so this is tried again for a while.
@@ -155,7 +229,9 @@ void look_at_game(uint64_t now)
     } else {
         g_base = image.base_address;
         if (code_is(ENTITY_OF_HANDLE, ENTITY_CODE, sizeof(ENTITY_CODE)) && code_is(LIGHTS_OF_ENTITY, LIGHTS_CODE, sizeof(LIGHTS_CODE)) &&
-            code_is(LIST_LOOP, LOOP_CODE, sizeof(LOOP_CODE)) && code_is(LIST_LOOKUP, LOOKUP_CODE, sizeof(LOOKUP_CODE))) {
+            code_is(LIST_LOOP, LOOP_CODE, sizeof(LOOP_CODE)) && code_is(LIST_LOOKUP, LOOKUP_CODE, sizeof(LOOKUP_CODE)) &&
+            code_is(HANDLE_OF_OBJECT, HANDLE_CODE, sizeof(HANDLE_CODE)) && code_is(FLAGS_OF_PERSON, FLAGS_CODE, sizeof(FLAGS_CODE))) {
+            put_guard();
             log_line(VISE_LOG_INFO, "ready");
             return answer("ready");
         }
@@ -196,6 +272,14 @@ void VISE_CALL on_event(void *, vise_str_view_t, vise_str_view_t json)
 void VISE_CALL on_tick(void *, double)
 {
     const uint64_t now = GetTickCount64();
+    const uint32_t saves = g_saves;
+    if (saves != g_told) {
+        char line[96];
+        std::snprintf(line, sizeof(line), "crash guard: somebody without settings, %u times now", saves);
+        if (g_told == 0 || saves / 100 != g_told / 100)
+            log_line(VISE_LOG_INFO, line);
+        g_told = saves;
+    }
     if (g_base != 0)
         g_lamps.tick(now);
     else
@@ -216,6 +300,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
     g_host = host;
 
     vise_status_t st = host->subscribe_event(host->ctx, view("lfr:lamps"), on_event, nullptr, &g_event);
+    if (st == VISE_OK)
+        st = host->subscribe_event(host->ctx, view("lfr:doors"), on_doors, nullptr, &g_door_event);
     if (st == VISE_OK) {
         st = host->register_tick(host->ctx, on_tick, nullptr, &g_tick);
         if (st != VISE_OK)
@@ -243,6 +329,10 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *host)
         g_lamps.clear();
     host->unregister_tick(host->ctx, g_tick);
     host->unsubscribe_event(host->ctx, g_event);
+    host->unsubscribe_event(host->ctx, g_door_event);
+    if (vise_handle_valid(g_hook))
+        host->unregister_hook(host->ctx, g_hook);
+    g_hook = {};
     g_host = nullptr;
     g_base = 0;
     g_off = false;

@@ -49,9 +49,35 @@ not written.
 - **Left and right alone:** every pattern is a table with one entry for each lamp. VIbrant writes into it, and the two
   yellow lamps have entries of their own. That needs a plugin, and the exact table of each car; its source has the ones of
   the Buffalo, Coquette, Stanier and Lowline. (seen, VIbrant 0.15.5, GPL-3.0)
-- `plugins-source/lfr_lamps` does that for our mod. It finds the two lamps by name instead of by car model, so it may work in
-  more cars. In one it does not know it writes the car's lamps into `vise.log` (lines with `[lfr lamps]`). Not seen in game yet.
+- `plugins-source/lfr_lamps` does that for our mod, by the lamps' names instead of by car model. Worked in the Montagne,
+  Lowline, Buffalo, Stanier, Bison and Landstalker. (seen, 2026-12-24)
+- The lamps are called `roof_siren1` to `roof_siren12`: 1 to 4 front from left to right, 5 right side, 6 right end, 7 to 10 back
+  from right to left, 11 left side, 12 left end. Their numbers in the table are the usual name hash. (checked)
+- A lamp group switched on with `_SET_LIGHTS_STATE` stays lit when the pattern changes or ends. Switch it off yourself.
+  Off and on again within one tick is not noticed. (seen, 2026-12-24)
 - Light on the road: `DRAW_LIGHT_WITH_RANGE`, every tick. (seen, VIbrant)
+
+## Gates and doors
+
+- Gates are doors to the game, about 1,250 in one list, of which the ones around you have an object. There is no function for
+  the list; a plugin can read it. A locked one: `_REQUEST_SET_DOOR_FLAGS(id, true, 1, 0, 0)`, then
+  `_SET_DOOR_OPEN_RATIO(id, 1, false, 2)`, about 3 s. (seen by VISE, 2026-12-10; ours not yet)
+- Never ask `_GET_DOOR_FROM_HASH` for many doors: that stopped all scripts. (VISE)
+
+## People
+
+- `_SET_PED_CAN_BE_PULLED_OUT_OF_VEHICLE` works for the player and for mission people only. (read in the game's code)
+- `SET_ALL_NEUTRAL_RANDOM_PEDS_FLEE_THIS_FRAME`, every tick, makes the street run. (read)
+- A crash at `0x62569D` while people react to a shot: one of them has no settings (`0x04EF6280` gives nothing) and the game reads
+  them all the same. The plugin catches that. (seen once, 2026-12-24)
+
+## The game's program
+
+- `game_scarlett_master.exe` in the game's folder is not encrypted. An address from a crash report can be looked up in it, which
+  says what really crashed. The archives next to it (`.rpf`, 170 GB) are encrypted and stay closed; names of models, parts and
+  clothes come from VISE and Kerosene.
+- Ask Windows about a page (`VirtualQuery`) rarely: 30 times in a row cost 17 ms. `ReadProcessMemory` on oneself is quick and
+  never crashes. (seen)
 
 ## Weapons
 

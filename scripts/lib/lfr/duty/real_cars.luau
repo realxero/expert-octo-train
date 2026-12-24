@@ -1,7 +1,6 @@
 --!strict
 -- What the departments really drive, so a patrol car can be an exact copy. Some are in data/real_looks. More are learned:
--- an officer at the wheel says whose car it is (kept for good), and so does a police car parked at a station (kept until
--- the game is closed, it may be a visitor's).
+-- an officer at the wheel says whose car it is, and so does a police car parked at a station.
 local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
@@ -220,6 +219,7 @@ local function note_parked(car: string, look: Types.Look)
         table.insert(list, row :: Parked)
         Log.info(string.format("real cars: parked at %s: %s with livery %08X, paint %08X, %d parts", place.id, look.model,
             look.livery, look.paint or 0, #look.parts))
+        keep(place.agency, look, false) -- so it can be chosen from the start of the next shift
     end
     local r = row :: Parked
     r.n, r.m = r.n + 1, math.min(r.m, m)

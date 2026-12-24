@@ -120,21 +120,33 @@ local function settled()
     Log.info(string.format("lights: pattern %d, siren %s", pattern, tostring(sound)))
 end
 
--- One side alone is the plugin's work, on top of pattern 1.
-local function one_side(): boolean
-    return amber == Lamps.LEFT or amber == Lamps.RIGHT
+-- The running arrow is the plugin's work, on top of pattern 1.
+local arrow = false
+
+-- The game's lamp groups of the bar: pattern 1's, and those of the others (from VIbrant). Switched on by hand, as the
+-- plugin has to, a group stays lit whatever the pattern says (seen in game, 2026-12-24).
+local GROUPS = { 0xC84B7B84, 0xAF0295EA, 0x3DDD5275, 0x1B56E8B8 }
+
+local function leftovers(c: string)
+    for _, group in GROUPS do
+        local ok, lit = Native.call("VEHICLE::_GET_LIGHTS_STATE", "h,u32->b", c, group)
+        if ok and lit == true then
+            Native.call("VEHICLE::_SET_LIGHTS_STATE", "h,u32,b,i32,i32->", c, group, false, 0, 0)
+            Log.info(string.format("lights: group %08X was still lit, switched off", group))
+        end
+    end
 end
 
 local function yellow_off()
-    if one_side() then
+    if arrow then
         Lamps.clear()
     end
-    amber = Lamps.OFF
+    amber, arrow = Lamps.OFF, false
 end
 
 -- What the bar shows now.
 local function shown(): number
-    return if amber == Lamps.OFF then pattern elseif one_side() then 1 else Arrow.PATTERN
+    return if amber == Lamps.OFF then pattern elseif arrow then 1 else Arrow.PATTERN
 end
 
 local function off(c: string)
@@ -143,6 +155,7 @@ local function off(c: string)
     bar(c, 0)
     switch(c, false)
     Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", c, false)
+    table.insert(steps, { wait = LONG_S, go = leftovers })
     pattern, sound, Arrow.by_hand = 0, false, Lamps.OFF
 end
 
@@ -308,23 +321,23 @@ local function follow_arrow(c: string)
         return
     end
     local want = Arrow.wanted(c, pattern > 0)
-    if want ~= Lamps.OFF and want ~= Lamps.BOTH and not (has_first and Lamps.can(c)) then
-        want = Lamps.BOTH
+    local runs = want ~= Lamps.OFF and has_first and Lamps.can(c)
+    if want ~= Lamps.OFF and not runs then
+        want = Lamps.BOTH -- all the game has
     end
-    if want == amber then
+    if want == amber and runs == arrow then
         return
-    end
-    local was = one_side()
-    if was and (want == Lamps.LEFT or want == Lamps.RIGHT) then -- only the other side
+    elseif runs and arrow then -- only the other way
         amber = want
         Lamps.show(c, want, pattern == 0)
         return
     end
     yellow_off()
     bar(c, 0)
-    amber = want
+    amber, arrow = want, runs
     if want == Lamps.OFF and pattern == 0 then
         switch(c, false)
+        table.insert(steps, { wait = LONG_S, go = leftovers })
         return
     end
     table.insert(steps, { wait = LONG_S, go = function(now: string)
@@ -332,7 +345,7 @@ local function follow_arrow(c: string)
             engine(now)
         end
         bar(now, shown())
-        if one_side() then
+        if arrow then
             Lamps.show(now, amber, pattern == 0)
         end
         mute(now, true)

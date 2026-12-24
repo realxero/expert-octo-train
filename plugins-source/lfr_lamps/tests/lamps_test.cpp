@@ -15,9 +15,9 @@ template <class T> static void put(std::vector<uint8_t> &m, size_t offset, T v) 
 
 // The table that every car of one kind shares.
 struct Kind {
-    // names and stock numbers of the Stanier (VIbrant's capture), one word a lamp here
-    std::vector<uint32_t> names{0x5B71746F, 0x81063F98, 0xD7EB1F35, RIGHT_LAMP, LEFT_LAMP, 0xF06D1B06};
-    std::vector<uint32_t> words{0x000034CC, 0x000C0000, 0x000C3547, 0x000C0000, 0x000C34CC, 0};
+    // names of real lamps, one word a lamp here: roof_siren12, 10, a headlight, the yellow ones, 7, 6, 1, 3
+    std::vector<uint32_t> names{0x5B71746F, 0x81063F98, 0xD7EB1F35, RIGHT_LAMP, LEFT_LAMP, 0x5A64C55A, 0x06EB1E68, 0xA8366104, 0x123334F8};
+    std::vector<uint32_t> words{0x000034CC, 0x000C0000, 0x000C3547, 0x000C0000, 0x000C34CC, 0, 0x50000, 0x50000, 0x60000};
     std::vector<uint8_t> rows, def = std::vector<uint8_t>(160);
     Kind()
     {
@@ -45,7 +45,7 @@ struct Fake {
     Kind *kind;
     std::vector<uint8_t> component = std::vector<uint8_t>(0x78), list = std::vector<uint8_t>(80);
     bool there = true, group = true, locked = false;
-    int refreshes = 0;
+    int refreshes = 0, ticks_off = 0;
     std::vector<uint32_t> shown; // what the game read when the group last came on
     std::string last, log;
     explicit Fake(Kind &k) : kind(&k)
@@ -56,7 +56,8 @@ struct Fake {
         mode(1);
     }
     void mode(uint32_t n) { component[0x60] = static_cast<uint8_t>(n << 3); }
-    bool readable(uint64_t p, uint32_t) { return p >= 0x10000; }
+    bool load(uint64_t p, void *to, uint32_t n) { return p >= 0x10000 && (std::memcpy(to, reinterpret_cast<const void *>(p), n), true); }
+    bool store(uint64_t p, uint32_t v) { return std::memcpy(reinterpret_cast<void *>(p), &v, 4), true; }
     bool writable(uint64_t p, uint32_t) { return p >= 0x10000 && !locked; }
     bool exists(Car) { return there; }
     uint64_t lights(Car) { return there ? at(component.data()) : 0; }
@@ -64,10 +65,12 @@ struct Fake {
     void set_group(Car, uint32_t g, bool on)
     {
         CHECK(g == ROOF_GROUP);
-        if (on && !group) {
+        // as in the game: off and on within one tick is not noticed, the old step stays
+        if (on && !group && ticks_off > 0) {
             ++refreshes;
             shown = kind->words;
         }
+        ticks_off = 0;
         group = on;
     }
     void say(const char *s) { log += std::string(s) + "\n"; }
@@ -75,48 +78,63 @@ struct Fake {
 };
 
 constexpr Car CAR{1, 2}, OTHER{3, 4};
-constexpr size_t R = 3, L = 4;
+constexpr size_t BAR[6] = {0, 1, 4, 3, 5, 6}; // where the back lamps are in Kind, from left to right
 
-struct Watch {
-    int left = 0, right = 0, dark = 0;
-};
-// Runs with a tick each 10 ms and the script asking again, and counts what is seen.
-static Watch run(Lamps<Fake> &lamps, Fake &game, uint64_t &now, int ms, Car car, Side side, bool alone)
+// Runs with a tick each 33 ms (30 pictures a second) and the script asking again, and notes each step as seen from behind.
+static std::vector<std::string> run(Lamps<Fake> &lamps, Fake &game, uint64_t &now, int ms, Car car, Side side, bool alone)
 {
-    Watch w;
-    for (int t = 0; t < ms; t += 10) {
-        now += 10;
-        if (t % 1000 == 0)
+    std::vector<std::string> steps;
+    for (int t = 0; t < ms; t += 33) {
+        now += 33;
+        if (t % 990 == 0)
             lamps.show(car, side, alone, now);
         const int before = game.refreshes;
         lamps.tick(now);
+        game.ticks_off += !game.group;
         if (game.refreshes != before) {
-            w.left += game.shown[L] == STEADY_YELLOW;
-            w.right += game.shown[R] == STEADY_YELLOW;
-            w.dark += game.shown[L] == 0 && game.shown[R] == 0;
+            std::string one;
+            for (const size_t b : BAR)
+                one += game.shown[b] == STEADY_YELLOW ? 'Y' : game.shown[b] == 0 ? '.' : '?';
+            steps.push_back(one);
         }
     }
-    return w;
+    return steps;
+}
+
+static std::string join(const std::vector<std::string> &v, size_t n)
+{
+    std::string out;
+    for (size_t i = 0; i < n && i < v.size(); ++i)
+        out += v[i] + ' ';
+    return out;
 }
 
 int main()
 {
     uint64_t now = 1000000;
-    { // one side blinks, the other stays dark, red and blue go on; everything is put back
+    { // the arrow runs to the left, to the right and outwards; red and blue change places meanwhile; everything is put back
         Kind kind;
         const auto stock = kind.words;
         Fake game(kind);
         Lamps<Fake> lamps(game);
-        Watch w = run(lamps, game, now, 3000, CAR, Side::left, false);
+        auto steps = run(lamps, game, now, 2000, CAR, Side::right, false);
         CHECK(game.last == "yes");
-        CHECK(w.left >= 3 && w.dark >= 3 && w.right == 0);
-        CHECK(kind.words[0] == stock[0] && kind.words[2] == stock[2]);
-        w = run(lamps, game, now, 3000, CAR, Side::right, false); // the other way without an off in between
-        CHECK(w.right >= 3 && w.left == 0);
-        w = run(lamps, game, now, 3000, CAR, Side::both, false);
-        CHECK(w.right >= 3 && w.left == w.right);
+        CHECK(join(steps, 8) == "Y..... YY.... .YY... ..YY.. ...YY. ....YY .....Y ...... ");
+        CHECK(steps.size() > 8 && steps[8] == "Y.....");
+        steps = run(lamps, game, now, 1200, CAR, Side::left, false); // the other way without an off in between
+        CHECK(join(steps, 4) == ".....Y ....YY ...YY. ..YY.. ");
+        steps = run(lamps, game, now, 1200, CAR, Side::both, false);
+        CHECK(join(steps, 8) == "..YY.. ..YY.. .YYYY. .YYYY. YYYYYY YYYYYY YYYYYY ...... ");
+        bool red = false, blue = false;
+        for (int i = 0; i < 40; ++i) {
+            run(lamps, game, now, 34, CAR, Side::both, false);
+            red |= kind.words[7] == STEADY_RED && kind.words[8] == 0;
+            blue |= kind.words[8] == STEADY_BLUE && kind.words[7] == 0;
+        }
+        CHECK(red && blue);
         lamps.clear();
-        CHECK(kind.words == stock && game.shown == stock && game.group);
+        CHECK(kind.words == stock);
+        CHECK(!game.group); // or it would stay lit whatever comes next
     }
     { // alone: only yellow
         Kind kind;
@@ -124,10 +142,19 @@ int main()
         Fake game(kind);
         Lamps<Fake> lamps(game);
         run(lamps, game, now, 1000, CAR, Side::left, true);
-        for (size_t i = 0; i < kind.words.size(); ++i)
-            CHECK(i == L ? true : kind.words[i] == 0);
+        CHECK(kind.words[2] == 0 && kind.words[7] == 0 && kind.words[8] == 0);
         lamps.show(CAR, Side::none, false, now);
         CHECK(kind.words == stock);
+    }
+    { // a car without the two at the ends has a shorter arrow
+        Kind kind;
+        kind.names[0] = 0x111;
+        kind.names[6] = 0x222;
+        kind.fill();
+        Fake game(kind);
+        Lamps<Fake> lamps(game);
+        const auto steps = run(lamps, game, now, 2000, CAR, Side::right, true);
+        CHECK(join(steps, 6) == ".Y.... .YY... ..YY.. ...YY. ....Y. ...... ");
     }
     { // the script goes quiet
         Kind kind;
@@ -148,7 +175,7 @@ int main()
         game.mode(3);
         for (int i = 0; i < 100; ++i)
             lamps.tick(now += 10);
-        CHECK(game.last == "lost" && kind.words == stock);
+        CHECK(game.last == "lost" && kind.words == stock && !game.group);
     }
     { // the car vanishes with our numbers in its table; the next one of its kind gets its own ones back
         Kind kind;
@@ -159,14 +186,14 @@ int main()
         game.there = false;
         lamps.tick(now += 10);
         CHECK(!lamps.active() && kind.words != stock);
-        game.there = true;
+        game.there = game.group = true;
         run(lamps, game, now, 1000, OTHER, Side::right, false);
         CHECK(game.log.find("still in this table") != std::string::npos);
         lamps.clear();
         CHECK(kind.words == stock);
     }
     { // another car: the first one's table is put back first
-        Kind kind, second;
+        Kind kind;
         const auto stock = kind.words;
         Fake game(kind);
         Lamps<Fake> lamps(game);
@@ -179,7 +206,7 @@ int main()
         Fake game(kind);
         Lamps<Fake> lamps(game);
         run(lamps, game, now, 1000, CAR, Side::left, false);
-        kind.words[0] = 0x70000;
+        kind.words[2] = 0x70000;
         const auto theirs = kind.words;
         for (int i = 0; i < 100; ++i)
             lamps.tick(now += 10);
@@ -194,7 +221,7 @@ int main()
         run(lamps, game, now, 4000, CAR, Side::left, false);
         CHECK(game.last == "no" && kind.words == was && game.refreshes == 0);
     };
-    refused([](Kind &k, Fake &) { k.names[L] = 0x12345678; k.fill(); });
+    refused([](Kind &k, Fake &) { k.names[4] = 0x12345678; k.fill(); });
     refused([](Kind &, Fake &g) { g.mode(2); });
     refused([](Kind &, Fake &g) { g.locked = true; });
     refused([](Kind &k, Fake &) { k.words[1] = 0x3F800000; });
@@ -205,7 +232,7 @@ int main()
     refused([](Kind &k, Fake &g) { put<uint64_t>(g.list, 8, at(k.def.data())); }); // twice
     { // the log has the lamps of a car that is not known
         Kind kind;
-        kind.names[L] = 0x12345678;
+        kind.names[4] = 0x12345678;
         kind.fill();
         Fake game(kind);
         Lamps<Fake> lamps(game);

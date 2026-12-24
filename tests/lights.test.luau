@@ -21,6 +21,7 @@ Native.position = function() return 0, 0, 0 end
 Native.model = function() return "0xBF0A70C52349C98F" end -- vise-validate: model-hash
 Parts.is_emergency = function() return police end
 local missing
+local stuck = {} -- lamp groups somebody switched on by hand
 Native.call = function(name, _, _, a, b, c)
     if name == "AUDIO::BLIP_SIREN" then chirps += 1
     elseif name == "VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE" then car.bar = a
@@ -28,7 +29,8 @@ Native.call = function(name, _, _, a, b, c)
     elseif name == "VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS" then car.muted = a
     elseif name == "VEHICLE::IS_VEHICLE_SIREN_ON" then return true, car.siren or car.bar > 0
     elseif name == "VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON" then return true, car.siren and not car.muted
-    elseif name == "VEHICLE::_GET_LIGHTS_STATE" then return true, if a == 0xE91D4563 then car.left else car.right
+    elseif name == "VEHICLE::_GET_LIGHTS_STATE" then return true, if a == 0xE91D4563 then car.left elseif a == 0xF9C8D7FC then car.right else stuck[a] == true
+    elseif name == "VEHICLE::_SET_LIGHTS_STATE" then stuck[a] = b
     elseif name == "VEHICLE::_HAS_NAMED_VEHICLE_CONTROL_INPUT" then return true, not missing[a]
     elseif name == "PAD::DISABLE_CONTROL_ACTION" then blocked += 1
     end
@@ -328,10 +330,10 @@ T.test("one side: the blinker's side alone, the other one after it, and the old 
     car.left, car.right = false, true
     all(1)
     T.equal(last(), "2 0")
-    car.left = true -- all four blinkers: the game's own pattern
+    car.left = true -- all four blinkers: outwards
     all(1)
-    T.equal(last(), "0 0")
-    T.equal(car.bar, Arrow.PATTERN)
+    T.equal(last(), "3 0")
+    T.equal(car.bar, 1)
     car.left, car.right = false, false
     all(3)
     T.equal(car.bar, before)
@@ -355,10 +357,12 @@ T.test("one side: by hand off, left, right, both; L3 takes the plugin's hands of
     all(1)
     for _ = 1, 3 do Events.emit("lights.yellow") end
     all(1)
-    T.equal(car.bar, Arrow.PATTERN)
+    T.equal(last(), "3 1")
+    stuck[0xC84B7B84] = true
     Events.emit("lights.yellow")
     all(1)
     T.equal(car.bar, 0)
+    T.equal(stuck[0xC84B7B84], false) -- off means dark, also what was lit by hand
 end)
 
 T.test("one side: a car whose lamps the plugin does not know gets both sides", function()

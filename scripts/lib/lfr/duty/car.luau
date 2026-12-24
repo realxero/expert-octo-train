@@ -56,6 +56,8 @@ local order: Order? = nil
 local blip: number? = nil
 local held: string? = kit.car -- frozen until you come close. After a reload: maybe, so it is let go in any case
 local next_icon = 0.0
+local swap_in: number? = nil -- another car was chosen: bring it once the choice has settled
+local SWAP_S = 1.5
 
 local function say(id: string, values: any)
     Events.emit("notice", { topic = "car", id = id, values = values })
@@ -367,6 +369,7 @@ end
 
 local function let_go()
     cancel()
+    swap_in = nil
     drop_icon()
     if kit.car ~= nil then
         Native.freeze(kit.car, false)
@@ -381,6 +384,10 @@ function Car.start()
         local car = Garage.next(duty.agency)
         Log.info("car: chosen " .. car.id)
         Events.emit("car.chosen")
+        local me = State.now.player.ped
+        if duty.on and kit.car ~= nil and me ~= nil and Native.vehicle(me) == nil then
+            swap_in = SWAP_S
+        end
     end)
     Events.on("duty.changed", function(e: any)
         if not e.on then
@@ -398,6 +405,12 @@ function Car.tick(dt: number)
     end
     if order ~= nil then
         step(order, me, dt)
+    elseif swap_in ~= nil then
+        swap_in -= dt
+        if swap_in <= 0 then
+            swap_in = nil
+            bring()
+        end
     end
     next_icon -= dt
     if next_icon <= 0 then

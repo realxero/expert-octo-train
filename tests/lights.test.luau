@@ -10,7 +10,7 @@ local Arrow = require("lfr/duty/arrow")
 
 local ME, CAR = T.handle(1), T.handle(2)
 local car = { bar = 0, siren = false, muted = false, left = false, right = false }
-local driving, police, glow = CAR, true, {}
+local driving, police, glow, chirps = CAR, true, {}, 0
 local notices = {}
 Events.on("notice", function(e) table.insert(notices, e.id) end)
 
@@ -20,7 +20,8 @@ Native.position = function() return 0, 0, 0 end
 Native.model = function() return "0xBF0A70C52349C98F" end -- vise-validate: model-hash
 Parts.is_emergency = function() return police end
 Native.call = function(name, _, _, a, b, c)
-    if name == "VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE" then car.bar = a
+    if name == "AUDIO::BLIP_SIREN" then chirps += 1
+    elseif name == "VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE" then car.bar = a
     elseif name == "VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS" then car.siren = a
     elseif name == "VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS" then car.muted = a
     elseif name == "VEHICLE::IS_VEHICLE_SIREN_ON" then return true, car.siren or car.bar > 0
@@ -55,7 +56,7 @@ T.test("lights: the bar without the siren, and it stays silent", function()
     car.muted = false -- the game forgets it
     run(Lights, 2)
     T.equal(car.muted, true)
-    T.equal(notices, { "lights.on" })
+    T.equal(notices, {}) -- you see it, no message needed
 end)
 
 T.test("lights: siren on and off, the bar stays", function()
@@ -74,10 +75,41 @@ T.test("lights: the next pattern, and off", function()
     run(Lights, 1)
     T.equal(car.bar, 2)
     Events.emit("key.siren")
-    Events.emit("key.lights") -- off while the siren is still starting
+    Events.emit("key.lights") -- while the siren is still starting: only the bar
     run(Lights, 2)
+    T.equal(car.bar, 2)
+    T.equal(loud(), false)
+    Events.emit("key.lights")
     T.equal(car.bar, 0)
     T.equal(car.siren, false)
+end)
+
+T.test("lights: both together, both off again", function()
+    Events.emit("key.code3")
+    run(Lights, 2)
+    T.equal(car.bar, 2)
+    T.equal(loud(), true)
+    Events.emit("key.code3")
+    run(Lights, 2)
+    T.equal(car.bar, 0)
+    T.equal(loud(), false)
+end)
+
+T.test("lights: a chirp, after which a lit bar is silent again", function()
+    Events.emit("key.lights")
+    Events.emit("key.chirp")
+    T.equal(chirps, 1)
+    T.equal(car.muted, false)
+    run(Lights, 1)
+    T.equal(car.muted, true)
+    Events.emit("key.lights")
+end)
+
+T.test("lights: on foot the buttons do nothing, not even a message", function()
+    driving = nil
+    Events.emit("key.lights")
+    T.equal(notices, {})
+    driving = CAR
 end)
 
 T.test("lights: a car without any says so", function()

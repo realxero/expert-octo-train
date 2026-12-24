@@ -1,9 +1,10 @@
 --!strict
 -- Which patrol car you drive. Departments only drive certain models, and only those have their paint, so you choose among
 -- the cars known to be your department's. While none is known, the whole list of data/cars is open. Each department
--- remembers its own choice.
+-- remembers its own choice. The setting any_car opens the whole list at any time.
 local Types = require("lfr/core/types")
 local Store = require("lfr/core/store")
+local Settings = require("lfr/core/settings")
 local Text = require("lfr/core/text")
 local Events = require("lfr/core/events")
 local Agencies = require("lfr/data/agencies")
@@ -23,14 +24,15 @@ local function choices(agency: string?): { Types.Choice }
     local list: { Types.Choice } = {}
     local a = Agencies.get(agency)
     for i, look in RealCars.of(agency) do
-        table.insert(list, { id = "real:" .. look.model .. ":" .. string.format("%08X", look.livery),
+        table.insert(list, { id = "real:" .. look.model .. ":" .. string.format("%08X", look.livery)
+            .. (if look.paint ~= nil then string.format(":%08X", look.paint) else ""),
             name = Text.t("car.real", { agency = if a ~= nil then a.short else "", car = names[look.model] or "", n = i }),
             model = look.model, look = look })
     end
     local own = Cars.of_agency[agency or ""]
     local has_look = #list > 0
     for _, car in Cars.list do
-        if car.id == own or (own == nil and not has_look) then
+        if car.id == own or Settings.get("any_car") or (own == nil and not has_look) then
             table.insert(list, { id = car.id, name = car.name, model = vise.mm3_64(car.model), preset = car.preset,
                 livery = car.livery })
         end
@@ -59,6 +61,13 @@ function Garage.chosen(agency: string?): (Types.Choice, boolean)
     end
     local fitting = index_of(list, Cars.of_agency[key])
     return list[fitting or index_of(list, Cars.default) or 1], fitting ~= nil
+end
+
+-- For the menu: "WSPD Buffalo 1 (1 of 3)".
+function Garage.label(agency: string?): string
+    local list = choices(agency)
+    local now = Garage.chosen(agency)
+    return string.format("%s (%d / %d)", now.name, index_of(list, now.id) or 1, #list)
 end
 
 function Garage.next(agency: string?): Types.Choice

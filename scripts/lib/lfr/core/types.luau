@@ -90,6 +90,7 @@ export type Car = {
 export type Look = {
     model: string, -- "0x..." model hash
     livery: number,
+    paint: number?, -- the same livery comes on white, black and other cars. nil = not read, see parts
     parts: { number }, -- every part it has, paint included
 }
 
@@ -109,7 +110,7 @@ export type Weapon = {
     name: string,
     kind: string?, -- the game's name for the weapon type, where known
     ammo: number?, -- rounds, nil = takes none
-    quiet: boolean?, -- true: say nothing when there is no room for it
+    spare: boolean?, -- true: only for someone without a handgun
 }
 
 return {}

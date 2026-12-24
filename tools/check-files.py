@@ -30,6 +30,11 @@ for p in scripts:
     if p.stat().st_size > limit:
         errors.append(f"{p} is {p.stat().st_size} bytes, the limit is {limit}: split it")
 
+# VISE takes drawing handlers only while a script loads, so they stand at the start of a line, not in a function
+for p in scripts:
+    if re.search(r"(?m)^[ \t]+vise\.ui\.on_\w+\(", p.read_text(encoding="utf-8")):
+        errors.append(f"{p}: vise.ui.on_... inside a function, VISE refuses that after loading")
+
 # the package list
 mods = json.load(open("mods.json", encoding="utf-8"))
 shipped = {os.path.join(r, n).replace(os.sep, "/") for r, _, names in os.walk("scripts") for n in names if ".data" not in r}

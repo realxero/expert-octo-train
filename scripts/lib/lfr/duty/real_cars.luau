@@ -20,7 +20,7 @@ local RealCars = { name = "real_cars", start = nil :: any, tick = nil :: any, st
 
 local LOOK_S = 0.7
 local STATION_M = 90 -- parked this close to a station, it is one of theirs
-local MAX_LOOKS = 3 -- for each department
+local MAX_LOOKS = 5 -- for each department
 local MIN_PARTS = 10 -- fewer means the list could not be read
 local COPY_M = 8
 local FORGET = 200 -- so many cars looked at before the list starts over
@@ -43,7 +43,7 @@ local function save()
             for _, part in look.parts do
                 table.insert(hex, string.format("%08X", part))
             end
-            table.insert(rows, { model = look.model, livery = look.livery, parts = table.concat(hex) })
+            table.insert(rows, { model = look.model, livery = look.livery, paint = look.paint, parts = table.concat(hex) })
         end
         out[agency] = rows
     end
@@ -86,7 +86,8 @@ local function load_saved()
                     local parts = parts_of(row.parts)
                     local whose = Known.liveries[row.livery]
                     if #parts >= MIN_PARTS and (whose == nil or whose == agency) then
-                        table.insert(list, { model = row.model, livery = row.livery, parts = parts })
+                        table.insert(list, { model = row.model, livery = row.livery,
+                            paint = if type(row.paint) == "number" then row.paint else nil, parts = parts })
                     end
                 end
             end
@@ -95,36 +96,42 @@ local function load_saved()
     end
 end
 
--- Those of the department itself, then the ones parked at its stations, the most common first.
+local function same(a: Types.Look, b: Types.Look): boolean
+    if a.model ~= b.model or a.livery ~= b.livery or a.paint == b.paint then
+        return a.model == b.model and a.livery == b.livery
+    elseif a.paint == nil then
+        return table.find(a.parts, b.paint :: number) ~= nil
+    end
+    return b.paint == nil and table.find(b.parts, a.paint) ~= nil
+end
+
+-- The ones parked at its stations first, the most common of them on top, then those seen elsewhere.
 function RealCars.of(agency: string?): { Types.Look }
     local list: { Types.Look } = {}
     local own: { Types.Look }?, here: { Parked }? = looks[agency or ""], parked[agency or ""]
-    if own ~= nil then
-        list = table.clone(own)
-    end
     for _, p in here or {} :: { Parked } do
+        table.insert(list, p.look)
+    end
+    for _, look in own or {} :: { Types.Look } do
         local there = false
-        for _, look in list do
-            there = there or (look.model == p.look.model and look.livery == p.look.livery)
+        for _, other in list do
+            there = there or same(other, look)
         end
         if not there then
-            table.insert(list, p.look)
+            table.insert(list, look)
         end
     end
     return list
 end
 
-local function read(car: string): Types.Look?
+-- dark = true also takes one without lights, if a light bar is known for it.
+local function read(car: string, dark: boolean?): Types.Look?
     local model, livery = Native.model(car), Parts.livery(car)
-    if model == nil or livery == nil or not Parts.is_emergency(car) then
+    if model == nil or livery == nil or not (Parts.is_emergency(car) or (dark and Parts.takes_lights(car))) then
         return nil
     end
     local parts = Parts.all(car)
-    return if #parts >= MIN_PARTS then { model = model, livery = livery, parts = parts } else nil
-end
-
-local function same(a: Types.Look, b: Types.Look): boolean
-    return a.model == b.model and a.livery == b.livery
+    return if #parts >= MIN_PARTS then { model = model, livery = livery, paint = Parts.paint(car), parts = parts } else nil
 end
 
 local function keep(agency: string, look: Types.Look, first: boolean)
@@ -151,7 +158,8 @@ local function keep(agency: string, look: Types.Look, first: boolean)
         return
     end
     save()
-    Log.info(string.format("real cars: %s drives %s with livery %08X, %d parts", agency, look.model, look.livery, #look.parts))
+    Log.info(string.format("real cars: %s drives %s with livery %08X, paint %08X, %d parts", agency, look.model, look.livery,
+        look.paint or 0, #look.parts))
     Events.emit("car.chosen")
 end
 
@@ -192,8 +200,8 @@ local function note_parked(car: string, look: Types.Look)
     if row == nil then
         row = { look = look, n = 0, m = m }
         table.insert(list, row :: Parked)
-        Log.info(string.format("real cars: parked at %s: %s with livery %08X, %d parts", place.id, look.model, look.livery,
-            #look.parts))
+        Log.info(string.format("real cars: parked at %s: %s with livery %08X, paint %08X, %d parts", place.id, look.model,
+            look.livery, look.paint or 0, #look.parts))
     end
     local r = row :: Parked
     r.n, r.m = r.n + 1, math.min(r.m, m)
@@ -231,7 +239,7 @@ function RealCars.look(limit: number)
                 seen[car] = true
                 seen_count += 1
                 limit -= 1
-                local look = read(car)
+                local look = read(car, is_parked)
                 if look ~= nil and agency ~= nil then
                     keep(agency, look, false)
                 elseif look ~= nil then

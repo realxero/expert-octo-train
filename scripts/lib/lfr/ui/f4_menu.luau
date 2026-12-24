@@ -1,5 +1,6 @@
 --!strict
--- Our page in VISE's F4 menu, under Extensions & Custom Menus: duty, the patrol car and the settings.
+-- Our pages in VISE's F4 menu, under Extensions & Custom Menus: the shift, the patrol car, the lights and the settings.
+-- A script can have several pages there, but no pages inside a page.
 local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
@@ -20,51 +21,78 @@ local ARROW: { [string]: string } = { auto = "arrow.auto", left = "arrow.left", 
 
 -- made while the script loads: it remembers the last click from before, so that one is not repeated
 local bridge: any = MenuBridge.new()
-local page: any = nil
+local shift: any, car: any, lights: any, options: any = nil, nil, nil, nil
 local next_poll = 0.0
+
+-- Which page a setting is on. The others are on the settings page.
+local PAGE_OF: { [string]: string } = { any_car = "car", patrol_car = "car" }
+
+local function page_of(id: string): any
+    return if PAGE_OF[id] == "car" then car else options
+end
+
+local function keys(id: string): { [string]: string }
+    local key, pad = Keybinds.label(id, false), Keybinds.label(id, true)
+    return { keys = if key == pad then key else key .. " / " .. pad }
+end
+
+local function car_label(): string
+    return t("menu.car_next", { car = Garage.label(State.now.duty.agency) })
+end
+
+local function arrow_label(): string
+    return t("menu.arrow", { way = t(ARROW[Arrow.setting()]) })
+end
 
 -- The rows show what is true now, also after a change that was refused.
 local function refresh()
-    page:set_toggle("duty", State.now.duty.on)
-    page:set_label("car_next", t("menu.car_next", { car = Garage.chosen(State.now.duty.agency).name }))
-    page:set_label("arrow", t("menu.arrow", { way = t(ARROW[Arrow.setting()]) }))
+    shift:set_toggle("duty", State.now.duty.on)
+    car:set_label("car_next", car_label())
+    lights:set_label("arrow", arrow_label())
     for _, s in List do
-        page:set_toggle(s.id, Settings.get(s.id))
+        page_of(s.id):set_toggle(s.id, Settings.get(s.id))
     end
-    bridge:sync(true)
+    bridge:sync(false)
+end
+
+local function action(page: any, id: string, label: string, help: string, event: string)
+    page:add_action(id, label, help, function()
+        Events.emit(event)
+    end)
 end
 
 function F4Menu.start()
-    page = bridge:add_menu("lfr", t("mod.name"), t("menu.help"))
-    page:add_toggle("duty", t("key.duty"), t("menu.duty.help"), State.now.duty.on, function(on: boolean)
+    shift = bridge:add_menu("lfr_1", t("page.shift"), t("page.shift.help"))
+    car = bridge:add_menu("lfr_2", t("page.car"), t("page.car.help"))
+    lights = bridge:add_menu("lfr_3", t("page.lights"), t("page.lights.help"))
+    options = bridge:add_menu("lfr_4", t("page.settings"), t("page.settings.help"))
+
+    shift:add_toggle("duty", t("key.duty"), t("menu.duty.help"), State.now.duty.on, function(on: boolean)
         if on ~= State.now.duty.on then
             Events.emit("duty.toggle")
         end
         refresh()
     end)
-    local function action(id: string, label: string, help: string, event: string)
-        page:add_action(id, label, help, function()
-            Events.emit(event)
-        end)
-    end
-    action("car_bring", t("menu.car_bring"), t("menu.car_bring.help"), "car.bring")
-    action("car_next", t("menu.car_next", { car = Garage.chosen(State.now.duty.agency).name }), t("menu.car_next.help"),
-        "car.next")
-    action("car_copy", t("menu.car_copy"), t("menu.car_copy.help"), "car.copy")
-    local function keys(id: string): { [string]: string }
-        return { keys = Keybinds.label(id, false) .. " / " .. Keybinds.label(id, true) }
-    end
-    action("lights", t("menu.lights"), t("menu.lights.help", keys("lights")), "key.lights")
-    action("siren", t("menu.siren"), t("menu.siren.help", keys("siren")), "key.siren")
-    action("pattern", t("menu.pattern"), t("menu.pattern.help"), "key.light_pattern")
-    action("arrow", t("menu.arrow", { way = t(ARROW[Arrow.setting()]) }), t("menu.arrow.help"), "arrow.next")
-    action("travel", t("menu.travel"), t("menu.travel.help"), "station.travel")
+    action(shift, "travel", t("menu.travel"), t("menu.travel.help"), "station.travel")
+    action(shift, "station_here", t("menu.station_here"), t("menu.station_here.help"), "station.move_here")
+
+    action(car, "car_bring", t("menu.car_bring"), t("menu.car_bring.help"), "car.bring")
+    action(car, "car_next", car_label(), t("menu.car_next.help"), "car.next")
+    action(car, "car_copy", t("menu.car_copy"), t("menu.car_copy.help"), "car.copy")
+
+    action(lights, "lights", t("menu.lights"), t("menu.lights.help", keys("lights")), "key.lights")
+    action(lights, "code3", t("menu.code3"), t("menu.code3.help", keys("code3")), "key.code3")
+    action(lights, "chirp", t("menu.chirp"), t("menu.chirp.help", keys("chirp")), "key.chirp")
+    action(lights, "siren", t("menu.siren"), t("menu.siren.help", keys("siren")), "key.siren")
+    action(lights, "pattern", t("menu.pattern"), t("menu.pattern.help"), "key.light_pattern")
+    action(lights, "arrow", arrow_label(), t("menu.arrow.help"), "arrow.next")
+
     for _, s in List do
-        page:add_toggle(s.id, t("setting." .. s.id), t("setting." .. s.id .. ".help"), Settings.get(s.id), function(on: boolean)
-            Settings.set(s.id, on)
-        end)
+        page_of(s.id):add_toggle(s.id, t("setting." .. s.id), t("setting." .. s.id .. ".help"), Settings.get(s.id),
+            function(on: boolean)
+                Settings.set(s.id, on)
+            end)
     end
-    action("station_here", t("menu.station_here"), t("menu.station_here.help"), "station.move_here")
     bridge:sync(true)
     Events.on("duty.changed", refresh)
     Events.on("car.chosen", refresh)

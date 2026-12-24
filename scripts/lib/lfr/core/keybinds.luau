@@ -8,11 +8,12 @@ local Store = require("lfr/core/store")
 local Data = require("lfr/data/keys")
 
 type Chord = { key: string, alt: boolean, ctrl: boolean, shift: boolean }
-type PadChord = { button: string, with: string?, hold: boolean }
+type PadChord = { button: string, with: string?, hold: boolean, double: boolean }
 
 local Keybinds = {}
 
 Keybinds.HOLD_S = 0.35
+Keybinds.DOUBLE_S = 0.3 -- between the two taps of a double one
 
 local KEYS: { [string]: boolean } = {}
 for c in string.gmatch("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", ".") do
@@ -55,15 +56,16 @@ function Keybinds.parse_pad(text: any): PadChord?
     if type(text) ~= "string" then
         return nil
     end
-    local held = string.match(text, "^hold ([%w_]+)$")
-    if held ~= nil then
-        return if BUTTONS[held] then { button = held, with = nil, hold = true } else nil
+    local how, button_only = string.match(text, "^(%l+) ([%w_]+)$")
+    if how ~= nil and button_only ~= nil then
+        return if BUTTONS[button_only] and (how == "hold" or how == "double")
+            then { button = button_only, with = nil, hold = how == "hold", double = how == "double" } else nil
     end
     local with, button = string.match(text, "^([LR]B)%+([%w_]+)$")
     if with ~= nil and button ~= nil then
-        return if BUTTONS[button] then { button = button, with = with, hold = false } else nil
+        return if BUTTONS[button] then { button = button, with = with, hold = false, double = false } else nil
     end
-    return if BUTTONS[text] then { button = text, with = nil, hold = false } else nil
+    return if BUTTONS[text] then { button = text, with = nil, hold = false, double = false } else nil
 end
 
 local function key_name(c: Chord): string
@@ -71,7 +73,7 @@ local function key_name(c: Chord): string
 end
 
 local function pad_name(c: PadChord): string
-    return (if c.hold then "hold " else "") .. (if c.with ~= nil then c.with .. "+" else "") .. c.button
+    return (if c.hold then "hold " elseif c.double then "double " else "") .. (if c.with ~= nil then c.with .. "+" else "") .. c.button
 end
 
 -- Every problem in a list of bindings, as sentences: unreadable combinations and ones used twice.
@@ -204,15 +206,47 @@ local function read_keys()
     end
 end
 
-local function fire_pad(button: string, with: string?, hold: boolean)
+local function fire_pad(button: string, with: string?, hold: boolean, double: boolean?)
     for id, c in pad_chords do
-        if c.button == button and c.with == with and c.hold == hold then
+        if c.button == button and c.with == with and c.hold == hold and c.double == (double == true) then
             Events.emit("key." .. id)
         end
     end
 end
 
+-- A tap that may still become a double one: how long to wait for the second.
+local tapped: { [string]: number } = {}
+
+local function has_double(button: string): boolean
+    for _, c in pad_chords do
+        if c.double and c.button == button then
+            return true
+        end
+    end
+    return false
+end
+
+local function tap(button: string)
+    if tapped[button] ~= nil then
+        tapped[button] = nil
+        fire_pad(button, nil, false, true)
+    elseif has_double(button) then
+        tapped[button] = Keybinds.DOUBLE_S
+    else
+        fire_pad(button, nil, false)
+    end
+end
+
 local function read_pad(dt: number)
+    for button, left in tapped do
+        if down[button] == nil then
+            tapped[button] = left - dt
+            if left - dt <= 0 then
+                tapped[button] = nil
+                fire_pad(button, nil, false)
+            end
+        end
+    end
     local lb, rb = vise.input.pad_is_down("LB"), vise.input.pad_is_down("RB")
     local with: string? = if lb and not rb then "LB" elseif rb and not lb then "RB" else nil
     for button in BUTTONS do
@@ -230,13 +264,14 @@ local function read_pad(dt: number)
                     press.spent = true
                 elseif press.t >= Keybinds.HOLD_S then
                     press.spent = true
+                    tapped[button] = nil
                     fire_pad(button, nil, true)
                 end
             end
         elseif press ~= nil then
             down[button] = nil
             if not press.spent then
-                fire_pad(button, nil, false)
+                tap(button)
             end
         end
     end
@@ -248,6 +283,7 @@ function Keybinds.tick(dt: number)
         read_pad(dt)
     else
         table.clear(down)
+        table.clear(tapped)
     end
 end
 

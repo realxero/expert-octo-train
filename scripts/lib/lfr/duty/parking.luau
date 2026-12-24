@@ -1,7 +1,8 @@
 --!strict
 -- Finds a place for the patrol car. The game only knows the roads around the point it is asked about, and at some
 -- stations it answers "none" although a street is in sight. So it is asked again from points farther and farther out,
--- a few each tick. Where the next road is a long way off, open ground close to the player is better.
+-- a few each tick. A motorway, or a road on a bridge overhead, is no place to walk to: before one of those, and before a
+-- road a long way off, open ground close to the player is taken.
 local Log = require("lfr/core/log")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
@@ -18,6 +19,9 @@ export type Search = {
     way: number, -- which of the 8 directions comes next
     best: Spot?,
     best_m: number,
+    last: Spot?, -- the closest road of any kind, for want of better
+    last_m: number,
+    fast: number, -- roads refused as too fast or too high
     asked: number,
     answered: number,
 }
@@ -27,6 +31,8 @@ local WAYS = 8
 local ASK_A_TICK = 8
 local ROAD_M = 400
 local ROAD_HEIGHT_M = 60
+local WALK_HEIGHT_M = 4 -- higher or lower than this it is another level
+local WALK_MS = 22 -- roads with a higher limit (50 mph) are motorways
 local CLOSE_M = 130 -- a road this close is taken before any open ground
 local FREE_M = 5 -- to the next car
 local STEP_M = 7 -- how far to move back when the place is taken
@@ -40,6 +46,7 @@ local STAIRS_M = 2.5
 local HALF_LONG, HALF_WIDE = 3.2, 1.6
 
 local node, head = buffer.create(32), buffer.create(16)
+local lanes = buffer.create(16)
 local ground, normal = buffer.create(16), buffer.create(32)
 
 local function flat(x: number, y: number, ox: number, oy: number): number
@@ -55,7 +62,18 @@ function Parking.search(ped: string): Search?
     if x == nil or y == nil or z == nil then
         return nil
     end
-    return { ped = ped, x = x, y = y, z = z, ring = 1, way = 0, best = nil, best_m = ROAD_M, asked = 0, answered = 0 }
+    return { ped = ped, x = x, y = y, z = z, ring = 1, way = 0, best = nil, best_m = ROAD_M, last = nil, last_m = ROAD_M, fast = 0, asked = 0, answered = 0 }
+end
+
+-- The speed limit there in m/s. 0 when the game does not say.
+local function limit(x: number, y: number, z: number): number
+    local ok, id = Native.call("PATH::GET_NTH_CLOSEST_VEHICLE_NODE_ID_WITH_HEADING", "v3,i32,buf,buf,i32->i32", x, y, z, 1, head,
+        lanes, 1)
+    if not ok or type(id) ~= "number" or id == -1 then
+        return 0
+    end
+    local ok_speed, speed = Native.call("PATH::_GET_ROAD_NODE_SPEED_LIMIT", "i32,b->f32", id, false)
+    return if ok_speed and type(speed) == "number" and speed == speed then speed else 0
 end
 
 local function ask(s: Search, x: number, y: number)
@@ -70,8 +88,15 @@ local function ask(s: Search, x: number, y: number)
             local rx, ry, rz = read_point()
             local h = buffer.readf32(head, 0) -- radians
             local m = flat(rx, ry, s.x, s.y)
-            if h == h and m < s.best_m and math.abs(rz - s.z) <= ROAD_HEIGHT_M then
-                s.best, s.best_m = { x = rx, y = ry, z = rz, heading = h }, m
+            if h == h and m < s.last_m and math.abs(rz - s.z) <= ROAD_HEIGHT_M then
+                s.last, s.last_m = { x = rx, y = ry, z = rz, heading = h }, m
+            end
+            if h == h and m < s.best_m then
+                if math.abs(rz - s.z) <= WALK_HEIGHT_M and limit(rx, ry, rz) <= WALK_MS then
+                    s.best, s.best_m = { x = rx, y = ry, z = rz, heading = h }, m
+                else
+                    s.fast += 1
+                end
             end
             return
         end
@@ -172,19 +197,21 @@ function Parking.step(s: Search): (boolean, Spot?)
     local road = s.best
     -- a ring is finished before its answer counts: another point of it may know a closer road
     if road ~= nil and s.best_m <= CLOSE_M and s.way == 0 then
-        Log.info(string.format("parking: road %.0f m away, asked %d times, %d answers", s.best_m, s.asked, s.answered))
+        Log.info(string.format("parking: road %.0f m away, limit %.0f m/s, asked %d times, %d answers, %d refused", s.best_m,
+            limit(road.x, road.y, road.z), s.asked, s.answered, s.fast))
         return true, beside(s, road)
     elseif RINGS[s.ring] ~= nil then
         return false, nil
     end
     local open = open_ground(s)
-    Log.info(string.format("parking: at %.0f, %.0f: road %s, asked %d times, %d answers, open ground %s", s.x, s.y,
-        if road ~= nil then string.format("%.0f m away", s.best_m) else "none", s.asked, s.answered,
+    Log.info(string.format("parking: at %.0f, %.0f: road %s, asked %d times, %d answers, %d refused, open ground %s", s.x, s.y,
+        if road ~= nil then string.format("%.0f m away", s.best_m) else "none", s.asked, s.answered, s.fast,
         if open ~= nil then "yes" else "no"))
     if open ~= nil then
         return true, open
     end
-    return true, if road ~= nil then beside(s, road) else nil
+    local any = road or s.last
+    return true, if any ~= nil then beside(s, any) else nil
 end
 
 return Parking

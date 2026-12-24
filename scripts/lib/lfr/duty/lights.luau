@@ -1,5 +1,5 @@
 --!strict
--- Light bar and siren, each on its own: the bar can flash without the siren.
+-- Light bar and siren, each on its own: the bar can flash without the siren. What you see and hear needs no message.
 --
 -- How the game does it (found in game with the old mod): _SET_EMERGENCY_VEHICLE_SIREN_STATE lights the bar, 1 to 5 are
 -- its flash patterns and 0 is dark. The siren starts with _SET_VEHICLE_SPECIAL_LIGHTS (VISE's name; it is really the
@@ -16,6 +16,7 @@ local Lights: Types.Module = { name = "lights" }
 local PATTERNS = 5
 local MUTE_S = 1
 local CHECK_S = 0.9
+local CHIRP_S = 0.8
 local LONG_S = 0.3 -- between the steps of switching over
 
 local duty = State.now.duty
@@ -27,8 +28,8 @@ local favourite = 1
 local next_mute, check = 0.0, 0.0
 local steps: { { wait: number, go: (string) -> () } } = {}
 
-local function say(id: string, values: any?)
-    Events.emit("notice", { topic = "lights", id = id, values = values })
+local function say(id: string)
+    Events.emit("notice", { topic = "lights", id = id })
 end
 
 local function bar(c: string, n: number)
@@ -64,8 +65,7 @@ local function current(): string?
     end
     local c = Native.vehicle(me)
     if c == nil then
-        say("lights.no_car")
-        return nil
+        return nil -- on foot these buttons are the game's
     elseif c ~= car then
         if not Parts.is_emergency(c) then
             say("lights.none")
@@ -80,10 +80,9 @@ local function current(): string?
     return c
 end
 
-local function settled(id: string, values: any?)
+local function settled()
     check = CHECK_S
     Log.info(string.format("lights: pattern %d, siren %s", pattern, tostring(sound)))
-    say(id, values)
 end
 
 local function off(c: string)
@@ -103,17 +102,27 @@ local function flash(c: string, n: number)
     next_mute = MUTE_S
 end
 
+-- The siren off, the light bar stays.
+local function quiet(c: string)
+    table.clear(steps)
+    sound = false
+    flash(c, if pattern > 0 then pattern else favourite)
+    settled()
+end
+
 local function toggle_lights()
     local c = current()
     if c == nil then
         return
+    elseif sound then
+        quiet(c)
     elseif pattern > 0 then
         off(c)
-        settled("lights.off")
+        settled()
     else
         sound = false
         flash(c, favourite)
-        settled("lights.on")
+        settled()
     end
 end
 
@@ -130,7 +139,7 @@ local function next_pattern()
     table.insert(steps, { wait = LONG_S, go = function(now: string)
         flash(now, n)
     end })
-    settled("lights.pattern", { n = n })
+    settled()
 end
 
 local function toggle_siren()
@@ -138,11 +147,7 @@ local function toggle_siren()
     if c == nil then
         return
     elseif sound then
-        table.clear(steps)
-        sound = false
-        mute(c, true)
-        next_mute = MUTE_S
-        settled("lights.siren_off")
+        quiet(c)
         return
     end
     engine(c)
@@ -158,14 +163,39 @@ local function toggle_siren()
         switch(now, true)
     end })
     table.insert(steps, { wait = LONG_S, go = function(now: string) flash(now, n) end })
-    settled("lights.siren")
+    settled()
     check = CHECK_S * 2
+end
+
+-- Lights and siren together, and both off again.
+local function toggle_both()
+    local c = current()
+    if c ~= nil and sound then
+        off(c)
+        settled()
+    elseif c ~= nil then
+        toggle_siren()
+    end
+end
+
+local function chirp()
+    local c = current()
+    if c == nil or sound then
+        return
+    end
+    engine(c)
+    mute(c, false)
+    Native.call("AUDIO::BLIP_SIREN", "h->", c)
+    next_mute = CHIRP_S -- a lit bar goes silent again after this
+    Log.info("lights: chirp")
 end
 
 function Lights.start()
     Events.on("key.lights", toggle_lights)
     Events.on("key.light_pattern", next_pattern)
     Events.on("key.siren", toggle_siren)
+    Events.on("key.code3", toggle_both)
+    Events.on("key.chirp", chirp)
     Events.on("duty.changed", function(e: any)
         if not e.on and car ~= nil and Native.exists(car) and pattern > 0 then
             off(car)
@@ -173,8 +203,17 @@ function Lights.start()
     end)
 end
 
+-- R3 looks behind in a car. While it works the lights the game is asked to leave it alone, which holds for one tick.
+local LOOK_BEHIND = { vise.joaat("INPUT_VEH_LOOK_BEHIND"), vise.joaat("INPUT_LOOK_BEHIND") }
+
 function Lights.tick(dt: number)
     local c = car
+    local me = State.now.player.ped
+    if c ~= nil and me ~= nil and duty.on and State.now.pad and Native.vehicle(me) == c then
+        for _, action in LOOK_BEHIND do
+            Native.call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, action, false)
+        end
+    end
     if c == nil then
         return
     elseif not Native.exists(c) then

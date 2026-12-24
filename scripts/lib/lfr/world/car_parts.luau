@@ -4,7 +4,7 @@ local Native = require("lfr/world/native")
 
 local Parts = {}
 
-local LIVERY = 0x805D8F10
+local LIVERY, PAINT = 0x805D8F10, 0xFDB508CB
 -- light bar and sirens: a car with one of these is an emergency vehicle
 local EMERGENCY = { 0x3B15E7E2, 0x3DF45510, 0x6BB95519, 0x89FF4ACF, 0x290F4879 }
 local MAX = 400
@@ -32,6 +32,15 @@ end
 
 function Parts.livery(car: string): number?
     return in_slot(car, LIVERY)
+end
+
+function Parts.paint(car: string): number?
+    return in_slot(car, PAINT)
+end
+
+-- A roof bar is known for this model.
+function Parts.takes_lights(car: string): boolean
+    return BAR[string.sub(Native.model(car) or "", -8)] ~= nil
 end
 
 function Parts.is_emergency(car: string): boolean

@@ -66,7 +66,7 @@ local WARDROBE = {
 
 local function fresh()
     calls, notices = {}, {}
-    world = { frozen = {}, parts = {}, drivers = {}, gone = {}, let_go = {}, models = {}, at = {}, people = {}, cars = {}, driving = nil, looks = {}, next = 100,
+    world = { paint = {}, frozen = {}, parts = {}, drivers = {}, gone = {}, let_go = {}, models = {}, at = {}, people = {}, cars = {}, driving = nil, looks = {}, next = 100,
         rack = {}, room = {}, hand = nil, spawned = nil, factory = {},
         worn = {
             [ME] = { "0x00000001000000A1", "0x00000001000000A2", "0x00000001000000A3", "0x00000001000000A4",
@@ -125,7 +125,7 @@ end
 local PISTOL, TASER, BATON = 0x5875B5DC, 0xF591E1D5, 0x304358ED
 answers["WEAPON::HAS_PED_GOT_WEAPON"] = function(_, w) return world.rack[w] == true end
 answers["VISE::_GIVE_ITEM_TO_PED"] = function(_, w, _, fit)
-    T.equal(fit, 0) -- never swap one of theirs out
+    T.truthy(fit == 0 or fit == 3) -- never swap one of theirs out
     if world.room[w] == nil or world.room[w] == fit then
         world.rack[w] = true
     end
@@ -164,9 +164,10 @@ answers["PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING"] = function(_, _, _, at, h
 end
 answers["PATH::GET_POSITION_BY_SIDE_OF_ROAD"] = function() return false end
 answers["VISE::_CREATE_VEHICLE"] = function(model, x, y, z)
+    local new = world.make or CAR
     world.spawned = { x, y, z }
-    world.at[CAR], world.models[CAR] = { x, y, z }, "0x" .. string.upper(string.sub(model, 3))
-    table.insert(world.cars, CAR)
+    world.at[new], world.models[new] = { x, y, z }, "0x" .. string.upper(string.sub(model, 3))
+    table.insert(world.cars, new)
     return 1
 end
 answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"] = function(car, preset)
@@ -183,6 +184,8 @@ Parts.livery = function(car) -- parts from 900 on are liveries here
     end
     return nil
 end
+Parts.paint = function(car) return world.paint[car] end
+Parts.takes_lights = function() return false end
 Parts.missing_lights = function() return world.dark or {} end
 Parts.is_emergency = function(car) return world.parts[car] ~= nil end
 Parts.remove = function(car, p) table.remove(world.parts[car], table.find(world.parts[car], p)) end
@@ -320,39 +323,86 @@ T.test("gear: handed out once, and only that is taken back", function()
     T.equal(#kit.given, 0)
 end)
 
-T.test("gear: no room means no weapon, and you are told", function()
+T.test("gear: the game keeps the taser back: asked again later, and you are told both times", function()
     fresh()
     world.room[TASER] = 9
     shift(true, "hpd")
     run(Gear, 6)
     T.equal(#kit.given, 2)
+    T.truthy(world.rack[PISTOL])
+    T.equal(notices, { "gear.taser_later" })
+    T.truthy(calls["WEAPON::_SET_ALLOW_WEAPON_FOR_PED"])
+    world.room[TASER] = nil
+    run(Gear, 25)
+    T.truthy(world.rack[TASER])
+    T.equal(notices[2], "gear.taser_ready")
+    shift(false)
+    run(Gear, 6)
+    T.equal(next(world.rack), nil)
+end)
+
+T.test("gear: no place for the baton", function()
+    fresh()
+    world.room[BATON] = 9
+    shift(true, "hpd")
+    run(Gear, 6)
     T.equal(notices, { "gear.no_room" })
     shift(false)
-    run(Gear, 5)
-    T.equal(next(world.rack), nil)
+    run(Gear, 6)
+end)
+
+local ES9 = 0x362C337E
+local function two_places()
+    local give = answers["VISE::_GIVE_ITEM_TO_PED"]
+    answers["VISE::_GIVE_ITEM_TO_PED"] = function(ped, w, n, fit)
+        local guns = 0
+        for _, gun in { PISTOL, TASER, ES9 } do guns += if world.rack[gun] then 1 else 0 end
+        return if guns >= 2 and w ~= BATON then 1 else give(ped, w, n, fit)
+    end
+    return function() answers["VISE::_GIVE_ITEM_TO_PED"] = give end
+end
+
+T.test("gear: with a handgun of your own you get the taser and no second pistol", function()
+    fresh()
+    world.rack[ES9] = true
+    local restore = two_places()
+    shift(true, "hpd")
+    run(Gear, 6)
+    T.truthy(world.rack[TASER] and world.rack[BATON])
+    T.equal(world.rack[PISTOL], nil)
+    T.equal(#notices, 0)
+    shift(false)
+    run(Gear, 6)
+    T.truthy(world.rack[ES9])
+    T.equal(world.rack[TASER], nil)
+    restore()
 end)
 
 T.test("gear: with two handguns of your own, the pistol makes room for the taser and comes back", function()
     fresh()
-    world.rack[PISTOL], world.rack[0x77] = true, true -- 0x77: another handgun
-    local give = answers["VISE::_GIVE_ITEM_TO_PED"]
-    answers["VISE::_GIVE_ITEM_TO_PED"] = function(ped, w, n, fit)
-        local guns = 0
-        for _, gun in { PISTOL, TASER, 0x77 } do guns += if world.rack[gun] then 1 else 0 end
-        return if guns >= 2 and w ~= BATON then 1 else give(ped, w, n, fit)
-    end
+    world.rack[PISTOL], world.rack[ES9] = true, true
+    local restore = two_places()
     shift(true, "hpd")
     run(Gear, 12)
-    T.truthy(world.rack[TASER] and world.rack[0x77] and world.rack[BATON])
+    T.truthy(world.rack[TASER] and world.rack[ES9] and world.rack[BATON])
     T.equal(world.rack[PISTOL], nil)
     T.equal(kit.swapped, PISTOL)
-    T.equal(#notices, 0) -- no word about a pistol nobody needs
+    T.equal(#notices, 0)
     shift(false)
     run(Gear, 12)
-    answers["VISE::_GIVE_ITEM_TO_PED"] = give
-    T.truthy(world.rack[PISTOL] and world.rack[0x77])
+    T.truthy(world.rack[PISTOL] and world.rack[ES9])
     T.equal(world.rack[TASER], nil)
     T.equal(kit.swapped, nil)
+    -- and when the game refuses the taser all the same, the pistol comes straight back
+    world.room[TASER] = 9
+    shift(true, "hpd")
+    run(Gear, 12)
+    T.truthy(world.rack[PISTOL] and world.rack[ES9])
+    T.equal(kit.swapped, nil)
+    shift(false)
+    run(Gear, 6)
+    T.truthy(world.rack[PISTOL])
+    restore()
 end)
 
 T.test("gear: a weapon that does not come to the hand is not removed blindly", function()
@@ -449,6 +499,28 @@ T.test("car: no road, but open ground: parked there, and not under a roof", func
     shift(false)
 end)
 
+T.test("car: a motorway or a bridge overhead is not for parking when there is open ground", function()
+    fresh()
+    answers["PATH::GET_NTH_CLOSEST_VEHICLE_NODE_ID_WITH_HEADING"] = function() return 5 end
+    answers["PATH::_GET_ROAD_NODE_SPEED_LIMIT"] = function() return 29 end
+    answers["MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD"] = function(_, _, _, z)
+        buffer.writef32(z, 0, -1)
+        return true
+    end
+    shift(true, "hpd", true)
+    run(Car, 2)
+    T.truthy(math.sqrt(world.spawned[1] ^ 2 + world.spawned[2] ^ 2) < 12)
+    shift(false)
+    -- without open ground it is still better than nothing
+    fresh()
+    answers["MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD"] = nil
+    shift(true, "hpd", true)
+    run(Car, 2)
+    T.equal(notices, { "car.ready" })
+    shift(false)
+    answers["PATH::GET_NTH_CLOSEST_VEHICLE_NODE_ID_WITH_HEADING"], answers["PATH::_GET_ROAD_NODE_SPEED_LIMIT"] = nil, nil
+end)
+
 T.test("car: open, with the key in it", function()
     fresh()
     shift(true, "hpd", true)
@@ -493,6 +565,37 @@ T.test("car: the most common one parked at the station is copied, and not saved"
     T.equal(#RealCars.of("pgpd"), 2)
     T.equal(require("lfr/core/store").get("real_cars"), nil)
     shift(false)
+end)
+
+T.test("cars: the same livery on white and on black are two cars, and another choice comes by itself", function()
+    fresh()
+    local p = at_station("vice_beach_north")
+    for i, paint in { 41, 40, 40 } do -- 41 black, 40 white
+        local h = T.handle(40 + i)
+        police_car(h, 907, "stanierg2")
+        table.insert(world.parts[h], paint)
+        world.paint[h] = paint
+        world.at[h] = { p.x + 4 * i, p.y, p.z }
+    end
+    world.road, world.road_y = p.x + 10, p.y
+    shift(true, "vbpd", true)
+    run(Car, 2)
+    T.truthy(table.find(world.parts[CAR], 40)) -- there are more white ones
+    T.expect(Garage.label("vbpd")):to_contain("(1 / ")
+    world.make = OLD_CAR
+    Events.emit("car.next")
+    run(Car, 4)
+    T.equal(kit.car, OLD_CAR)
+    T.truthy(table.find(world.parts[OLD_CAR], 41))
+    T.truthy(world.gone[CAR])
+    shift(false)
+end)
+
+T.test("garage: every police car, when the setting is on", function()
+    T.expect(Garage.label("hpd")):to_contain("(1 / 1)")
+    Settings.set("any_car", true)
+    T.expect(Garage.label("hpd")):to_contain("/ " .. #Cars.list .. ")")
+    Settings.set("any_car", false)
 end)
 
 T.test("car: no real car known or parked: you are told that the paint may be wrong", function()

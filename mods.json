@@ -2,7 +2,7 @@
   "schema": "vise.mod_package.v1",
   "id": "leonida-first-responder",
   "name": "Leonida First Responder",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "author": "realxero (Nate), building on Leonida Dispatch by Fritix and Leonida Patrol by Zockernext",
   "description": "Police career mod for GTA VI, in English: patrol, traffic stops, callouts, pursuits and backup.",
   "type": "luau",

@@ -21,6 +21,33 @@ T.test("the conflict check finds what it should", function()
     T.equal(#Keybinds.problems({ row("a", nil, "DPAD_UP"), row("b", nil, "hold DPAD_UP") }), 0)
 end)
 
+T.test("a double tap is its own combination", function()
+    local function row(id, pad) return { id = id, pad = pad, ready = true } end
+    T.equal(#Keybinds.problems({ row("a", "R3"), row("b", "hold R3"), row("c", "double R3") }), 0)
+    T.equal(#Keybinds.problems({ row("a", "double R3"), row("b", "double R3") }), 1)
+    T.equal(#Keybinds.problems({ row("a", "triple R3") }), 1)
+end)
+
+T.test("R3: one tap, two taps and holding are three different things", function()
+    local Events = require("lfr/core/events")
+    local got = {}
+    for _, id in { "lights", "code3", "chirp" } do
+        Events.on("key." .. id, function() table.insert(got, id) end)
+    end
+    local function press(on, s)
+        if on then T.pad_hold("R3") else T.pad_release("R3") end
+        for _ = 1, math.ceil(s / 0.05) do Keybinds.tick(0.05) end
+    end
+    press(true, 0.1); press(false, 0.1)
+    T.equal(got, {}) -- the second tap may still come
+    press(false, 0.4)
+    T.equal(got, { "lights" })
+    press(true, 0.1); press(false, 0.1); press(true, 0.1); press(false, 0.6)
+    T.equal(got, { "lights", "chirp" })
+    press(true, 0.8); press(false, 0.6)
+    T.equal(got, { "lights", "chirp", "code3" })
+end)
+
 T.test("changing a key: conflicts are refused, a good one is kept", function()
     local ok, why = Keybinds.set("duty", "Alt+R", nil)
     T.equal(ok, false)

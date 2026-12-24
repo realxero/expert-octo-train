@@ -153,23 +153,25 @@ local function draw(car: string, way: string)
     end
 end
 
+-- Drawing code must not call the game, so the tick works out the places and this only paints them. VISE takes such a
+-- handler only while the script loads, not later in a tick.
+vise.ui.on_hud(function()
+    local w, h = vise.ui.viewport_size()
+    for i = 1, #dots - 2, 3 do
+        local size = dots[i + 2] * h
+        vise.ui.draw_image("lfr/icons/lamp.png", dots[i] * w - size / 2, dots[i + 1] * h - size / 2, size, size, 1, 1, 1, 1)
+    end
+end)
+
 function Arrow.start()
-    local saved = Store.get("arrow")
+    local saved = Store.get("arrow_way")
     if type(saved) == "string" and table.find(SETTINGS, saved) ~= nil then
         setting = saved
     end
     Events.on("arrow.next", function()
         setting = SETTINGS[(table.find(SETTINGS, setting) or 0) % #SETTINGS + 1]
-        Store.set("arrow", setting)
+        Store.set("arrow_way", setting)
         Events.emit("arrow.changed")
-    end)
-    -- Drawing code must not call the game, so the tick works out the places and this only paints them.
-    vise.ui.on_hud(function()
-        local w, h = vise.ui.viewport_size()
-        for i = 1, #dots - 2, 3 do
-            local size = dots[i + 2] * h
-            vise.ui.draw_image("lfr/icons/lamp.png", dots[i] * w - size / 2, dots[i + 1] * h - size / 2, size, size, 1, 1, 1, 1)
-        end
     end)
 end
 

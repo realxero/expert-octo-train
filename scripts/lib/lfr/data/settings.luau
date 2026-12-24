@@ -6,6 +6,7 @@ local list: { Types.Setting } = {
     { id = "uniform", default = true },
     { id = "loadout", default = true },
     { id = "patrol_car", default = true },
+    { id = "any_car", default = false },
     { id = "station_icons", default = true },
     { id = "pause_story", default = true },
 }

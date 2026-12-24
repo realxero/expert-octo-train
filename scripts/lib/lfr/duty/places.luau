@@ -25,7 +25,7 @@ function Places.nearest(x: number, y: number): (Types.Place?, number)
 end
 
 function Places.move(place: Types.Place, x: number, y: number, z: number)
-    place.x, place.y, place.z = x, y, z
+    place.x, place.y, place.z, place.door = x, y, z, true
     spots[place.id] = { x = x, y = y, z = z }
     Store.set("station_spots", spots)
 end
@@ -36,7 +36,7 @@ do
         local place = table.clone(p)
         local s = if type(saved) == "table" then saved[p.id] else nil
         if type(s) == "table" and type(s.x) == "number" and type(s.y) == "number" and type(s.z) == "number" then
-            place.x, place.y, place.z = s.x, s.y, s.z
+            place.x, place.y, place.z, place.door = s.x, s.y, s.z, true
             spots[p.id] = { x = s.x, y = s.y, z = s.z }
         end
         table.insert(Places.list, place)

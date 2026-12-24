@@ -1,6 +1,7 @@
 --!strict
 -- Our own pictures on the map. The pictures are in scripts/lfr/icons.
 local Log = require("lfr/core/log")
+local Native = require("lfr/world/native")
 local GameUI = require("game_ui")
 
 local Icons = {}
@@ -53,7 +54,10 @@ function Icons.add(icon: string, size: number, x: number, y: number, z: number, 
         Log.once("icons.name", "map icons without names: " .. tostring(err))
         id, err = GameUI.blip({ coords = coords, style = style or WAYPOINT })
     end
-    if id == nil then
+    if id ~= nil then
+        -- VISE's notes call this "short range": on the small map only when it is near. Harmless if it is not that.
+        Native.call("MAP::_SET_VERTICAL_INDICATOR_ON_BLIP", "i32,b->b", id, true)
+    else
         Log.once("icons.add", "map icon refused: " .. tostring(err))
     end
     return id

@@ -1,13 +1,14 @@
 --!strict
 -- The patrol cars to choose from: a model and the game's own police version of it (VISE's vehicle catalog, from
--- Kerosene). The game does not say which department a version belongs to, so the numbers are the catalog's.
+-- Kerosene). Names with a department were read off the car in game; the others are not known yet. Copies of real cars
+-- (duty/real_cars) come before these.
 local Types = require("lfr/core/types")
 
 local list: { Types.Car } = {
-    { id = "stanier_1", name = "Stanier 1", model = "stanierg2", preset = 0x8BDE041C },
-    { id = "stanier_2", name = "Stanier 2", model = "stanierg2", preset = 0x2CA274DE },
-    { id = "stanier_3", name = "Stanier 3", model = "stanierg2", preset = 0x7F8AE636 },
-    { id = "stanier_4", name = "Stanier 4", model = "stanierg2", preset = 0xD75192A7 },
+    { id = "stanier_1", name = "Stanier, Lummox County Sheriff", model = "stanierg2", preset = 0x8BDE041C },
+    { id = "stanier_2", name = "Stanier, Hamlet Police", model = "stanierg2", preset = 0x2CA274DE },
+    { id = "stanier_3", name = "Stanier, Sheriff", model = "stanierg2", preset = 0x7F8AE636 },
+    { id = "stanier_4", name = "Stanier, Vice City Police", model = "stanierg2", preset = 0xD75192A7 },
     { id = "buffalo_1", name = "Buffalo 1", model = "buffalo6", preset = 0x845C4327 },
     { id = "buffalo_2", name = "Buffalo 2", model = "buffalo6", preset = 0x84F29776 },
     { id = "buffalo_3", name = "Buffalo 3", model = "buffalo6", preset = 0x6FCFC207 },
@@ -23,11 +24,12 @@ local list: { Types.Car } = {
     { id = "landstalker", name = "Landstalker", model = "landstalker2", preset = 0x82D4A58C },
     { id = "bison_1", name = "Bison 1", model = "bison1800", preset = 0x272B583F },
     { id = "bison_2", name = "Bison 2", model = "bison1800", preset = 0x916E4C03 },
+    { id = "montagne", name = "Montagne", model = "montagne", preset = 0xB6213FB3 },
     { id = "coast_guard", name = "Coast Guard Granger", model = "granger3600lx", preset = 0x09BB8533 },
 }
 
 return {
     list = list,
     default = "stanier_1",
-    of_agency = { uscg = "coast_guard" } :: { [string]: string }, -- where another car fits better
+    of_agency = { uscg = "coast_guard", hpd = "stanier_2", vcpd = "stanier_4", lxso = "stanier_1" } :: { [string]: string },
 }

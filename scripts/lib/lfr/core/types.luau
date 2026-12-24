@@ -73,6 +73,7 @@ export type Place = {
     x: number,
     y: number,
     z: number,
+    door: boolean, -- the exact door is known
 }
 
 -- One row of data/cars.
@@ -83,10 +84,27 @@ export type Car = {
     preset: number, -- the game's own police version of it: paint, light bar, equipment
 }
 
+-- The look of a real police car, read from one in the world.
+export type Look = {
+    model: string, -- "0x..." model hash
+    livery: number,
+    parts: { number }, -- every part it has, paint included
+}
+
+-- A patrol car to choose: one of data/cars, or the copy of a real one.
+export type Choice = {
+    id: string,
+    name: string,
+    model: string, -- "0x..." model hash
+    preset: number?,
+    look: Look?,
+}
+
 -- One row of data/loadout.
 export type Weapon = {
     hash: number,
     name: string,
+    kind: string?, -- the game's name for the weapon type, where known
     ammo: number?, -- rounds, nil = takes none
 }
 

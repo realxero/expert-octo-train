@@ -81,6 +81,56 @@ T.test("another floor is not the door", function()
     at[3] -= 20
 end)
 
+T.test("where the door is not known the prompt comes along, until the marker is put at the door", function()
+    local sands = Places.nearest(144, 4109)
+    T.equal(sands.agency, "wspd")
+    T.equal(sands.door, false)
+    local back = at
+    at = { sands.x + 30, sands.y, 40 }
+    Stations.tick(1)
+    T.near(shown().x, at[1])
+    at = { sands.x + 20, sands.y, 40 }
+    Stations.tick(1)
+    T.near(shown().x, at[1])
+    Events.emit("station.move_here")
+    T.equal(sands.door, true)
+    at = back
+    Stations.tick(1)
+end)
+
+T.test("travel: to the door at the waypoint, held until the ground is there", function()
+    local Travel = require("lfr/duty/travel")
+    local put, frozen, active, ground, told = nil, false, false, false, {}
+    Events.on("notice", function(e) if e.topic == "travel" then table.insert(told, e.id) end end)
+    Native.exists = function() return true end
+    Native.place = function(_, x, y, z) put = { x, y, z } end
+    Native.freeze = function(_, on) frozen = on end
+    local goal = { 0, 0 }
+    Native.call = function(name)
+        if name == "MAP::IS_WAYPOINT_ACTIVE" then return true, active end
+        if name == "MAP::_GET_WAYPOINT_COORDS" then return true, goal[1], goal[2], 0 end
+        if name == "ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY" then return true, ground end
+        return true, nil
+    end
+    Travel.start()
+    Events.emit("station.travel")
+    active = true
+    Events.emit("station.travel")
+    goal = { -1451, 2860 }
+    Events.emit("station.travel")
+    T.equal(told, { "travel.no_waypoint", "travel.not_a_station", "travel.no_door" })
+    T.equal(put, nil)
+    goal = { -795, 800 }
+    Events.emit("station.travel")
+    T.near(put[1], -791.26)
+    T.equal(frozen, true)
+    Travel.tick(2)
+    T.equal(frozen, true)
+    ground = true
+    Travel.tick(0.1)
+    T.equal(frozen, false)
+end)
+
 T.test("the marker moves to where you stand, with its icon", function()
     at[1] += 10
     Events.emit("station.move_here")

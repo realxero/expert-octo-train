@@ -20,10 +20,12 @@ local CHECK_S = 0.5
 local ICON_SIZE = 1.5
 local PROMPT_M = 25 -- the prompt exists from here on, the game shows it when you are close enough to press it
 local PROMPT_HEIGHT_M = 8
+local AREA_M = 40 -- where the door is not known, the prompt is at your feet anywhere this close to the building
+local FOLLOW_M = 1.5
 
 local next_check = 0.0
 local blips: { [string]: number } = {}
-local prompt: { id: string, handle: any }? = nil
+local prompt: { id: string, handle: any, x: number, y: number }? = nil
 
 local function drop_prompt()
     local p = prompt
@@ -68,24 +70,30 @@ local function update_prompt(me: string)
     if x ~= nil and y ~= nil then
         place, distance = Places.nearest(x, y)
     end
-    if place == nil or distance > PROMPT_M or math.abs(place.z - (z or 0)) > PROMPT_HEIGHT_M or Native.vehicle(me) ~= nil then
+    if place == nil or x == nil or y == nil or z == nil or Native.vehicle(me) ~= nil
+        or distance > (if place.door then PROMPT_M else AREA_M)
+        or (place.door and math.abs(place.z - z) > PROMPT_HEIGHT_M) then
         drop_prompt()
         return
     end
+    local px, py, pz = place.x, place.y, place.z
+    if not place.door then
+        px, py, pz = x, y, z
+    end
     local p = prompt
-    if p ~= nil and p.id == place.id and p.handle:exists() then
+    if p ~= nil and p.id == place.id and p.handle:exists() and math.sqrt((p.x - px) ^ 2 + (p.y - py) ^ 2) <= FOLLOW_M then
         return
     end
     drop_prompt()
     local agency = place.agency
-    local handle, err = GameUI.prompt_at(place.x, place.y, place.z, words(), function()
+    local handle, err = GameUI.prompt_at(px, py, pz, words(), function()
         Events.emit("duty.at_station", { agency = agency })
     end)
     if handle == nil then
         Log.once("stations.prompt", "stations: no prompt at the door: " .. tostring(err))
         return
     end
-    prompt = { id = place.id, handle = handle }
+    prompt = { id = place.id, handle = handle, x = px, y = py }
     Log.once("stations.prompt." .. place.id, "stations: prompt at " .. place.id)
 end
 

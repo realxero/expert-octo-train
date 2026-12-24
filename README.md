@@ -33,10 +33,10 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 
 ## Your shift
 
-- **Stations.** Every department is on the map. Walk to the badge over the door and use the prompt to go on or off duty. Some doors are only known roughly: stand at the right spot and choose *Put the station marker here* in the F4 page.
+- **Stations.** Every department is on the map. Use the prompt at the door to go on or off duty. A few doors are not known yet; there the prompt appears anywhere near the building. Stand at the door and choose *Put the station marker here* in the F4 page. *Go to the station at my waypoint* takes you to the door.
 - **Uniform.** You wear the clothes of that department's officers and keep your own head and hair. Your own clothes come back after the shift. End your shift before you save and quit.
 - **Weapons.** Pistol, taser and baton, only into free places. Your own weapons are never replaced, and only what you were handed is taken back.
-- **Patrol car.** Parked at the side of the nearest road when you start at a station, or from *Bring my patrol car* in the F4 page. *Patrol car: …* chooses another one, for each department separately.
+- **Patrol car.** Parked on the nearest road when you start at a station, or from *Bring my patrol car*. The mod learns what each department drives from officers at the wheel and makes yours an exact copy. *Copy the police car next to me* does it by hand, *Patrol car: …* chooses another one.
 
 Each of these can be switched off in the F4 page.
 

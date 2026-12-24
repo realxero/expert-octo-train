@@ -10,6 +10,8 @@
 --   duty.refused        a text id saying why
 --   car.bring           bring the patrol car
 --   car.next            choose the next patrol car
+--   car.copy            use the police car next to the player as the department's car
+--   station.travel      go to the station at the waypoint
 --   car.chosen          the choice changed
 --   station.move_here   put the nearest station's marker where the player stands
 --   notice              { topic: string, id: string, values: table? }: show this line of text

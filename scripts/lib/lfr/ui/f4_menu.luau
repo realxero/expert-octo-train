@@ -46,6 +46,8 @@ function F4Menu.start()
     action("car_bring", t("menu.car_bring"), t("menu.car_bring.help"), "car.bring")
     action("car_next", t("menu.car_next", { car = Garage.chosen(State.now.duty.agency).name }), t("menu.car_next.help"),
         "car.next")
+    action("car_copy", t("menu.car_copy"), t("menu.car_copy.help"), "car.copy")
+    action("travel", t("menu.travel"), t("menu.travel.help"), "station.travel")
     for _, s in List do
         page:add_toggle(s.id, t("setting." .. s.id), t("setting." .. s.id .. ".help"), Settings.get(s.id), function(on: boolean)
             Settings.set(s.id, on)

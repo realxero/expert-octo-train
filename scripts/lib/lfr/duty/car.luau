@@ -1,46 +1,65 @@
 --!strict
--- Your patrol car: made at the side of the nearest road, with the game's own police paint and equipment, unlocked and
--- marked on the map. One at a time. After the shift it belongs to the game again.
+-- Your patrol car: parked at the side of the nearest road, unlocked and marked on the map. It is a copy of a real car of
+-- your department where one is known, else one of the game's own police versions. One at a time. After the shift it
+-- belongs to the game again.
 local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Settings = require("lfr/core/settings")
+local Agencies = require("lfr/data/agencies")
+local Cars = require("lfr/data/cars")
 local Garage = require("lfr/duty/garage")
+local RealCars = require("lfr/duty/real_cars")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
+local Parts = require("lfr/world/car_parts")
 local Icons = require("lfr/world/icons")
 
 local Car: Types.Module = { name = "car" }
 
-local ROAD_M = 50 -- a new car farther away than this would not be in the game's list of vehicles around you
-local ROAD_HEIGHT_M = 12
+local ROAD_M = 300
+local ROAD_HEIGHT_M = 50
+-- A new car can only be found in the game's list of vehicles around you, which ends at about 50 m. For a road farther
+-- away it is made in the air over you, held there, and put on the road when it is ready.
+local NEAR_M = 40
+local OVER_M = 25
+local GROUND_M = 60 -- a car farther away than this is held in place, the ground under it may not be loaded
 local FREE_M = 5 -- to the next car
 local STEP_M = 7 -- how far to move back when the place is taken
 local FOUND_M = 8
-local LOAD_S, MAKE_S = 10, 6
+local LOAD_S, MAKE_S, PARTS_S = 10, 6, 8
 local FACTORY_TICKS = 5 -- the game puts its standard parts on in the first ticks and would undo ours
+local SETTLE_TICKS = 3
+local PARTS_A_TICK = 2 -- fitting a part takes the game a moment
 local ICON_S, ICON_SIZE = 0.5, 1.25
 
 local duty, kit = State.now.duty, State.now.kit
 
 type Spot = { x: number, y: number, z: number, heading: number }
 type Order = {
-    step: string, -- "model", "make", "find", "parts"
-    car: Types.Car,
+    step: string, -- "model", "make", "find", "dress", "parts"
+    car: Types.Choice,
+    look: Types.Look?, -- the real car to copy
     model: string,
     waited: number,
     ticks: number,
     spot: Spot?,
     known: { [string]: boolean },
     made: string?,
+    at: Spot?, -- where the game was asked to make it
+    over: boolean, -- in the air
+    remove: { number },
+    add: { number },
+    guess: boolean, -- the paint may be another department's
 }
 local order: Order? = nil
 local blip: number? = nil
+local held: string? = kit.car -- frozen until you come close. After a reload: maybe, so it is let go in any case
 local next_icon = 0.0
 
-local function say(id: string)
-    Events.emit("notice", { topic = "car", id = id })
+local function say(id: string, values: any)
+    Events.emit("notice", { topic = "car", id = id, values = values })
 end
 
 local node, head = buffer.create(32), buffer.create(16)
@@ -49,8 +68,12 @@ local function read_point(): (number, number, number)
     return buffer.readf32(node, 0), buffer.readf32(node, 4), buffer.readf32(node, 8)
 end
 
+local function flat(x: number, y: number, ox: number, oy: number): number
+    return math.sqrt((x - ox) ^ 2 + (y - oy) ^ 2)
+end
+
 local function close(x: number, y: number, z: number, ox: number, oy: number, oz: number, m: number): boolean
-    return math.sqrt((x - ox) ^ 2 + (y - oy) ^ 2) <= m and math.abs(z - oz) <= ROAD_HEIGHT_M
+    return flat(x, y, ox, oy) <= m and math.abs(z - oz) <= ROAD_HEIGHT_M
 end
 
 -- The side of the nearest road, in the direction of the traffic and with room for a car.
@@ -108,36 +131,48 @@ end
 local function failed(o: Order, why: string, id: string)
     Log.info("car: " .. why)
     done_with(o)
-    say(id)
+    say(id, nil)
 end
 
 local function bring()
     local me = State.now.player.ped
     if not duty.on or me == nil then
-        say("car.off_duty")
+        say("car.off_duty", nil)
         return
     elseif order ~= nil then
-        say("car.busy")
+        say("car.busy", nil)
         return
     end
-    local car = Garage.chosen(duty.agency)
-    local model = vise.mm3_64(car.model)
-    order = { step = "model", car = car, model = model, waited = 0, ticks = 0, spot = nil, known = {}, made = nil }
+    local car, sure = Garage.chosen(duty.agency)
+    local look, model = car.look, car.model
+    if not sure and duty.agency ~= nil then
+        local parked = RealCars.parked(duty.agency)
+        if parked ~= nil then
+            look, model, sure = parked, parked.model, true
+            Log.info(string.format("car: like the parked %s with livery %08X", parked.model, parked.livery))
+        end
+    end
+    order = { step = "model", car = car, look = look, model = model, waited = 0, ticks = 0, spot = nil, known = {},
+        made = nil, at = nil, over = false, remove = {}, add = {}, guess = not sure }
     Native.call("STREAMING::REQUEST_MODEL", "u64->", model)
 end
 
 local function step_make(o: Order, me: string)
     local spot = o.spot or parking(me)
-    if spot == nil then
+    local x, y, z = Native.position(me)
+    if spot == nil or x == nil or y == nil or z == nil then
         failed(o, "no road close by", "car.no_road")
         return
     end
     o.spot = spot
+    o.over = o.over or flat(x, y, spot.x, spot.y) > NEAR_M
+    local at = if o.over then { x = x, y = y, z = z + OVER_M, heading = spot.heading } else spot
+    o.at = at
     table.clear(o.known)
     for _, car in Nearby.vehicles(me) do
         o.known[car] = true
     end
-    local ok, taken = Native.call("VISE::_CREATE_VEHICLE", "u64,v3,f32->i32", o.model, spot.x, spot.y, spot.z, spot.heading)
+    local ok, taken = Native.call("VISE::_CREATE_VEHICLE", "u64,v3,f32->i32", o.model, at.x, at.y, at.z, at.heading)
     if ok and taken == 1 then
         o.step, o.waited = "find", 0
     elseif not ok or taken ~= 0 or o.waited > MAKE_S then -- 0: busy, ask again
@@ -158,38 +193,115 @@ local function replace(me: string, car: string)
     end
 end
 
+local function plain(model: string): string
+    return "0x" .. string.upper(string.sub(model, 3))
+end
+
 local function step_find(o: Order, me: string)
-    local spot = o.spot
-    for _, car in Nearby.vehicles(me) do
-        if not o.known[car] and Native.model(car) == "0x" .. string.upper(string.sub(o.model, 3)) then
+    local at = o.at
+    local around = Nearby.vehicles(me)
+    for _, car in around do
+        if not o.known[car] and Native.model(car) == plain(o.model) then
             local x, y, z = Native.position(car)
-            if spot ~= nil and x ~= nil and y ~= nil and z ~= nil and close(x, y, z, spot.x, spot.y, spot.z, FOUND_M) then
+            if at ~= nil and x ~= nil and y ~= nil and z ~= nil and close(x, y, z, at.x, at.y, at.z, FOUND_M) then
                 Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", car, true, true)
-                o.made, o.step, o.ticks = car, "parts", 0
+                Native.freeze(car, true)
+                o.made, o.step, o.ticks, o.waited = car, "dress", 0, 0
                 return
             end
         end
     end
     if o.waited > MAKE_S then
-        failed(o, "the new car was not found", "car.failed")
+        if o.over then
+            failed(o, string.format("the new car was not found among %d", #around), "car.failed")
+        else
+            Log.info(string.format("car: not found among %d at the road, trying over you", #around))
+            o.over, o.step, o.waited = true, "make", 0
+        end
     end
 end
 
-local function step_parts(o: Order, me: string)
-    o.ticks += 1
-    local car = o.made
-    if o.ticks < FACTORY_TICKS or car == nil then
-        return
+-- The game's police version of this model, which brings the police kit the copied parts belong to.
+local function preset_of(o: Order): number?
+    if o.car.preset ~= nil and o.look == nil then
+        return o.car.preset
     end
-    Native.call("VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH", "h,u32->", car, o.car.preset)
+    for _, car in Cars.list do
+        if plain(vise.mm3_64(car.model)) == plain(o.model) then
+            return car.preset
+        end
+    end
+    return nil
+end
+
+local function step_dress(o: Order, car: string)
+    o.ticks += 1
+    if o.ticks == FACTORY_TICKS then
+        local preset = preset_of(o)
+        if preset ~= nil then
+            Native.call("VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH", "h,u32->", car, preset)
+        end
+    elseif o.ticks >= FACTORY_TICKS + SETTLE_TICKS then
+        local look = o.look
+        if look ~= nil then
+            local wanted: { [number]: boolean }, has: { [number]: boolean } = {}, {}
+            for _, part in look.parts do
+                wanted[part] = true
+            end
+            for _, part in Parts.all(car) do
+                has[part] = true
+                if not wanted[part] then
+                    table.insert(o.remove, part)
+                end
+            end
+            for _, part in look.parts do
+                if not has[part] then
+                    table.insert(o.add, part)
+                end
+            end
+            Log.info(string.format("car: %d parts off, %d on", #o.remove, #o.add))
+        end
+        o.step, o.waited = "parts", 0
+    end
+end
+
+local function hand_over(o: Order, me: string, car: string)
+    local spot = o.spot
+    if spot ~= nil and o.over then
+        Native.place(car, spot.x, spot.y, spot.z)
+        Native.call("ENTITY::SET_ENTITY_HEADING", "h,f32->", car, spot.heading)
+    end
+    held = car -- let go by the icon's turn once you are near
     Native.call("VEHICLE::SET_VEHICLE_DOORS_LOCKED", "h,i32->", car, 1) -- 1 = open
     Native.call("VEHICLE::SET_VEHICLE_NEEDS_TO_BE_HOTWIRED", "h,b->", car, false)
     replace(me, car)
     done_with(o)
     next_icon = 0
-    local x, y = Native.position(car)
-    Log.info(string.format("car: %s at %.0f, %.0f", o.car.name, x or 0, y or 0))
-    say("car.ready")
+    local look = o.look
+    Log.info(string.format("car: %s at %.0f, %.0f, livery %08X%s", o.car.name, if spot then spot.x else 0,
+        if spot then spot.y else 0, Parts.livery(car) or 0,
+        if look ~= nil then string.format(", wanted %08X", look.livery) else ""))
+    local agency = Agencies.get(duty.agency)
+    if o.guess and agency ~= nil then
+        say("car.other_paint", { agency = agency.short })
+    else
+        say("car.ready", nil)
+    end
+end
+
+local function step_parts(o: Order, me: string, car: string)
+    for _ = 1, PARTS_A_TICK do
+        local off = table.remove(o.remove)
+        local on = if off == nil then table.remove(o.add) else nil
+        if off ~= nil then
+            Parts.remove(car, off)
+        elseif on ~= nil then
+            Parts.add(car, on)
+        end
+    end
+    if (#o.remove == 0 and #o.add == 0) or o.waited > PARTS_S then
+        hand_over(o, me, car)
+    end
 end
 
 local function step(o: Order, me: string, dt: number)
@@ -205,8 +317,12 @@ local function step(o: Order, me: string, dt: number)
         step_make(o, me)
     elseif o.step == "find" then
         step_find(o, me)
+    elseif o.made == nil or not Native.exists(o.made) then
+        failed(o, "the new car is gone", "car.failed")
+    elseif o.step == "dress" then
+        step_dress(o, o.made)
     else
-        step_parts(o, me)
+        step_parts(o, me, o.made)
     end
 end
 
@@ -216,12 +332,24 @@ local function update_icon(me: string)
     if car ~= nil and not Native.exists(car) then
         kit.car, car = nil, nil
     end
-    if car == nil or Native.vehicle(me) == car then
+    if car == nil then
+        held = nil
         drop_icon()
         return
     end
     local x, y, z = Native.position(car)
     if x == nil or y == nil or z == nil then
+        return
+    end
+    if held == car then
+        local mx, my = Native.position(me)
+        if mx ~= nil and my ~= nil and flat(x, y, mx, my) < GROUND_M then
+            Native.freeze(car, false)
+            held = nil
+        end
+    end
+    if Native.vehicle(me) == car then
+        drop_icon()
         return
     end
     if blip == nil then
@@ -246,8 +374,9 @@ local function let_go()
     cancel()
     drop_icon()
     if kit.car ~= nil then
+        Native.freeze(kit.car, false)
         Native.let_go(kit.car)
-        kit.car = nil
+        kit.car, held = nil, nil
     end
 end
 

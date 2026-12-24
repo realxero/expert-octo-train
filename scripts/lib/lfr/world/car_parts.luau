@@ -1,0 +1,69 @@
+--!strict
+-- The parts of a car. In this game paint, livery, light bar and all the rest are parts with a hash.
+local Native = require("lfr/world/native")
+
+local Parts = {}
+
+local LIVERY = 0x805D8F10
+-- light bar and sirens: a car with one of these is an emergency vehicle
+local EMERGENCY = { 0x3B15E7E2, 0x3DF45510, 0x6BB95519, 0x89FF4ACF, 0x290F4879 }
+local MAX = 400
+
+local out = buffer.create(8)
+
+local function in_slot(car: string, slot: number): number?
+    local ok, item = Native.call("VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE", "h,u32->u32", car, slot)
+    return if ok and type(item) == "number" and item ~= 0 and item ~= 0xFFFFFFFF then item else nil
+end
+
+function Parts.livery(car: string): number?
+    return in_slot(car, LIVERY)
+end
+
+function Parts.is_emergency(car: string): boolean
+    for _, slot in EMERGENCY do
+        if in_slot(car, slot) ~= nil then
+            return true
+        end
+    end
+    return false
+end
+
+-- Every part on the car. The game answers with the address of a list: how many at +0x08, the hashes from +0x28.
+function Parts.all(car: string): { number }
+    buffer.fill(out, 0, 0)
+    if not Native.call("VEHICLE::_GET_MOD_ITEMS_ON_VEHICLE", "h,buf->", car, out) then
+        return {}
+    end
+    local at = buffer.readu32(out, 4) * 4294967296 + buffer.readu32(out, 0)
+    if at < 65536 then
+        return {}
+    end
+    local head = vise.memory.read(at, 0x28)
+    local count = if head ~= nil then buffer.readu32(head, 8) else 0
+    if count == 0 or count > MAX then
+        return {}
+    end
+    local mem = vise.memory.read(at, 0x28 + count * 4)
+    if mem == nil then
+        return {}
+    end
+    local list: { number } = {}
+    for i = 0, count - 1 do
+        local item = buffer.readu32(mem, 0x28 + i * 4)
+        if item ~= 0 then
+            table.insert(list, item)
+        end
+    end
+    return list
+end
+
+function Parts.remove(car: string, item: number)
+    Native.call("VEHICLE::_REMOVE_MOD_ITEM_FROM_VEHICLE", "h,u32->", car, item)
+end
+
+function Parts.add(car: string, item: number)
+    Native.call("VEHICLE::_ADD_MOD_ITEM_TO_VEHICLE", "h,u32,b->", car, item, false)
+end
+
+return Parts

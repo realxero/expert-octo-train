@@ -49,6 +49,19 @@ function Native.vehicle(ped: string): string?
     return if ok and vise.native.handle_valid(car) then car else nil
 end
 
+function Native.driver(vehicle: string): string?
+    local ok, ped = Native.call("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", vehicle, -1)
+    return if ok and vise.native.handle_valid(ped) and Native.exists(ped) then ped else nil
+end
+
+function Native.place(entity: string, x: number, y: number, z: number)
+    Native.call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", entity, x, y, z, false, false, false, 0)
+end
+
+function Native.freeze(entity: string, on: boolean)
+    Native.call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", entity, on)
+end
+
 local function boxed(entity: string): buffer
     local b = buffer.create(16)
     buffer.writestring(b, 0, entity)

@@ -46,6 +46,14 @@ local uniforms: { [string]: { m: string, f: string? } } = {
         m = "0xABF1E9208E7F21EA", -- vise-validate: model-hash
         f = "0x21ADA89B44B3B02C", -- vise-validate: model-hash
     },
+    wspd = { -- ws
+        m = "0xBC5F27FD146C4DC7", -- vise-validate: model-hash
+        f = "0x1D37423FBF83F041", -- vise-validate: model-hash
+    },
+    bvpd = { -- bv
+        m = "0xD958FF6A147A4DFC", -- vise-validate: model-hash
+        f = "0x6B3726AE056E0A24", -- vise-validate: model-hash
+    },
     abpd = { -- ab
         m = "0xFB38739E1536B27F", -- vise-validate: model-hash
         f = "0xE0D227A44387B3E9", -- vise-validate: model-hash

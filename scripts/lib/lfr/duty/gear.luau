@@ -11,7 +11,11 @@ local Native = require("lfr/world/native")
 
 local Gear: Types.Module = { name = "gear" }
 
-local FREE_PLACE_ONLY = 0 -- the "fit" of the give function
+-- The "fit" of the give function. Both leave the player's weapons alone: first into a free place, and when that place is
+-- taken (the taser shares the pistol's) into the same place behind the other one.
+local FREE_PLACE, STORED = 0, 3
+local STORE_AFTER_S = 1.5
+local UNARMED = vise.joaat("weapon_unarmed")
 local ASK_S = 0.5 -- the game can be busy: ask again after this long...
 local GIVE_S = 4 -- ...and give up after this long
 local TAKE_S = 2
@@ -19,7 +23,7 @@ local TAKE_S = 2
 local duty, kit = State.now.duty, State.now.kit
 
 local giving: { ped: string, n: number, waited: number, next_ask: number, missing: { string } }? = nil
-local taking: { ped: string, waited: number }? = nil
+local taking: { ped: string, waited: number, before: number? }? = nil
 local given_to: string? = nil -- handed out once per shift and person
 local guid = buffer.create(16)
 
@@ -59,13 +63,16 @@ local function step_give(dt: number)
         return
     end
     if not got and g.waited >= g.next_ask then
-        local ok, taken = Native.call("VISE::_GIVE_ITEM_TO_PED", "h,u32,i32,i32->i32", g.ped, w.hash, 1, FREE_PLACE_ONLY)
-        g.next_ask = if ok and taken == 1 then math.huge else g.waited + ASK_S -- taken: it comes a few frames later
+        local fit = if g.waited < STORE_AFTER_S then FREE_PLACE else STORED
+        local ok, taken = Native.call("VISE::_GIVE_ITEM_TO_PED", "h,u32,i32,i32->i32", g.ped, w.hash, 1, fit)
+        -- taken: it comes a few frames later, or not at all when there is no room
+        g.next_ask = if not ok or taken ~= 1 then g.waited + ASK_S elseif fit == FREE_PLACE then STORE_AFTER_S else math.huge
     end
     g.waited += dt
     if got then
         table.insert(kit.given, w.hash)
         fill(g.ped, w)
+        Log.info(string.format("gear: %s after %.1f s", w.name, g.waited))
     elseif g.waited > GIVE_S then
         table.insert(g.missing, w.name)
     else
@@ -74,7 +81,29 @@ local function step_give(dt: number)
     g.n, g.waited, g.next_ask = g.n + 1, 0, 0
 end
 
--- Takes back one weapon at a time: it is put in the hand first, and only removed when the hand holds that one.
+-- The type of the weapon in the hand. Its id stays in `guid`.
+local function in_hand(ped: string): number?
+    buffer.fill(guid, 0, 0)
+    local ok, holds = Native.call("WEAPON::_GET_CURRENT_PED_WEAPON_GUID", "h,buf->b", ped, guid)
+    if not ok or holds ~= true then
+        return nil
+    end
+    local ok_kind, kind = Native.call("WEAPON::_GET_WEAPONTYPE_OF_PED_WEAPON_GUID", "h,buf->i32", ped, guid)
+    return if ok_kind and type(kind) == "number" then kind % 4294967296 else nil
+end
+
+local function put_in_hand(ped: string, weapon: number)
+    Native.call("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", ped, weapon, true, 0, false, false, 4)
+end
+
+local function signed(hash: number): number
+    return if hash >= 2147483648 then hash - 4294967296 else hash
+end
+
+local EMPTY_S, HAND_S = 0.4, 0.6
+
+-- Takes back one weapon at a time. By its type where the game knows it. Otherwise the hand is emptied, the weapon is
+-- put in it, and what then appears in the hand is removed: only that one can have come out.
 local function step_take(dt: number)
     local g = taking
     if g == nil then
@@ -87,30 +116,40 @@ local function step_take(dt: number)
         return
     end
     if not has(g.ped, weapon) then
-        table.remove(kit.given, 1) -- thrown away, or gone
-        g.waited = 0
+        Log.info(string.format("gear: %08X is gone", weapon))
+        table.remove(kit.given, 1)
+        g.waited, g.before = 0, nil
         return
     end
-    if g.waited == 0 then
-        Native.call("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", g.ped, weapon, true, 0, false, false, 4)
-    end
+    local last = g.waited
     g.waited += dt
-    buffer.fill(guid, 0, 0)
-    local ok, holds = Native.call("WEAPON::_GET_CURRENT_PED_WEAPON_GUID", "h,buf->b", g.ped, guid)
-    if ok and holds == true then
-        local ok_type, kind = Native.call("WEAPON::_GET_WEAPONTYPE_OF_PED_WEAPON_GUID", "h,buf->i32", g.ped, guid)
-        if ok_type and type(kind) == "number" and kind % 4294967296 == weapon then
-            Native.call("WEAPON::_REMOVE_WEAPON_FROM_PED_BY_GUID", "h,buf,u32->i32", g.ped, guid, 0)
-            Log.info(string.format("gear: %08X taken back", weapon))
-            table.remove(kit.given, 1)
-            g.waited = 0
-            return
+    if last == 0 then
+        Native.call("WEAPON::_REMOVE_PED_WEAPONS_OF_TYPE", "h,i32,u64->", g.ped, signed(weapon), 0)
+        for _, w in Loadout do
+            if w.hash == weapon and w.kind ~= nil then
+                Native.call("WEAPON::_REMOVE_PED_WEAPONS_OF_TYPE", "h,i32,u64->", g.ped, signed(vise.joaat(w.kind)), 0)
+            end
         end
-    end
-    if g.waited > TAKE_S then
-        Log.info(string.format("gear: %08X could not be taken back, it stays with you", weapon))
+    elseif last < EMPTY_S then
+        if g.waited >= EMPTY_S then
+            put_in_hand(g.ped, UNARMED)
+        end
+    elseif last < EMPTY_S + HAND_S then
+        if g.waited >= EMPTY_S + HAND_S then
+            g.before = in_hand(g.ped)
+            put_in_hand(g.ped, weapon)
+        end
+    elseif g.waited <= EMPTY_S + HAND_S + TAKE_S then
+        local kind = in_hand(g.ped)
+        if kind ~= nil and kind ~= 0 and kind ~= g.before then
+            Native.call("WEAPON::_REMOVE_WEAPON_FROM_PED_BY_GUID", "h,buf,u32->i32", g.ped, guid, 0)
+            Log.once("gear.kind." .. weapon, string.format("gear: %08X is type %08X (before %08X)", weapon, kind, g.before or 0))
+        end
+    else
+        Log.info(string.format("gear: %08X could not be taken back, it stays with you (hand %08X, before %08X)", weapon,
+            in_hand(g.ped) or 0, g.before or 0))
         table.remove(kit.given, 1)
-        g.waited = 0
+        g.waited, g.before = 0, nil
     end
 end
 
@@ -118,7 +157,7 @@ local function take_back()
     giving, given_to = nil, nil
     local ped = kit.armed
     if ped ~= nil then
-        taking = { ped = ped, waited = 0 }
+        taking = { ped = ped, waited = 0, before = nil }
     end
 end
 

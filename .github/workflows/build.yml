@@ -49,7 +49,7 @@ jobs:
           $out = & $exe.FullName (Resolve-Path build/plugins/lfr_lamps.asi).Path 2>&1 | Out-String
           $code = $LASTEXITCODE
           $out
-          if ($code -or $out -notmatch 'lfr lamps\] off: no game here') { exit 1 }
+          if ($code -or $out -notmatch 'lfr lamps\] loaded, waiting for the game') { exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: plugins

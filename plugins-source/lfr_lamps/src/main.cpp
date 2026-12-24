@@ -39,7 +39,10 @@ constexpr uint8_t LOOKUP_CODE[] = {0x85, 0xc9, 0x74, 0x21, 0x89, 0xc9, 0x48, 0x8
     0x48, 0x8b, 0x50, 0x08, 0x44, 0x39, 0x42, 0x10};
 
 const vise_host_api_v1 *g_host = nullptr;
-uint64_t g_base = 0; // 0 = not our version of the game
+uint64_t g_base = 0;  // 0 = not checked yet, or not our version of the game
+bool g_off = false;   // checked, and it is not
+uint64_t g_look = 0;  // when to check again
+uint32_t g_looks = 0;
 
 vise_str_view_t view(const char *s) { return {s, std::strlen(s)}; }
 
@@ -129,11 +132,48 @@ int digit(char c)
     return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
 }
 
+bool has(const vise_host_api_v1 *host, const char *capability)
+{
+    int32_t present = 0;
+    return host->query_capability(host->ctx, view(capability), &present) == VISE_OK && present != 0;
+}
+
+// The plugin loads before the game is ready, so this is tried again for a while.
+void look_at_game(uint64_t now)
+{
+    if (g_off || now < g_look)
+        return;
+    g_look = now + 1000;
+    const char *why = nullptr;
+    vise_target_image_info_v1 image{};
+    image.size = sizeof(image);
+    if (!has(g_host, "natives") || g_host->target_image(g_host->ctx, &image) != VISE_OK)
+        why = "off: no game here";
+    else if (image.coff_timestamp != GAME_STAMP) {
+        why = "off: made for game version 1.0.2.1, this is another one";
+        g_looks = 60;
+    } else {
+        g_base = image.base_address;
+        if (code_is(ENTITY_OF_HANDLE, ENTITY_CODE, sizeof(ENTITY_CODE)) && code_is(LIGHTS_OF_ENTITY, LIGHTS_CODE, sizeof(LIGHTS_CODE)) &&
+            code_is(LIST_LOOP, LOOP_CODE, sizeof(LOOP_CODE)) && code_is(LIST_LOOKUP, LOOKUP_CODE, sizeof(LOOKUP_CODE))) {
+            log_line(VISE_LOG_INFO, "ready");
+            return answer("ready");
+        }
+        g_base = 0;
+        why = "off: the game's code is not the expected one";
+    }
+    if (++g_looks >= 60) {
+        g_off = true;
+        log_line(VISE_LOG_WARN, why);
+        answer("off");
+    }
+}
+
 void VISE_CALL on_event(void *, vise_str_view_t, vise_str_view_t json)
 {
     const auto is = [&](const char *s) { return json.len == std::strlen(s) && std::memcmp(json.data, s, json.len) == 0; };
     if (is("\"hello\""))
-        return answer(g_base != 0 ? "ready" : "off");
+        return g_base != 0 ? answer("ready") : g_off ? answer("off") : void();
     // "S A HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH" with its quotes
     if (g_base == 0 || json.len != 38 || json.data[0] != '"' || json.data[2] != ' ' || json.data[4] != ' ')
         return;
@@ -153,12 +193,13 @@ void VISE_CALL on_event(void *, vise_str_view_t, vise_str_view_t json)
     g_lamps.show(car, static_cast<lfr::Side>(side), alone == 1, GetTickCount64());
 }
 
-void VISE_CALL on_tick(void *, double) { g_lamps.tick(GetTickCount64()); }
-
-bool has(const vise_host_api_v1 *host, const char *capability)
+void VISE_CALL on_tick(void *, double)
 {
-    int32_t present = 0;
-    return host->query_capability(host->ctx, view(capability), &present) == VISE_OK && present != 0;
+    const uint64_t now = GetTickCount64();
+    if (g_base != 0)
+        g_lamps.tick(now);
+    else
+        look_at_game(now);
 }
 
 } // namespace
@@ -167,37 +208,22 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
 {
     if (!vise_host_compatible(host))
         return VISE_ERR_ABI_MISMATCH;
-    if (info == nullptr || !host->log || !host->register_tick || !host->query_capability || !host->invoke_native)
+    if (info == nullptr || !host->log || !host->register_tick || !host->query_capability || !host->invoke_native ||
+        !host->target_image || !host->subscribe_event || !host->emit_event)
         return VISE_ERR_INVALID_ARG;
     if (g_host != nullptr)
         return VISE_ERR_ALREADY_REGISTERED;
     g_host = host;
 
-    const char *why = nullptr;
-    vise_target_image_info_v1 image{};
-    image.size = sizeof(image);
-    if (!has(host, "events"))
-        why = "off: this VISE has no events";
-    else if (!has(host, "natives") || host->target_image(host->ctx, &image) != VISE_OK)
-        why = "off: no game here";
-    else if (image.coff_timestamp != GAME_STAMP)
-        why = "off: made for game version 1.0.2.1, this is another one";
-    else {
-        g_base = image.base_address;
-        if (!code_is(ENTITY_OF_HANDLE, ENTITY_CODE, sizeof(ENTITY_CODE)) || !code_is(LIGHTS_OF_ENTITY, LIGHTS_CODE, sizeof(LIGHTS_CODE)) ||
-            !code_is(LIST_LOOP, LOOP_CODE, sizeof(LOOP_CODE)) || !code_is(LIST_LOOKUP, LOOKUP_CODE, sizeof(LOOKUP_CODE))) {
-            g_base = 0;
-            why = "off: the game's code is not the expected one";
-        }
+    vise_status_t st = host->subscribe_event(host->ctx, view("lfr:lamps"), on_event, nullptr, &g_event);
+    if (st == VISE_OK) {
+        st = host->register_tick(host->ctx, on_tick, nullptr, &g_tick);
+        if (st != VISE_OK)
+            host->unsubscribe_event(host->ctx, g_event);
     }
-    if (has(host, "events"))
-        host->subscribe_event(host->ctx, view("lfr:lamps"), on_event, nullptr, &g_event);
-    if (g_base != 0) {
-        const vise_status_t st = host->register_tick(host->ctx, on_tick, nullptr, &g_tick);
-        if (st != VISE_OK) {
-            g_host = nullptr;
-            return st;
-        }
+    if (st != VISE_OK) {
+        g_host = nullptr;
+        return st;
     }
     info->size = sizeof(*info);
     info->abi_major = VISE_ABI_MAJOR;
@@ -205,7 +231,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
     info->name = view("lfr-lamps");
     info->version = view(LFR_LAMPS_VERSION);
     info->author = view("realxero");
-    log_line(why ? VISE_LOG_WARN : VISE_LOG_INFO, why ? why : "ready");
+    log_line(VISE_LOG_INFO, "loaded, waiting for the game");
     return VISE_OK;
 }
 
@@ -213,11 +239,13 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *host)
 {
     if (g_host == nullptr || host != g_host)
         return;
-    if (g_base != 0) {
+    if (g_base != 0)
         g_lamps.clear();
-        host->unregister_tick(host->ctx, g_tick);
-    }
+    host->unregister_tick(host->ctx, g_tick);
     host->unsubscribe_event(host->ctx, g_event);
     g_host = nullptr;
     g_base = 0;
+    g_off = false;
+    g_looks = 0;
+    g_look = 0;
 }

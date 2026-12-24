@@ -14,7 +14,7 @@ Lamps.OFF, Lamps.LEFT, Lamps.RIGHT, Lamps.BOTH = 0, 1, 2, 3
 
 local ASK, ANSWER = "lfr:lamps", "lfr:lamps.answer"
 local AGAIN_S, HELLO_S = 1, 5
-local HELLOS, LOSSES = 12, 3
+local HELLOS, LOSSES = 24, 3
 
 local ready = false
 local hellos, wait = 0, 0.0

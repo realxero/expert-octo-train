@@ -18,9 +18,9 @@ local list: { Types.Binding } = {
     -- step 2: traffic stop
     { id = "stop", key = "Alt+R", pad = "LB+DPAD_UP", ready = false },
     { id = "computer", key = "Alt+C", pad = nil, ready = false },
-    { id = "lights", key = "Q", pad = "RB+DPAD_UP", ready = false },
-    { id = "light_pattern", key = "Shift+Q", pad = nil, ready = false },
-    { id = "siren", key = nil, pad = "RB+DPAD_DOWN", ready = false },
+    { id = "lights", key = "Q", pad = "RB+DPAD_UP", ready = true },
+    { id = "light_pattern", key = "Shift+Q", pad = nil, ready = true },
+    { id = "siren", key = "G", pad = "RB+DPAD_DOWN", ready = true },
     -- step 3: arrest
     { id = "transport", key = "Alt+T", pad = "RB+DPAD_RIGHT", ready = false },
     -- step 5: callouts

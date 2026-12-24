@@ -1,6 +1,7 @@
 --!strict
--- Which patrol car you drive. Each department remembers its own. Copies of its real cars come first, then the list of
--- data/cars.
+-- Which patrol car you drive. Departments only drive certain models, and only those have their paint, so you choose among
+-- the cars known to be your department's. While none is known, the whole list of data/cars is open. Each department
+-- remembers its own choice.
 local Types = require("lfr/core/types")
 local Store = require("lfr/core/store")
 local Text = require("lfr/core/text")
@@ -13,16 +14,26 @@ local Garage = {}
 
 local SAVED = "patrol_cars"
 local chosen: { [string]: string } = {} -- agency id -> car id
+local names: { [string]: string } = {} -- model hash -> "Stanier"
+for _, car in Cars.list do
+    names["0x" .. string.upper(string.sub(vise.mm3_64(car.model), 3))] = string.match(car.name, "^%a+") or car.name
+end
 
 local function choices(agency: string?): { Types.Choice }
     local list: { Types.Choice } = {}
     local a = Agencies.get(agency)
     for i, look in RealCars.of(agency) do
         table.insert(list, { id = "real:" .. look.model .. ":" .. string.format("%08X", look.livery),
-            name = Text.t("car.real", { agency = if a ~= nil then a.short else "", n = i }), model = look.model, look = look })
+            name = Text.t("car.real", { agency = if a ~= nil then a.short else "", car = names[look.model] or "", n = i }),
+            model = look.model, look = look })
     end
+    local own = Cars.of_agency[agency or ""]
+    local has_look = #list > 0
     for _, car in Cars.list do
-        table.insert(list, { id = car.id, name = car.name, model = vise.mm3_64(car.model), preset = car.preset })
+        if car.id == own or (own == nil and not has_look) then
+            table.insert(list, { id = car.id, name = car.name, model = vise.mm3_64(car.model), preset = car.preset,
+                livery = car.livery })
+        end
     end
     return list
 end

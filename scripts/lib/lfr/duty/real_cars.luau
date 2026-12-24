@@ -1,27 +1,34 @@
 --!strict
--- What the departments really drive. A police car with an officer at the wheel shows both: the officer's model says the
--- department, the car has its paint. Every look seen is kept, so a patrol car can be an exact copy.
+-- What the departments really drive, so a patrol car can be an exact copy. Some are in data/real_looks. More are learned:
+-- an officer at the wheel says whose car it is (kept for good), and so does a police car parked at a station (kept until
+-- the game is closed, it may be a visitor's).
 local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Store = require("lfr/core/store")
 local OfficerAgency = require("lfr/data/officer_agencies")
+local Known = require("lfr/data/real_looks")
 local Agencies = require("lfr/data/agencies")
 local Cars = require("lfr/data/cars")
+local Places = require("lfr/duty/places")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
 local Parts = require("lfr/world/car_parts")
 
 local RealCars = { name = "real_cars", start = nil :: any, tick = nil :: any, stop = nil :: any }
 
-local LOOK_S = 1.5
+local LOOK_S = 0.7
+local STATION_M = 90 -- parked this close to a station, it is one of theirs
 local MAX_LOOKS = 3 -- for each department
 local MIN_PARTS = 10 -- fewer means the list could not be read
-local COPY_M = 6
+local COPY_M = 8
 local FORGET = 200 -- so many cars looked at before the list starts over
 
+type Parked = { look: Types.Look, n: number, m: number } -- how many of them, and how far the closest is from the door
+
 local looks: { [string]: { Types.Look } } = {} -- agency id -> looks
+local parked: { [string]: { Parked } } = {}
 local models: { [string]: boolean } = {} -- the models of data/cars
 local seen: { [string]: boolean } = {}
 local seen_count = 0
@@ -43,6 +50,28 @@ local function save()
     Store.set("real_cars", out)
 end
 
+local function parts_of(text: string): { number }
+    local parts: { number } = {}
+    for hex in string.gmatch(text, "%x%x%x%x%x%x%x%x") do
+        table.insert(parts, tonumber(hex, 16) :: number)
+    end
+    return parts
+end
+
+local function load_known()
+    for _, row in Known.looks do
+        local list: { Types.Look } = looks[row.agency] or {}
+        looks[row.agency] = list
+        local there = false
+        for _, look in list do
+            there = there or (look.model == row.model and look.livery == row.livery)
+        end
+        if not there then
+            table.insert(list, { model = row.model, livery = row.livery, parts = parts_of(row.parts) })
+        end
+    end
+end
+
 local function load_saved()
     local saved = Store.get("real_cars")
     if type(saved) ~= "table" then
@@ -54,11 +83,9 @@ local function load_saved()
             for _, row in rows do
                 if type(row) == "table" and type(row.model) == "string" and type(row.livery) == "number"
                     and type(row.parts) == "string" then
-                    local parts: { number } = {}
-                    for hex in string.gmatch(row.parts, "%x%x%x%x%x%x%x%x") do
-                        table.insert(parts, tonumber(hex, 16) :: number)
-                    end
-                    if #parts >= MIN_PARTS then
+                    local parts = parts_of(row.parts)
+                    local whose = Known.liveries[row.livery]
+                    if #parts >= MIN_PARTS and (whose == nil or whose == agency) then
                         table.insert(list, { model = row.model, livery = row.livery, parts = parts })
                     end
                 end
@@ -68,9 +95,23 @@ local function load_saved()
     end
 end
 
+-- Those of the department itself, then the ones parked at its stations, the most common first.
 function RealCars.of(agency: string?): { Types.Look }
-    local list: { Types.Look }? = looks[agency or ""]
-    return list or {}
+    local list: { Types.Look } = {}
+    local own: { Types.Look }?, here: { Parked }? = looks[agency or ""], parked[agency or ""]
+    if own ~= nil then
+        list = table.clone(own)
+    end
+    for _, p in here or {} :: { Parked } do
+        local there = false
+        for _, look in list do
+            there = there or (look.model == p.look.model and look.livery == p.look.livery)
+        end
+        if not there then
+            table.insert(list, p.look)
+        end
+    end
+    return list
 end
 
 local function read(car: string): Types.Look?
@@ -87,7 +128,10 @@ local function same(a: Types.Look, b: Types.Look): boolean
 end
 
 local function keep(agency: string, look: Types.Look, first: boolean)
-    local list: { Types.Look } = RealCars.of(agency)
+    if not first then
+        agency = Known.liveries[look.livery] or agency -- a deputy can sit in a city car
+    end
+    local list: { Types.Look } = looks[agency] or {}
     looks[agency] = list
     for i, old in list do
         if same(old, look) then
@@ -113,6 +157,9 @@ end
 
 -- Whose paint this is, as far as learned.
 local function owner(look: Types.Look): string?
+    if Known.liveries[look.livery] ~= nil then
+        return Known.liveries[look.livery]
+    end
     for agency, list in looks do
         for _, known in list do
             if same(known, look) then
@@ -123,38 +170,76 @@ local function owner(look: Types.Look): string?
     return nil
 end
 
--- A look from the police cars parked around the player: the most common one that is not known to be someone else's.
--- A guess, so it is not kept.
-function RealCars.parked(agency: string): Types.Look?
+local function note_parked(car: string, look: Types.Look)
+    local x, y = Native.position(car)
+    local place, m = nil :: Types.Place?, math.huge
+    if x ~= nil and y ~= nil then
+        place, m = Places.nearest(x, y)
+    end
+    if place == nil or m > STATION_M then
+        return
+    end
+    local whose = owner(look)
+    if whose ~= nil and whose ~= place.agency then
+        return
+    end
+    local list: { Parked } = parked[place.agency] or {}
+    parked[place.agency] = list
+    local row: Parked? = nil
+    for _, p in list do
+        row = if same(p.look, look) then p else row
+    end
+    if row == nil then
+        row = { look = look, n = 0, m = m }
+        table.insert(list, row :: Parked)
+        Log.info(string.format("real cars: parked at %s: %s with livery %08X, %d parts", place.id, look.model, look.livery,
+            #look.parts))
+    end
+    local r = row :: Parked
+    r.n, r.m = r.n + 1, math.min(r.m, m)
+    table.sort(list, function(a: Parked, b: Parked): boolean
+        return if a.n ~= b.n then a.n > b.n else a.m < b.m
+    end)
+    Events.emit("car.chosen")
+end
+
+-- Looks at up to `limit` police cars that were not looked at yet: reading the parts takes the game a moment.
+function RealCars.look(limit: number)
     local me = State.now.player.ped
     if me == nil then
-        return nil
+        return
     end
-    local best: Types.Look?, best_n = nil, 0
-    local counted: { { look: Types.Look, n: number } } = {}
+    if seen_count > FORGET then
+        table.clear(seen)
+        seen_count = 0
+    end
     for _, car in Nearby.vehicles(me) do
-        local model = Native.model(car)
-        local look = if car ~= State.now.kit.car and model ~= nil and models[model] and Native.driver(car) == nil
-            then read(car) else nil
-        if look ~= nil then
-            local whose = owner(look)
-            if whose == nil or whose == agency then
-                local row = nil
-                for _, r in counted do
-                    row = if same(r.look, look) then r else row
-                end
-                if row == nil then
-                    row = { look = look, n = 0 }
-                    table.insert(counted, row)
-                end
-                row.n += 1
-                if row.n > best_n then
-                    best, best_n = row.look, row.n
+        if limit <= 0 then
+            return
+        end
+        if not seen[car] and car ~= State.now.kit.car then
+            local driver = Native.driver(car)
+            local agency: string?, is_parked = nil, false
+            if driver == nil then
+                local model = Native.model(car)
+                is_parked = model ~= nil and models[model] == true
+            elseif driver ~= me then
+                local model = Native.model(driver)
+                agency = if model ~= nil then OfficerAgency[model] else nil
+            end
+            if agency ~= nil or is_parked then
+                seen[car] = true
+                seen_count += 1
+                limit -= 1
+                local look = read(car)
+                if look ~= nil and agency ~= nil then
+                    keep(agency, look, false)
+                elseif look ~= nil then
+                    note_parked(car, look)
                 end
             end
         end
     end
-    return best
 end
 
 local function copy()
@@ -167,7 +252,8 @@ local function copy()
     local best: string?, best_d = nil, COPY_M
     for _, car in Nearby.vehicles(me) do
         local cx, cy = Native.position(car)
-        if x ~= nil and y ~= nil and cx ~= nil and cy ~= nil and Parts.livery(car) ~= nil then
+        -- never your own patrol car: from inside it that would always be the closest
+        if car ~= State.now.kit.car and x ~= nil and y ~= nil and cx ~= nil and cy ~= nil and Parts.livery(car) ~= nil then
             local d = math.sqrt((cx - x) ^ 2 + (cy - y) ^ 2)
             if d < best_d then
                 best, best_d = car, d
@@ -186,6 +272,7 @@ end
 
 function RealCars.start()
     load_saved()
+    load_known()
     for _, car in Cars.list do
         models["0x" .. string.upper(string.sub(vise.mm3_64(car.model), 3))] = true
     end
@@ -194,31 +281,9 @@ end
 
 function RealCars.tick(dt: number)
     next_look -= dt
-    local player = State.now.player
-    local me = player.ped
-    if next_look > 0 or me == nil or not player.visible then
-        return
-    end
-    next_look = LOOK_S
-    if seen_count > FORGET then
-        table.clear(seen)
-        seen_count = 0
-    end
-    for _, car in Nearby.vehicles(me) do
-        if not seen[car] and car ~= State.now.kit.car then
-            local driver = Native.driver(car)
-            local model = if driver ~= nil and driver ~= me then Native.model(driver) else nil
-            local agency = if model ~= nil then OfficerAgency[model] else nil
-            if agency ~= nil then
-                seen[car] = true
-                seen_count += 1
-                local look = read(car)
-                if look ~= nil then
-                    keep(agency, look, false)
-                end
-                return -- one car a turn: reading the parts takes a moment
-            end
-        end
+    if next_look <= 0 and State.now.player.visible then
+        next_look = LOOK_S
+        RealCars.look(1)
     end
 end
 

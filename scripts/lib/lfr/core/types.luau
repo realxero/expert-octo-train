@@ -32,6 +32,7 @@ export type State = {
         -- owner: duty/gear
         armed: string?, -- the ped who got the weapons
         given: { number }, -- weapons handed out, not the ones they already had
+        swapped: number?, -- a handgun of theirs that made room for the taser, given back afterwards
         -- owner: duty/car
         car: string?, -- the patrol car
     },
@@ -82,6 +83,7 @@ export type Car = {
     name: string,
     model: string, -- the game's name for the model
     preset: number, -- the game's own police version of it: paint, light bar, equipment
+    livery: number?, -- to use instead of the preset's
 }
 
 -- The look of a real police car, read from one in the world.
@@ -97,6 +99,7 @@ export type Choice = {
     name: string,
     model: string, -- "0x..." model hash
     preset: number?,
+    livery: number?,
     look: Look?,
 }
 
@@ -106,6 +109,7 @@ export type Weapon = {
     name: string,
     kind: string?, -- the game's name for the weapon type, where known
     ammo: number?, -- rounds, nil = takes none
+    quiet: boolean?, -- true: say nothing when there is no room for it
 }
 
 return {}

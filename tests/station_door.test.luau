@@ -14,7 +14,7 @@ local blips, count, prompts, asked = {}, 0, {}, {}
 local at, driving = { 0, 0, 0 }, nil
 GameUI.update = function() end
 GameUI.map.sprite = function() return 1 end
-GameUI.map.style = function() return 2 end
+GameUI.map.style = function(_, o) return if o.parent == 0x85C4987B then 2 else 3 end -- 2: the waypoint kind
 GameUI.blip = function(o)
     count += 1
     blips[count] = o
@@ -50,7 +50,7 @@ T.test("every station is on the map once, by its name", function()
     Stations.tick(1)
     T.equal(on_map(), #Agencies.places)
     T.equal(blips[1].text, "Key Lento Police Department")
-    T.equal(blips[1].style, 2)
+    T.equal(blips[1].style, 3)
     T.equal(shown(), nil)
 end)
 
@@ -74,6 +74,14 @@ T.test("the door asks to go on duty, then to go off duty, and not from a car", f
     State.now.duty.on = false
 end)
 
+T.test("only the closest station stays on the rim of the small map", function()
+    local parents = {}
+    T.equal(on_map(), #Agencies.places)
+    for _, b in blips do parents[b.style] = (parents[b.style] or 0) + 1 end
+    T.equal(parents[2], 1)
+    T.equal(parents[3], #Agencies.places - 1)
+end)
+
 T.test("another floor is not the door", function()
     at[3] += 20
     Stations.tick(1)
@@ -84,7 +92,7 @@ end)
 T.test("where the door is not known the prompt comes along, until the marker is put at the door", function()
     local sands = Places.nearest(144, 4109)
     T.equal(sands.agency, "wspd")
-    T.equal(sands.door, false)
+    sands.door = false -- all doors are known by now; this keeps the case for a new station
     local back = at
     at = { sands.x + 30, sands.y, 40 }
     Stations.tick(1)
@@ -117,6 +125,7 @@ T.test("travel: to the door at the waypoint, held until the ground is there", fu
     active = true
     Events.emit("station.travel")
     goal = { -1451, 2860 }
+    Places.nearest(goal[1], goal[2]).door = false
     Events.emit("station.travel")
     T.equal(told, { "travel.no_waypoint", "travel.not_a_station", "travel.no_door" })
     T.equal(put, nil)

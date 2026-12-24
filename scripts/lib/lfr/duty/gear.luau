@@ -11,19 +11,22 @@ local Native = require("lfr/world/native")
 
 local Gear: Types.Module = { name = "gear" }
 
--- The "fit" of the give function. Both leave the player's weapons alone: first into a free place, and when that place is
--- taken (the taser shares the pistol's) into the same place behind the other one.
-local FREE_PLACE, STORED = 0, 3
-local STORE_AFTER_S = 1.5
+local FREE_PLACE = 0 -- the "fit" of the give function that leaves the player's weapons alone
 local UNARMED = vise.joaat("weapon_unarmed")
 local ASK_S = 0.5 -- the game can be busy: ask again after this long...
-local GIVE_S = 4 -- ...and give up after this long
+local GIVE_S = 2 -- ...and give up after this long
 local TAKE_S = 2
 
 local duty, kit = State.now.duty, State.now.kit
 
-local giving: { ped: string, n: number, waited: number, next_ask: number, missing: { string } }? = nil
-local taking: { ped: string, waited: number, before: number? }? = nil
+-- Two handguns of your own leave no room for the taser. When one of them is the same pistol the shift would hand out,
+-- it makes room and comes back afterwards.
+local PISTOL, TASER = 0x5875B5DC, 0xF591E1D5
+
+type Giving = { ped: string, list: { Types.Weapon }, n: number, waited: number, next_ask: number, missing: { string },
+    own: boolean } -- own = giving back something of theirs
+local giving: Giving? = nil
+local taking: { ped: string, list: { number }, waited: number, before: number?, after: () -> () }? = nil
 local given_to: string? = nil -- handed out once per shift and person
 local guid = buffer.create(16)
 
@@ -42,14 +45,33 @@ local function fill(ped: string, w: Types.Weapon)
     end
 end
 
+-- Takes their pistol for the length of the shift, then asks for the taser again.
+local function make_room(g: Giving)
+    Log.info("gear: your own pistol makes room for the taser")
+    giving = nil
+    taking = { ped = g.ped, list = { PISTOL }, waited = 0, before = nil, after = function()
+        if not has(g.ped, PISTOL) then
+            kit.swapped = PISTOL
+            g.waited, g.next_ask = 0, 0
+        else
+            table.insert(g.missing, "taser")
+            g.n, g.waited, g.next_ask = g.n + 1, 0, 0
+        end
+        giving = g
+    end }
+end
+
 local function step_give(dt: number)
     local g = giving
     if g == nil then
         return
     end
-    local w = Loadout[g.n]
+    local w = g.list[g.n]
     if w == nil then
         giving = nil
+        if g.own then
+            return
+        end
         Log.info(string.format("gear: %d handed out, no room for: %s", #kit.given,
             if #g.missing > 0 then table.concat(g.missing, ", ") else "nothing"))
         if #g.missing > 0 then
@@ -63,18 +85,27 @@ local function step_give(dt: number)
         return
     end
     if not got and g.waited >= g.next_ask then
-        local fit = if g.waited < STORE_AFTER_S then FREE_PLACE else STORED
-        local ok, taken = Native.call("VISE::_GIVE_ITEM_TO_PED", "h,u32,i32,i32->i32", g.ped, w.hash, 1, fit)
+        local ok, taken = Native.call("VISE::_GIVE_ITEM_TO_PED", "h,u32,i32,i32->i32", g.ped, w.hash, 1, FREE_PLACE)
         -- taken: it comes a few frames later, or not at all when there is no room
-        g.next_ask = if not ok or taken ~= 1 then g.waited + ASK_S elseif fit == FREE_PLACE then STORE_AFTER_S else math.huge
+        g.next_ask = if not ok or taken ~= 1 then g.waited + ASK_S else math.huge
     end
     g.waited += dt
-    if got then
+    if got and g.own then
+        Log.info("gear: your own " .. w.name .. " is back")
+    elseif got then
         table.insert(kit.given, w.hash)
         fill(g.ped, w)
         Log.info(string.format("gear: %s after %.1f s", w.name, g.waited))
     elseif g.waited > GIVE_S then
-        table.insert(g.missing, w.name)
+        if w.hash == TASER and kit.swapped == nil and has(g.ped, PISTOL) then
+            make_room(g)
+            return
+        end
+        if w.quiet then
+            Log.info("gear: no room for the " .. w.name)
+        else
+            table.insert(g.missing, w.name)
+        end
     else
         return
     end
@@ -109,15 +140,16 @@ local function step_take(dt: number)
     if g == nil then
         return
     end
-    local weapon = kit.given[1]
+    local weapon = g.list[1]
     if weapon == nil or not Native.exists(g.ped) then
-        taking, kit.armed = nil, nil
-        table.clear(kit.given)
+        taking = nil
+        table.clear(g.list)
+        g.after()
         return
     end
     if not has(g.ped, weapon) then
         Log.info(string.format("gear: %08X is gone", weapon))
-        table.remove(kit.given, 1)
+        table.remove(g.list, 1)
         g.waited, g.before = 0, nil
         return
     end
@@ -148,7 +180,7 @@ local function step_take(dt: number)
     else
         Log.info(string.format("gear: %08X could not be taken back, it stays with you (hand %08X, before %08X)", weapon,
             in_hand(g.ped) or 0, g.before or 0))
-        table.remove(kit.given, 1)
+        table.remove(g.list, 1)
         g.waited, g.before = 0, nil
     end
 end
@@ -157,7 +189,17 @@ local function take_back()
     giving, given_to = nil, nil
     local ped = kit.armed
     if ped ~= nil then
-        taking = { ped = ped, waited = 0, before = nil }
+        if taking ~= nil and not has(ped, PISTOL) then
+            kit.swapped = PISTOL -- the shift ended just as the pistol was put away
+        end
+        taking = { ped = ped, list = kit.given, waited = 0, before = nil, after = function()
+            kit.armed = nil
+            if kit.swapped ~= nil then
+                giving = { ped = ped, list = { { hash = kit.swapped, name = "pistol" } }, n = 1, waited = 0, next_ask = 0,
+                    missing = {}, own = true }
+                kit.swapped = nil
+            end
+        end }
     end
 end
 
@@ -190,7 +232,7 @@ function Gear.tick(dt: number)
         end
     elseif duty.on and Settings.get("loadout") and given_to == nil and not Native.is_dead(me) then
         given_to, kit.armed = me, me
-        giving = { ped = me, n = 1, waited = 0, next_ask = 0, missing = {} }
+        giving = { ped = me, list = Loadout, n = 1, waited = 0, next_ask = 0, missing = {}, own = false }
     end
 end
 

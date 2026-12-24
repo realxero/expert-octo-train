@@ -1,5 +1,5 @@
 --!strict
--- Your patrol car: parked at the side of the nearest road, unlocked and marked on the map. It is a copy of a real car of
+-- Your patrol car: parked close to you (duty/parking), open, with the key in it, and marked on the map. It is a copy of a real car of
 -- your department where one is known, else one of the game's own police versions. One at a time. After the shift it
 -- belongs to the game again.
 local Types = require("lfr/core/types")
@@ -10,6 +10,7 @@ local Settings = require("lfr/core/settings")
 local Agencies = require("lfr/data/agencies")
 local Cars = require("lfr/data/cars")
 local Garage = require("lfr/duty/garage")
+local Parking = require("lfr/duty/parking")
 local RealCars = require("lfr/duty/real_cars")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
@@ -18,16 +19,14 @@ local Icons = require("lfr/world/icons")
 
 local Car: Types.Module = { name = "car" }
 
-local ROAD_M = 300
-local ROAD_HEIGHT_M = 50
 -- A new car can only be found in the game's list of vehicles around you, which ends at about 50 m. For a road farther
 -- away it is made in the air over you, held there, and put on the road when it is ready.
 local NEAR_M = 40
 local OVER_M = 25
 local GROUND_M = 60 -- a car farther away than this is held in place, the ground under it may not be loaded
-local FREE_M = 5 -- to the next car
-local STEP_M = 7 -- how far to move back when the place is taken
 local FOUND_M = 8
+local FOUND_HEIGHT_M = 50
+local KEYS_M = 15
 local LOAD_S, MAKE_S, PARTS_S = 10, 6, 8
 local FACTORY_TICKS = 5 -- the game puts its standard parts on in the first ticks and would undo ours
 local SETTLE_TICKS = 3
@@ -36,18 +35,18 @@ local ICON_S, ICON_SIZE = 0.5, 1.25
 
 local duty, kit = State.now.duty, State.now.kit
 
-type Spot = { x: number, y: number, z: number, heading: number }
 type Order = {
-    step: string, -- "model", "make", "find", "dress", "parts"
+    step: string, -- "model", "park", "make", "find", "dress", "parts", "lights"
     car: Types.Choice,
     look: Types.Look?, -- the real car to copy
     model: string,
     waited: number,
     ticks: number,
-    spot: Spot?,
+    search: Parking.Search?,
+    spot: Parking.Spot?,
     known: { [string]: boolean },
     made: string?,
-    at: Spot?, -- where the game was asked to make it
+    at: Parking.Spot?, -- where the game was asked to make it
     over: boolean, -- in the air
     remove: { number },
     add: { number },
@@ -62,60 +61,12 @@ local function say(id: string, values: any)
     Events.emit("notice", { topic = "car", id = id, values = values })
 end
 
-local node, head = buffer.create(32), buffer.create(16)
-
-local function read_point(): (number, number, number)
-    return buffer.readf32(node, 0), buffer.readf32(node, 4), buffer.readf32(node, 8)
-end
-
 local function flat(x: number, y: number, ox: number, oy: number): number
     return math.sqrt((x - ox) ^ 2 + (y - oy) ^ 2)
 end
 
 local function close(x: number, y: number, z: number, ox: number, oy: number, oz: number, m: number): boolean
-    return flat(x, y, ox, oy) <= m and math.abs(z - oz) <= ROAD_HEIGHT_M
-end
-
--- The side of the nearest road, in the direction of the traffic and with room for a car.
-local function parking(me: string): Spot?
-    local px, py, pz = Native.position(me)
-    if px == nil or py == nil or pz == nil then
-        return nil
-    end
-    buffer.fill(node, 0, 0)
-    buffer.fill(head, 0, 0)
-    local ok, found = Native.call("PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING", "v3,buf,buf,i32->b", px, py, pz, node, head, 1)
-    local x, y, z = read_point()
-    local h = buffer.readf32(head, 0) -- radians
-    if not ok or found ~= true or h ~= h or not close(x, y, z, px, py, pz, ROAD_M) then
-        return nil
-    end
-    buffer.fill(node, 0, 0)
-    local ok_side, side = Native.call("PATH::GET_POSITION_BY_SIDE_OF_ROAD", "v3,i32,buf->b", x, y, z, 0, node)
-    local sx, sy, sz = read_point()
-    if ok_side and side == true and close(sx, sy, sz, x, y, z, 15) then
-        x, y, z = sx, sy, sz
-    else
-        x, y = x + math.cos(h) * 3, y + math.sin(h) * 3 -- to the right of the lane
-    end
-    local taken: { { number } } = {}
-    for _, car in Nearby.vehicles(me) do
-        local cx, cy = Native.position(car)
-        if cx ~= nil and cy ~= nil then
-            table.insert(taken, { cx, cy })
-        end
-    end
-    for _ = 1, 5 do
-        local free = true
-        for _, c in taken do
-            free = free and math.sqrt((c[1] - x) ^ 2 + (c[2] - y) ^ 2) > FREE_M
-        end
-        if free then
-            break
-        end
-        x, y = x + math.sin(h) * STEP_M, y - math.cos(h) * STEP_M
-    end
-    return { x = x, y = y, z = z + 0.5, heading = h }
+    return flat(x, y, ox, oy) <= m and math.abs(z - oz) <= FOUND_HEIGHT_M
 end
 
 local function drop_icon()
@@ -143,28 +94,34 @@ local function bring()
         say("car.busy", nil)
         return
     end
+    RealCars.look(math.huge) -- what is parked here may be the department's own
     local car, sure = Garage.chosen(duty.agency)
     local look, model = car.look, car.model
-    if not sure and duty.agency ~= nil then
-        local parked = RealCars.parked(duty.agency)
-        if parked ~= nil then
-            look, model, sure = parked, parked.model, true
-            Log.info(string.format("car: like the parked %s with livery %08X", parked.model, parked.livery))
-        end
-    end
-    order = { step = "model", car = car, look = look, model = model, waited = 0, ticks = 0, spot = nil, known = {},
+    order = { step = "model", car = car, look = look, model = model, waited = 0, ticks = 0, search = nil, spot = nil, known = {},
         made = nil, at = nil, over = false, remove = {}, add = {}, guess = not sure }
     Native.call("STREAMING::REQUEST_MODEL", "u64->", model)
 end
 
-local function step_make(o: Order, me: string)
-    local spot = o.spot or parking(me)
-    local x, y, z = Native.position(me)
-    if spot == nil or x == nil or y == nil or z == nil then
-        failed(o, "no road close by", "car.no_road")
+local function step_park(o: Order, me: string)
+    local search = o.search or Parking.search(me)
+    o.search = search
+    if search == nil then
+        failed(o, "no position", "car.no_road")
         return
     end
-    o.spot = spot
+    local done, spot = Parking.step(search)
+    if done then
+        o.spot, o.step, o.waited = spot, "make", 0
+    end
+end
+
+local function step_make(o: Order, me: string)
+    local spot = o.spot
+    local x, y, z = Native.position(me)
+    if spot == nil or x == nil or y == nil or z == nil then
+        failed(o, "no place for it", "car.no_road")
+        return
+    end
     o.over = o.over or flat(x, y, spot.x, spot.y) > NEAR_M
     local at = if o.over then { x = x, y = y, z = z + OVER_M, heading = spot.heading } else spot
     o.at = at
@@ -260,9 +217,25 @@ local function step_dress(o: Order, car: string)
                 end
             end
             Log.info(string.format("car: %d parts off, %d on", #o.remove, #o.add))
+        elseif o.car.livery ~= nil then
+            local now = Parts.livery(car)
+            if now ~= nil and now ~= o.car.livery then
+                table.insert(o.remove, now)
+            end
+            table.insert(o.add, o.car.livery)
         end
         o.step, o.waited = "parts", 0
     end
+end
+
+-- Open, with the key in it, and not stolen: no hotwiring and no key cloning.
+local function make_yours(car: string)
+    Native.call("VEHICLE::SET_VEHICLE_DOORS_LOCKED", "h,i32->", car, 1) -- 1 = open
+    Native.call("VEHICLE::_SET_VEHICLE_NEEDS_KEYS", "h,b->", car, false)
+    Native.call("VEHICLE::_SET_VEHICLE_NEVER_UNLOCKS", "h,b->", car, false) -- the trainer's second "no hotwire" switch
+    Native.call("VEHICLE::SET_VEHICLE_NEEDS_TO_BE_HOTWIRED", "h,b->", car, false)
+    Native.call("VEHICLE::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER", "h,b->", car, true)
+    Native.call("VEHICLE::SET_VEHICLE_IS_STOLEN", "h,b->", car, false)
 end
 
 local function hand_over(o: Order, me: string, car: string)
@@ -272,8 +245,7 @@ local function hand_over(o: Order, me: string, car: string)
         Native.call("ENTITY::SET_ENTITY_HEADING", "h,f32->", car, spot.heading)
     end
     held = car -- let go by the icon's turn once you are near
-    Native.call("VEHICLE::SET_VEHICLE_DOORS_LOCKED", "h,i32->", car, 1) -- 1 = open
-    Native.call("VEHICLE::SET_VEHICLE_NEEDS_TO_BE_HOTWIRED", "h,b->", car, false)
+    make_yours(car)
     replace(me, car)
     done_with(o)
     next_icon = 0
@@ -299,8 +271,20 @@ local function step_parts(o: Order, me: string, car: string)
             Parts.add(car, on)
         end
     end
-    if (#o.remove == 0 and #o.add == 0) or o.waited > PARTS_S then
+    if (#o.remove > 0 or #o.add > 0) and o.waited <= PARTS_S then
+        return
+    elseif o.step == "lights" then
         hand_over(o, me, car)
+        return
+    end
+    -- once it is dressed: some real cars have no light bar, yours gets one
+    o.ticks += 1
+    if o.ticks >= FACTORY_TICKS + SETTLE_TICKS * 2 then
+        o.add, o.remove = Parts.missing_lights(car), {}
+        if #o.add > 0 then
+            Log.info(string.format("car: %d light and siren parts added", #o.add))
+        end
+        o.step, o.waited = "lights", 0
     end
 end
 
@@ -309,10 +293,12 @@ local function step(o: Order, me: string, dt: number)
     if o.step == "model" then
         local ok, loaded = Native.call("STREAMING::HAS_MODEL_LOADED", "u64->b", o.model)
         if ok and loaded == true then
-            o.step, o.waited = "make", 0
+            o.step, o.waited = "park", 0
         elseif o.waited > LOAD_S then
             failed(o, "the model did not load", "car.failed")
         end
+    elseif o.step == "park" then
+        step_park(o, me)
     elseif o.step == "make" then
         step_make(o, me)
     elseif o.step == "find" then
@@ -324,6 +310,12 @@ local function step(o: Order, me: string, dt: number)
     else
         step_parts(o, me, o.made)
     end
+end
+
+local function key_state(car: string): string
+    local _, locked = Native.call("VEHICLE::_VEHICLE_IS_KEY_LOCKED", "h->b", car)
+    local _, stolen = Native.call("VEHICLE::IS_VEHICLE_STOLEN", "h->b", car)
+    return string.format("key locked %s, stolen %s", tostring(locked), tostring(stolen))
 end
 
 -- On the map while you are not in it.
@@ -341,12 +333,15 @@ local function update_icon(me: string)
     if x == nil or y == nil or z == nil then
         return
     end
-    if held == car then
-        local mx, my = Native.position(me)
-        if mx ~= nil and my ~= nil and flat(x, y, mx, my) < GROUND_M then
-            Native.freeze(car, false)
-            held = nil
-        end
+    local mx, my = Native.position(me)
+    local m = if mx ~= nil and my ~= nil then flat(x, y, mx, my) else math.huge
+    if held == car and m < GROUND_M then
+        Native.freeze(car, false)
+        held = nil
+    end
+    if m < KEYS_M and Native.vehicle(me) ~= car then
+        make_yours(car) -- again when you walk up to it: the game can lock a car that was parked for a while
+        Log.once("car.keys." .. car, "car: keys: " .. key_state(car))
     end
     if Native.vehicle(me) == car then
         drop_icon()

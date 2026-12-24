@@ -9,6 +9,20 @@ local LIVERY = 0x805D8F10
 local EMERGENCY = { 0x3B15E7E2, 0x3DF45510, 0x6BB95519, 0x89FF4ACF, 0x290F4879 }
 local MAX = 400
 
+-- A roof bar for police cars that came without one, by the last 8 letters of the model: the bar the game itself puts on
+-- that model. Models that are not listed have none. All of them take the same siren.
+local BARS = { 0x3B15E7E2, 0x3DF45510 }
+local BAR: { [string]: number } = {
+    ["2349C98F"] = 0xB7EC0DD7, -- Stanier
+    ["5D528CAE"] = 0xB7EC0DD7, -- Buffalo
+    ["3FEF4C16"] = 0xB7EC0DD7, -- Lowline
+    D376E60B = 0xB7EC0DD7, -- Landstalker
+    D879B1C4 = 0xB7EC0DD7, -- Montagne
+    ["9626C217"] = 0x5D95D924, -- Gauntlet
+    ["9079F6FE"] = 0xE858EEB0, -- Bison
+}
+local SIREN_SOUND, SIREN = 0x6BB95519, 0xE98F6CA0
+
 local out = buffer.create(8)
 
 local function in_slot(car: string, slot: number): number?
@@ -27,6 +41,21 @@ function Parts.is_emergency(car: string): boolean
         end
     end
     return false
+end
+
+-- What is missing for a patrol car with a light bar and a siren.
+function Parts.missing_lights(car: string): { number }
+    local bar = BAR[string.sub(Native.model(car) or "", -8)]
+    local list: { number } = {}
+    if bar ~= nil then
+        if in_slot(car, BARS[1]) == nil and in_slot(car, BARS[2]) == nil then
+            table.insert(list, bar)
+        end
+        if in_slot(car, SIREN_SOUND) == nil then
+            table.insert(list, SIREN)
+        end
+    end
+    return list
 end
 
 -- Every part on the car. The game answers with the address of a list: how many at +0x08, the hashes from +0x28.

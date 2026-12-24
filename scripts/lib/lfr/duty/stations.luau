@@ -22,9 +22,11 @@ local PROMPT_M = 25 -- the prompt exists from here on, the game shows it when yo
 local PROMPT_HEIGHT_M = 8
 local AREA_M = 40 -- where the door is not known, the prompt is at your feet anywhere this close to the building
 local FOLLOW_M = 1.5
+local NEAR_M, FAR_M = 250, 300 -- the badge over the door comes at the first distance and goes at the second
 
 local next_check = 0.0
 local blips: { [string]: number } = {}
+local near: string? = nil -- the station whose badge also shows in the world
 local prompt: { id: string, handle: any, x: number, y: number }? = nil
 
 local function drop_prompt()
@@ -42,12 +44,30 @@ local function drop_icons()
     end
 end
 
+-- Only the closest station gets the badge you see in the world: that kind stays on the rim of the small map, and
+-- nineteen of them hid it.
+local function choose_near(me: string)
+    local x, y = Native.position(me)
+    if x == nil or y == nil then
+        return
+    end
+    local place, m = Places.nearest(x, y)
+    local now = if place ~= nil and m < (if near == place.id then FAR_M else NEAR_M) then place.id else nil
+    if now ~= near then
+        for _, id in { near or "", now or "" } do
+            Icons.remove(blips[id])
+            blips[id] = nil
+        end
+        near = now
+    end
+end
+
 local function add_icons()
     local missing = 0
     for _, place in Places.list do
         local agency = Agencies.get(place.agency)
         if blips[place.id] == nil and agency ~= nil then
-            local blip = Icons.add(agency.kind, ICON_SIZE, place.x, place.y, place.z, agency.name)
+            local blip = Icons.add(agency.kind, ICON_SIZE, place.x, place.y, place.z, agency.name, place.id ~= near)
             if blip == nil then
                 missing += 1
             else
@@ -140,6 +160,7 @@ function Stations.tick(dt: number)
     end
     next_check = CHECK_S
     if Settings.get("station_icons") then
+        choose_near(player.ped)
         add_icons()
     end
     update_prompt(player.ped)

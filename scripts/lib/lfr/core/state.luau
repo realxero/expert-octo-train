@@ -8,7 +8,7 @@ local state: Types.State = {
     pad = false,
     duty = { on = false, agency = nil, saved_wanted_cap = nil, story_paused = false },
     officers = { marked = {}, groups = {} },
-    kit = { dressed = nil, own_look = nil, armed = nil, given = {}, car = nil },
+    kit = { dressed = nil, own_look = nil, armed = nil, given = {}, swapped = nil, car = nil },
 }
 
 local State = { now = state }
@@ -45,6 +45,7 @@ function State.restore(kept: any): boolean
         end
         if type(kit.armed) == "string" and type(kit.given) == "table" then
             mine.armed, mine.given = kit.armed, kit.given
+            mine.swapped = if type(kit.swapped) == "number" then kit.swapped else nil
         end
         mine.car = if type(kit.car) == "string" then kit.car else nil
     end

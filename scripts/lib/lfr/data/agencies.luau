@@ -24,8 +24,9 @@ local list: { Types.Agency } = {
     { id = "noose", name = "NOOSE", short = "NOOSE", kind = "police" },
 }
 
--- Stations. door = true: someone stood at that door in game. The others come from a list of map points and can be off,
--- so their prompt appears anywhere near the building until the player puts the marker at the door (F4).
+-- Stations. door = true: someone stood at that door in game. One from a list of map points gets door = false: its prompt
+-- appears anywhere near the building until the player puts the marker at the door (F4). The list also had a Leonard County
+-- Sheriff south of Belville: that is a water works, not a station.
 local places: { Types.Place } = {
     { id = "key_lento", agency = "klpd", x = -2770.49, y = -6238.07, z = 3.83, door = true },
     { id = "southwind", agency = "uscg", x = -6233.28, y = -6804.36, z = 3.03, door = true },
@@ -41,11 +42,10 @@ local places: { Types.Place } = {
     { id = "ambrosia", agency = "abpd", x = -2844.06, y = 4327.75, z = 23.82, door = true },
     { id = "capri", agency = "capd", x = -7017.04, y = 198.68, z = 9.43, door = true },
     { id = "port_gellhorn", agency = "pgpd", x = -6247.07, y = 3121.51, z = 6.23, door = true },
-    { id = "waning_sands", agency = "wspd", x = 144.2, y = 4109.0, z = 4.8, door = false },
-    { id = "belville", agency = "bvpd", x = -1451.8, y = 2860.5, z = 15, door = false },
-    { id = "leonard_belville", agency = "lcso", x = -1568.0, y = 2538.1, z = 15, door = false },
-    { id = "leonard_waning_sands", agency = "lcso", x = -26.3, y = 4260.8, z = 5, door = false },
-    { id = "coast_guard_west", agency = "uscg", x = -7556.7, y = 1984.6, z = 2.9, door = false },
+    { id = "waning_sands", agency = "wspd", x = 144.65, y = 4117.75, z = 4.77, door = true },
+    { id = "belville", agency = "bvpd", x = -1485.59, y = 2855.94, z = 10.98, door = true },
+    { id = "leonard_waning_sands", agency = "lcso", x = -32.48, y = 4250.83, z = 4.39, door = true },
+    { id = "coast_guard_west", agency = "uscg", x = -7444.76, y = 1933.33, z = 3.96, door = true },
 }
 
 local by_id: { [string]: Types.Agency } = {}

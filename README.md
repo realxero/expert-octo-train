@@ -29,16 +29,20 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 | | Keyboard | Controller |
 | --- | --- | --- |
 | Go on or off duty | Alt+P | LB + D-pad Down |
+| Light bar on or off (no siren) | Q | RB + D-pad Up |
+| Siren on or off | G | RB + D-pad Down |
+| Next light bar pattern | Shift+Q | F4 page |
 | Duty and settings | F4 → Extensions & Custom Menus | the same menu |
 
 ## Your shift
 
-- **Stations.** Every department is on the map. Use the prompt at the door to go on or off duty. A few doors are not known yet; there the prompt appears anywhere near the building. Stand at the door and choose *Put the station marker here* in the F4 page. *Go to the station at my waypoint* takes you to the door.
+- **Stations.** Every department is on the map, and the closest one shows a badge over its door. Use the prompt there to go on or off duty. *Go to the station at my waypoint* takes you to the door. A marker that is off can be moved with *Put the station marker here*.
 - **Uniform.** You wear the clothes of that department's officers and keep your own head and hair. Your own clothes come back after the shift. End your shift before you save and quit.
-- **Weapons.** Pistol, taser and baton, only into free places. Your own weapons are never replaced, and only what you were handed is taken back.
-- **Patrol car.** Parked on the nearest road when you start at a station, or from *Bring my patrol car*. The mod learns what each department drives from officers at the wheel and makes yours an exact copy. *Copy the police car next to me* does it by hand, *Patrol car: …* chooses another one.
+- **Weapons.** Taser, baton and pistol, only into free places. You can carry two handguns and the taser counts as one. Only what you were handed is taken back; if your own service pistol had to make room for the taser, it comes back too.
+- **Patrol car.** Parked close by when you start at a station, or from *Bring my patrol car*: on the nearest road, or on open ground where there is none. It is open and the key is in it. Departments only drive certain models, so you choose among the cars known to be theirs. The mod learns more from officers at the wheel and from cars parked at the stations; *Copy the police car next to me* does it by hand. A police car that has no light bar in the game gets one.
+- **Lights.** The light bar works without the siren. With the blinker on, yellow lamps run along it to that side; *Yellow arrow* in the F4 page keeps them on one way or switches them off. The game's bars have no such lamps, so they are drawn on top. The Coast Guard's Granger has no lights in the game at all.
 
-Each of these can be switched off in the F4 page.
+Uniform, weapons, the car at the station and the map badges can be switched off in the F4 page.
 
 ## Working on it
 

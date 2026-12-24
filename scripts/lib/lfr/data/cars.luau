@@ -21,15 +21,23 @@ local list: { Types.Car } = {
     { id = "lowline_5", name = "Lowline 5", model = "lowline", preset = 0x8FAD92A8 },
     { id = "lowline_6", name = "Lowline 6", model = "lowline", preset = 0xAA183385 },
     { id = "granger", name = "Granger", model = "granger", preset = 0xF6263CCA },
-    { id = "landstalker", name = "Landstalker", model = "landstalker2", preset = 0x82D4A58C },
+    { id = "landstalker", name = "Landstalker, Belville Police", model = "landstalker2", preset = 0x82D4A58C, livery = 0x16451492 },
     { id = "bison_1", name = "Bison 1", model = "bison1800", preset = 0x272B583F },
     { id = "bison_2", name = "Bison 2", model = "bison1800", preset = 0x916E4C03 },
     { id = "montagne", name = "Montagne", model = "montagne", preset = 0xB6213FB3 },
-    { id = "coast_guard", name = "Coast Guard Granger", model = "granger3600lx", preset = 0x09BB8533 },
+    { id = "coast_guard", name = "Granger, Coast Guard (no lights)", model = "granger3600lx", preset = 0x09BB8533 },
 }
 
 return {
     list = list,
     default = "stanier_1",
-    of_agency = { uscg = "coast_guard", hpd = "stanier_2", vcpd = "stanier_4", lxso = "stanier_1" } :: { [string]: string },
+    -- Whose car it is, where that is known. The game made the Coast Guard's Granger without a light bar or a siren, so
+    -- their white Montagne comes first once one was seen (duty/real_cars).
+    of_agency = {
+        uscg = "coast_guard",
+        hpd = "stanier_2",
+        vcpd = "stanier_4",
+        lxso = "stanier_1",
+        bvpd = "landstalker",
+    } :: { [string]: string },
 }

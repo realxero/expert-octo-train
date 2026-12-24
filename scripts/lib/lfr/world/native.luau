@@ -19,6 +19,11 @@ function Native.player_ped(): string?
     return if ok and vise.native.handle_valid(ped) then ped else nil
 end
 
+function Native.exists(entity: string): boolean
+    local ok, there = Native.call("ENTITY::DOES_ENTITY_EXIST", "h->b", entity)
+    return ok and there == true
+end
+
 function Native.position(entity: string): (number?, number?, number?)
     local ok, x, y, z = Native.call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", entity, true)
     if ok and type(x) == "number" then

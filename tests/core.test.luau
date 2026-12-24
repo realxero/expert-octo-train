@@ -11,9 +11,9 @@ local Agencies = require("lfr/data/agencies")
 local FRAME = 1 / 40
 
 T.test("text: fills in values and keeps unknown ones visible", function()
-    T.equal(Text.t("duty.on.body", { agency = "100% Police" }), "Assigned to 100% Police.")
-    T.equal(Text.t("duty.on.body"), "Assigned to {agency}.")
-    T.equal(Text.t("duty.on.body", { other = 1 }), "Assigned to {agency}.")
+    T.equal(Text.t("duty.on.body", { agency = "100% Police" }), "On duty with 100% Police.")
+    T.equal(Text.t("duty.on.body"), "On duty with {agency}.")
+    T.equal(Text.t("duty.on.body", { other = 1 }), "On duty with {agency}.")
     T.equal(Text.t("no.such.line"), "no.such.line")
 end)
 

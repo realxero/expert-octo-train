@@ -21,13 +21,13 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 
 1. Remove the old mod first: move `leonida_responder.luau` out of the `scripts` folder. Both use the same keys.
 2. Unpack the zip into the folder that holds `vise.ini`, so that `lfr.luau` ends up in its `scripts` folder. With Larp More Better that is `%LOCALAPPDATA%\larp-more-better\bin`, not the folder with the game's own files.
-3. Start the game. A hint box says the mod is ready.
+3. Start the game. A small message says the mod is ready.
 
 ## Controls
 
 | | Keyboard | Controller |
 | --- | --- | --- |
-| Go on or off duty | Alt+P | Hold D-pad Right |
+| Go on or off duty | Alt+P | LB + D-pad Down |
 | Duty and settings | F4 → Extensions & Custom Menus | the same menu |
 
 ## Working on it

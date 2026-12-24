@@ -16,6 +16,21 @@ local DEFAULT_WANTED_CAP = 5
 
 local duty = State.now.duty
 local next_protect = 0.0
+local exempt: string? = nil -- the ped the wanted system ignores because of us
+
+-- Switches the wanted system off for one ped. Clearing the stars alone is not enough: a police station gives a new one
+-- for trespassing right away, and it blinks (seen in game, 2026-12-23). The game sets nothing back by itself, so
+-- another ped (a character switch) or the end of the shift must switch it on again.
+local function exempt_from_wanted(ped: string?)
+    local old = exempt
+    if old ~= nil and old ~= ped and Native.exists(old) then
+        Native.call("LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED", "h,b->", old, false)
+    end
+    exempt = ped
+    if ped ~= nil then
+        Native.call("LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED", "h,b->", ped, true)
+    end
+end
 
 -- Story pause: MISC::SET_MISSION_FLAG. Cleared only when we set it, a real mission may be using it.
 local function pause_story(on: boolean)
@@ -30,6 +45,7 @@ local function pause_story(on: boolean)
 end
 
 local function protect(ped: string)
+    exempt_from_wanted(ped)
     Native.call("PLAYER::SET_MAX_WANTED_LEVEL", "i32->", 0)
     Native.call("PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", ped, true)
     Native.call("PLAYER::CLEAR_PLAYER_WANTED_LEVEL", "h->", ped)
@@ -37,7 +53,10 @@ local function protect(ped: string)
 end
 
 local function give_back(ped: string?)
+    exempt_from_wanted(nil)
     if ped ~= nil then
+        -- also when `exempt` is empty: the version before a reload may have set it
+        Native.call("LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED", "h,b->", ped, false)
         Native.call("PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", ped, false)
     end
     Native.call("PLAYER::SET_MAX_WANTED_LEVEL", "i32->", duty.saved_wanted_cap or DEFAULT_WANTED_CAP)
@@ -106,7 +125,15 @@ function Duty.tick(dt: number)
     end
     next_protect -= dt
     local ped = State.now.player.ped
-    if next_protect <= 0 and ped ~= nil then
+    if ped == nil then
+        return
+    end
+    local ok, stars = Native.call("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", ped)
+    if ok and type(stars) == "number" and stars > 0 then
+        Log.once("duty.stars", "duty: " .. stars .. " star(s) came up on duty, cleared")
+        next_protect = 0
+    end
+    if next_protect <= 0 then
         next_protect = PROTECT_S
         protect(ped)
     end

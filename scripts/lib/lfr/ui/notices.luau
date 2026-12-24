@@ -1,5 +1,6 @@
 --!strict
--- Short messages in the game's own hint box, one after the other and never on a loading screen.
+-- Short messages in the game's small tip box (top left), one after the other and never on a loading screen.
+-- Not GameUI.hint: that one is a dark panel over the lower part of the screen (seen in game, 2026-12-23).
 local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
@@ -16,34 +17,40 @@ local SHOW_S = 5
 local GAP_S = 1.5 -- before the next one may replace it
 local MAX_WAITING = 5
 
-local waiting: { { title: string, body: string } } = {}
+local waiting: { { topic: string, title: string, body: string } } = {}
 local gap = 0.0
 
-local function show(title: string, body: string)
+-- A new message replaces a waiting one on the same topic, so quick on-off-on does not queue up old news.
+local function show(topic: string, title: string, body: string)
+    for i = #waiting, 1, -1 do
+        if waiting[i].topic == topic then
+            table.remove(waiting, i)
+        end
+    end
     if #waiting >= MAX_WAITING then
         table.remove(waiting, 1)
     end
-    table.insert(waiting, { title = title, body = body })
+    table.insert(waiting, { topic = topic, title = title, body = body })
 end
 
 function Notices.start()
     Events.on("duty.changed", function(e: any)
         if not e.on then
-            show(t("duty.off.title"), t("duty.off.body"))
+            show("duty", t("duty.off.title"), t("duty.off.body"))
         elseif e.agency ~= nil then
-            show(t("duty.on.title"), t("duty.on.body", { agency = e.agency.name }))
+            show("duty", t("duty.on.title"), t("duty.on.body", { agency = e.agency.name }))
         else
-            show(t("duty.on.title"), t("duty.on.body_no_agency"))
+            show("duty", t("duty.on.title"), t("duty.on.body_no_agency"))
         end
     end)
     Events.on("duty.refused", function(why: any)
-        show(t("duty.refused.title"), t(why))
+        show("duty", t("duty.refused.title"), t(why))
     end)
     Events.on("module.failed", function(name: any)
-        show(t("module.failed.title"), t("module.failed.body", { name = name }))
+        show("module." .. tostring(name), t("module.failed.title"), t("module.failed.body", { name = name }))
     end)
     if not State.now.duty.on then
-        show(t("ready.title"), t("ready.body", { key = Keybinds.label("duty", vise.input.pad_connected()) }))
+        show("ready", t("ready.title"), t("ready.body", { key = Keybinds.label("duty", vise.input.pad_connected()) }))
     end
 end
 
@@ -57,7 +64,11 @@ function Notices.tick(dt: number)
         return
     end
     gap = GAP_S
-    local id, err = GameUI.hint(n.title, n.body, SHOW_S)
+    local id, err = GameUI.notice("tip", n.title, n.body, { seconds = SHOW_S })
+    if not id then
+        Log.once("notices.tip", "notices: no tip box, using the hint box: " .. tostring(err))
+        id, err = GameUI.hint(n.title, n.body, SHOW_S)
+    end
     Log.info("notice: " .. n.title .. ": " .. n.body)
     if not id then
         Log.once("notices.hint", "notices: the game showed no hint box: " .. tostring(err))

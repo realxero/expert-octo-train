@@ -13,8 +13,10 @@ local Types = require("lfr/core/types")
 
 local list: { Types.Binding } = {
     -- step 1
-    { id = "duty", key = "Alt+P", pad = "hold DPAD_RIGHT", ready = true },
-    -- step 2: traffic stop
+    -- Not D-pad Right: the game opens its own Jason & Lucia menu on it, held or not (seen in game, 2026-12-23).
+    -- LB+DPAD_DOWN was the radio in the old mod. Step 6 gives it back to the radio, with duty inside.
+    { id = "duty", key = "Alt+P", pad = "LB+DPAD_DOWN", ready = true },
+    -- step 2: traffic stop. Check in game first that holding D-pad Down (and Left, below) opens nothing of the game.
     { id = "stop", key = "Alt+R", pad = "LB+DPAD_UP", ready = false },
     { id = "computer", key = "Alt+C", pad = "hold DPAD_DOWN", ready = false },
     { id = "lights", key = "Q", pad = "RB+DPAD_UP", ready = false },
@@ -27,7 +29,7 @@ local list: { Types.Binding } = {
     { id = "decline", key = "Alt+N", pad = "hold DPAD_LEFT", ready = false },
     { id = "end_call", key = "Alt+X", pad = "LB+DPAD_LEFT", ready = false },
     -- step 6: backup and services
-    { id = "radio", key = "F6", pad = "LB+DPAD_DOWN", ready = false },
+    { id = "radio", key = "F6", pad = nil, ready = false },
     { id = "backup", key = "Alt+B", pad = nil, ready = false },
     -- step 8: HUD
     { id = "hud", key = "Alt+H", pad = nil, ready = false },

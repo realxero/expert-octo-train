@@ -1,0 +1,44 @@
+--!strict
+-- Leonida First Responder: play as a police officer in GTA VI (VISE Luau mod). GPL-3.0, see LICENSE and NOTICE.md.
+--
+-- This file only loads the modules, in order, and runs their ticks. Features live in lib/lfr/, one job per module:
+-- a module owns its part of the state (lib/lfr/core/types) and tells the others what happened with events
+-- (lib/lfr/core/events).
+local State = require("lfr/core/state")
+local resumed = State.restore(vise.hot.take()) -- before the modules load, they may look at the state
+vise.hot.keep(State.keep)
+
+local Log = require("lfr/core/log")
+local Store = require("lfr/core/store")
+local Keybinds = require("lfr/core/keybinds")
+local Runner = require("lfr/core/runner")
+local VERSION = require("lfr/version")
+
+-- The order matters: a module may use what the ones above it prepared this tick.
+Runner.add(require("lfr/world/player"))
+Runner.add(require("lfr/core/device"))
+Runner.add(require("lfr/ui/notices"))
+Runner.add(require("lfr/duty/duty"))
+Runner.add(require("lfr/ui/f4_menu"))
+Runner.add({ name = "keybinds", tick = Keybinds.tick }) -- last, so every module already listens
+
+local v = vise.version()
+Log.info(string.format("version %s on %s, %s", VERSION, tostring((v :: any).version or "VISE"),
+    if resumed then "reloaded" else "fresh start"))
+
+vise.on_tick(function(dt: number)
+    -- a stall (loading, alt-tab) must not count as minutes of game time
+    local step = if dt > 0 and dt < 0.5 then dt else 1 / 60
+    State.now.clock += step
+    Runner.tick(step)
+    Store.tick(step)
+    Log.flush()
+end)
+
+vise.on_unload(function(reason: string)
+    Runner.stop(reason)
+    if reason ~= "reload" then
+        Store.flush() -- on a reload the save file already belongs to the new version
+    end
+    Log.flush(16)
+end)

@@ -1,0 +1,14 @@
+# Credits and licences
+
+Leonida First Responder is distributed under the GNU General Public License v3.0 (see LICENSE).
+
+It is a rewrite of [realxero/Leonida-First-Responder](https://github.com/realxero/Leonida-First-Responder), which is a modified version of [Leonida Dispatch](https://github.com/Fritix8477/leonida-dispatch) v1.1.12-fr.3.38 by Fritix, itself a modified version of Leonida Patrol by Zockernext and its contributors. All three are GPL-3.0.
+
+Taken over from them so far, changed and translated in December 2026:
+
+- the way saved data is written one value at a time (`core/store.luau`)
+- the agencies and the coordinates of stations and impound lots (`data/agencies.luau`)
+- the police protection on duty and the story pause (`duty/duty.luau`)
+- the key and controller layout (`data/keys.luau`)
+
+The mod runs on [VISE](https://github.com/letilav0/VISE) by letilav0 (MIT) and uses its Luau libraries. They come with VISE and are not part of this repository.

@@ -1,0 +1,123 @@
+--!strict
+-- Going on and off duty. On duty the police leave you alone and story missions wait; off duty everything goes back to
+-- how it was.
+local Types = require("lfr/core/types")
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Log = require("lfr/core/log")
+local Settings = require("lfr/core/settings")
+local Agencies = require("lfr/data/agencies")
+local Native = require("lfr/world/native")
+
+local Duty: Types.Module = { name = "duty" }
+
+local PROTECT_S = 0.3 -- the game resets the wanted limit and the police bit by itself, so they are set again
+local DEFAULT_WANTED_CAP = 5
+
+local duty = State.now.duty
+local next_protect = 0.0
+
+-- Story pause: MISC::SET_MISSION_FLAG. Cleared only when we set it, a real mission may be using it.
+local function pause_story(on: boolean)
+    if on or duty.story_paused then
+        if Native.call("MISC::SET_MISSION_FLAG", "b->", on) then
+            if duty.story_paused ~= on then
+                Log.info("story missions " .. (if on then "paused" else "back"))
+            end
+            duty.story_paused = on
+        end
+    end
+end
+
+local function protect(ped: string)
+    Native.call("PLAYER::SET_MAX_WANTED_LEVEL", "i32->", 0)
+    Native.call("PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", ped, true)
+    Native.call("PLAYER::CLEAR_PLAYER_WANTED_LEVEL", "h->", ped)
+    pause_story(Settings.get("pause_story"))
+end
+
+local function give_back(ped: string?)
+    if ped ~= nil then
+        Native.call("PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", ped, false)
+    end
+    Native.call("PLAYER::SET_MAX_WANTED_LEVEL", "i32->", duty.saved_wanted_cap or DEFAULT_WANTED_CAP)
+    duty.saved_wanted_cap = nil
+    pause_story(false)
+end
+
+-- Why you cannot go on duty right now (a text id), or nil.
+local function refusal(ped: string?): string?
+    if vise.exports.has("leonida_responder.register_callouts") then
+        return "duty.refused.old_mod"
+    elseif ped == nil or not State.now.player.visible then
+        return "duty.refused.not_ready"
+    elseif Native.is_dead(ped) then
+        return "duty.refused.dead"
+    end
+    return nil
+end
+
+local function go_on()
+    local ped = State.now.player.ped
+    local why = refusal(ped)
+    if why ~= nil or ped == nil then
+        Log.info("duty: refused, " .. tostring(why))
+        Events.emit("duty.refused", why)
+        return
+    end
+    local ok, cap = Native.call("PLAYER::GET_MAX_WANTED_LEVEL", "->i32")
+    duty.saved_wanted_cap = if ok and type(cap) == "number" and cap > 0 then cap else DEFAULT_WANTED_CAP
+    local x, y = Native.position(ped)
+    local agency = if x ~= nil and y ~= nil then Agencies.nearest(x, y) else nil
+    duty.agency = if agency ~= nil then agency.id else nil
+    duty.on = true
+    next_protect = PROTECT_S
+    protect(ped)
+    Log.info("duty: on, " .. (if agency ~= nil then agency.name else "no agency"))
+    Events.emit("duty.changed", { on = true, agency = agency })
+end
+
+local function go_off()
+    duty.on, duty.agency = false, nil
+    give_back(State.now.player.ped)
+    Log.info("duty: off")
+    Events.emit("duty.changed", { on = false, agency = nil })
+end
+
+local function toggle()
+    if duty.on then
+        go_off()
+    else
+        go_on()
+    end
+end
+
+function Duty.start()
+    Events.on("key.duty", toggle)
+    Events.on("duty.toggle", toggle)
+    if duty.on then
+        Log.info("duty: still on after the reload")
+    end
+end
+
+function Duty.tick(dt: number)
+    if not duty.on then
+        return
+    end
+    next_protect -= dt
+    local ped = State.now.player.ped
+    if next_protect <= 0 and ped ~= nil then
+        next_protect = PROTECT_S
+        protect(ped)
+    end
+end
+
+function Duty.stop(reason: string)
+    -- "reload": the next version stays on duty. "shutdown": the game no longer takes calls.
+    if reason == "removed" and duty.on then
+        duty.on = false
+        give_back(Native.player_ped())
+    end
+end
+
+return Duty

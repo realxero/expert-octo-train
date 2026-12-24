@@ -1,0 +1,57 @@
+# Every push and pull request: checks, tests, and a zip to put in the game.
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VISE_REF: v0.9.0 # the VISE version the tests run against
+  LUAU_LSP: 1.53.3
+  LUAU_LSP_SHA256: be81c8486d88166c9acc083e08457b09b0775e5987fb704f3642db9f3fa0fb40
+
+jobs:
+  check:
+    name: Checks, tests and package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: letilav0/VISE
+          ref: ${{ env.VISE_REF }}
+          path: .vise
+          persist-credentials: false
+      - name: Get the type checker
+        run: |
+          curl -fsSL -o lsp.zip "https://github.com/JohnnyMorganz/luau-lsp/releases/download/$LUAU_LSP/luau-lsp-linux-x86_64.zip"
+          echo "$LUAU_LSP_SHA256  lsp.zip" | sha256sum -c -
+          unzip -q lsp.zip -d .bin && rm lsp.zip && chmod +x .bin/luau-lsp
+      - name: Offline checks
+        run: tools/check.sh .vise .bin/luau-lsp
+      - name: Luau tests
+        uses: letilav0/VISE/.github/actions/mod-test@v0.9.0
+        with:
+          path: scripts
+          tests: tests
+          seconds: 300 # the controller tests hold buttons in real time
+          junit: test-results/vise-junit.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: test-results/
+          if-no-files-found: ignore
+      - name: Package
+        run: python3 -I tools/package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeonidaFirstResponder
+          path: build/LeonidaFirstResponder.zip

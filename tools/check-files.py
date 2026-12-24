@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Checks that need no Luau: text ids, file sizes, mods.json. Run from the repository's top folder."""
+import json
+import os
+import pathlib
+import re
+import sys
+
+ENTRY_LIMIT, MODULE_LIMIT = 30_000, 60_000
+errors = []
+scripts = sorted(pathlib.Path("scripts").rglob("*.luau"))
+english = pathlib.Path("scripts/lib/lfr/text/en.luau")
+
+# every t("id") exists, and every line is used by something
+lines = re.findall(r'(?m)^\s*\["([^"]+)"\]\s*=', english.read_text(encoding="utf-8"))
+errors += [f"{english}: {i} is there twice" for i in sorted({i for i in lines if lines.count(i) > 1})]
+code = "\n".join(p.read_text(encoding="utf-8") for p in scripts if p != english)
+errors += [f'text id "{i}" has no line in {english}'
+           for i in sorted(set(re.findall(r'\bt\("([^"]+)"\s*[,)]', code)) - set(lines))]
+for data, prefix, parts in (("keys", "key.", ("",)), ("settings", "setting.", ("", ".help"))):
+    source = pathlib.Path(f"scripts/lib/lfr/data/{data}.luau").read_text(encoding="utf-8")
+    for i in re.findall(r'\{ id = "(\w+)"', source):
+        errors += [f"data/{data}: {i} has no line {prefix}{i}{p}" for p in parts if prefix + i + p not in lines]
+errors += [f'{english}: nothing uses "{i}"' for i in lines
+           if f'"{i}"' not in code and not i.startswith(("key.", "setting."))]
+
+# room under VISE's limit of 262144 bytes per script
+for p in scripts:
+    limit = ENTRY_LIMIT if p.parent.name == "scripts" else MODULE_LIMIT
+    if p.stat().st_size > limit:
+        errors.append(f"{p} is {p.stat().st_size} bytes, the limit is {limit}: split it")
+
+# the package list
+mods = json.load(open("mods.json", encoding="utf-8"))
+shipped = {os.path.join(r, n).replace(os.sep, "/") for r, _, names in os.walk("scripts") for n in names if ".data" not in r}
+listed = set(mods["files"])
+errors += [f"mods.json lists {f}, which is not there" for f in sorted(listed - shipped)]
+errors += [f"{f} is not in mods.json" for f in sorted(shipped - listed)]
+version = re.search(r'return "([^"]+)"', pathlib.Path("scripts/lib/lfr/version.luau").read_text()).group(1)
+if version != mods["version"]:
+    errors.append(f'version.luau says {version}, mods.json says {mods["version"]}')
+
+print("\n".join(errors) if errors else f"{len(scripts)} scripts, {len(lines)} lines of text")
+sys.exit(1 if errors else 0)

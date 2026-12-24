@@ -1,0 +1,59 @@
+--!strict
+-- Shapes shared by the modules. No code here, only types.
+
+-- What every module may read. Each part has one owner, the only module that writes to it.
+export type State = {
+    -- owner: the entry script
+    clock: number, -- seconds this version of the mod has been running
+    -- owner: world/player
+    player: {
+        ped: string?, -- 16-byte handle, nil while there is no player
+        visible: boolean, -- false on loading screens and fades
+    },
+    -- owner: core/device
+    pad: boolean, -- true when the controller was used last
+    -- owner: duty/duty
+    duty: {
+        on: boolean,
+        agency: string?, -- id in data/agencies
+        saved_wanted_cap: number?, -- the game's wanted limit before duty, given back afterwards
+        story_paused: boolean, -- we set the mission flag, so we must clear it
+    },
+}
+
+-- A module. `start` runs once on the first tick, `tick` every tick, `stop` when the script goes away.
+export type Module = {
+    name: string,
+    start: (() -> ())?,
+    tick: ((dt: number) -> ())?,
+    stop: ((reason: string) -> ())?,
+}
+
+-- One row of data/keys.
+export type Binding = {
+    id: string,
+    key: string?, -- "Alt+P"
+    pad: string?, -- "LB+DPAD_UP", "DPAD_RIGHT" (a tap) or "hold DPAD_RIGHT"
+    ready: boolean, -- false = the combination is reserved, the feature comes in a later step
+}
+
+-- One row of data/settings.
+export type Setting = {
+    id: string,
+    default: boolean,
+}
+
+export type Agency = {
+    id: string,
+    name: string,
+    short: string,
+    kind: string, -- "police" or "sheriff"
+}
+
+export type Place = {
+    agency: string,
+    x: number,
+    y: number,
+}
+
+return {}

@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.opus binary
+*.png binary
+*.asi binary
+*.ps1 text eol=crlf

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Offline checks: no game and no Windows needed. CI runs this too.
+#
+#   tools/check.sh <VISE folder> <luau-lsp program>
+#
+# VISE is a checkout of https://github.com/letilav0/VISE at the tag in .github/workflows/build.yml.
+# luau-lsp is the type checker from https://github.com/JohnnyMorganz/luau-lsp/releases.
+set -euo pipefail
+usage="usage: tools/check.sh <VISE folder> <luau-lsp program>"
+root="$(cd "$(dirname "$0")/.." && pwd -P)"
+vise="$(cd "${1:?$usage}" && pwd -P)"
+lsp="$(realpath "${2:?$usage}")"
+cd "$root"
+fail=0
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+
+echo "== Strict types"
+python3 -I tools/typecheck.py "$vise" "$lsp" "$tmp/types" || fail=1
+
+echo "== VISE script validator (native names, radians, vise.* names)"
+mkdir -p "$tmp/mod/scripts/lib"
+cp scripts/*.luau "$tmp/mod/scripts/"
+cp -R scripts/lib/lfr "$tmp/mod/scripts/lib/"
+cp "$vise"/scripts/lib/*.luau "$tmp/mod/scripts/lib/"
+(cd "$tmp/mod" && python3 -I "$vise/scripts/validate-luau-scripts.py" --check \
+    --natives "$vise/profiles/natives.1.0.2.1.json" scripts) || fail=1
+
+echo "== Text ids, file sizes, mods.json"
+python3 -I tools/check-files.py || fail=1
+
+if [ "$fail" -ne 0 ]; then echo "Checks FAILED"; exit 1; fi
+echo "All checks passed"

@@ -1,0 +1,38 @@
+--!strict
+-- The player's settings: the list and the defaults are in data/settings, the choices are saved.
+local Events = require("lfr/core/events")
+local Log = require("lfr/core/log")
+local Store = require("lfr/core/store")
+local List = require("lfr/data/settings")
+
+local Settings = {}
+
+local values: { [string]: boolean } = {}
+
+function Settings.get(id: string): boolean
+    local v = values[id]
+    if v == nil then
+        error("unknown setting " .. id, 2)
+    end
+    return v
+end
+
+function Settings.set(id: string, value: boolean)
+    if values[id] == nil or values[id] == value then
+        return
+    end
+    values[id] = value
+    Store.set("settings", values)
+    Log.info("setting " .. id .. " = " .. tostring(value))
+    Events.emit("setting.changed", { id = id, value = value })
+end
+
+do
+    local saved = Store.get("settings")
+    for _, s in List do
+        local v = if type(saved) == "table" then saved[s.id] else nil
+        values[s.id] = if type(v) == "boolean" then v else s.default
+    end
+end
+
+return Settings

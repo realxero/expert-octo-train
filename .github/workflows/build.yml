@@ -37,8 +37,14 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           ctest --test-dir build/lamps -C Release --output-on-failure
           if ($LASTEXITCODE) { exit 1 }
-          New-Item -ItemType Directory -Force build/plugins | Out-Null
-          Copy-Item build/lamps/Release/lfr_lamps.asi build/plugins/
+      - name: Build the one that is shipped, and test that very file
+        shell: pwsh
+        run: |
+          pip install ziglang==0.17.1
+          python tools/build-plugin.py .vise
+          if ($LASTEXITCODE) { exit 1 }
+          ./build/lamps/Release/host_test.exe build/plugins/lfr_lamps.asi
+          if ($LASTEXITCODE) { exit 1 }
       - name: Load it in VISE's stand-in for the game
         shell: pwsh
         run: |

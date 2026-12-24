@@ -1,0 +1,194 @@
+// Loads the finished lfr_lamps.asi like VISE does and gives it a very small game: the code it looks for, one car and the
+// lamp table of its light bar. Usage: host_test <path to lfr_lamps.asi>
+#include "../src/lamps.hpp"
+
+#include <vise.h>
+#include <windows.h>
+
+#include <string>
+
+static int failures = 0;
+#define CHECK(x) ((x) ? void() : (++failures, void(std::printf("FAIL line %d: %s\n", __LINE__, #x))))
+
+static uint8_t *game;
+static vise_tick_fn tick;
+static vise_event_fn event;
+static std::string answers, logs;
+static bool ready = false, group = true;
+static int left = 0, right = 0;
+
+static uint32_t words[4] = {0x000C0000, 0x000C34CC, 0x000C0000, 0x00050000}; // white, left, right, red
+
+template <class T> static void put(uint64_t offset, T v) { std::memcpy(game + offset, &v, sizeof(v)); }
+static uint64_t address(const void *p) { return reinterpret_cast<uint64_t>(p); }
+static std::string text(vise_str_view_t v) { return {v.data, v.len}; }
+
+static void VISE_CALL host_log(void *, vise_log_level_t, vise_str_view_t m) { logs += text(m) + "\n"; }
+static vise_status_t VISE_CALL host_tick(void *, vise_tick_fn fn, void *, vise_handle_t *h) { tick = fn; h->id = 1; return VISE_OK; }
+static vise_status_t VISE_CALL host_untick(void *, vise_handle_t) { tick = nullptr; return VISE_OK; }
+static vise_status_t VISE_CALL host_has(void *, vise_str_view_t name, int32_t *out)
+{
+    *out = text(name) != "natives" || ready;
+    return VISE_OK;
+}
+static vise_status_t VISE_CALL host_on(void *, vise_str_view_t, vise_event_fn fn, void *, vise_handle_t *h) { event = fn; h->id = 2; return VISE_OK; }
+static vise_status_t VISE_CALL host_off(void *, vise_handle_t) { event = nullptr; return VISE_OK; }
+static vise_status_t VISE_CALL host_emit(void *, vise_str_view_t name, vise_str_view_t json, uint32_t)
+{
+    CHECK(text(name) == "lfr:lamps.answer");
+    answers += text(json);
+    return VISE_OK;
+}
+static vise_status_t VISE_CALL host_image(void *, vise_target_image_info_v1 *i)
+{
+    if (!ready)
+        return VISE_ERR_UNAVAILABLE;
+    i->coff_timestamp = 0x6AF783D4;
+    i->base_address = address(game);
+    i->image_size = 0x0B06D000;
+    return VISE_OK;
+}
+static vise_status_t VISE_CALL host_native(void *, uint64_t hash, vise_native_ctx_v1 *c)
+{
+    CHECK(c->size == sizeof(*c) && c->args[0] == 0x1122334455667788ULL && c->args[1] == 0x99);
+    c->return_count = 1;
+    if (hash == 0xD1F0E9882BD42914ULL)
+        c->returns[0] = 1;
+    else if (hash == 0x67AB7A0838693A63ULL)
+        c->returns[0] = c->args[2] == lfr::ROOF_GROUP && group;
+    else if (hash == 0x322DBCF7D628E999ULL) {
+        CHECK(c->arg_count == 6 && c->args[2] == lfr::ROOF_GROUP);
+        if (c->args[3] != 0 && !group) {
+            left += words[1] == lfr::STEADY_YELLOW;
+            right += words[2] == lfr::STEADY_YELLOW;
+        }
+        group = c->args[3] != 0;
+    } else
+        CHECK(false);
+    return VISE_OK;
+}
+
+static void copy(uint32_t offset, const char *hex)
+{
+    for (; *hex != 0; hex += 2)
+        game[offset++] = static_cast<uint8_t>(std::strtoul(std::string(hex, 2).c_str(), nullptr, 16));
+}
+
+static void build_game()
+{
+    game = static_cast<uint8_t *>(VirtualAlloc(nullptr, 0x0B06D000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    auto *data = static_cast<uint8_t *>(VirtualAlloc(nullptr, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    copy(0x00C51680, "564883ec20e8465c7eff4885c0741e4889c6488b00badbcd23944889f1ff500884c074094889f04883c4205ec331f6ebf3");
+    copy(0x04E9DBE0, "89c82500003e003d00000400753a81e1ffff01000faf0de903d205488b05ee03d20583c11c0fb70448483dffff00007417488b0de803d205"
+                     "480faf81c8010000480381c0010000c331c0c3");
+    copy(0x0006CCB3, "8b476c4885c00f843b0100004c8b6770");
+    copy(0x0006BD30, "85c9742189c94889d048c1e103488d0c89488b500844394210");
+    // what the first one calls: the handle's entity. mov rax, <entity>; ret
+    const uint64_t entity = address(data), vtable = address(data) + 0x200, component = address(data) + 0x400;
+    const uint32_t called = 0x00C5168A + 0xFF7E5C46u;
+    copy(called, "48b8");
+    put<uint64_t>(called + 2, entity);
+    game[called + 10] = 0xC3;
+    // entity: its kind check says yes, and it is vehicle number 5
+    std::memcpy(data, &vtable, 8);
+    const uint64_t yes = address(game) + 0x100;
+    copy(0x100, "b001c3");
+    std::memcpy(data + 0x208, &yes, 8);
+    const uint32_t id = 0x00040005;
+    std::memcpy(data + 0x9C, &id, 4);
+    // the list from vehicle number to light component
+    constexpr uint64_t S = 0x04E9DBE0;
+    put<uint32_t>(S + 27 + 0x5D203E9, 0x20);
+    put<uint64_t>(S + 34 + 0x5D203EE, address(data) + 0x1000);
+    put<uint64_t>(S + 56 + 0x5D203E8, address(data) + 0x3000);
+    const uint16_t slot = 3;
+    std::memcpy(data + 0x1000 + 2 * (5 * 0x20 + 0x1C), &slot, 2);
+    const uint64_t each = 0x80, first = component - 3 * each;
+    std::memcpy(data + 0x3000 + 0x1C8, &each, 8);
+    std::memcpy(data + 0x3000 + 0x1C0, &first, 8);
+    // component, one group, its table
+    uint8_t *c = data + 0x400, *list = data + 0x600, *def = data + 0x700, *rows = data + 0x800, *w = data + 0x900;
+    const auto set = [](uint8_t *p, auto v) { std::memcpy(p, &v, sizeof(v)); };
+    c[0x60] = 1 << 3;
+    set(c + 0x6C, uint32_t{1});
+    set(c + 0x70, address(list));
+    set(list + 8, address(def));
+    set(def + 0x10, lfr::ROOF_GROUP);
+    set(def + 0x18, lfr::TABLE_FAMILY);
+    set(def + 0x90, uint32_t{4});
+    set(def + 0x94, uint32_t{4});
+    set(def + 0x98, address(rows));
+    const uint32_t names[4] = {0xD7EB1F35, lfr::LEFT_LAMP, lfr::RIGHT_LAMP, 0x5B71746F};
+    for (int i = 0; i < 4; ++i) {
+        set(rows + 24 * i, names[i]);
+        set(rows + 24 * i + 8, uint32_t{1});
+        set(rows + 24 * i + 12, uint32_t{1});
+        set(rows + 24 * i + 16, address(w + 4 * i));
+        set(w + 4 * i, words[i]);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 2)
+        return 2;
+    build_game();
+    uint32_t *lamps = nullptr;
+    { // the words live in the game's data
+        const uint64_t component = reinterpret_cast<uint64_t (*)(uint32_t)>(game + 0x04E9DBE0)(0x00040005);
+        CHECK(lfr::read<uint32_t>(component + 0x6C) == 1);
+        lamps = reinterpret_cast<uint32_t *>(component - 0x400 + 0x900);
+    }
+    const HMODULE dll = LoadLibraryA(argv[1]);
+    if (dll == nullptr)
+        return std::printf("does not load: %lu\n", GetLastError()), 1;
+    const auto init = reinterpret_cast<vise_plugin_entry_fn>(reinterpret_cast<void *>(GetProcAddress(dll, "vise_plugin_init")));
+    const auto end = reinterpret_cast<vise_plugin_shutdown_fn>(reinterpret_cast<void *>(GetProcAddress(dll, "vise_plugin_shutdown")));
+    vise_host_api_v1 host{};
+    host.size = sizeof(host);
+    host.abi_major = VISE_ABI_MAJOR;
+    host.abi_minor = VISE_ABI_MINOR;
+    host.log = host_log;
+    host.register_tick = host_tick;
+    host.unregister_tick = host_untick;
+    host.query_capability = host_has;
+    host.invoke_native = host_native;
+    host.target_image = host_image;
+    host.subscribe_event = host_on;
+    host.unsubscribe_event = host_off;
+    host.emit_event = host_emit;
+    vise_plugin_info_v1 info{};
+    CHECK(init(&host, &info) == VISE_OK && tick != nullptr && event != nullptr);
+    const auto send = [](const char *s) { event(nullptr, {"lfr:lamps", 9}, {s, std::strlen(s)}); };
+    const auto run = [&](int ms, const char *again) {
+        for (int t = 0; t < ms; t += 10) {
+            if (again != nullptr && t % 500 == 0)
+                send(again);
+            for (int i = 0; i < 4; ++i)
+                words[i] = lamps[i];
+            tick(nullptr, 0.01);
+            Sleep(10);
+        }
+        for (int i = 0; i < 4; ++i)
+            words[i] = lamps[i];
+    };
+    send("\"hello\"");
+    run(300, nullptr);
+    CHECK(answers.empty()); // the game is not there yet
+    ready = true;
+    run(1200, nullptr);
+    CHECK(answers == "\"ready\"");
+    send("\"1 0 zz\"");
+    send("nonsense");
+    run(2500, "\"1 0 88776655443322119900000000000000\"");
+    CHECK(answers == "\"ready\"\"yes\"" && left >= 2 && right == 0);
+    run(1500, "\"2 0 88776655443322119900000000000000\"");
+    CHECK(right >= 1);
+    send("\"0 0 88776655443322119900000000000000\"");
+    run(20, nullptr);
+    CHECK(words[0] == 0x000C0000 && words[1] == 0x000C34CC && words[2] == 0x000C0000 && words[3] == 0x00050000 && group);
+    end(&host);
+    CHECK(tick == nullptr && event == nullptr);
+    std::printf("%s%d failed\n", logs.c_str(), failures);
+    return failures == 0 ? 0 : 1;
+}

@@ -11,6 +11,7 @@ local Log = require("lfr/core/log")
 local Native = require("lfr/world/native")
 local Parts = require("lfr/world/car_parts")
 local Arrow = require("lfr/duty/arrow")
+local Lamps = require("lfr/duty/lamps")
 local Siren = require("lfr/duty/siren")
 
 local Lights: Types.Module = { name = "lights" }
@@ -33,7 +34,8 @@ local favourite = 1
 local own: { number } = PATTERNS -- those this car has
 local has_yellow = true
 local next_mute, check = 0.0, 0.0
-local amber = false -- the yellow lamps are on
+local amber = Lamps.OFF -- the side whose yellow lamps are on
+local has_first = true -- pattern 1, the one that can show a single side
 local fixes = 0
 local steps: { { wait: number, go: (string) -> () } } = {}
 
@@ -78,7 +80,7 @@ local function read_patterns(c: string)
             table.insert(list, n)
         end
     end
-    has_yellow = has_pattern(c, Arrow.PATTERN)
+    has_yellow, has_first = has_pattern(c, Arrow.PATTERN), has_pattern(c, 1)
     Log.info(string.format("lights: this car has the patterns %s, yellow %s", table.concat(list, " "), tostring(has_yellow)))
     own = if #list > 0 then list else PATTERNS
     favourite = if table.find(own, favourite) ~= nil then favourite else own[1]
@@ -118,18 +120,37 @@ local function settled()
     Log.info(string.format("lights: pattern %d, siren %s", pattern, tostring(sound)))
 end
 
+-- One side alone is the plugin's work, on top of pattern 1.
+local function one_side(): boolean
+    return amber == Lamps.LEFT or amber == Lamps.RIGHT
+end
+
+local function yellow_off()
+    if one_side() then
+        Lamps.clear()
+    end
+    amber = Lamps.OFF
+end
+
+-- What the bar shows now.
+local function shown(): number
+    return if amber == Lamps.OFF then pattern elseif one_side() then 1 else Arrow.PATTERN
+end
+
 local function off(c: string)
     table.clear(steps)
+    yellow_off()
     bar(c, 0)
     switch(c, false)
     Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", c, false)
-    pattern, sound, amber, Arrow.by_hand = 0, false, false, false
+    pattern, sound, Arrow.by_hand = 0, false, Lamps.OFF
 end
 
 local function flash(c: string, n: number)
     engine(c)
     Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", c, true)
-    pattern, favourite, amber = n, n, false
+    yellow_off()
+    pattern, favourite = n, n
     bar(c, n)
     mute(c, silent())
     next_mute = MUTE_S
@@ -146,8 +167,9 @@ end
 -- Another pattern. A lit bar goes dark when it gets one at once, so it is switched off for a moment.
 local function change(c: string, n: number)
     table.clear(steps)
-    local lit = pattern > 0 or amber
-    pattern, favourite, amber, Arrow.by_hand = n, n, false, false
+    local lit = shown() > 0
+    yellow_off()
+    pattern, favourite, Arrow.by_hand = n, n, Lamps.OFF
     if lit then
         bar(c, 0)
         table.insert(steps, { wait = LONG_S, go = function(now: string)
@@ -192,7 +214,8 @@ local function toggle_siren()
     engine(c)
     -- the siren only starts from a clean state
     table.clear(steps)
-    sound, amber, Arrow.by_hand = true, false, false
+    yellow_off()
+    sound, Arrow.by_hand = true, Lamps.OFF
     local n = if pattern > 0 then pattern else favourite
     pattern = n
     bar(c, 0)
@@ -217,7 +240,7 @@ local function toggle_both()
     end
 end
 
--- The yellow lamps from the menu, without the siren. The next change of the lights ends it.
+-- The yellow lamps from the menu, one step on, without the siren. The next change of the lights ends it.
 local function toggle_yellow()
     local c = current()
     if c == nil or not has_yellow then
@@ -225,7 +248,9 @@ local function toggle_yellow()
     elseif sound then
         quiet(c)
     end
-    Arrow.by_hand = not Arrow.by_hand
+    -- off, left, right, both; without the plugin only off and both
+    local sides = has_first and Lamps.can(c)
+    Arrow.by_hand = if sides then (Arrow.by_hand + 1) % 4 elseif Arrow.by_hand == Lamps.OFF then Lamps.BOTH else Lamps.OFF
 end
 
 local function chirp()
@@ -253,7 +278,7 @@ function Lights.start()
         end
     end)
     Events.on("duty.changed", function(e: any)
-        if not e.on and car ~= nil and Native.exists(car) and (pattern > 0 or amber) then
+        if not e.on and car ~= nil and Native.exists(car) and shown() > 0 then
             off(car)
         end
     end)
@@ -283,24 +308,35 @@ local function follow_arrow(c: string)
         return
     end
     local want = Arrow.wanted(c, pattern > 0)
+    if want ~= Lamps.OFF and want ~= Lamps.BOTH and not (has_first and Lamps.can(c)) then
+        want = Lamps.BOTH
+    end
     if want == amber then
         return
     end
+    local was = one_side()
+    if was and (want == Lamps.LEFT or want == Lamps.RIGHT) then -- only the other side
+        amber = want
+        Lamps.show(c, want, pattern == 0)
+        return
+    end
+    yellow_off()
     bar(c, 0)
     amber = want
-    if not want and pattern == 0 then
+    if want == Lamps.OFF and pattern == 0 then
         switch(c, false)
         return
     end
     table.insert(steps, { wait = LONG_S, go = function(now: string)
-        if amber then
+        if amber ~= Lamps.OFF then
             engine(now)
-            bar(now, Arrow.PATTERN)
-        else
-            bar(now, pattern)
+        end
+        bar(now, shown())
+        if one_side() then
+            Lamps.show(now, amber, pattern == 0)
         end
         mute(now, true)
-        Log.info(string.format("lights: yellow lamps %s", if amber then "on" else "off"))
+        Log.info(string.format("lights: yellow lamps %d", amber))
     end })
 end
 
@@ -308,23 +344,29 @@ end
 local function compare(c: string)
     local lit, loud = is_on(c)
     Log.info(string.format("lights: the car says lit %s, loud %s", tostring(lit), tostring(loud)))
-    if fixes >= 2 or (loud == not silent() and (lit or pattern == 0) and (pattern > 0 or amber or not lit)) then
+    if fixes >= 2 or (loud == not silent() and (lit or shown() == 0) and (shown() > 0 or not lit)) then
         return
     end
     fixes += 1
     check = CHECK_S
-    if pattern == 0 and not amber then
+    if shown() == 0 then
         off(c)
     elseif loud and silent() then
         mute(c, true)
     elseif not lit then
-        bar(c, if amber then Arrow.PATTERN else pattern)
+        bar(c, shown())
     end
 end
 
+local told = Lamps.OFF
+
 local function publish()
+    if Arrow.by_hand ~= told then
+        told = Arrow.by_hand
+        Events.emit("arrow.changed") -- for the menu
+    end
     local now = State.now.lights
-    now.car, now.flashing, now.yellow, now.siren = car, pattern > 0 or amber, amber, sound
+    now.car, now.flashing, now.yellow, now.siren = car, shown() > 0, amber, sound
 end
 
 function Lights.tick(dt: number)
@@ -337,7 +379,8 @@ function Lights.tick(dt: number)
     if c == nil then
         return
     elseif not Native.exists(c) then
-        car, pattern, sound, amber, Arrow.by_hand = nil, 0, false, false, false
+        yellow_off()
+        car, pattern, sound, Arrow.by_hand = nil, 0, false, Lamps.OFF
         table.clear(steps)
         return
     end
@@ -350,7 +393,7 @@ function Lights.tick(dt: number)
         end
         return
     end
-    if (pattern > 0 or amber) and silent() then
+    if shown() > 0 and silent() then
         next_mute -= dt
         if next_mute <= 0 then
             next_mute = MUTE_S
@@ -368,7 +411,7 @@ function Lights.tick(dt: number)
 end
 
 function Lights.stop(reason: string)
-    if reason ~= "shutdown" and car ~= nil and (pattern > 0 or amber) and Native.exists(car) then
+    if reason ~= "shutdown" and car ~= nil and shown() > 0 and Native.exists(car) then
         off(car)
     end
 end

@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.24)
+project(lfr_lamps LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# the rules, without Windows or the game
+add_executable(lamps_test tests/lamps_test.cpp)
+target_include_directories(lamps_test PRIVATE src)
+enable_testing()
+add_test(NAME lamps COMMAND lamps_test)
+
+if(WIN32)
+    set(VISE_SDK "" CACHE PATH "VISE's sdk folder")
+    add_library(lfr_lamps MODULE src/main.cpp)
+    target_include_directories(lfr_lamps PRIVATE "${VISE_SDK}/include")
+    target_compile_definitions(lfr_lamps PRIVATE LFR_LAMPS_VERSION="1.0.0")
+    set_target_properties(lfr_lamps PROPERTIES PREFIX "" SUFFIX ".asi" MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    if(MSVC)
+        target_compile_options(lfr_lamps PRIVATE /W4 /WX)
+    endif()
+endif()

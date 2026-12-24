@@ -15,8 +15,49 @@ env:
   LUAU_LSP_SHA256: be81c8486d88166c9acc083e08457b09b0775e5987fb704f3642db9f3fa0fb40
 
 jobs:
+  plugin:
+    name: Plugin (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: letilav0/VISE
+          ref: ${{ env.VISE_REF }}
+          path: .vise
+          persist-credentials: false
+      - name: Build and test
+        shell: pwsh
+        run: |
+          cmake -S plugins-source/lfr_lamps -B build/lamps -A x64 "-DVISE_SDK=$((Resolve-Path .vise/sdk).Path.Replace('\','/'))"
+          cmake --build build/lamps --config Release
+          if ($LASTEXITCODE) { exit 1 }
+          ctest --test-dir build/lamps -C Release --output-on-failure
+          if ($LASTEXITCODE) { exit 1 }
+          New-Item -ItemType Directory -Force build/plugins | Out-Null
+          Copy-Item build/lamps/Release/lfr_lamps.asi build/plugins/
+      - name: Load it in VISE's stand-in for the game
+        shell: pwsh
+        run: |
+          cmake -S .vise -B build/vise -A x64
+          cmake --build build/vise --config Release --target vise_sdk_host --parallel 4
+          if ($LASTEXITCODE) { exit 1 }
+          $exe = Get-ChildItem build/vise -Recurse -Filter vise-sdk-host.exe | Select-Object -First 1
+          $out = & $exe.FullName (Resolve-Path build/plugins/lfr_lamps.asi).Path 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          $out
+          if ($code -or $out -notmatch 'lfr lamps\] off: no game here') { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugins
+          path: build/plugins/*.asi
+
   check:
     name: Checks, tests and package
+    needs: plugin
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -49,6 +90,10 @@ jobs:
           name: test-results
           path: test-results/
           if-no-files-found: ignore
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugins
+          path: build/plugins
       - name: Package
         run: python3 -I tools/package.py
       - uses: actions/upload-artifact@v4

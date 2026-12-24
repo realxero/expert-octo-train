@@ -31,9 +31,9 @@ function Glow.tick(dt: number)
         return
     end
     local first = clock % (TURN_S * 2) < TURN_S
-    if lights.yellow then
+    if lights.yellow > 0 then -- 1 left, 2 right, 3 both
         if first then
-            lamp(car, 0, -BACK_M, YELLOW)
+            lamp(car, if lights.yellow == 1 then -SIDE_M elseif lights.yellow == 2 then SIDE_M else 0, -BACK_M, YELLOW)
         end
     else
         lamp(car, if first then -SIDE_M else SIDE_M, 0, if first then RED else BLUE)

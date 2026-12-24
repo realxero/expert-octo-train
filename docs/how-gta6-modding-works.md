@@ -49,6 +49,8 @@ not written.
 - **Left and right alone:** every pattern is a table with one entry for each lamp. VIbrant writes into it, and the two
   yellow lamps have entries of their own. That needs a plugin, and the exact table of each car; its source has the ones of
   the Buffalo, Coquette, Stanier and Lowline. (seen, VIbrant 0.15.5, GPL-3.0)
+- `plugins-source/lfr_lamps` does that for our mod. It finds the two lamps by name instead of by car model, so it may work in
+  more cars. In one it does not know it writes the car's lamps into `vise.log` (lines with `[lfr lamps]`). Not seen in game yet.
 - Light on the road: `DRAW_LIGHT_WITH_RANGE`, every tick. (seen, VIbrant)
 
 ## Weapons

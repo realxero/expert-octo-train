@@ -45,6 +45,12 @@ local function arrow_label(): string
     return t("menu.arrow", { way = t(if Arrow.with_blinker() then "arrow.auto" else "arrow.off") })
 end
 
+local SIDES = { [0] = "arrow.off", "arrow.left", "arrow.right", "arrow.both" }
+
+local function yellow_label(): string
+    return t("menu.yellow", { way = t(SIDES[Arrow.by_hand]) })
+end
+
 local function siren_label(): string
     return t("menu.siren_tone", { tone = t(Siren.tone()) })
 end
@@ -54,6 +60,7 @@ local function refresh()
     shift:set_toggle("duty", State.now.duty.on)
     car:set_label("car_next", car_label())
     lights:set_label("arrow", arrow_label())
+    lights:set_label("yellow", yellow_label())
     lights:set_label("siren_tone", siren_label())
     for _, s in List do
         page_of(s.id):set_toggle(s.id, Settings.get(s.id))
@@ -92,7 +99,7 @@ function F4Menu.start()
     action(lights, "siren", t("menu.siren"), t("menu.siren.help", keys("siren")), "key.siren")
     action(lights, "pattern", t("menu.pattern"), t("menu.pattern.help"), "key.light_pattern")
     action(lights, "siren_tone", siren_label(), t("menu.siren_tone.help"), "siren.next")
-    action(lights, "yellow", t("menu.yellow"), t("menu.yellow.help"), "lights.yellow")
+    action(lights, "yellow", yellow_label(), t("menu.yellow.help"), "lights.yellow")
     action(lights, "arrow", arrow_label(), t("menu.arrow.help"), "arrow.next")
 
     for _, s in List do

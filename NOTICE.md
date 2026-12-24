@@ -24,6 +24,10 @@ Added in 0.3.0:
 - the glow around the car (`duty/glow.luau`) follows [VIbrant](https://github.com/properrrr/VIbrant) by Proper (GPL-3.0)
 - filling a weapon's magazine (`duty/gear.luau`) and restoring a car's parts follow VISE's trainer by letilav0 (MIT)
 
+Added in 0.4.0:
+
+- the plugin `plugins-source/lfr_lamps`: how the table of a light bar is found, checked and refreshed, and the names of its yellow lamps, are from [VIbrant](https://github.com/properrrr/VIbrant) 0.15.5 by Proper (GPL-3.0)
+
 The siren recordings that VIbrant ships are not included, see `scripts/lfr/sirens/README.md`.
 
 Some station positions are from the GTA VI Landmarks Data by [gtadb.org](https://map.gtadb.org) and contributors (CC BY 4.0), by way of Kerosene.

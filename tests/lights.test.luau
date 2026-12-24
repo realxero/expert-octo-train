@@ -283,5 +283,93 @@ T.test("lights: with a siren sound of our own the game's stays quiet, and it com
     run(Lights, 1)
     local now = State.now.lights
     T.equal(now.car, CAR)
-    T.equal(now.flashing or now.yellow or now.siren, false)
+    T.equal(now.flashing or now.siren, false)
+    T.equal(now.yellow, 0)
+end)
+
+-- the plugin, as far as the script sees it
+local Lamps = require("lfr/duty/lamps")
+local asked, says = {}, "yes"
+vise.events.on("lfr:lamps", function(text)
+    table.insert(asked, text)
+    if text == "hello" then
+        vise.events.emit("lfr:lamps.answer", "ready")
+    elseif string.sub(text, 1, 1) ~= "0" then
+        vise.events.emit("lfr:lamps.answer", says)
+    end
+end)
+local function all(seconds)
+    for _ = 1, seconds / 0.05 do Arrow.tick(0.05); Lamps.tick(0.05); Lights.tick(0.05) end
+end
+local function last() return string.sub(asked[#asked] or "", 1, 3) end
+
+T.test("one side: without an answer from the plugin both sides light up", function()
+    T.equal(Lamps.can(CAR), false)
+    Lamps.start()
+    all(0.2)
+    T.equal(Lamps.can(CAR), true)
+end)
+
+T.test("one side: the blinker's side alone, the other one after it, and the old pattern again", function()
+    Events.emit("key.lights")
+    all(3)
+    while car.bar == 1 do
+        Events.emit("key.light_pattern")
+        all(3)
+    end
+    local before = car.bar
+    T.truthy(before ~= 1)
+    car.left = true
+    all(1)
+    T.equal(car.bar, 1)
+    T.equal(last(), "1 0")
+    T.equal(#asked[#asked], 36)
+    T.equal(State.now.lights.yellow, 1)
+    car.left, car.right = false, true
+    all(1)
+    T.equal(last(), "2 0")
+    car.left = true -- all four blinkers: the game's own pattern
+    all(1)
+    T.equal(last(), "0 0")
+    T.equal(car.bar, Arrow.PATTERN)
+    car.left, car.right = false, false
+    all(3)
+    T.equal(car.bar, before)
+    Events.emit("key.lights")
+    all(1)
+end)
+
+T.test("one side: by hand off, left, right, both; L3 takes the plugin's hands off first", function()
+    Events.emit("lights.yellow")
+    all(1)
+    T.equal(last(), "1 1") -- the red and blue lamps stay dark
+    Events.emit("lights.yellow")
+    all(1)
+    T.equal(last(), "2 1")
+    Events.emit("key.lights")
+    T.equal(last(), "0 0")
+    T.equal(Arrow.by_hand, 0)
+    all(3)
+    T.truthy(car.bar > 0)
+    Events.emit("key.lights")
+    all(1)
+    for _ = 1, 3 do Events.emit("lights.yellow") end
+    all(1)
+    T.equal(car.bar, Arrow.PATTERN)
+    Events.emit("lights.yellow")
+    all(1)
+    T.equal(car.bar, 0)
+end)
+
+T.test("one side: a car whose lamps the plugin does not know gets both sides", function()
+    says = "no"
+    driving = T.handle(30)
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(Lamps.can(driving), false)
+    T.equal(car.bar, Arrow.PATTERN)
+    Events.emit("lights.yellow")
+    all(1)
+    T.equal(car.bar, 0)
+    says, driving = "yes", CAR
 end)

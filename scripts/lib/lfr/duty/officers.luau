@@ -37,8 +37,8 @@ local function is_officer(ped: string, group: number?): boolean
     if ok and cop == true then
         return true
     end
-    local ok_model, model = Native.call("ENTITY::GET_ENTITY_MODEL", "h->u64", ped)
-    return ok_model and type(model) == "string" and Models["0x" .. string.upper(string.sub(model, 3))] == true
+    local model = Native.model(ped)
+    return model ~= nil and Models[model] == true
 end
 
 local function relation(a: string, b: string): number
@@ -73,8 +73,7 @@ local function calm(me: string, ped: string)
     if not ok or fighting ~= true then
         return
     end
-    local ok_car, car = Native.call("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
-    if ok_car and vise.native.handle_valid(car) then
+    if Native.vehicle(ped) ~= nil then
         Native.call("TASK::CLEAR_PED_TASKS", "h,b,b->", ped, true, false) -- the other one throws them out of the car
     else
         Native.call("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b->", ped, false, false)

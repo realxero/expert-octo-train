@@ -1,0 +1,147 @@
+--!strict
+-- The stations: a picture on the map for each one, and a prompt at the door to go on or off duty.
+local Types = require("lfr/core/types")
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Log = require("lfr/core/log")
+local Settings = require("lfr/core/settings")
+local Text = require("lfr/core/text")
+local Agencies = require("lfr/data/agencies")
+local Places = require("lfr/duty/places")
+local Native = require("lfr/world/native")
+local Icons = require("lfr/world/icons")
+local GameUI = require("game_ui")
+
+local t = Text.t
+
+local Stations: Types.Module = { name = "stations" }
+
+local CHECK_S = 0.5
+local ICON_SIZE = 1.5
+local PROMPT_M = 25 -- the prompt exists from here on, the game shows it when you are close enough to press it
+local PROMPT_HEIGHT_M = 8
+
+local next_check = 0.0
+local blips: { [string]: number } = {}
+local prompt: { id: string, handle: any }? = nil
+
+local function drop_prompt()
+    local p = prompt
+    prompt = nil
+    if p ~= nil then
+        pcall(p.handle.remove, p.handle)
+    end
+end
+
+local function drop_icons()
+    for id, blip in blips do
+        Icons.remove(blip)
+        blips[id] = nil
+    end
+end
+
+local function add_icons()
+    local missing = 0
+    for _, place in Places.list do
+        local agency = Agencies.get(place.agency)
+        if blips[place.id] == nil and agency ~= nil then
+            local blip = Icons.add(agency.kind, ICON_SIZE, place.x, place.y, place.z, agency.name)
+            if blip == nil then
+                missing += 1
+            else
+                blips[place.id] = blip
+            end
+        end
+    end
+    if missing == 0 then
+        Log.once("stations.icons", "stations: " .. #Places.list .. " on the map")
+    end
+end
+
+local function words(): string
+    return if State.now.duty.on then t("station.go_off") else t("station.go_on")
+end
+
+local function update_prompt(me: string)
+    local x, y, z = Native.position(me)
+    local place, distance = nil :: Types.Place?, math.huge
+    if x ~= nil and y ~= nil then
+        place, distance = Places.nearest(x, y)
+    end
+    if place == nil or distance > PROMPT_M or math.abs(place.z - (z or 0)) > PROMPT_HEIGHT_M or Native.vehicle(me) ~= nil then
+        drop_prompt()
+        return
+    end
+    local p = prompt
+    if p ~= nil and p.id == place.id and p.handle:exists() then
+        return
+    end
+    drop_prompt()
+    local agency = place.agency
+    local handle, err = GameUI.prompt_at(place.x, place.y, place.z, words(), function()
+        Events.emit("duty.at_station", { agency = agency })
+    end)
+    if handle == nil then
+        Log.once("stations.prompt", "stations: no prompt at the door: " .. tostring(err))
+        return
+    end
+    prompt = { id = place.id, handle = handle }
+    Log.once("stations.prompt." .. place.id, "stations: prompt at " .. place.id)
+end
+
+local function move_here()
+    local me = State.now.player.ped
+    if me == nil then
+        return
+    end
+    local x, y, z = Native.position(me)
+    if x == nil or y == nil or z == nil then
+        return
+    end
+    local place = Places.nearest(x, y)
+    if place == nil then
+        return
+    end
+    Log.info(string.format("stations: %s moved from %.2f, %.2f, %.2f to %.2f, %.2f, %.2f", place.id, place.x, place.y,
+        place.z, x, y, z))
+    Places.move(place, x, y, z)
+    Icons.remove(blips[place.id])
+    blips[place.id] = nil
+    drop_prompt()
+    next_check = 0
+    local agency = Agencies.get(place.agency)
+    Events.emit("notice", { topic = "station", id = "station.moved", values = { agency = if agency then agency.name else "" } })
+end
+
+function Stations.start()
+    Events.on("duty.changed", drop_prompt) -- it comes back with the other words
+    Events.on("station.move_here", move_here)
+    Events.on("setting.changed", function(e: any)
+        if e.id == "station_icons" and not e.value then
+            drop_icons()
+        end
+    end)
+end
+
+function Stations.tick(dt: number)
+    GameUI.update()
+    next_check -= dt
+    local player = State.now.player
+    if next_check > 0 or player.ped == nil or not player.visible then
+        return
+    end
+    next_check = CHECK_S
+    if Settings.get("station_icons") then
+        add_icons()
+    end
+    update_prompt(player.ped)
+end
+
+function Stations.stop(reason: string)
+    if reason ~= "shutdown" then
+        drop_prompt()
+        drop_icons()
+    end
+end
+
+return Stations

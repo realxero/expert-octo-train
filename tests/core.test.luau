@@ -88,12 +88,17 @@ T.test("state: nonsense from an older version is ignored", function()
     T.equal(State.now.duty.saved_wanted_cap, nil)
 end)
 
+local Places = require("lfr/duty/places")
+local function nearest_agency(x, y)
+    return Agencies.get(Places.nearest(x, y).agency)
+end
+
 T.test("agencies: every place has one, and the nearest one is yours", function()
     for _, p in Agencies.places do
         T.truthy(Agencies.get(p.agency))
     end
-    T.equal(Agencies.nearest(-2770, -6238).short, "KLPD")
-    T.equal(Agencies.nearest(-743, 719).short, "VDPD")
+    T.equal(nearest_agency(-2770, -6238).short, "KLPD")
+    T.equal(nearest_agency(-743, 719).short, "VDPD")
 end)
 
 T.test("duty: taking the mod out of the folder mid-shift gives everything back", function()

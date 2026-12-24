@@ -1,5 +1,5 @@
 --!strict
--- The people around the player. The game's list reaches about 50 to 66 m and holds up to 32.
+-- The people and the vehicles around the player. The game's lists reach about 50 to 66 m and hold up to 32.
 local Log = require("lfr/core/log")
 local Native = require("lfr/world/native")
 
@@ -39,9 +39,9 @@ local function read_handles(): { string }
     return handles
 end
 
-function Nearby.people(ped: string): { string }
+local function around(native: string, signature: string, ped: string, ...: any): { string }
     buffer.fill(out, 0, 0)
-    if not Native.call("PED::GET_PED_NEARBY_PEDS", "h,buf,i32->", ped, out, -1) then
+    if not Native.call(native, signature, ped, out, ...) then
         return {}
     end
     local list: { string } = {}
@@ -51,6 +51,14 @@ function Nearby.people(ped: string): { string }
         end
     end
     return list
+end
+
+function Nearby.people(ped: string): { string }
+    return around("PED::GET_PED_NEARBY_PEDS", "h,buf,i32->", ped, -1)
+end
+
+function Nearby.vehicles(ped: string): { string }
+    return around("PED::GET_PED_NEARBY_VEHICLES", "h,buf->", ped)
 end
 
 return Nearby

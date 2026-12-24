@@ -17,12 +17,40 @@ local lines: { [string]: string } = {
     ["duty.refused.not_ready"] = "Wait until the game has loaded.",
     ["duty.refused.dead"] = "You can't start a shift right now.",
 
+    ["station.go_on"] = "Go on duty",
+    ["station.go_off"] = "Go off duty",
+    ["station.moved"] = "The marker of {agency} is now where you stand.",
+
+    ["uniform.failed"] = "No uniform this time. You keep your own clothes.",
+    ["gear.no_room"] = "No room for: {names}. Your own weapons were left alone.",
+
+    ["car.ready"] = "Your patrol car is parked nearby. It is on your map.",
+    ["car.off_duty"] = "Go on duty first.",
+    ["car.busy"] = "Your patrol car is on its way.",
+    ["car.no_road"] = "No road close by. Go outside and try again from the F4 menu.",
+    ["car.failed"] = "The patrol car did not come. Try again from the F4 menu.",
+
     ["module.failed.title"] = "SOMETHING BROKE",
     ["module.failed.body"] = "Part of the mod ({name}) stopped. Please send vise.log.",
 
-    ["menu.help"] = "Duty and settings",
+    ["menu.help"] = "Duty, patrol car and settings",
     ["menu.duty.help"] = "Start or end your shift",
 
+    ["menu.car_bring"] = "Bring my patrol car",
+    ["menu.car_bring.help"] = "Parks it on the road next to you. Only on duty",
+    ["menu.car_next"] = "Patrol car: {car}",
+    ["menu.car_next.help"] = "Choose the next one. Each department remembers its own",
+    ["menu.station_here"] = "Put the station marker here",
+    ["menu.station_here.help"] = "Moves the nearest station's marker to where you stand",
+
+    ["setting.uniform"] = "Wear the uniform on duty",
+    ["setting.uniform.help"] = "Your department's uniform. Off duty you get your own clothes back",
+    ["setting.loadout"] = "Get duty weapons",
+    ["setting.loadout.help"] = "Pistol, taser and baton. Your own weapons are left alone",
+    ["setting.patrol_car"] = "Patrol car waits at the station",
+    ["setting.patrol_car.help"] = "When you start your shift at a station's marker",
+    ["setting.station_icons"] = "Show the stations",
+    ["setting.station_icons.help"] = "Badges on the map and over the station doors",
     ["setting.pause_story"] = "Pause story missions on duty",
     ["setting.pause_story.help"] = "Keeps story missions from starting during a shift",
 

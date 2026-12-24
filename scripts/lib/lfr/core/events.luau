@@ -5,8 +5,14 @@
 -- Events so far:
 --   key.<id>            a binding from data/keys was pressed
 --   duty.toggle         someone asks to go on or off duty
---   duty.changed        { on: boolean, agency: Agency? }
+--   duty.at_station     { agency: string }: the same, asked at a station's marker
+--   duty.changed        { on: boolean, agency: Agency?, station: boolean }
 --   duty.refused        a text id saying why
+--   car.bring           bring the patrol car
+--   car.next            choose the next patrol car
+--   car.chosen          the choice changed
+--   station.move_here   put the nearest station's marker where the player stands
+--   notice              { topic: string, id: string, values: table? }: show this line of text
 --   setting.changed     { id: string, value: boolean }
 --   module.failed       the name of a module that was switched off after repeated errors
 local Log = require("lfr/core/log")

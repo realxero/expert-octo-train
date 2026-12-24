@@ -1,11 +1,12 @@
 --!strict
--- Our page in VISE's F4 menu, under Extensions & Custom Menus: duty and the settings.
+-- Our page in VISE's F4 menu, under Extensions & Custom Menus: duty, the patrol car and the settings.
 local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Settings = require("lfr/core/settings")
 local Text = require("lfr/core/text")
 local List = require("lfr/data/settings")
+local Garage = require("lfr/duty/garage")
 local MenuBridge = require("menu_bridge")
 
 local t = Text.t
@@ -22,6 +23,7 @@ local next_poll = 0.0
 -- The rows show what is true now, also after a change that was refused.
 local function refresh()
     page:set_toggle("duty", State.now.duty.on)
+    page:set_label("car_next", t("menu.car_next", { car = Garage.chosen(State.now.duty.agency).name }))
     for _, s in List do
         page:set_toggle(s.id, Settings.get(s.id))
     end
@@ -36,13 +38,23 @@ function F4Menu.start()
         end
         refresh()
     end)
+    local function action(id: string, label: string, help: string, event: string)
+        page:add_action(id, label, help, function()
+            Events.emit(event)
+        end)
+    end
+    action("car_bring", t("menu.car_bring"), t("menu.car_bring.help"), "car.bring")
+    action("car_next", t("menu.car_next", { car = Garage.chosen(State.now.duty.agency).name }), t("menu.car_next.help"),
+        "car.next")
     for _, s in List do
         page:add_toggle(s.id, t("setting." .. s.id), t("setting." .. s.id .. ".help"), Settings.get(s.id), function(on: boolean)
             Settings.set(s.id, on)
         end)
     end
+    action("station_here", t("menu.station_here"), t("menu.station_here.help"), "station.move_here")
     bridge:sync(true)
     Events.on("duty.changed", refresh)
+    Events.on("car.chosen", refresh)
     Events.on("setting.changed", refresh)
 end
 

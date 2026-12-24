@@ -8,13 +8,14 @@ local state: Types.State = {
     pad = false,
     duty = { on = false, agency = nil, saved_wanted_cap = nil, story_paused = false },
     officers = { marked = {}, groups = {} },
+    kit = { dressed = nil, own_look = nil, armed = nil, given = {}, car = nil },
 }
 
 local State = { now = state }
 
 -- What a hot reload hands to the next version. Plain data only.
 function State.keep(): any
-    return { duty = table.clone(state.duty), officers = state.officers }
+    return { duty = table.clone(state.duty), officers = state.officers, kit = state.kit }
 end
 
 -- Takes over what the previous version kept. Anything unexpected is ignored.
@@ -35,6 +36,17 @@ function State.restore(kept: any): boolean
         for _, g in officers.groups do
             table.insert(state.officers.groups, g)
         end
+    end
+    local kit = kept.kit
+    if type(kit) == "table" then
+        local mine = state.kit
+        if type(kit.dressed) == "string" and type(kit.own_look) == "number" then
+            mine.dressed, mine.own_look = kit.dressed, kit.own_look
+        end
+        if type(kit.armed) == "string" and type(kit.given) == "table" then
+            mine.armed, mine.given = kit.armed, kit.given
+        end
+        mine.car = if type(kit.car) == "string" then kit.car else nil
     end
     return true
 end

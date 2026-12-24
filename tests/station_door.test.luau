@@ -1,0 +1,103 @@
+--!nonstrict
+-- The icons on the map and the prompt at the door, with a stand-in for the game's UI.
+local T = require("vise_test")
+local GameUI = require("game_ui")
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Settings = require("lfr/core/settings")
+local Agencies = require("lfr/data/agencies")
+local Places = require("lfr/duty/places")
+local Native = require("lfr/world/native")
+local Stations = require("lfr/duty/stations")
+
+local blips, count, prompts, asked = {}, 0, {}, {}
+local at, driving = { 0, 0, 0 }, nil
+GameUI.update = function() end
+GameUI.map.sprite = function() return 1 end
+GameUI.map.style = function() return 2 end
+GameUI.blip = function(o)
+    count += 1
+    blips[count] = o
+    return count
+end
+GameUI.remove_blip = function(id) blips[id] = nil end
+GameUI.prompt_at = function(x, _, _, text, press)
+    local p = { x = x, text = text, press = press, there = true }
+    function p:exists() return self.there end
+    function p:remove() self.there = false end
+    table.insert(prompts, p)
+    return p
+end
+Native.position = function() return at[1], at[2], at[3] end
+Native.vehicle = function() return driving end
+Events.on("duty.at_station", function(e) table.insert(asked, e.agency) end)
+
+local function on_map()
+    local n = 0
+    for _ in blips do n += 1 end
+    return n
+end
+local function shown()
+    local p = prompts[#prompts]
+    return if p ~= nil and p.there then p else nil
+end
+
+State.now.player.ped, State.now.player.visible = T.handle(1), true
+Stations.start()
+
+T.test("every station is on the map once, by its name", function()
+    Stations.tick(1)
+    Stations.tick(1)
+    T.equal(on_map(), #Agencies.places)
+    T.equal(blips[1].text, "Key Lento Police Department")
+    T.equal(blips[1].style, 2)
+    T.equal(shown(), nil)
+end)
+
+T.test("the door asks to go on duty, then to go off duty, and not from a car", function()
+    local hamlet = Places.nearest(-2662, -3541)
+    at = { hamlet.x + 2, hamlet.y, hamlet.z }
+    Stations.tick(1)
+    Stations.tick(1)
+    T.equal(#prompts, 1)
+    T.equal(shown().text, "Go on duty")
+    shown().press()
+    T.equal(asked, { "hpd" })
+    State.now.duty.on = true
+    Events.emit("duty.changed", { on = true })
+    Stations.tick(1)
+    T.equal(shown().text, "Go off duty")
+    driving = T.handle(9)
+    Stations.tick(1)
+    T.equal(shown(), nil)
+    driving = nil
+    State.now.duty.on = false
+end)
+
+T.test("another floor is not the door", function()
+    at[3] += 20
+    Stations.tick(1)
+    T.equal(shown(), nil)
+    at[3] -= 20
+end)
+
+T.test("the marker moves to where you stand, with its icon", function()
+    at[1] += 10
+    Events.emit("station.move_here")
+    Stations.tick(1)
+    T.equal(on_map(), #Agencies.places)
+    T.near(blips[count].coords.x, at[1])
+    T.near(shown().x, at[1])
+end)
+
+T.test("icons can be switched off, and nothing stays behind when the mod goes", function()
+    Settings.set("station_icons", false)
+    Stations.tick(1)
+    T.equal(on_map(), 0)
+    T.truthy(shown()) -- the door still works
+    Settings.set("station_icons", true)
+    Stations.tick(1)
+    Stations.stop("reload")
+    T.equal(on_map(), 0)
+    T.equal(shown(), nil)
+end)

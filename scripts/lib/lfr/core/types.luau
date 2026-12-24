@@ -24,6 +24,17 @@ export type State = {
         marked: { [string]: number }, -- officer -> the player's group that cannot hurt them
         groups: { { ours: number, theirs: number, to_them: number, to_us: number } },
     },
+    -- What you were handed for the shift and give back afterwards.
+    kit: {
+        -- owner: duty/uniform
+        dressed: string?, -- the ped who wears the uniform
+        own_look: number?, -- outfit collection with their own clothes
+        -- owner: duty/gear
+        armed: string?, -- the ped who got the weapons
+        given: { number }, -- weapons handed out, not the ones they already had
+        -- owner: duty/car
+        car: string?, -- the patrol car
+    },
 }
 
 -- A module. `start` runs once on the first tick, `tick` every tick, `stop` when the script goes away.
@@ -55,10 +66,28 @@ export type Agency = {
     kind: string, -- "police" or "sheriff"
 }
 
+-- A police station.
 export type Place = {
+    id: string,
     agency: string,
     x: number,
     y: number,
+    z: number,
+}
+
+-- One row of data/cars.
+export type Car = {
+    id: string,
+    name: string,
+    model: string, -- the game's name for the model
+    preset: number, -- the game's own police version of it: paint, light bar, equipment
+}
+
+-- One row of data/loadout.
+export type Weapon = {
+    hash: number,
+    name: string,
+    ammo: number?, -- rounds, nil = takes none
 }
 
 return {}

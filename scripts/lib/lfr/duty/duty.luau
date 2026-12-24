@@ -7,6 +7,7 @@ local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Settings = require("lfr/core/settings")
 local Agencies = require("lfr/data/agencies")
+local Places = require("lfr/duty/places")
 local Native = require("lfr/world/native")
 
 local Duty: Types.Module = { name = "duty" }
@@ -110,7 +111,8 @@ local function refusal(ped: string?): string?
     return nil
 end
 
-local function go_on()
+-- `at`: the agency whose station marker was used, nil from the menu or a key.
+local function go_on(at: string?)
     local ped = State.now.player.ped
     local why = refusal(ped)
     if why ~= nil or ped == nil then
@@ -121,34 +123,42 @@ local function go_on()
     local ok, cap = Native.call("PLAYER::GET_MAX_WANTED_LEVEL", "->i32")
     duty.saved_wanted_cap = if ok and type(cap) == "number" and cap > 0 then cap else DEFAULT_WANTED_CAP
     local x, y = Native.position(ped)
-    local agency = if x ~= nil and y ~= nil then Agencies.nearest(x, y) else nil
+    local place = if at == nil and x ~= nil and y ~= nil then Places.nearest(x, y) else nil
+    local agency = Agencies.get(at or (if place ~= nil then place.agency else nil))
     duty.agency = if agency ~= nil then agency.id else nil
     duty.on = true
     next_protect = PROTECT_S
     start_clearing(ped)
     protect(ped)
     Log.info("duty: on, " .. (if agency ~= nil then agency.name else "no agency"))
-    Events.emit("duty.changed", { on = true, agency = agency })
+    Events.emit("duty.changed", { on = true, agency = agency, station = at ~= nil })
 end
 
 local function go_off()
     duty.on, duty.agency = false, nil
     give_back(State.now.player.ped)
     Log.info("duty: off")
-    Events.emit("duty.changed", { on = false, agency = nil })
+    Events.emit("duty.changed", { on = false, agency = nil, station = false })
 end
 
-local function toggle()
+local function toggle(at: string?)
     if duty.on then
         go_off()
     else
-        go_on()
+        go_on(at)
     end
 end
 
 function Duty.start()
-    Events.on("key.duty", toggle)
-    Events.on("duty.toggle", toggle)
+    Events.on("key.duty", function()
+        toggle(nil)
+    end)
+    Events.on("duty.toggle", function()
+        toggle(nil)
+    end)
+    Events.on("duty.at_station", function(e: any)
+        toggle(e.agency)
+    end)
     if duty.on then
         Log.info("duty: still on after the reload")
     end

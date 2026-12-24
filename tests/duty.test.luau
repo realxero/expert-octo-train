@@ -40,9 +40,23 @@ T.test("Alt+P goes on duty: nearest agency, no wanted level, police calm, story 
     T.equal(last("PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b")[2], true)
     T.equal(last("MISC::SET_MISSION_FLAG", "b")[1], true)
     T.assert_called("PLAYER::CLEAR_PLAYER_WANTED_LEVEL")
+    T.wait(800)
     T.equal(last("LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED", "h,b")[2], true)
     T.wait(2000)
     T.logged("notice: ON DUTY: On duty with Vice City Police Department.")
+end)
+
+T.test("stars from before the shift are cleared first, and only then the wanted system goes off", function()
+    press_duty() -- off
+    T.fake("PLAYER::GET_PLAYER_WANTED_LEVEL", "i32", 2)
+    press_duty() -- on, with two stars
+    T.wait(1000)
+    T.equal(last("LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED", "h,b")[2], false) -- still on: it can clear them
+    T.assert_called("LAW::_END_LAW_RESPONSE_FOR_PED")
+    T.equal(last("PLAYER::SET_PLAYER_WANTED_LEVEL", "h,i32")[2], 0)
+    T.fake("PLAYER::GET_PLAYER_WANTED_LEVEL", "i32", 0)
+    T.wait(300)
+    T.equal(last("LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED", "h,b")[2], true)
 end)
 
 T.test("the protection is set again and again, the game resets it", function()
@@ -58,7 +72,9 @@ T.test("a star that comes up anyway is cleared at once, not at the next turn", f
     T.wait(300)
     T.truthy(T.call_count("PLAYER::CLEAR_PLAYER_WANTED_LEVEL") - before >= 5)
     T.fake("PLAYER::GET_PLAYER_WANTED_LEVEL", "i32", 0)
-    T.logged("1 star(s) came up on duty")
+    T.logged("star(s) came up on duty")
+    T.wait(1000)
+    T.equal(last("LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED", "h,b")[2], true)
 end)
 
 T.test("after a character switch the wanted system watches the old ped again", function()

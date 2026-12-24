@@ -13,9 +13,12 @@ local Duty: Types.Module = { name = "duty" }
 
 local PROTECT_S = 0.3 -- the game resets the wanted limit and the police bit by itself, so they are set again
 local DEFAULT_WANTED_CAP = 5
+local CLEAR_MIN_S = 0.5 -- old stars get at least this long to go away...
+local CLEAR_MAX_S = 3 -- ...and at most this long
 
 local duty = State.now.duty
 local next_protect = 0.0
+local clearing: number? = nil -- seconds since we started to clear stars, nil = no stars to clear
 local exempt: string? = nil -- the ped the wanted system ignores because of us
 
 -- Switches the wanted system off for one ped. Clearing the stars alone is not enough: a police station gives a new one
@@ -44,8 +47,38 @@ local function pause_story(on: boolean)
     end
 end
 
+-- Stars from before the shift. The wanted system must still be on for this: switched off, it freezes the stars as they
+-- are and the officers keep coming (seen in game, 2026-12-23).
+local function start_clearing(ped: string)
+    clearing = 0
+    exempt_from_wanted(nil)
+    Native.call("LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED", "h,b->", ped, false)
+    Native.call("LAW::_END_LAW_RESPONSE_FOR_PED", "h->", ped)
+end
+
+local function stars_of(ped: string): number
+    local ok, stars = Native.call("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", ped)
+    return if ok and type(stars) == "number" then stars else 0
+end
+
+-- One tick of clearing. Done when the game says there are none left.
+local function clear_stars(ped: string, dt: number)
+    local t = (clearing or 0) + dt
+    clearing = t
+    local stars = stars_of(ped)
+    Native.call("PLAYER::SET_PLAYER_WANTED_LEVEL", "h,i32->", ped, 0)
+    Native.call("PLAYER::CLEAR_PLAYER_WANTED_LEVEL", "h->", ped)
+    if (stars == 0 and t >= CLEAR_MIN_S) or t >= CLEAR_MAX_S then
+        clearing = nil
+        exempt_from_wanted(ped)
+        Log.info(string.format("duty: wanted system off after %.1f s, stars left: %d", t, stars))
+    end
+end
+
 local function protect(ped: string)
-    exempt_from_wanted(ped)
+    if clearing == nil then
+        exempt_from_wanted(ped)
+    end
     Native.call("PLAYER::SET_MAX_WANTED_LEVEL", "i32->", 0)
     Native.call("PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", ped, true)
     Native.call("PLAYER::CLEAR_PLAYER_WANTED_LEVEL", "h->", ped)
@@ -53,6 +86,7 @@ local function protect(ped: string)
 end
 
 local function give_back(ped: string?)
+    clearing = nil
     exempt_from_wanted(nil)
     if ped ~= nil then
         -- also when `exempt` is empty: the version before a reload may have set it
@@ -91,6 +125,7 @@ local function go_on()
     duty.agency = if agency ~= nil then agency.id else nil
     duty.on = true
     next_protect = PROTECT_S
+    start_clearing(ped)
     protect(ped)
     Log.info("duty: on, " .. (if agency ~= nil then agency.name else "no agency"))
     Events.emit("duty.changed", { on = true, agency = agency })
@@ -128,10 +163,11 @@ function Duty.tick(dt: number)
     if ped == nil then
         return
     end
-    local ok, stars = Native.call("PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", ped)
-    if ok and type(stars) == "number" and stars > 0 then
-        Log.once("duty.stars", "duty: " .. stars .. " star(s) came up on duty, cleared")
-        next_protect = 0
+    if clearing ~= nil then
+        clear_stars(ped, dt)
+    elseif stars_of(ped) > 0 then
+        Log.once("duty.stars", "duty: star(s) came up on duty, clearing them")
+        start_clearing(ped)
     end
     if next_protect <= 0 then
         next_protect = PROTECT_S

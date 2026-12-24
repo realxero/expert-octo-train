@@ -19,6 +19,7 @@ Runner.add(require("lfr/world/player"))
 Runner.add(require("lfr/core/device"))
 Runner.add(require("lfr/ui/notices"))
 Runner.add(require("lfr/duty/duty"))
+Runner.add(require("lfr/duty/officers"))
 Runner.add(require("lfr/ui/f4_menu"))
 Runner.add({ name = "keybinds", tick = Keybinds.tick }) -- last, so every module already listens
 

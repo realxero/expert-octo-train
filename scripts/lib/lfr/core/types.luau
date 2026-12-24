@@ -19,6 +19,11 @@ export type State = {
         saved_wanted_cap: number?, -- the game's wanted limit before duty, given back afterwards
         story_paused: boolean, -- we set the mission flag, so we must clear it
     },
+    -- owner: duty/officers. What was changed on duty and must be undone.
+    officers: {
+        marked: { [string]: number }, -- officer -> the player's group that cannot hurt them
+        groups: { { ours: number, theirs: number, to_them: number, to_us: number } },
+    },
 }
 
 -- A module. `start` runs once on the first tick, `tick` every tick, `stop` when the script goes away.

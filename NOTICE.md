@@ -8,6 +8,7 @@ Taken over from them so far, changed and translated in December 2026:
 
 - the way saved data is written one value at a time (`core/store.luau`)
 - the agencies and the coordinates of stations and impound lots (`data/agencies.luau`)
+- the list of uniformed officer models (`data/officer_models.luau`) and the idea of keeping officers calm (`duty/officers.luau`)
 - the police protection on duty and the story pause (`duty/duty.luau`)
 - the key and controller layout (`data/keys.luau`)
 

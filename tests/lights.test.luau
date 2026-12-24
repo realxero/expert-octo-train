@@ -1,5 +1,5 @@
 --!nonstrict
--- The light bar, the siren and the yellow arrow, with a stand-in for the car.
+-- The light bar, the siren and the yellow lamps, with a stand-in for the car.
 local T = require("vise_test")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
@@ -10,7 +10,7 @@ local Arrow = require("lfr/duty/arrow")
 
 local ME, CAR = T.handle(1), T.handle(2)
 local car = { bar = 0, siren = false, muted = false, left = false, right = false }
-local driving, police, glow, chirps = CAR, true, {}, 0
+local driving, police, chirps, blocked = CAR, true, 0, 0
 local notices = {}
 Events.on("notice", function(e) table.insert(notices, e.id) end)
 
@@ -21,14 +21,13 @@ Native.model = function() return "0xBF0A70C52349C98F" end -- vise-validate: mode
 Parts.is_emergency = function() return police end
 Native.call = function(name, _, _, a, b, c)
     if name == "AUDIO::BLIP_SIREN" then chirps += 1
-    elseif name == "VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE" then car.bar = a
+    elseif name == "VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE" then car.bar, car.side = a, b
     elseif name == "VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS" then car.siren = a
     elseif name == "VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS" then car.muted = a
     elseif name == "VEHICLE::IS_VEHICLE_SIREN_ON" then return true, car.siren or car.bar > 0
     elseif name == "VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON" then return true, car.siren and not car.muted
     elseif name == "VEHICLE::_GET_LIGHTS_STATE" then return true, if a == 0xE91D4563 then car.left else car.right
-    elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then return true, a, b, c
-    elseif name == "GRAPHICS::DRAW_LIGHT_WITH_RANGE" then table.insert(glow, a)
+    elseif name == "PAD::DISABLE_CONTROL_ACTION" then blocked += 1
     end
     return true, nil
 end
@@ -126,32 +125,74 @@ T.test("lights: the end of the shift switches them off", function()
     T.equal(car.bar, 0)
 end)
 
-T.test("arrow: lamps run to the side of the blinker, both ways for both", function()
-    T.equal(Arrow.lit("right", 2), { 1, 2, 3 })
-    T.equal(Arrow.lit("left", 2), { 8, 7, 6 })
-    T.equal(Arrow.lit("split", 1), { 4, 5, 3, 6 })
-    T.equal(#Arrow.lit("right", 9), 8)
-    T.equal(#Arrow.lit("right", 12), 0)
-end)
-
-T.test("arrow: comes with the blinker and goes with it", function()
-    run(Arrow, 1)
-    T.equal(#glow, 0)
+T.test("yellow lamps: with the blinker while the bar is on, then the old pattern again", function()
+    State.now.duty.on = true
     car.left = true
-    run(Arrow, 1)
-    T.truthy(#glow > 5)
+    run(Arrow, 0.5); run(Lights, 2)
+    T.equal(car.bar, 0) -- the bar is off: a blinker is only a blinker
     car.left = false
-    run(Arrow, 2)
-    table.clear(glow)
-    run(Arrow, 1)
-    T.equal(#glow, 0)
+    Events.emit("key.light_pattern")
+    run(Lights, 2)
+    Events.emit("key.light_pattern")
+    run(Lights, 2)
+    local before = car.bar
+    T.truthy(before ~= Arrow.PATTERN)
+    car.left = true
+    for _ = 1, 40 do Arrow.tick(0.05); Lights.tick(0.05) end
+    T.equal(car.bar, Arrow.PATTERN)
+    T.equal(car.side, 1)
+    car.left = false
+    for _ = 1, 60 do Arrow.tick(0.05); Lights.tick(0.05) end
+    T.equal(car.bar, before)
+    T.equal(loud(), false)
 end)
 
-T.test("arrow: set by hand it stays on after you get out", function()
+T.test("yellow lamps: the siren is not interrupted", function()
+    Events.emit("key.siren")
+    run(Lights, 3)
+    local with = car.bar
+    car.right = true
+    for _ = 1, 40 do Arrow.tick(0.05); Lights.tick(0.05) end
+    T.equal(car.bar, with)
+    T.equal(loud(), true)
+    car.right = false
+    for _ = 1, 40 do Arrow.tick(0.05); Lights.tick(0.05) end
+    Events.emit("key.lights"); Events.emit("key.lights")
+    run(Lights, 1)
+    T.equal(car.bar, 0)
+end)
+
+T.test("yellow lamps: set by hand they come without the bar, and stay when you get out", function()
     Events.emit("arrow.next")
     T.equal(Arrow.setting(), "left")
-    driving, State.now.kit.car = nil, CAR
-    table.clear(glow)
-    run(Arrow, 1)
-    T.truthy(#glow > 5)
+    for _ = 1, 40 do Arrow.tick(0.05); Lights.tick(0.05) end
+    T.equal(car.bar, Arrow.PATTERN)
+    driving = nil
+    run(Lights, 2)
+    T.equal(car.bar, Arrow.PATTERN)
+    for _ = 1, 4 do Events.emit("arrow.next") end -- round to "with the blinker"
+    run(Lights, 1)
+    T.equal(car.bar, 0)
+    driving = CAR
+end)
+
+T.test("the game's own button is kept off L3 in a police car, and nowhere else", function()
+    local pad = State.now.pad
+    State.now.pad, blocked = true, 0
+    run(Lights, 0.2)
+    T.truthy(blocked > 0)
+    driving, police, blocked = T.handle(9), false, 0
+    run(Lights, 0.2)
+    T.equal(blocked, 0)
+    driving, police, State.now.pad = CAR, true, pad
+end)
+
+T.test("lights: what the game switched on by itself is switched off again", function()
+    Events.emit("key.lights")
+    run(Lights, 0.3)
+    car.siren, car.muted = true, false
+    run(Lights, 2.5)
+    T.equal(loud(), false)
+    Events.emit("key.lights")
+    run(Lights, 1)
 end)

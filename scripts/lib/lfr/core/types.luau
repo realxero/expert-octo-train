@@ -26,13 +26,15 @@ export type State = {
     },
     -- What you were handed for the shift and give back afterwards.
     kit: {
+        -- owner: duty/body
+        changing: boolean, -- the player is about to get another body: hand out nothing yet
+        body: { own: string, officer: string }?, -- playing as an officer, `own` waits out of sight
         -- owner: duty/uniform
         dressed: string?, -- the ped who wears the uniform
         own_look: number?, -- outfit collection with their own clothes
         -- owner: duty/gear
         armed: string?, -- the ped who got the weapons
         given: { number }, -- weapons handed out, not the ones they already had
-        swapped: number?, -- a handgun of theirs that made room for the taser, given back afterwards
         -- owner: duty/car
         car: string?, -- the patrol car
     },

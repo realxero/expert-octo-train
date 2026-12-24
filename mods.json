@@ -2,7 +2,7 @@
   "schema": "vise.mod_package.v1",
   "id": "leonida-first-responder",
   "name": "Leonida First Responder",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "author": "realxero (Nate), building on Leonida Dispatch by Fritix and Leonida Patrol by Zockernext",
   "description": "Police career mod for GTA VI, in English: patrol, traffic stops, callouts, pursuits and backup.",
   "type": "luau",
@@ -11,7 +11,6 @@
   "files": [
     "scripts/lfr.luau",
     "scripts/lfr/icons/car.png",
-    "scripts/lfr/icons/lamp.png",
     "scripts/lfr/icons/police.png",
     "scripts/lfr/icons/sheriff.png",
     "scripts/lib/lfr/core/device.luau",
@@ -35,6 +34,7 @@
     "scripts/lib/lfr/data/settings.luau",
     "scripts/lib/lfr/data/uniforms.luau",
     "scripts/lib/lfr/duty/arrow.luau",
+    "scripts/lib/lfr/duty/body.luau",
     "scripts/lib/lfr/duty/car.luau",
     "scripts/lib/lfr/duty/duty.luau",
     "scripts/lib/lfr/duty/garage.luau",
@@ -55,6 +55,7 @@
     "scripts/lib/lfr/world/icons.luau",
     "scripts/lib/lfr/world/native.luau",
     "scripts/lib/lfr/world/nearby.luau",
-    "scripts/lib/lfr/world/player.luau"
+    "scripts/lib/lfr/world/player.luau",
+    "scripts/lib/lfr/world/trash.luau"
   ]
 }

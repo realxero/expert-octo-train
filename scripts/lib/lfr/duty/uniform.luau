@@ -297,7 +297,7 @@ local function step_load(j: Job, dt: number)
 end
 
 local function wanted(): boolean
-    return duty.on and Settings.get("uniform")
+    return duty.on and Settings.get("uniform") and not kit.changing and kit.body == nil
 end
 
 function Uniform.start()

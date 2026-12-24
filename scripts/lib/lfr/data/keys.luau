@@ -5,7 +5,7 @@
 -- pad  "LB+DPAD_UP"       fires when the D-pad goes down while LB is held
 --      "DPAD_RIGHT"       a tap: fires on release, before the hold time is up
 --      "hold DPAD_RIGHT"  fires once after the hold time
---      "double R3"        two quick taps; the single tap of that button then waits a moment
+--      "double L3"        two quick taps; the single tap of that button then waits a moment
 -- ready = false reserves a combination for a feature that comes in a later step. Nothing listens to it yet.
 -- Each id needs a line key.<id> in text/en.
 --
@@ -19,10 +19,10 @@ local list: { Types.Binding } = {
     -- step 2: traffic stop
     { id = "stop", key = "Alt+R", pad = "LB+DPAD_UP", ready = false },
     { id = "computer", key = "Alt+C", pad = nil, ready = false },
-    -- R3 as Nate wants it. In a car the game uses it to look behind; duty/lights asks for that to stay off.
-    { id = "lights", key = "Q", pad = "R3", ready = true },
-    { id = "code3", key = nil, pad = "hold R3", ready = true },
-    { id = "chirp", key = "Shift+G", pad = "double R3", ready = true },
+    -- L3 is the horn; in a police car on duty it works the lights instead (duty/lights keeps the game off it).
+    { id = "lights", key = "Q", pad = "L3", ready = true },
+    { id = "code3", key = nil, pad = "hold L3", ready = true },
+    { id = "chirp", key = "Shift+G", pad = "double L3", ready = true },
     { id = "light_pattern", key = "Shift+Q", pad = nil, ready = true },
     { id = "siren", key = "G", pad = nil, ready = true },
     -- step 3: arrest

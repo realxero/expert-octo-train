@@ -29,6 +29,7 @@ type Parked = { look: Types.Look, n: number, m: number } -- how many of them, an
 
 local looks: { [string]: { Types.Look } } = {} -- agency id -> looks
 local parked: { [string]: { Parked } } = {}
+local ours: { [string]: boolean } = {} -- cars the mod made: nothing to learn from them
 local models: { [string]: boolean } = {} -- the models of data/cars
 local seen: { [string]: boolean } = {}
 local seen_count = 0
@@ -124,10 +125,9 @@ function RealCars.of(agency: string?): { Types.Look }
     return list
 end
 
--- dark = true also takes one without lights, if a light bar is known for it.
-local function read(car: string, dark: boolean?): Types.Look?
+local function read(car: string): Types.Look?
     local model, livery = Native.model(car), Parts.livery(car)
-    if model == nil or livery == nil or not (Parts.is_emergency(car) or (dark and Parts.takes_lights(car))) then
+    if model == nil or livery == nil or not Parts.is_emergency(car) then
         return nil
     end
     local parts = Parts.all(car)
@@ -211,6 +211,10 @@ local function note_parked(car: string, look: Types.Look)
     Events.emit("car.chosen")
 end
 
+function RealCars.mine(car: string)
+    ours[car] = true
+end
+
 -- Looks at up to `limit` police cars that were not looked at yet: reading the parts takes the game a moment.
 function RealCars.look(limit: number)
     local me = State.now.player.ped
@@ -225,7 +229,7 @@ function RealCars.look(limit: number)
         if limit <= 0 then
             return
         end
-        if not seen[car] and car ~= State.now.kit.car then
+        if not seen[car] and not ours[car] then
             local driver = Native.driver(car)
             local agency: string?, is_parked = nil, false
             if driver == nil then
@@ -239,7 +243,7 @@ function RealCars.look(limit: number)
                 seen[car] = true
                 seen_count += 1
                 limit -= 1
-                local look = read(car, is_parked)
+                local look = read(car)
                 if look ~= nil and agency ~= nil then
                     keep(agency, look, false)
                 elseif look ~= nil then
@@ -261,7 +265,7 @@ local function copy()
     for _, car in Nearby.vehicles(me) do
         local cx, cy = Native.position(car)
         -- never your own patrol car: from inside it that would always be the closest
-        if car ~= State.now.kit.car and x ~= nil and y ~= nil and cx ~= nil and cy ~= nil and Parts.livery(car) ~= nil then
+        if not ours[car] and x ~= nil and y ~= nil and cx ~= nil and cy ~= nil and Parts.livery(car) ~= nil then
             local d = math.sqrt((cx - x) ^ 2 + (cy - y) ^ 2)
             if d < best_d then
                 best, best_d = car, d

@@ -10,6 +10,7 @@ local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Native = require("lfr/world/native")
 local Parts = require("lfr/world/car_parts")
+local Arrow = require("lfr/duty/arrow")
 
 local Lights: Types.Module = { name = "lights" }
 
@@ -26,14 +27,16 @@ local pattern = 0 -- 0 = off
 local sound = false
 local favourite = 1
 local next_mute, check = 0.0, 0.0
+local amber: string? = nil -- the yellow lamps that are on: "left", "right", "split"
+local fixes = 0
 local steps: { { wait: number, go: (string) -> () } } = {}
 
 local function say(id: string)
     Events.emit("notice", { topic = "lights", id = id })
 end
 
-local function bar(c: string, n: number)
-    Native.call("VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE", "h,i32,i32,i32->", c, n, 0, 0)
+local function bar(c: string, n: number, side: number?)
+    Native.call("VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE", "h,i32,i32,i32->", c, n, side or 0, 0)
 end
 
 local function mute(c: string, on: boolean)
@@ -81,7 +84,7 @@ local function current(): string?
 end
 
 local function settled()
-    check = CHECK_S
+    check, fixes = CHECK_S, 0
     Log.info(string.format("lights: pattern %d, siren %s", pattern, tostring(sound)))
 end
 
@@ -90,13 +93,13 @@ local function off(c: string)
     bar(c, 0)
     switch(c, false)
     Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", c, false)
-    pattern, sound = 0, false
+    pattern, sound, amber = 0, false, nil
 end
 
 local function flash(c: string, n: number)
     engine(c)
     Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", c, true)
-    pattern, favourite = n, n
+    pattern, favourite, amber = n, n, nil
     bar(c, n)
     mute(c, not sound)
     next_mute = MUTE_S
@@ -197,27 +200,90 @@ function Lights.start()
     Events.on("key.code3", toggle_both)
     Events.on("key.chirp", chirp)
     Events.on("duty.changed", function(e: any)
-        if not e.on and car ~= nil and Native.exists(car) and pattern > 0 then
+        if not e.on and car ~= nil and Native.exists(car) and (pattern > 0 or amber ~= nil) then
             off(car)
         end
     end)
 end
 
--- R3 looks behind in a car. While it works the lights the game is asked to leave it alone, which holds for one tick.
-local LOOK_BEHIND = { vise.joaat("INPUT_VEH_LOOK_BEHIND"), vise.joaat("INPUT_LOOK_BEHIND") }
+-- L3 is the horn, and in a police car the game's own light bar button. On duty it is ours, so the game is asked to leave
+-- it alone, which holds for one tick.
+local HORN = vise.joaat("INPUT_VEH_HORN")
+local seat: string? = nil
+local seat_is_police = false
+
+local function take_horn(me: string)
+    local c = Native.vehicle(me)
+    if c ~= seat then
+        seat = c
+        seat_is_police = c ~= nil and (c == State.now.kit.car or Parts.is_emergency(c))
+    end
+    if seat_is_police then
+        Native.call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, HORN, true)
+    end
+end
+
+-- The yellow lamps while the blinker or the menu wants them, and the flash pattern from before afterwards. Not with the
+-- siren on: changing the pattern would interrupt it.
+local function follow_arrow(c: string)
+    if sound then
+        return
+    end
+    local want = Arrow.wanted(c, pattern > 0)
+    if want == amber then
+        return
+    end
+    bar(c, 0)
+    amber = want
+    if want == nil and pattern == 0 then
+        switch(c, false)
+        return
+    end
+    table.insert(steps, { wait = LONG_S, go = function(now: string)
+        if amber ~= nil then
+            engine(now)
+            bar(now, Arrow.PATTERN, Arrow.SIDE[amber])
+        else
+            bar(now, pattern)
+        end
+        mute(now, true)
+        Log.info(string.format("lights: yellow lamps %s", amber or "off"))
+    end })
+end
+
+-- What the car really does. The game's own button can have changed it at the same time.
+local function compare(c: string)
+    local lit, loud = is_on(c)
+    Log.info(string.format("lights: the car says lit %s, loud %s", tostring(lit), tostring(loud)))
+    if fixes >= 2 or (loud == sound and (lit or pattern == 0) and (pattern > 0 or amber ~= nil or not lit)) then
+        return
+    end
+    fixes += 1
+    check = CHECK_S
+    if pattern == 0 and amber == nil then
+        off(c)
+    elseif loud and not sound then
+        mute(c, true)
+    elseif not lit then
+        bar(c, pattern)
+    end
+end
 
 function Lights.tick(dt: number)
     local c = car
     local me = State.now.player.ped
-    if c ~= nil and me ~= nil and duty.on and State.now.pad and Native.vehicle(me) == c then
-        for _, action in LOOK_BEHIND do
-            Native.call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, action, false)
-        end
+    if me ~= nil and duty.on and State.now.pad then
+        take_horn(me)
+    end
+    if c == nil and me ~= nil and duty.on and Arrow.setting() ~= "auto" and Arrow.setting() ~= "off" and State.now.kit.car ~= nil
+        and Native.vehicle(me) == State.now.kit.car then
+        car, pattern, sound = State.now.kit.car, 0, false
+        return
     end
     if c == nil then
         return
     elseif not Native.exists(c) then
-        car, pattern, sound = nil, 0, false
+        car, pattern, sound, amber = nil, 0, false, nil
         table.clear(steps)
         return
     end
@@ -230,7 +296,7 @@ function Lights.tick(dt: number)
         end
         return
     end
-    if pattern > 0 and not sound then
+    if (pattern > 0 or amber ~= nil) and not sound then
         next_mute -= dt
         if next_mute <= 0 then
             next_mute = MUTE_S
@@ -240,14 +306,15 @@ function Lights.tick(dt: number)
     if check > 0 then
         check -= dt
         if check <= 0 then
-            local lit, loud = is_on(c)
-            Log.info(string.format("lights: the car says lit %s, loud %s", tostring(lit), tostring(loud)))
+            compare(c)
         end
+    elseif duty.on then
+        follow_arrow(c)
     end
 end
 
 function Lights.stop(reason: string)
-    if reason ~= "shutdown" and car ~= nil and pattern > 0 and Native.exists(car) then
+    if reason ~= "shutdown" and car ~= nil and (pattern > 0 or amber ~= nil) and Native.exists(car) then
         off(car)
     end
 end

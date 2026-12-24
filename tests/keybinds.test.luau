@@ -28,14 +28,14 @@ T.test("a double tap is its own combination", function()
     T.equal(#Keybinds.problems({ row("a", "triple R3") }), 1)
 end)
 
-T.test("R3: one tap, two taps and holding are three different things", function()
+T.test("L3: one tap, two taps and holding are three different things", function()
     local Events = require("lfr/core/events")
     local got = {}
     for _, id in { "lights", "code3", "chirp" } do
         Events.on("key." .. id, function() table.insert(got, id) end)
     end
     local function press(on, s)
-        if on then T.pad_hold("R3") else T.pad_release("R3") end
+        if on then T.pad_hold("L3") else T.pad_release("L3") end
         for _ = 1, math.ceil(s / 0.05) do Keybinds.tick(0.05) end
     end
     press(true, 0.1); press(false, 0.1)

@@ -34,6 +34,7 @@ Native.call = function(name, _, ...)
     return true, f(...)
 end
 Native.exists = function(h) return world.gone[h] ~= true end
+local Trash = require("lfr/world/trash")
 Native.delete = function(h) world.gone[h] = true end
 Native.let_go = function(h) world.let_go[h] = true end
 Native.is_dead = function() return false end
@@ -66,7 +67,7 @@ local WARDROBE = {
 
 local function fresh()
     calls, notices = {}, {}
-    world = { paint = {}, frozen = {}, parts = {}, drivers = {}, gone = {}, let_go = {}, models = {}, at = {}, people = {}, cars = {}, driving = nil, looks = {}, next = 100,
+    world = { frozen = {}, parts = {}, drivers = {}, gone = {}, let_go = {}, models = {}, at = {}, people = {}, cars = {}, driving = nil, looks = {}, next = 100,
         rack = {}, room = {}, hand = nil, spawned = nil, factory = {},
         worn = {
             [ME] = { "0x00000001000000A1", "0x00000001000000A2", "0x00000001000000A3", "0x00000001000000A4",
@@ -184,8 +185,14 @@ Parts.livery = function(car) -- parts from 900 on are liveries here
     end
     return nil
 end
-Parts.paint = function(car) return world.paint[car] end
-Parts.takes_lights = function() return false end
+Parts.paint = function(car)
+    for _, p in world.parts[car] or {} do
+        if p >= 40 and p < 50 then return p end
+    end
+    return nil
+end
+Parts.rgb = function() return "" end
+Parts.coat = function(car) return { [Parts.PAINT] = Parts.paint(car), [Parts.LIVERY] = Parts.livery(car) } end
 Parts.missing_lights = function() return world.dark or {} end
 Parts.is_emergency = function(car) return world.parts[car] ~= nil end
 Parts.remove = function(car, p) table.remove(world.parts[car], table.find(world.parts[car], p)) end
@@ -323,22 +330,18 @@ T.test("gear: handed out once, and only that is taken back", function()
     T.equal(#kit.given, 0)
 end)
 
-T.test("gear: the game keeps the taser back: asked again later, and you are told both times", function()
+T.test("gear: the game gives no taser to story characters: you are told once how to get one", function()
     fresh()
     world.room[TASER] = 9
-    shift(true, "hpd")
-    run(Gear, 6)
-    T.equal(#kit.given, 2)
-    T.truthy(world.rack[PISTOL])
-    T.equal(notices, { "gear.taser_later" })
-    T.truthy(calls["WEAPON::_SET_ALLOW_WEAPON_FOR_PED"])
-    world.room[TASER] = nil
-    run(Gear, 25)
-    T.truthy(world.rack[TASER])
-    T.equal(notices[2], "gear.taser_ready")
-    shift(false)
-    run(Gear, 6)
-    T.equal(next(world.rack), nil)
+    for i = 1, 2 do
+        shift(true, "hpd")
+        run(Gear, 6)
+        T.equal(#kit.given, 2)
+        T.equal(notices, { "gear.taser_officer" })
+        shift(false)
+        run(Gear, 6)
+        T.equal(next(world.rack), nil)
+    end
 end)
 
 T.test("gear: no place for the baton", function()
@@ -378,33 +381,6 @@ T.test("gear: with a handgun of your own you get the taser and no second pistol"
     restore()
 end)
 
-T.test("gear: with two handguns of your own, the pistol makes room for the taser and comes back", function()
-    fresh()
-    world.rack[PISTOL], world.rack[ES9] = true, true
-    local restore = two_places()
-    shift(true, "hpd")
-    run(Gear, 12)
-    T.truthy(world.rack[TASER] and world.rack[ES9] and world.rack[BATON])
-    T.equal(world.rack[PISTOL], nil)
-    T.equal(kit.swapped, PISTOL)
-    T.equal(#notices, 0)
-    shift(false)
-    run(Gear, 12)
-    T.truthy(world.rack[PISTOL] and world.rack[ES9])
-    T.equal(world.rack[TASER], nil)
-    T.equal(kit.swapped, nil)
-    -- and when the game refuses the taser all the same, the pistol comes straight back
-    world.room[TASER] = 9
-    shift(true, "hpd")
-    run(Gear, 12)
-    T.truthy(world.rack[PISTOL] and world.rack[ES9])
-    T.equal(kit.swapped, nil)
-    shift(false)
-    run(Gear, 6)
-    T.truthy(world.rack[PISTOL])
-    restore()
-end)
-
 T.test("gear: a weapon that does not come to the hand is not removed blindly", function()
     fresh()
     shift(true, "hpd")
@@ -422,7 +398,7 @@ end)
 T.test("car: waits at the station, with the police version on, off the lane", function()
     fresh()
     shift(true, "hpd", true)
-    run(Car, 1)
+    run(Car, 3)
     T.equal(kit.car, CAR)
     T.equal(world.factory[CAR], Garage.chosen("hpd").preset)
     T.equal(notices, { "car.ready" })
@@ -436,11 +412,11 @@ end)
 T.test("car: not when the shift starts somewhere else, but from the menu", function()
     fresh()
     shift(true, "hpd", false)
-    run(Car, 1)
+    run(Car, 3)
     T.equal(kit.car, nil)
     world.cars, world.at[OLD_CAR] = { OLD_CAR }, { 23, 0, 0 }
     Events.emit("car.bring")
-    run(Car, 1)
+    run(Car, 3)
     T.equal(kit.car, CAR)
     T.near(world.spawned[2], -7) -- one place further back, that one was taken
     shift(false)
@@ -453,7 +429,7 @@ T.test("car: no road, no duty, and a clear message each time", function()
     shift(true, "hpd", false)
     world.no_road = true
     Events.emit("car.bring")
-    run(Car, 1)
+    run(Car, 3)
     T.equal(notices[2], "car.no_road")
     shift(false)
 end)
@@ -463,7 +439,7 @@ T.test("car: a new one replaces the old one", function()
     kit.car = OLD_CAR
     shift(true, "hpd", false)
     Events.emit("car.bring")
-    run(Car, 1)
+    run(Car, 3)
     T.equal(kit.car, CAR)
     T.truthy(world.gone[OLD_CAR])
     shift(false)
@@ -473,12 +449,12 @@ T.test("car: a road far away: made over you, parked there, held until you come",
     fresh()
     world.road = 200
     shift(true, "hpd", true)
-    run(Car, 2)
+    run(Car, 4)
     T.near(world.spawned[3], 25)
     T.near(world.at[CAR][1], 203)
     T.equal(world.frozen[CAR], true)
     world.at[ME] = { 170, 0, 0 }
-    run(Car, 1)
+    run(Car, 3)
     T.equal(world.frozen[CAR], false)
     shift(false)
 end)
@@ -491,7 +467,7 @@ T.test("car: no road, but open ground: parked there, and not under a roof", func
         return true
     end
     shift(true, "hpd", true)
-    run(Car, 2)
+    run(Car, 4)
     answers["MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD"] = nil
     T.equal(notices, { "car.ready" })
     T.truthy(world.spawned[1] < -1)
@@ -508,14 +484,14 @@ T.test("car: a motorway or a bridge overhead is not for parking when there is op
         return true
     end
     shift(true, "hpd", true)
-    run(Car, 2)
+    run(Car, 4)
     T.truthy(math.sqrt(world.spawned[1] ^ 2 + world.spawned[2] ^ 2) < 12)
     shift(false)
     -- without open ground it is still better than nothing
     fresh()
     answers["MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD"] = nil
     shift(true, "hpd", true)
-    run(Car, 2)
+    run(Car, 4)
     T.equal(notices, { "car.ready" })
     shift(false)
     answers["PATH::GET_NTH_CLOSEST_VEHICLE_NODE_ID_WITH_HEADING"], answers["PATH::_GET_ROAD_NODE_SPEED_LIMIT"] = nil, nil
@@ -524,7 +500,7 @@ end)
 T.test("car: open, with the key in it", function()
     fresh()
     shift(true, "hpd", true)
-    run(Car, 1)
+    run(Car, 3)
     T.truthy(calls["VEHICLE::_SET_VEHICLE_NEEDS_KEYS"])
     T.truthy(calls["VEHICLE::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER"])
     shift(false)
@@ -534,7 +510,7 @@ T.test("car: one without a light bar gets one", function()
     fresh()
     world.dark = { 777 }
     shift(true, "hpd", true)
-    run(Car, 1)
+    run(Car, 3)
     T.truthy(table.find(world.parts[CAR], 777))
     shift(false)
 end)
@@ -558,12 +534,30 @@ T.test("car: the most common one parked at the station is copied, and not saved"
     end
     world.road, world.road_y = p.x + 10, p.y
     shift(true, "pgpd", true)
-    run(Car, 2)
+    run(Car, 4)
     T.equal(Parts.livery(CAR), 901)
     T.truthy(table.find(world.parts[CAR], 50))
     T.equal(table.find(world.parts[CAR], 11), nil)
     T.equal(#RealCars.of("pgpd"), 2)
     T.equal(require("lfr/core/store").get("real_cars"), nil)
+    shift(false)
+end)
+
+T.test("car: paint and livery are put on once more, that is when the colour shows", function()
+    fresh()
+    local log = {}
+    local add, remove = Parts.add, Parts.remove
+    Parts.add = function(car, p) table.insert(log, p); add(car, p) end
+    Parts.remove = function(car, p) table.insert(log, -p); remove(car, p) end
+    local real = answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"]
+    answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"] = function(car) world.parts[car] = { 1, 40, 900 } end
+    shift(true, "hpd", true)
+    run(Car, 4)
+    Parts.add, Parts.remove, answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"] = add, remove, real
+    T.truthy(table.find(log, -40) < table.find(log, 40))
+    T.truthy(table.find(log, 40) < table.find(log, 900)) -- the livery goes over the paint
+    table.sort(world.parts[CAR])
+    T.equal(world.parts[CAR], { 1, 40, 900 })
     shift(false)
 end)
 
@@ -574,19 +568,18 @@ T.test("cars: the same livery on white and on black are two cars, and another ch
         local h = T.handle(40 + i)
         police_car(h, 907, "stanierg2")
         table.insert(world.parts[h], paint)
-        world.paint[h] = paint
         world.at[h] = { p.x + 4 * i, p.y, p.z }
     end
     world.road, world.road_y = p.x + 10, p.y
     shift(true, "vbpd", true)
-    run(Car, 2)
+    run(Car, 4)
     T.truthy(table.find(world.parts[CAR], 40)) -- there are more white ones
     T.expect(Garage.label("vbpd")):to_contain("(1 / ")
-    world.make = OLD_CAR
+    world.make = T.handle(60)
     Events.emit("car.next")
-    run(Car, 4)
-    T.equal(kit.car, OLD_CAR)
-    T.truthy(table.find(world.parts[OLD_CAR], 41))
+    run(Car, 6)
+    T.equal(kit.car, T.handle(60))
+    T.truthy(table.find(world.parts[T.handle(60)], 41))
     T.truthy(world.gone[CAR])
     shift(false)
 end)
@@ -601,7 +594,7 @@ end)
 T.test("car: no real car known or parked: you are told that the paint may be wrong", function()
     fresh()
     shift(true, "lhp", true)
-    run(Car, 1)
+    run(Car, 3)
     T.equal(notices, { "car.other_paint" })
     shift(false)
 end)
@@ -640,14 +633,16 @@ T.test("real cars: copy the one next to you, never your own", function()
     Events.emit("car.copy")
     T.equal(notices, { "car.off_duty" })
     shift(true, "wspd", false)
-    kit.car = OLD_CAR
+    world.cars = {}
+    police_car(T.handle(61), 904, "granger")
+    RealCars.mine(T.handle(61))
     Events.emit("car.copy")
     T.equal(notices[2], "car.nothing_to_copy")
-    kit.car = nil
+    police_car(OLD_CAR, 903, "granger")
     Events.emit("car.copy")
     T.equal(notices[3], "car.copied")
     Events.emit("car.bring")
-    run(Car, 2)
+    run(Car, 4)
     T.equal(Parts.livery(CAR), 903)
     shift(false)
 end)

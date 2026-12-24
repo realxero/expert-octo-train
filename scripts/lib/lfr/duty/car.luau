@@ -16,6 +16,7 @@ local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
 local Parts = require("lfr/world/car_parts")
 local Icons = require("lfr/world/icons")
+local Trash = require("lfr/world/trash")
 
 local Car: Types.Module = { name = "car" }
 
@@ -36,7 +37,7 @@ local ICON_S, ICON_SIZE = 0.5, 1.25
 local duty, kit = State.now.duty, State.now.kit
 
 type Order = {
-    step: string, -- "model", "park", "make", "find", "dress", "parts", "lights"
+    step: string, -- "model", "park", "make", "find", "dress", "parts", "lights", "paint"
     car: Types.Choice,
     look: Types.Look?, -- the real car to copy
     model: string,
@@ -50,6 +51,7 @@ type Order = {
     over: boolean, -- in the air
     remove: { number },
     add: { number },
+    coat: { [number]: number }, -- paint and livery to put on once more
     guess: boolean, -- the paint may be another department's
 }
 local order: Order? = nil
@@ -100,7 +102,7 @@ local function bring()
     local car, sure = Garage.chosen(duty.agency)
     local look, model = car.look, car.model
     order = { step = "model", car = car, look = look, model = model, waited = 0, ticks = 0, search = nil, spot = nil, known = {},
-        made = nil, at = nil, over = false, remove = {}, add = {}, guess = not sure }
+        made = nil, at = nil, over = false, remove = {}, add = {}, coat = {}, guess = not sure }
     Native.call("STREAMING::REQUEST_MODEL", "u64->", model)
 end
 
@@ -147,7 +149,7 @@ local function replace(me: string, car: string)
         if Native.vehicle(me) == old then
             Native.let_go(old)
         else
-            Native.delete(old)
+            Trash.add(old)
         end
     end
 end
@@ -166,6 +168,7 @@ local function step_find(o: Order, me: string)
                 Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", car, true, true)
                 Native.freeze(car, true)
                 o.made, o.step, o.ticks, o.waited = car, "dress", 0, 0
+                RealCars.mine(car)
                 return
             end
         end
@@ -276,7 +279,12 @@ local function step_parts(o: Order, me: string, car: string)
     if (#o.remove > 0 or #o.add > 0) and o.waited <= PARTS_S then
         return
     elseif o.step == "lights" then
-        hand_over(o, me, car)
+        o.coat = Parts.coat(car)
+        local look = o.look
+        if look ~= nil and look.paint ~= nil then
+            o.coat[Parts.PAINT] = look.paint
+        end
+        o.step, o.waited, o.ticks = "paint", 0, 0
         return
     end
     -- once it is dressed: some real cars have no light bar, yours gets one
@@ -287,6 +295,40 @@ local function step_parts(o: Order, me: string, car: string)
             Log.info(string.format("car: %d light and siren parts added", #o.add))
         end
         o.step, o.waited = "lights", 0
+    end
+end
+
+-- A new car has its paint on the list of parts but shows black (every patrol car so far, 2026-12-24): the preset put it
+-- there without painting. So paint and livery come off, another paint goes on in between, and then they go on again.
+local BETWEEN, PAINT_OTHER = 0xA50A3F46, 0x75C3687D
+local PAINT_TICKS = 5
+
+local function step_paint(o: Order, me: string, car: string)
+    o.ticks += 1
+    local paint = o.coat[Parts.PAINT]
+    if o.ticks == 1 then
+        for _, item in Parts.coat(car) do
+            Parts.remove(car, item)
+        end
+    elseif o.ticks == PAINT_TICKS and paint ~= nil then
+        Parts.add(car, if paint == BETWEEN then PAINT_OTHER else BETWEEN)
+    elseif o.ticks == PAINT_TICKS * 2 and paint ~= nil then
+        Parts.remove(car, if paint == BETWEEN then PAINT_OTHER else BETWEEN)
+    elseif o.ticks == PAINT_TICKS * 3 then
+        for slot, item in o.coat do
+            if slot ~= Parts.LIVERY then
+                Parts.add(car, item)
+            end
+        end
+    elseif o.ticks == PAINT_TICKS * 4 then
+        local livery = o.coat[Parts.LIVERY]
+        if livery ~= nil then
+            Parts.add(car, livery)
+        end
+    elseif o.ticks >= PAINT_TICKS * 5 then
+        Log.info(string.format("car: paint %08X (%s), now %08X", paint or 0,
+            if paint ~= nil then Parts.rgb(paint) else "none", Parts.paint(car) or 0))
+        hand_over(o, me, car)
     end
 end
 
@@ -309,6 +351,8 @@ local function step(o: Order, me: string, dt: number)
         failed(o, "the new car is gone", "car.failed")
     elseif o.step == "dress" then
         step_dress(o, o.made)
+    elseif o.step == "paint" then
+        step_paint(o, me, o.made)
     else
         step_parts(o, me, o.made)
     end
@@ -362,7 +406,7 @@ local function cancel()
     if o ~= nil then
         done_with(o)
         if o.made ~= nil then
-            Native.delete(o.made)
+            Trash.add(o.made)
         end
     end
 end

@@ -3,7 +3,7 @@ local T = require("vise_test")
 local Keys = require("lfr/data/keys")
 local Keybinds = require("lfr/core/keybinds")
 
-T.test("no two bindings share a key or a controller combination, VISE's menu included", function()
+T.test("no two bindings share a key or a controller combination, VISE's menu and the game's own buttons included", function()
     local all = table.clone(Keys.list)
     for _, b in Keys.taken do
         table.insert(all, b)
@@ -27,6 +27,7 @@ T.test("changing a key: conflicts are refused, a good one is kept", function()
     T.expect(why):to_contain("stop")
     T.equal(Keybinds.set("duty", "F4", nil), false)
     T.equal(Keybinds.set("duty", nil, "RB+DPAD_LEFT"), false)
+    T.equal(Keybinds.set("duty", nil, "hold DPAD_RIGHT"), false) -- the game's partner menu
     T.equal(Keybinds.label("duty", false), "Alt + P")
     T.equal(Keybinds.set("duty", "F9", nil), true)
     T.equal(Keybinds.label("duty", false), "F9")

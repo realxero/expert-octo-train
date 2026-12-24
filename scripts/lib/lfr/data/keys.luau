@@ -13,12 +13,11 @@ local Types = require("lfr/core/types")
 
 local list: { Types.Binding } = {
     -- step 1
-    -- Not D-pad Right: the game opens its own Jason & Lucia menu on it, held or not (seen in game, 2026-12-23).
-    -- LB+DPAD_DOWN was the radio in the old mod. Step 6 gives it back to the radio, with duty inside.
+    -- Step 2 gives LB+DPAD_DOWN to the computer, with duty inside; Alt+P stays.
     { id = "duty", key = "Alt+P", pad = "LB+DPAD_DOWN", ready = true },
-    -- step 2: traffic stop. Check in game first that holding D-pad Down (and Left, below) opens nothing of the game.
+    -- step 2: traffic stop
     { id = "stop", key = "Alt+R", pad = "LB+DPAD_UP", ready = false },
-    { id = "computer", key = "Alt+C", pad = "hold DPAD_DOWN", ready = false },
+    { id = "computer", key = "Alt+C", pad = nil, ready = false },
     { id = "lights", key = "Q", pad = "RB+DPAD_UP", ready = false },
     { id = "light_pattern", key = "Shift+Q", pad = nil, ready = false },
     { id = "siren", key = nil, pad = "RB+DPAD_DOWN", ready = false },
@@ -26,7 +25,7 @@ local list: { Types.Binding } = {
     { id = "transport", key = "Alt+T", pad = "RB+DPAD_RIGHT", ready = false },
     -- step 5: callouts
     { id = "accept", key = "Alt+Y", pad = "LB+DPAD_RIGHT", ready = false },
-    { id = "decline", key = "Alt+N", pad = "hold DPAD_LEFT", ready = false },
+    { id = "decline", key = "Alt+N", pad = nil, ready = false }, -- LB+DPAD_LEFT while a call is offered, as before
     { id = "end_call", key = "Alt+X", pad = "LB+DPAD_LEFT", ready = false },
     -- step 6: backup and services
     { id = "radio", key = "F6", pad = nil, ready = false },
@@ -37,8 +36,18 @@ local list: { Types.Binding } = {
 
 return {
     list = list,
-    -- VISE's own menu: nothing of ours may use these
+    -- Nothing of ours may use these.
     taken = {
         { id = "VISE menu", key = "F4", pad = "RB+DPAD_LEFT", ready = true },
+        -- The game's own layout (Settings, Controller, control scheme 1, build 1.0.2.1): every plain D-pad press and
+        -- hold is in use. In a car RB alone also shoots, so prefer LB there.
+        { id = "game: phone", key = nil, pad = "DPAD_UP", ready = true },
+        { id = "game: Waink app", key = nil, pad = "hold DPAD_UP", ready = true },
+        { id = "game: objective and minimap", key = nil, pad = "DPAD_DOWN", ready = true },
+        { id = "game: quick navigation", key = nil, pad = "hold DPAD_DOWN", ready = true },
+        { id = "game: radio, left indicator", key = nil, pad = "DPAD_LEFT", ready = true },
+        { id = "game: radio menu", key = nil, pad = "hold DPAD_LEFT", ready = true },
+        { id = "game: detonate, right indicator", key = nil, pad = "DPAD_RIGHT", ready = true },
+        { id = "game: partner menu", key = nil, pad = "hold DPAD_RIGHT", ready = true },
     } :: { Types.Binding },
 }

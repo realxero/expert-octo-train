@@ -42,7 +42,7 @@ jobs:
       - name: Load it in VISE's stand-in for the game
         shell: pwsh
         run: |
-          cmake -S .vise -B build/vise -A x64
+          cmake -S .vise -B build/vise -A x64 -DVISE_BUILD_LUAU_PLUGIN=ON
           cmake --build build/vise --config Release --target vise_sdk_host --parallel 4
           if ($LASTEXITCODE) { exit 1 }
           $exe = Get-ChildItem build/vise -Recurse -Filter vise-sdk-host.exe | Select-Object -First 1

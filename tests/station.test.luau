@@ -34,7 +34,6 @@ Native.call = function(name, _, ...)
     return true, f(...)
 end
 Native.exists = function(h) return world.gone[h] ~= true end
-local Trash = require("lfr/world/trash")
 Native.delete = function(h) world.gone[h] = true end
 Native.let_go = function(h) world.let_go[h] = true end
 Native.is_dead = function() return false end
@@ -181,22 +180,26 @@ local RealCars = require("lfr/duty/real_cars")
 Parts.all = function(car) return table.clone(world.parts[car] or {}) end
 Parts.livery = function(car) -- parts from 900 on are liveries here
     for _, p in world.parts[car] or {} do
-        if p >= 900 then return p end
+        if p >= 900 and p ~= 0xA50A3F46 then return p end
     end
     return nil
 end
+local OTHER = 0xA50A3F46
+local function is_paint(p) return (p >= 40 and p < 50) or p == OTHER end
 Parts.paint = function(car)
     for _, p in world.parts[car] or {} do
-        if p >= 40 and p < 50 then return p end
+        if is_paint(p) then return p end
     end
     return nil
 end
 Parts.rgb = function() return "" end
-Parts.coat = function(car) return { [Parts.PAINT] = Parts.paint(car), [Parts.LIVERY] = Parts.livery(car) } end
 Parts.missing_lights = function() return world.dark or {} end
 Parts.is_emergency = function(car) return world.parts[car] ~= nil end
 Parts.remove = function(car, p) table.remove(world.parts[car], table.find(world.parts[car], p)) end
-Parts.add = function(car, p) table.insert(world.parts[car], p) end
+Parts.add = function(car, p)
+    if is_paint(p) and Parts.paint(car) ~= nil then Parts.remove(car, Parts.paint(car)) end -- it replaces the old one
+    table.insert(world.parts[car], p)
+end
 Native.driver = function(car) return world.drivers[car] end
 local function police_car(h, livery, model)
     world.parts[h] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 50, livery }
@@ -344,6 +347,28 @@ T.test("gear: the game gives no taser to story characters: you are told once how
     end
 end)
 
+T.test("gear: the taser comes with rounds and a full magazine", function()
+    fresh()
+    local owned, loaded = {}, {}
+    answers["WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON"] = function(_, w) return if w == BATON then 0 else w + 1 end
+    answers["WEAPON::GET_MAX_AMMO_BY_TYPE"] = function(_, out) buffer.writei32(out, 0, 200); return true end
+    answers["WEAPON::SET_PED_AMMO_BY_TYPE"] = function(_, kind, n, why) if why ~= 0 then owned[kind] = n end end
+    answers["WEAPON::GET_PED_AMMO_BY_TYPE"] = function(_, kind) return owned[kind] or 0 end
+    answers["INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED"] = function() return 1 end
+    answers["INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID"] = function(_, _, w, _, id) buffer.writeu32(id, 0, w); return true end
+    answers["WEAPON::GET_MAX_AMMO_IN_CLIP"] = function() return 12 end
+    answers["WEAPON::SET_AMMO_IN_CLIP"] = function(_, id, n) loaded[buffer.readu32(id, 0)] = n; return true end
+    shift(true, "hpd")
+    run(Gear, 4)
+    T.equal(owned[TASER + 1], 200)
+    T.equal(owned[PISTOL + 1], 120)
+    T.equal(loaded[TASER], 12)
+    T.equal(loaded[PISTOL], 12)
+    shift(false)
+    run(Gear, 6)
+    answers["WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON"] = nil
+end)
+
 T.test("gear: no place for the baton", function()
     fresh()
     world.room[BATON] = 9
@@ -436,7 +461,7 @@ end)
 
 T.test("car: a new one replaces the old one", function()
     fresh()
-    kit.car = OLD_CAR
+    kit.car, kit.car_real = OLD_CAR, false
     shift(true, "hpd", false)
     Events.emit("car.bring")
     run(Car, 3)
@@ -525,62 +550,112 @@ local function at_station(id)
     return nil
 end
 
-T.test("car: the most common one parked at the station is copied, and not saved", function()
-    fresh()
-    local p = at_station("port_gellhorn")
-    for i, livery in { 905, 901, 901 } do
-        police_car(T.handle(20 + i), livery, "stanierg2")
-        world.at[T.handle(20 + i)] = { p.x + 4 * i, p.y, p.z }
+local function lot(id, cars)
+    local p = at_station(id)
+    for i, c in cars do
+        local h = T.handle(c.h)
+        police_car(h, c.livery, "stanierg2")
+        if c.paint then table.insert(world.parts[h], c.paint) end
+        world.at[h] = { p.x + 4 * i, p.y, p.z }
     end
     world.road, world.road_y = p.x + 10, p.y
+end
+
+T.test("car: the most common one parked at the station is yours, that very car", function()
+    fresh()
+    lot("port_gellhorn", { { h = 21, livery = 905 }, { h = 22, livery = 901 }, { h = 23, livery = 901 } })
     shift(true, "pgpd", true)
-    run(Car, 4)
-    T.equal(Parts.livery(CAR), 901)
-    T.truthy(table.find(world.parts[CAR], 50))
-    T.equal(table.find(world.parts[CAR], 11), nil)
+    run(Car, 1)
+    T.equal(kit.car, T.handle(22)) -- the closer one of the two
+    T.equal(kit.car_real, true)
+    T.equal(notices, { "car.claimed" })
+    T.equal(calls["VISE::_CREATE_VEHICLE"], nil)
+    T.truthy(calls["VEHICLE::_SET_VEHICLE_NEEDS_KEYS"])
     T.equal(#RealCars.of("pgpd"), 2)
     T.equal(require("lfr/core/store").get("real_cars"), nil)
     shift(false)
+    T.truthy(world.let_go[T.handle(22)])
+    T.equal(world.gone[T.handle(22)], nil)
 end)
 
-T.test("car: paint and livery are put on once more, that is when the colour shows", function()
+T.test("car: none like it here: a copy is made", function()
+    fresh()
+    local p = at_station("port_gellhorn")
+    world.road, world.road_y = p.x + 10, p.y
+    shift(true, "pgpd", true)
+    run(Car, 6)
+    T.equal(kit.car, CAR)
+    T.equal(kit.car_real, false)
+    T.equal(Parts.livery(CAR), 901)
+    T.truthy(table.find(world.parts[CAR], 50))
+    T.equal(table.find(world.parts[CAR], 11), nil)
+    shift(false)
+end)
+
+T.test("car: once you have it, it is brought to you instead of a new one, unless it is a wreck", function()
+    fresh()
+    lot("port_gellhorn", { { h = 24, livery = 901 }, { h = 25, livery = 901 } })
+    shift(true, "pgpd", true)
+    run(Car, 1)
+    local mine = kit.car
+    world.at[ME], world.road, world.road_y, world.cars = { 500, 500, 0 }, 510, 500, {}
+    Events.emit("car.bring")
+    run(Car, 3)
+    T.equal(kit.car, mine)
+    T.near(world.at[mine][1], 513)
+    T.equal(world.frozen[mine], false)
+    T.equal(calls["VISE::_CREATE_VEHICLE"], nil)
+    answers["VEHICLE::IS_VEHICLE_DRIVEABLE"] = function(h) return h ~= mine end
+    Events.emit("car.bring")
+    run(Car, 6)
+    answers["VEHICLE::IS_VEHICLE_DRIVEABLE"] = nil
+    T.equal(kit.car, CAR)
+    T.truthy(world.let_go[mine]) -- the game's own car is given back, never deleted
+    T.equal(world.gone[mine], nil)
+    shift(false)
+end)
+
+T.test("car: another paint goes on first, that is when the colour shows", function()
     fresh()
     local log = {}
-    local add, remove = Parts.add, Parts.remove
+    local add = Parts.add
     Parts.add = function(car, p) table.insert(log, p); add(car, p) end
-    Parts.remove = function(car, p) table.insert(log, -p); remove(car, p) end
     local real = answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"]
     answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"] = function(car) world.parts[car] = { 1, 40, 900 } end
     shift(true, "hpd", true)
-    run(Car, 4)
-    Parts.add, Parts.remove, answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"] = add, remove, real
-    T.truthy(table.find(log, -40) < table.find(log, 40))
-    T.truthy(table.find(log, 40) < table.find(log, 900)) -- the livery goes over the paint
+    run(Car, 5)
+    Parts.add, answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"] = add, real
+    T.truthy(table.find(log, OTHER) < table.find(log, 40))
     table.sort(world.parts[CAR])
     T.equal(world.parts[CAR], { 1, 40, 900 })
     shift(false)
 end)
 
+T.test("car: a game that takes no paint does not hold it up", function()
+    fresh()
+    local add = Parts.add
+    Parts.add = function(car, p) if not is_paint(p) then add(car, p) end end
+    local real = answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"]
+    answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"] = function(car) world.parts[car] = { 1, 40, 900 } end
+    shift(true, "hpd", true)
+    run(Car, 8)
+    Parts.add, answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"] = add, real
+    T.equal(kit.car, CAR)
+    shift(false)
+end)
+
 T.test("cars: the same livery on white and on black are two cars, and another choice comes by itself", function()
     fresh()
-    local p = at_station("vice_beach_north")
-    for i, paint in { 41, 40, 40 } do -- 41 black, 40 white
-        local h = T.handle(40 + i)
-        police_car(h, 907, "stanierg2")
-        table.insert(world.parts[h], paint)
-        world.at[h] = { p.x + 4 * i, p.y, p.z }
-    end
-    world.road, world.road_y = p.x + 10, p.y
+    lot("vice_beach_north", { { h = 41, livery = 907, paint = 41 }, { h = 42, livery = 907, paint = 40 }, { h = 43, livery = 907, paint = 40 } }) -- 41 black, 40 white
     shift(true, "vbpd", true)
-    run(Car, 4)
-    T.truthy(table.find(world.parts[CAR], 40)) -- there are more white ones
+    run(Car, 2)
+    T.equal(Parts.paint(kit.car), 40) -- there are more white ones
     T.expect(Garage.label("vbpd")):to_contain("(1 / ")
-    world.make = T.handle(60)
     Events.emit("car.next")
-    run(Car, 6)
-    T.equal(kit.car, T.handle(60))
-    T.truthy(table.find(world.parts[T.handle(60)], 41))
-    T.truthy(world.gone[CAR])
+    run(Car, 4)
+    T.equal(kit.car, T.handle(41))
+    T.truthy(world.let_go[T.handle(42)])
+    T.equal(world.gone[T.handle(42)], nil)
     shift(false)
 end)
 
@@ -643,7 +718,7 @@ T.test("real cars: copy the one next to you, never your own", function()
     T.equal(notices[3], "car.copied")
     Events.emit("car.bring")
     run(Car, 4)
-    T.equal(Parts.livery(CAR), 903)
+    T.equal(kit.car, OLD_CAR) -- it stands right there, so it is yours
     shift(false)
 end)
 

@@ -14,7 +14,7 @@ local Arrow = require("lfr/duty/arrow")
 
 local Lights: Types.Module = { name = "lights" }
 
-local PATTERNS = 5
+local PATTERNS = { 1, 3, 4, 5 } -- 2 is the yellow lamps, see duty/arrow
 local MUTE_S = 1
 local CHECK_S = 0.9
 local CHIRP_S = 0.8
@@ -27,7 +27,7 @@ local pattern = 0 -- 0 = off
 local sound = false
 local favourite = 1
 local next_mute, check = 0.0, 0.0
-local amber: string? = nil -- the yellow lamps that are on: "left", "right", "split"
+local amber = false -- the yellow lamps are on
 local fixes = 0
 local steps: { { wait: number, go: (string) -> () } } = {}
 
@@ -35,8 +35,8 @@ local function say(id: string)
     Events.emit("notice", { topic = "lights", id = id })
 end
 
-local function bar(c: string, n: number, side: number?)
-    Native.call("VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE", "h,i32,i32,i32->", c, n, side or 0, 0)
+local function bar(c: string, n: number)
+    Native.call("VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE", "h,i32,i32,i32->", c, n, 0, 0)
 end
 
 local function mute(c: string, on: boolean)
@@ -93,13 +93,13 @@ local function off(c: string)
     bar(c, 0)
     switch(c, false)
     Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", c, false)
-    pattern, sound, amber = 0, false, nil
+    pattern, sound, amber, Arrow.by_hand = 0, false, false, false
 end
 
 local function flash(c: string, n: number)
     engine(c)
     Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", c, true)
-    pattern, favourite, amber = n, n, nil
+    pattern, favourite, amber = n, n, false
     bar(c, n)
     mute(c, not sound)
     next_mute = MUTE_S
@@ -113,6 +113,22 @@ local function quiet(c: string)
     settled()
 end
 
+-- Another pattern. A lit bar goes dark when it gets one at once, so it is switched off for a moment.
+local function change(c: string, n: number)
+    table.clear(steps)
+    local lit = pattern > 0 or amber
+    pattern, favourite, amber, Arrow.by_hand = n, n, false, false
+    if lit then
+        bar(c, 0)
+        table.insert(steps, { wait = LONG_S, go = function(now: string)
+            flash(now, n)
+        end })
+    else
+        flash(c, n)
+    end
+    settled()
+end
+
 local function toggle_lights()
     local c = current()
     if c == nil then
@@ -123,9 +139,7 @@ local function toggle_lights()
         off(c)
         settled()
     else
-        sound = false
-        flash(c, favourite)
-        settled()
+        change(c, favourite)
     end
 end
 
@@ -134,15 +148,7 @@ local function next_pattern()
     if c == nil then
         return
     end
-    local n = if pattern == 0 then favourite else pattern % PATTERNS + 1
-    if pattern > 0 then
-        bar(c, 0) -- a running bar goes dark when it gets another pattern at once
-    end
-    pattern, favourite = n, n
-    table.insert(steps, { wait = LONG_S, go = function(now: string)
-        flash(now, n)
-    end })
-    settled()
+    change(c, if pattern == 0 then favourite else PATTERNS[(table.find(PATTERNS, pattern) or 0) % #PATTERNS + 1])
 end
 
 local function toggle_siren()
@@ -156,7 +162,7 @@ local function toggle_siren()
     engine(c)
     -- the siren only starts from a clean state
     table.clear(steps)
-    sound = true
+    sound, amber, Arrow.by_hand = true, false, false
     local n = if pattern > 0 then pattern else favourite
     pattern = n
     bar(c, 0)
@@ -181,6 +187,17 @@ local function toggle_both()
     end
 end
 
+-- The yellow lamps from the menu, without the siren. The next change of the lights ends it.
+local function toggle_yellow()
+    local c = current()
+    if c == nil then
+        return
+    elseif sound then
+        quiet(c)
+    end
+    Arrow.by_hand = not Arrow.by_hand
+end
+
 local function chirp()
     local c = current()
     if c == nil or sound then
@@ -199,8 +216,9 @@ function Lights.start()
     Events.on("key.siren", toggle_siren)
     Events.on("key.code3", toggle_both)
     Events.on("key.chirp", chirp)
+    Events.on("lights.yellow", toggle_yellow)
     Events.on("duty.changed", function(e: any)
-        if not e.on and car ~= nil and Native.exists(car) and (pattern > 0 or amber ~= nil) then
+        if not e.on and car ~= nil and Native.exists(car) and (pattern > 0 or amber) then
             off(car)
         end
     end)
@@ -235,19 +253,19 @@ local function follow_arrow(c: string)
     end
     bar(c, 0)
     amber = want
-    if want == nil and pattern == 0 then
+    if not want and pattern == 0 then
         switch(c, false)
         return
     end
     table.insert(steps, { wait = LONG_S, go = function(now: string)
-        if amber ~= nil then
+        if amber then
             engine(now)
-            bar(now, Arrow.PATTERN, Arrow.SIDE[amber])
+            bar(now, Arrow.PATTERN)
         else
             bar(now, pattern)
         end
         mute(now, true)
-        Log.info(string.format("lights: yellow lamps %s", amber or "off"))
+        Log.info(string.format("lights: yellow lamps %s", if amber then "on" else "off"))
     end })
 end
 
@@ -255,17 +273,17 @@ end
 local function compare(c: string)
     local lit, loud = is_on(c)
     Log.info(string.format("lights: the car says lit %s, loud %s", tostring(lit), tostring(loud)))
-    if fixes >= 2 or (loud == sound and (lit or pattern == 0) and (pattern > 0 or amber ~= nil or not lit)) then
+    if fixes >= 2 or (loud == sound and (lit or pattern == 0) and (pattern > 0 or amber or not lit)) then
         return
     end
     fixes += 1
     check = CHECK_S
-    if pattern == 0 and amber == nil then
+    if pattern == 0 and not amber then
         off(c)
     elseif loud and not sound then
         mute(c, true)
     elseif not lit then
-        bar(c, pattern)
+        bar(c, if amber then Arrow.PATTERN else pattern)
     end
 end
 
@@ -275,15 +293,10 @@ function Lights.tick(dt: number)
     if me ~= nil and duty.on and State.now.pad then
         take_horn(me)
     end
-    if c == nil and me ~= nil and duty.on and Arrow.setting() ~= "auto" and Arrow.setting() ~= "off" and State.now.kit.car ~= nil
-        and Native.vehicle(me) == State.now.kit.car then
-        car, pattern, sound = State.now.kit.car, 0, false
-        return
-    end
     if c == nil then
         return
     elseif not Native.exists(c) then
-        car, pattern, sound, amber = nil, 0, false, nil
+        car, pattern, sound, amber, Arrow.by_hand = nil, 0, false, false, false
         table.clear(steps)
         return
     end
@@ -296,7 +309,7 @@ function Lights.tick(dt: number)
         end
         return
     end
-    if (pattern > 0 or amber ~= nil) and not sound then
+    if (pattern > 0 or amber) and not sound then
         next_mute -= dt
         if next_mute <= 0 then
             next_mute = MUTE_S
@@ -314,7 +327,7 @@ function Lights.tick(dt: number)
 end
 
 function Lights.stop(reason: string)
-    if reason ~= "shutdown" and car ~= nil and (pattern > 0 or amber ~= nil) and Native.exists(car) then
+    if reason ~= "shutdown" and car ~= nil and (pattern > 0 or amber) and Native.exists(car) then
         off(car)
     end
 end

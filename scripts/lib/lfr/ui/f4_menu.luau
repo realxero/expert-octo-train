@@ -17,7 +17,6 @@ local t = Text.t
 local F4Menu: Types.Module = { name = "f4_menu" }
 
 local POLL_S = 0.1
-local ARROW: { [string]: string } = { auto = "arrow.auto", left = "arrow.left", right = "arrow.right", split = "arrow.split", off = "arrow.off" }
 
 -- made while the script loads: it remembers the last click from before, so that one is not repeated
 local bridge: any = MenuBridge.new()
@@ -41,7 +40,7 @@ local function car_label(): string
 end
 
 local function arrow_label(): string
-    return t("menu.arrow", { way = t(ARROW[Arrow.setting()]) })
+    return t("menu.arrow", { way = t(if Arrow.with_blinker() then "arrow.auto" else "arrow.off") })
 end
 
 -- The rows show what is true now, also after a change that was refused.
@@ -85,6 +84,7 @@ function F4Menu.start()
     action(lights, "chirp", t("menu.chirp"), t("menu.chirp.help", keys("chirp")), "key.chirp")
     action(lights, "siren", t("menu.siren"), t("menu.siren.help", keys("siren")), "key.siren")
     action(lights, "pattern", t("menu.pattern"), t("menu.pattern.help"), "key.light_pattern")
+    action(lights, "yellow", t("menu.yellow"), t("menu.yellow.help"), "lights.yellow")
     action(lights, "arrow", arrow_label(), t("menu.arrow.help"), "arrow.next")
 
     for _, s in List do

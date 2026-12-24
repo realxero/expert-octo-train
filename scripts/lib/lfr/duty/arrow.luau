@@ -1,9 +1,9 @@
 --!strict
 -- The yellow lamps at the back of the light bar. The game has them: flash pattern 2 is white to the front and yellow to
--- the back (seen in game, 2026-12-24). While the bar is on, the blinker calls that pattern; it can also be set by hand.
+-- the back. While the bar is on, the blinker calls that pattern, and the menu can switch it on for the moment.
 -- This module only says what is wanted, duty/lights does it.
 --
--- The pattern has a second number, 0 to 2. Whether that picks the side is not known yet: left and right send 1 and 2.
+-- There is no left or right: the pattern has a second number, but all its values look the same (seen in game, 2026-12-24).
 local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
@@ -14,19 +14,19 @@ local Native = require("lfr/world/native")
 local Arrow = { name = "arrow", start = nil :: any, tick = nil :: any, stop = nil :: any }
 
 Arrow.PATTERN = 2
-Arrow.SIDE = { split = 0, left = 1, right = 2 } :: { [string]: number }
+Arrow.by_hand = false -- switched on in the menu, until the next change of the lights
 
-local SETTINGS = { "auto", "left", "right", "split", "off" }
+local SAVED = "yellow_with_blinker"
 local LEFT, RIGHT = 0xE91D4563, 0xF9C8D7FC -- the game's light groups of the two indicators
 local LATCH_S = 1.5 -- a blinker is dark half of the time
 local READ_S = 0.1
 
-local setting = "auto"
+local with_blinker = true
 local clock, next_read = 0.0, 0.0
-local left_until, right_until = -1.0, -1.0
+local lit_until = -1.0
 
-function Arrow.setting(): string
-    return setting
+function Arrow.with_blinker(): boolean
+    return with_blinker
 end
 
 local function group_on(car: string, group: number): boolean
@@ -35,35 +35,28 @@ local function group_on(car: string, group: number): boolean
     return state == true or flag == true
 end
 
--- "left", "right", "split" or nil. `bar` = the light bar is on already.
-function Arrow.wanted(car: string, bar: boolean): string?
-    if setting ~= "auto" then
-        return if setting == "off" then nil else setting
-    elseif not bar then
-        return nil
+-- `bar` = the light bar is on already.
+function Arrow.wanted(car: string, bar: boolean): boolean
+    if Arrow.by_hand then
+        return true
+    elseif not bar or not with_blinker then
+        return false
     end
     if clock >= next_read then
         next_read = clock + READ_S
-        if group_on(car, LEFT) then
-            left_until = clock + LATCH_S
-        end
-        if group_on(car, RIGHT) then
-            right_until = clock + LATCH_S
+        if group_on(car, LEFT) or group_on(car, RIGHT) then
+            lit_until = clock + LATCH_S
         end
     end
-    local l, r = clock < left_until, clock < right_until
-    return if l and r then "split" elseif l then "left" elseif r then "right" else nil
+    return clock < lit_until
 end
 
 function Arrow.start()
-    local saved = Store.get("arrow_way")
-    if type(saved) == "string" and table.find(SETTINGS, saved) ~= nil then
-        setting = saved
-    end
+    with_blinker = Store.get(SAVED) ~= false
     Events.on("arrow.next", function()
-        setting = SETTINGS[(table.find(SETTINGS, setting) or 0) % #SETTINGS + 1]
-        Store.set("arrow_way", setting)
-        Log.info("arrow: " .. setting)
+        with_blinker = not with_blinker
+        Store.set(SAVED, with_blinker)
+        Log.info("arrow: with the blinker " .. tostring(with_blinker))
         Events.emit("arrow.changed")
     end)
 end

@@ -2,13 +2,10 @@
 -- The parts of a car. In this game paint, livery, light bar and all the rest are parts with a hash.
 local Native = require("lfr/world/native")
 
-
 local LIVERY, PAINT = 0x805D8F10, 0xFDB508CB
 -- light bar and sirens: a car with one of these is an emergency vehicle
 local EMERGENCY = { 0x3B15E7E2, 0x3DF45510, 0x6BB95519, 0x89FF4ACF, 0x290F4879 }
-local Parts = { LIVERY = LIVERY, PAINT = PAINT }
-
-local COAT = { PAINT, 0x96853611, 0x5A3D8325, 0x32A87BF6, 0xC22B0BD3, 0x1FD596CB, 0xDD9E4400, 0xACE68306, 0x7F520968, 0x05271C29, LIVERY }
+local Parts = {}
 local MAX = 400
 
 -- A roof bar for police cars that came without one, by the last 8 letters of the model: the bar the game itself puts on
@@ -38,18 +35,6 @@ end
 
 function Parts.paint(car: string): number?
     return in_slot(car, PAINT)
-end
-
--- What the paint layers and the livery hold now, by slot.
-function Parts.coat(car: string): { [number]: number }
-    local coat: { [number]: number } = {}
-    for _, slot in COAT do
-        local item = in_slot(car, slot)
-        if item ~= nil then
-            coat[slot] = item
-        end
-    end
-    return coat
 end
 
 -- The colour of a paint, for the log.

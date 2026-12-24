@@ -13,7 +13,6 @@ local Settings = require("lfr/core/settings")
 local Uniforms = require("lfr/data/uniforms")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
-local Trash = require("lfr/world/trash")
 
 local Body: Types.Module = { name = "body" }
 
@@ -75,7 +74,7 @@ local function give_up(why: string)
     job = nil
     kit.changing = false
     if j ~= nil and j.officer ~= nil and j.officer ~= Native.player_ped() then
-        Trash.add(j.officer)
+        Native.delete(j.officer)
     end
     say("body.failed")
 end
@@ -178,11 +177,10 @@ local function back()
         return
     end
     kit.body = nil
+    Native.delete(officer) -- before anything else: the seat must be free
     if car ~= nil then
-        Native.delete(officer) -- the seat must be free
         Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", own, car, -1)
     end
-    Trash.add(officer)
     Log.info("body: own character again")
 end
 
@@ -223,7 +221,7 @@ function Body.tick(dt: number)
             if Native.exists(body.own) then
                 show(body.own)
             end
-            Trash.add(body.officer)
+            Native.delete(body.officer)
             kit.body = nil
         end
         return

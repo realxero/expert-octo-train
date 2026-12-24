@@ -7,7 +7,6 @@ local Settings = require("lfr/core/settings")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
 local Uniforms = require("lfr/data/uniforms")
-local Trash = require("lfr/world/trash")
 local Body = require("lfr/duty/body")
 
 local JASON, OFFICER, CAR = T.handle(1), T.handle(2), T.handle(3)
@@ -46,7 +45,6 @@ local function run(s)
     for _ = 1, math.ceil(s / 0.05) do
         State.now.player.ped = player
         Body.tick(0.05)
-        Trash.tick(0.05)
     end
 end
 local function shift(on)

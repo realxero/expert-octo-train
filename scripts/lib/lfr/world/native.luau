@@ -19,7 +19,14 @@ function Native.player_ped(): string?
     return if ok and vise.native.handle_valid(ped) then ped else nil
 end
 
+-- What was deleted. Its handle still leads to freed memory, and asking the game about it can crash it (from VISE's own
+-- trainer), so for us it does not exist any more.
+local deleted: { [string]: boolean } = {}
+
 function Native.exists(entity: string): boolean
+    if deleted[entity] then
+        return false
+    end
     local ok, there = Native.call("ENTITY::DOES_ENTITY_EXIST", "h->b", entity)
     return ok and there == true
 end
@@ -75,22 +82,36 @@ function Native.let_go(entity: string)
     end
 end
 
--- Deletes a person or vehicle we made. The first natives empty the handle when they worked; after that it must not be
--- touched again. The last one works later in the same second (from Leonida Dispatch: one alone was not enough).
+local UNDER_M = 60
+
+-- Deletes a person or vehicle we made, never one of the game's own. Once: what is deleted must not be touched again.
+-- A vehicle goes out of sight first and gets the one delete that VISE's trainer uses for its own cars. The usual
+-- DELETE_VEHICLE before it left the car standing (seen in game, 2026-12-24).
 function Native.delete(entity: string)
     if not Native.exists(entity) then
         return
     end
     Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", entity, true, true)
     local ok, kind = Native.call("ENTITY::GET_ENTITY_TYPE", "h->i32", entity)
-    local first = if ok and kind == 1 then "PED::DELETE_PED" elseif ok and kind == 2 then "VEHICLE::DELETE_VEHICLE" else nil
-    for _, name in { first or "ENTITY::DELETE_ENTITY", "ENTITY::DELETE_ENTITY" } do
-        local b = boxed(entity)
-        if Native.call(name, "buf->", b) and buffer.readstring(b, 0, 16) == string.rep("\0", 16) then
-            return
+    if ok and kind == 1 then
+        for _, name in { "PED::DELETE_PED", "ENTITY::DELETE_ENTITY" } do
+            local b = boxed(entity)
+            if Native.call(name, "buf->", b) and buffer.readstring(b, 0, 16) == string.rep("\0", 16) then
+                deleted[entity] = true
+                return
+            end
+        end
+    else
+        local x, y, z = Native.position(entity)
+        Native.freeze(entity, true)
+        Native.call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", entity, false)
+        Native.call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", entity, false, false, false)
+        if x ~= nil and y ~= nil and z ~= nil then
+            Native.place(entity, x, y, z - UNDER_M)
         end
     end
     Native.call("ENTITY::_DELETE_ENTITY_DEFERRED", "h->", entity)
+    deleted[entity] = true
 end
 
 return Native

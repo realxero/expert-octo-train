@@ -36,13 +36,54 @@ local function has(ped: string, weapon: number): boolean
     return ok and got == true
 end
 
+-- The rounds and a full magazine, as VISE's trainer does it: first the rounds the player owns, and once they have arrived
+-- the magazine, which is addressed by the id of that one weapon.
+local BOUGHT = 0xE5191663 -- the game's reason "acquired". Without it the taser stayed empty
+local ANY_PLACE = 0xA1212100
+local FILL_S = 3
+local filling: { { ped: string, w: Types.Weapon, waited: number, kind: number, rounds: number } } = {}
+
 local function fill(ped: string, w: Types.Weapon)
-    if w.ammo == nil then
+    local ok, kind = Native.call("WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON", "h,u32->u32", ped, w.hash)
+    if not ok or type(kind) ~= "number" or kind == 0 then
         return
     end
-    local ok, kind = Native.call("WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON", "h,u32->u32", ped, w.hash)
-    if ok and type(kind) == "number" and kind ~= 0 then
-        Native.call("WEAPON::SET_PED_AMMO_BY_TYPE", "h,u32,i32,u32->", ped, kind, w.ammo, 0)
+    local most = buffer.create(8)
+    local ok_max, known = Native.call("WEAPON::GET_MAX_AMMO_BY_TYPE", "h,buf,u32->b", ped, most, kind)
+    local rounds = if ok_max and known == true then buffer.readi32(most, 0) else 0
+    rounds = if w.ammo ~= nil and (rounds <= 0 or w.ammo < rounds) then w.ammo else rounds
+    if rounds > 0 then
+        Native.call("WEAPON::SET_PED_AMMO_BY_TYPE", "h,u32,i32,u32->", ped, kind, rounds, BOUGHT)
+        table.insert(filling, { ped = ped, w = w, waited = 0, kind = kind, rounds = rounds })
+    end
+end
+
+local function step_fill(dt: number)
+    local f = filling[1]
+    if f == nil then
+        return
+    end
+    f.waited += dt
+    local _, owned = Native.call("WEAPON::GET_PED_AMMO_BY_TYPE", "h,u32->i32", f.ped, f.kind)
+    local there = type(owned) == "number" and owned > 0
+    if not there and f.waited < FILL_S then
+        return
+    end
+    local loaded = false
+    if there then
+        local id = buffer.create(16)
+        local _, bag = Native.call("INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED", "h->i32", f.ped)
+        local _, found = Native.call("INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID", "i32,u64,u32,u32,buf->b", bag or -1, 0,
+            f.w.hash, ANY_PLACE, id)
+        local _, size = Native.call("WEAPON::GET_MAX_AMMO_IN_CLIP", "h,u32->i32", f.ped, f.w.hash)
+        if found == true and type(size) == "number" and size > 0 then
+            local _, done = Native.call("WEAPON::SET_AMMO_IN_CLIP", "h,buf,i32->b", f.ped, id, math.min(size, owned))
+            loaded = done == true
+        end
+    end
+    if loaded or f.waited >= FILL_S then
+        Log.info(string.format("gear: %s has %s rounds of %d, magazine full: %s", f.w.name, tostring(owned), f.rounds, tostring(loaded)))
+        table.remove(filling, 1)
     end
 end
 
@@ -193,6 +234,7 @@ end
 
 local function take_back()
     giving, given_to = nil, nil
+    table.clear(filling)
     local ped = kit.armed
     if ped ~= nil then
         taking = { ped = ped, list = kit.given, waited = 0, before = nil }
@@ -218,6 +260,10 @@ function Gear.tick(dt: number)
     if me == nil or not State.now.player.visible then
         return
     end
+    if filling[1] ~= nil and filling[1].ped ~= me then
+        table.clear(filling)
+    end
+    step_fill(dt)
     if taking ~= nil then
         step_take(dt)
     elseif giving ~= nil then

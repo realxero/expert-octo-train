@@ -37,6 +37,8 @@ export type State = {
         given: { number }, -- weapons handed out, not the ones they already had
         -- owner: duty/car
         car: string?, -- the patrol car
+        car_real: boolean, -- one of the game's own, which was parked there: never delete it
+        car_id: string?, -- which choice of the garage it is
     },
 }
 

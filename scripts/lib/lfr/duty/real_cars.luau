@@ -211,6 +211,23 @@ local function note_parked(car: string, look: Types.Look)
     Events.emit("car.chosen")
 end
 
+-- The closest empty car around you that looks exactly like this.
+function RealCars.find(look: Types.Look, me: string): string?
+    local x, y = Native.position(me)
+    local best: string?, best_d = nil, math.huge
+    for _, car in Nearby.vehicles(me) do
+        if not ours[car] and x ~= nil and y ~= nil and Native.model(car) == look.model and Native.driver(car) == nil
+            and Parts.livery(car) == look.livery and (look.paint == nil or Parts.paint(car) == look.paint) then
+            local cx, cy = Native.position(car)
+            local d = if cx ~= nil and cy ~= nil then math.sqrt((cx - x) ^ 2 + (cy - y) ^ 2) else math.huge
+            if d < best_d then
+                best, best_d = car, d
+            end
+        end
+    end
+    return best
+end
+
 function RealCars.mine(car: string)
     ours[car] = true
 end

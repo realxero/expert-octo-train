@@ -21,7 +21,7 @@ Native.model = function() return "0xBF0A70C52349C98F" end -- vise-validate: mode
 Parts.is_emergency = function() return police end
 Native.call = function(name, _, _, a, b, c)
     if name == "AUDIO::BLIP_SIREN" then chirps += 1
-    elseif name == "VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE" then car.bar, car.side = a, b
+    elseif name == "VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE" then car.bar = a
     elseif name == "VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS" then car.siren = a
     elseif name == "VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS" then car.muted = a
     elseif name == "VEHICLE::IS_VEHICLE_SIREN_ON" then return true, car.siren or car.bar > 0
@@ -72,21 +72,35 @@ end)
 T.test("lights: the next pattern, and off", function()
     Events.emit("key.light_pattern")
     run(Lights, 1)
-    T.equal(car.bar, 2)
+    T.equal(car.bar, 3) -- 2 is the yellow lamps, not a pattern to choose
     Events.emit("key.siren")
     Events.emit("key.lights") -- while the siren is still starting: only the bar
     run(Lights, 2)
-    T.equal(car.bar, 2)
+    T.equal(car.bar, 3)
     T.equal(loud(), false)
     Events.emit("key.lights")
     T.equal(car.bar, 0)
     T.equal(car.siren, false)
 end)
 
+T.test("lights: another pattern does not stop the siren", function()
+    Events.emit("key.siren")
+    run(Lights, 2)
+    local before = car.bar
+    Events.emit("key.light_pattern")
+    run(Lights, 2)
+    T.truthy(car.bar ~= before)
+    T.equal(loud(), true)
+    for _ = 1, 3 do Events.emit("key.light_pattern"); run(Lights, 2) end -- all the way round
+    T.equal(car.bar, before)
+    Events.emit("key.code3")
+    T.equal(car.bar, 0)
+end)
+
 T.test("lights: both together, both off again", function()
     Events.emit("key.code3")
     run(Lights, 2)
-    T.equal(car.bar, 2)
+    T.equal(car.bar, 3)
     T.equal(loud(), true)
     Events.emit("key.code3")
     run(Lights, 2)
@@ -120,7 +134,7 @@ end)
 
 T.test("lights: the end of the shift switches them off", function()
     Events.emit("key.lights")
-    T.equal(car.bar, 2)
+    T.equal(car.bar, 3)
     Events.emit("duty.changed", { on = false })
     T.equal(car.bar, 0)
 end)
@@ -140,7 +154,6 @@ T.test("yellow lamps: with the blinker while the bar is on, then the old pattern
     car.left = true
     for _ = 1, 40 do Arrow.tick(0.05); Lights.tick(0.05) end
     T.equal(car.bar, Arrow.PATTERN)
-    T.equal(car.side, 1)
     car.left = false
     for _ = 1, 60 do Arrow.tick(0.05); Lights.tick(0.05) end
     T.equal(car.bar, before)
@@ -162,18 +175,49 @@ T.test("yellow lamps: the siren is not interrupted", function()
     T.equal(car.bar, 0)
 end)
 
-T.test("yellow lamps: set by hand they come without the bar, and stay when you get out", function()
-    Events.emit("arrow.next")
-    T.equal(Arrow.setting(), "left")
-    for _ = 1, 40 do Arrow.tick(0.05); Lights.tick(0.05) end
+local function both(seconds)
+    for _ = 1, seconds / 0.05 do Arrow.tick(0.05); Lights.tick(0.05) end
+end
+
+T.test("yellow lamps: by hand, and the next press of L3 brings the normal lights back for good", function()
+    Events.emit("lights.yellow")
+    both(2)
     T.equal(car.bar, Arrow.PATTERN)
-    driving = nil
-    run(Lights, 2)
+    T.equal(loud(), false)
+    Events.emit("key.lights")
+    both(4)
+    T.truthy(car.bar > 0 and car.bar ~= Arrow.PATTERN)
+    Events.emit("lights.yellow")
+    both(2)
     T.equal(car.bar, Arrow.PATTERN)
-    for _ = 1, 4 do Events.emit("arrow.next") end -- round to "with the blinker"
-    run(Lights, 1)
+    Events.emit("key.light_pattern")
+    both(4)
+    T.truthy(car.bar > 0 and car.bar ~= Arrow.PATTERN)
+    Events.emit("lights.yellow")
+    both(2)
+    Events.emit("lights.yellow")
+    both(2)
+    T.truthy(car.bar > 0 and car.bar ~= Arrow.PATTERN)
+    Events.emit("key.lights")
+    both(2)
     T.equal(car.bar, 0)
-    driving = CAR
+end)
+
+T.test("yellow lamps: with the blinker only when the menu says so", function()
+    Events.emit("key.lights")
+    Events.emit("arrow.next")
+    T.equal(Arrow.with_blinker(), false)
+    car.right = true
+    both(2)
+    T.truthy(car.bar ~= Arrow.PATTERN)
+    Events.emit("arrow.next")
+    both(2)
+    T.equal(car.bar, Arrow.PATTERN)
+    car.right = false
+    both(3)
+    Events.emit("key.lights")
+    both(1)
+    T.equal(car.bar, 0)
 end)
 
 T.test("the game's own button is kept off L3 in a police car, and nowhere else", function()

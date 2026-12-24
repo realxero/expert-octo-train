@@ -28,8 +28,22 @@ local list: { Types.Car } = {
     { id = "coast_guard", name = "Granger, Coast Guard (no lights)", model = "granger3600lx", preset = 0x09BB8533 },
 }
 
+-- The game's civilian version of a model, by the last 8 letters of the hash. A copy of a real car starts from this one:
+-- the police versions sit on the model's police kit, which takes no paint, so the car stays black, and on the Stanier the
+-- light bar stays dark. On the civilian kit every part of the real car goes on, paint and light bar included. Found and
+-- checked in game by keiranross for Sorry Officer! (GPL-3.0).
+local civilian: { [string]: number } = {
+    ["5D528CAE"] = 0xF47867E5, -- Buffalo
+    ["2349C98F"] = 0x228A1F1A, -- Stanier
+    ["3FEF4C16"] = 0x06540D01, -- Lowline
+    D879B1C4 = 0x6FCF6F64, -- Montagne
+    ["9079F6FE"] = 0x11597203, -- Bison
+    D376E60B = 0x0E744229, -- Landstalker
+}
+
 return {
     list = list,
+    civilian = civilian,
     default = "stanier_1",
     -- Whose car it is, where that is known. The game made the Coast Guard's Granger without a light bar or a siren, so
     -- their white Montagne comes first once one was seen (duty/real_cars).

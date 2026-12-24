@@ -17,6 +17,15 @@ Taken over from them so far, changed and translated in December 2026:
 
 The list of police car versions (`data/cars.luau`) is from VISE's trainer, which has it from Kerosene by ACDevkit (MIT).
 
+Added in 0.3.0:
+
+- the looks of the departments' cars (`data/department_looks.luau`), the civilian versions (`data/cars.luau`) and the method of dressing a car from them (`duty/car.luau`) are from [Sorry Officer!](https://github.com/keiranross/SorryOfficer) by keiranross (GPL-3.0)
+- the names of the flash patterns and the check which ones a car has (`duty/lights.luau`) are from [ViceNativeELS](https://github.com/paulohenriquekavasouza/vicenativeels), Copyright (c) 2026 paulohenriquekavasouza (MIT)
+- the glow around the car (`duty/glow.luau`) follows [VIbrant](https://github.com/properrrr/VIbrant) by Proper (GPL-3.0)
+- filling a weapon's magazine (`duty/gear.luau`) and restoring a car's parts follow VISE's trainer by letilav0 (MIT)
+
+The siren recordings that VIbrant ships are not included, see `scripts/lfr/sirens/README.md`.
+
 Some station positions are from the GTA VI Landmarks Data by [gtadb.org](https://map.gtadb.org) and contributors (CC BY 4.0), by way of Kerosene.
 
 The mod runs on [VISE](https://github.com/letilav0/VISE) by letilav0 (MIT) and uses its Luau libraries. They come with VISE and are not part of this repository.

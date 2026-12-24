@@ -28,16 +28,18 @@ local GROUND_M = 60 -- a car farther away than this is held in place, the ground
 local FOUND_M = 8
 local FOUND_HEIGHT_M = 50
 local KEYS_M = 15
-local LOAD_S, MAKE_S, PARTS_S = 10, 6, 8
-local FACTORY_TICKS = 5 -- the game puts its standard parts on in the first ticks and would undo ours
-local SETTLE_TICKS = 3
-local PARTS_A_TICK = 2 -- fitting a part takes the game a moment
+local LOAD_S, MAKE_S = 10, 6
+local FACTORY_S = 0.2 -- the game puts its standard parts on at the start and would undo ours
+local PRESET_S = 0.5
+local PARTS_A_TICK = 8
+local FIT_S = 1.2 -- the game fits parts some time after it was asked to: look only then what is missing
+local ROUNDS = 3
 local ICON_S, ICON_SIZE = 0.5, 1.25
 
 local duty, kit = State.now.duty, State.now.kit
 
 type Order = {
-    step: string, -- "model", "park", "make", "find", "dress", "parts", "lights", "paint"
+    step: string, -- "model", "park", "make", "find", then "factory", "preset", "parts", "lights"
     car: Types.Choice,
     look: Types.Look?, -- the real car to copy
     model: string,
@@ -51,8 +53,9 @@ type Order = {
     over: boolean, -- in the air
     remove: { number },
     add: { number },
-    paint: number?, -- to put on once more
-    primed: boolean, -- the other paint is on
+    round: number, -- how often the parts were looked through
+    asked: boolean, -- parts were put on or off in this step
+    cleared: boolean, -- what does not belong on it is off
     move: string?, -- the car you have already, to be brought here
     guess: boolean, -- the paint may be another department's
 }
@@ -154,7 +157,7 @@ local function bring()
         return
     end
     order = { step = "model", car = car, look = look, model = model, waited = 0, ticks = 0, search = nil, spot = nil, known = {},
-        made = nil, at = nil, over = false, remove = {}, add = {}, paint = nil, primed = false, move = have,
+        made = nil, at = nil, over = false, remove = {}, add = {}, round = 0, asked = false, cleared = false, move = have,
         guess = not sure }
     if have ~= nil then
         (order :: Order).step = "park"
@@ -182,7 +185,10 @@ local function step_park(o: Order, me: string)
         Native.freeze(old, true)
         Native.place(old, spot.x, spot.y, spot.z)
         Native.call("ENTITY::SET_ENTITY_HEADING", "h,f32->", old, spot.heading)
-        Native.call("VEHICLE::SET_VEHICLE_FIXED", "h->", old)
+        -- not SET_VEHICLE_FIXED: in this game it can put the car back to its factory look (VISE's trainer)
+        for _, name in { "VEHICLE::SET_VEHICLE_ENGINE_HEALTH", "VEHICLE::SET_VEHICLE_BODY_HEALTH", "VEHICLE::SET_VEHICLE_PETROL_TANK_HEALTH" } do
+            Native.call(name, "h,f32->", old, 1)
+        end
         held, next_icon = old, 0 -- let go by the icon's turn once you are near
         done_with(o)
         Log.info(string.format("car: brought to %.0f, %.0f", spot.x, spot.y))
@@ -225,7 +231,7 @@ local function step_find(o: Order, me: string)
             if at ~= nil and x ~= nil and y ~= nil and z ~= nil and close(x, y, z, at.x, at.y, at.z, FOUND_M) then
                 Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", car, true, true)
                 Native.freeze(car, true)
-                o.made, o.step, o.ticks, o.waited = car, "dress", 0, 0
+                o.made, o.step, o.ticks, o.waited = car, "factory", 0, 0
                 RealCars.mine(car)
                 return
             end
@@ -241,54 +247,31 @@ local function step_find(o: Order, me: string)
     end
 end
 
--- The game's police version of this model, which brings the police kit the copied parts belong to.
-local function preset_of(o: Order): number?
-    if o.car.preset ~= nil and o.look == nil then
-        return o.car.preset
+-- The version the car starts from. A copy starts from the civilian one, see data/cars.
+local function step_factory(o: Order, car: string)
+    if o.waited < FACTORY_S then
+        return
     end
-    for _, car in Cars.list do
-        if plain(vise.mm3_64(car.model)) == plain(o.model) then
-            return car.preset
-        end
+    local preset = if o.look ~= nil then Cars.civilian[string.upper(string.sub(o.model, -8))] else o.car.preset
+    if preset ~= nil then
+        Native.call("VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH", "h,u32->", car, preset)
     end
-    return nil
+    o.step, o.waited = "preset", 0
 end
 
-local function step_dress(o: Order, car: string)
-    o.ticks += 1
-    if o.ticks == FACTORY_TICKS then
-        local preset = preset_of(o)
-        if preset ~= nil then
-            Native.call("VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH", "h,u32->", car, preset)
-        end
-    elseif o.ticks >= FACTORY_TICKS + SETTLE_TICKS then
-        local look = o.look
-        if look ~= nil then
-            local wanted: { [number]: boolean }, has: { [number]: boolean } = {}, {}
-            for _, part in look.parts do
-                wanted[part] = true
-            end
-            for _, part in Parts.all(car) do
-                has[part] = true
-                if not wanted[part] then
-                    table.insert(o.remove, part)
-                end
-            end
-            for _, part in look.parts do
-                if not has[part] then
-                    table.insert(o.add, part)
-                end
-            end
-            Log.info(string.format("car: %d parts off, %d on", #o.remove, #o.add))
-        elseif o.car.livery ~= nil then
-            local now = Parts.livery(car)
-            if now ~= nil and now ~= o.car.livery then
-                table.insert(o.remove, now)
-            end
-            table.insert(o.add, o.car.livery)
-        end
-        o.step, o.waited = "parts", 0
+local function step_preset(o: Order, car: string)
+    if o.waited < PRESET_S then
+        return
     end
+    local livery = o.car.livery
+    if o.look == nil and livery ~= nil then
+        local now = Parts.livery(car)
+        if now ~= nil and now ~= livery then
+            table.insert(o.remove, now)
+        end
+        table.insert(o.add, livery)
+    end
+    o.step, o.waited = "parts", 0
 end
 
 local function hand_over(o: Order, me: string, car: string)
@@ -313,64 +296,94 @@ local function hand_over(o: Order, me: string, car: string)
     end
 end
 
-local function step_parts(o: Order, me: string, car: string)
+-- What the copy still lacks, in the order of the real car: a part can need one that comes before it.
+local function missing(look: Types.Look, car: string): { number }
+    local has: { [number]: boolean } = {}
+    for _, part in Parts.all(car) do
+        has[part] = true
+    end
+    local list: { number } = {}
+    for _, part in look.parts do
+        if not has[part] then
+            table.insert(list, part)
+        end
+    end
+    return list
+end
+
+local function foreign(look: Types.Look, car: string): { number }
+    local wanted: { [number]: boolean } = {}
+    for _, part in look.parts do
+        wanted[part] = true
+    end
+    local list: { number } = {}
+    for _, part in Parts.all(car) do
+        if not wanted[part] then
+            table.insert(list, part)
+        end
+    end
+    return list
+end
+
+-- Puts the waiting parts on and off, a few each tick. True once that is done and the game had its time.
+local function fitted(o: Order, car: string): boolean
     for _ = 1, PARTS_A_TICK do
-        local off = table.remove(o.remove)
-        local on = if off == nil then table.remove(o.add) else nil
+        local off = table.remove(o.remove, 1)
+        local on = if off == nil then table.remove(o.add, 1) else nil
         if off ~= nil then
             Parts.remove(car, off)
         elseif on ~= nil then
             Parts.add(car, on)
         end
-    end
-    if (#o.remove > 0 or #o.add > 0) and o.waited <= PARTS_S then
-        return
-    elseif o.step == "lights" then
-        local look = o.look
-        o.paint = if look ~= nil and look.paint ~= nil then look.paint else Parts.paint(car)
-        o.step, o.waited, o.ticks = "paint", 0, 0
-        return
-    end
-    -- once it is dressed: some real cars have no light bar, yours gets one
-    o.ticks += 1
-    if o.ticks >= FACTORY_TICKS + SETTLE_TICKS * 2 then
-        o.add, o.remove = Parts.missing_lights(car), {}
-        if #o.add > 0 then
-            Log.info(string.format("car: %d light and siren parts added", #o.add))
+        if off ~= nil or on ~= nil then
+            o.waited, o.asked = 0, true
         end
-        o.step, o.waited = "lights", 0
     end
+    return not o.asked or o.waited >= FIT_S
 end
 
--- A new car has its paint on the list of parts but shows black (every patrol car up to 2026-12-24): the preset put it
--- there without painting. A part replaces what is in its place, so another paint goes on first and then the right one.
--- Taking the old paint off does not work: after that the game took no paint at all.
-local OTHER, OTHER_2 = 0xA50A3F46, 0x07446F7B
-local PAINT_S = 2 -- the game fits a part some time after it was asked to
+local function names(list: { number }): string
+    local out: { string } = {}
+    for i, part in list do
+        if i > 6 then
+            table.insert(out, "...")
+            break
+        end
+        table.insert(out, string.format("%08X", part))
+    end
+    return table.concat(out, " ")
+end
 
-local function step_paint(o: Order, me: string, car: string)
-    local paint = o.paint
-    if paint == nil then
-        hand_over(o, me, car)
+-- As VISE's own garage and Sorry Officer! do it: put the parts on, look which ones are really there, and put the others
+-- on again. What does not belong on the car goes off after that, so a part never loses the one it hangs on.
+local function step_parts(o: Order, car: string)
+    if not fitted(o, car) then
         return
     end
-    local other = if paint == OTHER then OTHER_2 else OTHER
-    local now = Parts.paint(car)
-    o.ticks += 1
-    if o.ticks == 1 then
-        Log.info(string.format("car: paint: %08X before", now or 0))
-        Parts.add(car, other)
-        o.waited = 0
-    elseif not o.primed then
-        if now == other or o.waited > PAINT_S then
-            Log.info(string.format("car: paint: %08X after %.1f s, asked for %08X", now or 0, o.waited, other))
-            o.primed, o.waited = true, 0
-            Parts.add(car, paint)
+    local look = o.look
+    if look ~= nil then
+        local lacks = missing(look, car)
+        if #lacks > 0 and o.round < ROUNDS then
+            o.round += 1
+            o.add = lacks
+            return
+        elseif not o.cleared then
+            o.cleared, o.round = true, ROUNDS - 1 -- one more look after this
+            o.remove = foreign(look, car)
+            if #o.remove > 0 then
+                Log.info(string.format("car: %d parts of the civilian version off", #o.remove))
+                return
+            end
         end
-    elseif now == paint or o.waited > PAINT_S then
-        Log.info(string.format("car: paint: %08X after %.1f s, asked for %08X (%s)", now or 0, o.waited, paint, Parts.rgb(paint)))
-        hand_over(o, me, car)
+        Log.info(string.format("car: %d parts of the real car, %d missing: %s", #look.parts, #lacks, names(lacks)))
+        Log.info(string.format("car: paint %08X, wanted %08X", Parts.paint(car) or 0, look.paint or 0))
     end
+    -- some real cars have no light bar, yours gets one
+    o.add = Parts.missing_lights(car)
+    if #o.add > 0 then
+        Log.info(string.format("car: %d light and siren parts added", #o.add))
+    end
+    o.step, o.waited, o.asked = "lights", 0, false
 end
 
 local function step(o: Order, me: string, dt: number)
@@ -390,12 +403,14 @@ local function step(o: Order, me: string, dt: number)
         step_find(o, me)
     elseif o.made == nil or not Native.exists(o.made) then
         failed(o, "the new car is gone", "car.failed")
-    elseif o.step == "dress" then
-        step_dress(o, o.made)
-    elseif o.step == "paint" then
-        step_paint(o, me, o.made)
-    else
-        step_parts(o, me, o.made)
+    elseif o.step == "factory" then
+        step_factory(o, o.made)
+    elseif o.step == "preset" then
+        step_preset(o, o.made)
+    elseif o.step == "parts" then
+        step_parts(o, o.made)
+    elseif fitted(o, o.made) then
+        hand_over(o, me, o.made)
     end
 end
 

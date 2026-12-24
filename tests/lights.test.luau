@@ -7,6 +7,7 @@ local Native = require("lfr/world/native")
 local Parts = require("lfr/world/car_parts")
 local Lights = require("lfr/duty/lights")
 local Arrow = require("lfr/duty/arrow")
+local Siren = require("lfr/duty/siren")
 
 local ME, CAR = T.handle(1), T.handle(2)
 local car = { bar = 0, siren = false, muted = false, left = false, right = false }
@@ -19,6 +20,7 @@ Native.vehicle = function() return driving end
 Native.position = function() return 0, 0, 0 end
 Native.model = function() return "0xBF0A70C52349C98F" end -- vise-validate: model-hash
 Parts.is_emergency = function() return police end
+local missing
 Native.call = function(name, _, _, a, b, c)
     if name == "AUDIO::BLIP_SIREN" then chirps += 1
     elseif name == "VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE" then car.bar = a
@@ -27,10 +29,15 @@ Native.call = function(name, _, _, a, b, c)
     elseif name == "VEHICLE::IS_VEHICLE_SIREN_ON" then return true, car.siren or car.bar > 0
     elseif name == "VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON" then return true, car.siren and not car.muted
     elseif name == "VEHICLE::_GET_LIGHTS_STATE" then return true, if a == 0xE91D4563 then car.left else car.right
+    elseif name == "VEHICLE::_HAS_NAMED_VEHICLE_CONTROL_INPUT" then return true, not missing[a]
     elseif name == "PAD::DISABLE_CONTROL_ACTION" then blocked += 1
     end
     return true, nil
 end
+
+missing = {} -- patterns this car does not have
+local custom = false
+Siren.custom = function() return custom end
 
 local function run(module, s)
     for _ = 1, math.ceil(s / 0.05) do module.tick(0.05) end
@@ -239,4 +246,42 @@ T.test("lights: what the game switched on by itself is switched off again", func
     T.equal(loud(), false)
     Events.emit("key.lights")
     run(Lights, 1)
+end)
+
+T.test("lights: only the patterns this car has, the others would stay dark", function()
+    missing = { [0x4033CB99] = true, [0x30A142F2] = true } -- 1 and 3
+    driving = T.handle(20)
+    Events.emit("key.lights")
+    run(Lights, 1)
+    T.truthy(car.bar == 4 or car.bar == 5)
+    for _ = 1, 4 do
+        Events.emit("key.light_pattern")
+        run(Lights, 1)
+        T.truthy(car.bar == 4 or car.bar == 5)
+    end
+    Events.emit("key.lights")
+    run(Lights, 1)
+    missing[0xD3E033B7] = true -- no yellow lamps
+    driving = T.handle(21)
+    Events.emit("lights.yellow")
+    both(2)
+    T.equal(car.bar, 0)
+    missing, driving = {}, CAR
+end)
+
+T.test("lights: with a siren sound of our own the game's stays quiet, and it comes back when that ends", function()
+    custom = true
+    Events.emit("key.code3")
+    run(Lights, 3)
+    T.truthy(car.bar > 0)
+    T.equal(loud(), false)
+    T.equal(State.now.lights.siren, true)
+    custom = false
+    Events.emit("siren.changed")
+    T.equal(loud(), true)
+    Events.emit("key.code3")
+    run(Lights, 1)
+    local now = State.now.lights
+    T.equal(now.car, CAR)
+    T.equal(now.flashing or now.yellow or now.siren, false)
 end)

@@ -8,6 +8,7 @@ local Settings = require("lfr/core/settings")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
 local Places = require("lfr/duty/places")
+table.clear(require("lfr/data/department_looks")) -- they have a test of their own
 local Garage = require("lfr/duty/garage")
 local Agencies = require("lfr/data/agencies")
 local Uniforms = require("lfr/data/uniforms")
@@ -350,7 +351,10 @@ end)
 T.test("gear: the taser comes with rounds and a full magazine", function()
     fresh()
     local owned, loaded = {}, {}
-    answers["WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON"] = function(_, w) return if w == BATON then 0 else w + 1 end
+    local by_id = nil
+    -- as in the game: it knows no kind for the taser by its type, only by the id of the one in the bag
+    answers["WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON"] = function(_, w) return if w == TASER then 0 else w + 1 end
+    answers["WEAPON::_GET_CURRENT_AMMO_TYPE_FROM_GUID"] = function(_, id) by_id = buffer.readu32(id, 0); return by_id + 1 end
     answers["WEAPON::GET_MAX_AMMO_BY_TYPE"] = function(_, out) buffer.writei32(out, 0, 200); return true end
     answers["WEAPON::SET_PED_AMMO_BY_TYPE"] = function(_, kind, n, why) if why ~= 0 then owned[kind] = n end end
     answers["WEAPON::GET_PED_AMMO_BY_TYPE"] = function(_, kind) return owned[kind] or 0 end
@@ -360,13 +364,14 @@ T.test("gear: the taser comes with rounds and a full magazine", function()
     answers["WEAPON::SET_AMMO_IN_CLIP"] = function(_, id, n) loaded[buffer.readu32(id, 0)] = n; return true end
     shift(true, "hpd")
     run(Gear, 4)
-    T.equal(owned[TASER + 1], 200)
+    T.equal(owned[TASER + 1], 20)
     T.equal(owned[PISTOL + 1], 120)
     T.equal(loaded[TASER], 12)
     T.equal(loaded[PISTOL], 12)
     shift(false)
     run(Gear, 6)
     answers["WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON"] = nil
+    answers["WEAPON::_GET_CURRENT_AMMO_TYPE_FROM_GUID"] = nil
 end)
 
 T.test("gear: no place for the baton", function()
@@ -612,35 +617,6 @@ T.test("car: once you have it, it is brought to you instead of a new one, unless
     T.equal(kit.car, CAR)
     T.truthy(world.let_go[mine]) -- the game's own car is given back, never deleted
     T.equal(world.gone[mine], nil)
-    shift(false)
-end)
-
-T.test("car: another paint goes on first, that is when the colour shows", function()
-    fresh()
-    local log = {}
-    local add = Parts.add
-    Parts.add = function(car, p) table.insert(log, p); add(car, p) end
-    local real = answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"]
-    answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"] = function(car) world.parts[car] = { 1, 40, 900 } end
-    shift(true, "hpd", true)
-    run(Car, 5)
-    Parts.add, answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"] = add, real
-    T.truthy(table.find(log, OTHER) < table.find(log, 40))
-    table.sort(world.parts[CAR])
-    T.equal(world.parts[CAR], { 1, 40, 900 })
-    shift(false)
-end)
-
-T.test("car: a game that takes no paint does not hold it up", function()
-    fresh()
-    local add = Parts.add
-    Parts.add = function(car, p) if not is_paint(p) then add(car, p) end end
-    local real = answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"]
-    answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"] = function(car) world.parts[car] = { 1, 40, 900 } end
-    shift(true, "hpd", true)
-    run(Car, 8)
-    Parts.add, answers["VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH"] = add, real
-    T.equal(kit.car, CAR)
     shift(false)
 end)
 

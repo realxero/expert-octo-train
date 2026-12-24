@@ -5,3 +5,4 @@ target/
 test-results/
 __pycache__/
 scripts/.data/
+scripts/lfr/sirens/*.wav

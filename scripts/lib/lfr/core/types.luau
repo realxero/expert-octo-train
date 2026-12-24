@@ -24,6 +24,8 @@ export type State = {
         marked: { [string]: number }, -- officer -> the player's group that cannot hurt them
         groups: { { ours: number, theirs: number, to_them: number, to_us: number } },
     },
+    -- owner: duty/lights. What the light bar shows, for the glow and the siren sounds.
+    lights: { car: string?, flashing: boolean, yellow: boolean, siren: boolean },
     -- What you were handed for the shift and give back afterwards.
     kit: {
         -- owner: duty/body

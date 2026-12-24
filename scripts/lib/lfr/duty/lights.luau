@@ -11,10 +11,14 @@ local Log = require("lfr/core/log")
 local Native = require("lfr/world/native")
 local Parts = require("lfr/world/car_parts")
 local Arrow = require("lfr/duty/arrow")
+local Siren = require("lfr/duty/siren")
 
 local Lights: Types.Module = { name = "lights" }
 
-local PATTERNS = { 1, 3, 4, 5 } -- 2 is the yellow lamps, see duty/arrow
+-- The game's five flash patterns by the names it has for them (from ViceNativeELS, MIT). A car has only some of them, and
+-- one that it does not have stays dark although the game says it is on. 2 is the yellow lamps, see duty/arrow.
+local PATTERNS = { 1, 3, 4, 5 }
+local HASHES = { 0x4033CB99, 0xD3E033B7, 0x30A142F2, 0x4B149EA1, 0x27C96086 }
 local MUTE_S = 1
 local CHECK_S = 0.9
 local CHIRP_S = 0.8
@@ -26,6 +30,8 @@ local car: string? = nil -- the one these are about
 local pattern = 0 -- 0 = off
 local sound = false
 local favourite = 1
+local own: { number } = PATTERNS -- those this car has
+local has_yellow = true
 local next_mute, check = 0.0, 0.0
 local amber = false -- the yellow lamps are on
 local fixes = 0
@@ -60,6 +66,29 @@ local function engine(c: string)
     end
 end
 
+local function has_pattern(c: string, n: number): boolean
+    local ok, has = Native.call("VEHICLE::_HAS_NAMED_VEHICLE_CONTROL_INPUT", "h,u32->b", c, HASHES[n])
+    return not ok or has ~= false
+end
+
+local function read_patterns(c: string)
+    local list: { number } = {}
+    for _, n in PATTERNS do
+        if has_pattern(c, n) then
+            table.insert(list, n)
+        end
+    end
+    has_yellow = has_pattern(c, Arrow.PATTERN)
+    Log.info(string.format("lights: this car has the patterns %s, yellow %s", table.concat(list, " "), tostring(has_yellow)))
+    own = if #list > 0 then list else PATTERNS
+    favourite = if table.find(own, favourite) ~= nil then favourite else own[1]
+end
+
+-- The game's own siren is silent when it should be, and while one of our own sounds plays in its place.
+local function silent(): boolean
+    return not sound or Siren.custom()
+end
+
 -- The car you sit in, when it is one with lights. Says why not otherwise.
 local function current(): string?
     local me = State.now.player.ped
@@ -76,6 +105,7 @@ local function current(): string?
         end
         table.clear(steps)
         car = c
+        read_patterns(c)
         -- switched on with the game's own button before?
         local lit, loud = is_on(c)
         pattern, sound = if lit then favourite else 0, lit and loud
@@ -101,7 +131,7 @@ local function flash(c: string, n: number)
     Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", c, true)
     pattern, favourite, amber = n, n, false
     bar(c, n)
-    mute(c, not sound)
+    mute(c, silent())
     next_mute = MUTE_S
 end
 
@@ -148,7 +178,7 @@ local function next_pattern()
     if c == nil then
         return
     end
-    change(c, if pattern == 0 then favourite else PATTERNS[(table.find(PATTERNS, pattern) or 0) % #PATTERNS + 1])
+    change(c, if pattern == 0 then favourite else own[(table.find(own, pattern) or 0) % #own + 1])
 end
 
 local function toggle_siren()
@@ -168,7 +198,7 @@ local function toggle_siren()
     bar(c, 0)
     table.insert(steps, { wait = LONG_S, go = function(now: string) switch(now, false) end })
     table.insert(steps, { wait = LONG_S, go = function(now: string)
-        mute(now, false)
+        mute(now, silent())
         switch(now, true)
     end })
     table.insert(steps, { wait = LONG_S, go = function(now: string) flash(now, n) end })
@@ -190,7 +220,7 @@ end
 -- The yellow lamps from the menu, without the siren. The next change of the lights ends it.
 local function toggle_yellow()
     local c = current()
-    if c == nil then
+    if c == nil or not has_yellow then
         return
     elseif sound then
         quiet(c)
@@ -217,6 +247,11 @@ function Lights.start()
     Events.on("key.code3", toggle_both)
     Events.on("key.chirp", chirp)
     Events.on("lights.yellow", toggle_yellow)
+    Events.on("siren.changed", function()
+        if car ~= nil and sound and Native.exists(car) then
+            mute(car, silent())
+        end
+    end)
     Events.on("duty.changed", function(e: any)
         if not e.on and car ~= nil and Native.exists(car) and (pattern > 0 or amber) then
             off(car)
@@ -244,7 +279,7 @@ end
 -- The yellow lamps while the blinker or the menu wants them, and the flash pattern from before afterwards. Not with the
 -- siren on: changing the pattern would interrupt it.
 local function follow_arrow(c: string)
-    if sound then
+    if sound or not has_yellow then
         return
     end
     local want = Arrow.wanted(c, pattern > 0)
@@ -273,21 +308,27 @@ end
 local function compare(c: string)
     local lit, loud = is_on(c)
     Log.info(string.format("lights: the car says lit %s, loud %s", tostring(lit), tostring(loud)))
-    if fixes >= 2 or (loud == sound and (lit or pattern == 0) and (pattern > 0 or amber or not lit)) then
+    if fixes >= 2 or (loud == not silent() and (lit or pattern == 0) and (pattern > 0 or amber or not lit)) then
         return
     end
     fixes += 1
     check = CHECK_S
     if pattern == 0 and not amber then
         off(c)
-    elseif loud and not sound then
+    elseif loud and silent() then
         mute(c, true)
     elseif not lit then
         bar(c, if amber then Arrow.PATTERN else pattern)
     end
 end
 
+local function publish()
+    local now = State.now.lights
+    now.car, now.flashing, now.yellow, now.siren = car, pattern > 0 or amber, amber, sound
+end
+
 function Lights.tick(dt: number)
+    publish()
     local c = car
     local me = State.now.player.ped
     if me ~= nil and duty.on and State.now.pad then
@@ -309,7 +350,7 @@ function Lights.tick(dt: number)
         end
         return
     end
-    if (pattern > 0 or amber) and not sound then
+    if (pattern > 0 or amber) and silent() then
         next_mute -= dt
         if next_mute <= 0 then
             next_mute = MUTE_S

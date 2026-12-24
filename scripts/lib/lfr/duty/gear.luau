@@ -36,26 +36,50 @@ local function has(ped: string, weapon: number): boolean
     return ok and got == true
 end
 
--- The rounds and a full magazine, as VISE's trainer does it: first the rounds the player owns, and once they have arrived
--- the magazine, which is addressed by the id of that one weapon.
-local BOUGHT = 0xE5191663 -- the game's reason "acquired". Without it the taser stayed empty
+-- The rounds and a full magazine, as VISE's trainer does it. The kind of ammunition is asked of that one weapon, by its
+-- id: asked by its type alone, the game knows none for the taser and it stays empty (seen in game, 2026-12-24).
+local BOUGHT = 0xE5191663 -- the game's reason "acquired"
 local ANY_PLACE = 0xA1212100
-local FILL_S = 3
-local filling: { { ped: string, w: Types.Weapon, waited: number, kind: number, rounds: number } } = {}
+local FILL_S = 4
+type Filling = { ped: string, w: Types.Weapon, waited: number, kind: number, rounds: number }
+local filling: { Filling } = {}
 
 local function fill(ped: string, w: Types.Weapon)
-    local ok, kind = Native.call("WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON", "h,u32->u32", ped, w.hash)
-    if not ok or type(kind) ~= "number" or kind == 0 then
-        return
+    if w.ammo ~= nil then
+        table.insert(filling, { ped = ped, w = w, waited = 0, kind = 0, rounds = 0 })
     end
-    local most = buffer.create(8)
-    local ok_max, known = Native.call("WEAPON::GET_MAX_AMMO_BY_TYPE", "h,buf,u32->b", ped, most, kind)
-    local rounds = if ok_max and known == true then buffer.readi32(most, 0) else 0
-    rounds = if w.ammo ~= nil and (rounds <= 0 or w.ammo < rounds) then w.ammo else rounds
-    if rounds > 0 then
-        Native.call("WEAPON::SET_PED_AMMO_BY_TYPE", "h,u32,i32,u32->", ped, kind, rounds, BOUGHT)
-        table.insert(filling, { ped = ped, w = w, waited = 0, kind = kind, rounds = rounds })
+end
+
+local function id_of(ped: string, weapon: number): (buffer?, number)
+    local id = buffer.create(16)
+    local _, bag = Native.call("INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED", "h->i32", ped)
+    if type(bag) ~= "number" or bag == -1 then
+        return nil, -1
     end
+    local _, found = Native.call("INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID", "i32,u64,u32,u32,buf->b", bag, 0, weapon, ANY_PLACE, id)
+    return if found == true then id else nil, bag
+end
+
+local function number_of(ok: boolean, n: any, ...: any): number
+    return if ok and type(n) == "number" then n else 0
+end
+
+local function kind_of(f: Filling, id: buffer?): number
+    local kind = if id ~= nil
+        then number_of(Native.call("WEAPON::_GET_CURRENT_AMMO_TYPE_FROM_GUID", "h,buf->u32", f.ped, id)) else 0
+    if kind == 0 then
+        kind = number_of(Native.call("WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON", "h,u32->u32", f.ped, f.w.hash))
+    end
+    if kind == 0 then
+        kind = number_of(Native.call("WEAPON::_GET_DEFAULT_AMMO_TYPE_FOR_WEAPON", "u32->u32", f.w.hash))
+    end
+    return kind
+end
+
+local function most_of(ped: string, kind: number): number
+    local out = buffer.create(8)
+    local ok, known = Native.call("WEAPON::GET_MAX_AMMO_BY_TYPE", "h,buf,u32->b", ped, out, kind)
+    return if ok and known == true then buffer.readi32(out, 0) else 0
 end
 
 local function step_fill(dt: number)
@@ -64,25 +88,31 @@ local function step_fill(dt: number)
         return
     end
     f.waited += dt
-    local _, owned = Native.call("WEAPON::GET_PED_AMMO_BY_TYPE", "h,u32->i32", f.ped, f.kind)
-    local there = type(owned) == "number" and owned > 0
-    if not there and f.waited < FILL_S then
-        return
+    local id, bag = id_of(f.ped, f.w.hash)
+    if f.kind == 0 then
+        f.kind = kind_of(f, id)
+        if f.kind ~= 0 then
+            local most = most_of(f.ped, f.kind)
+            f.rounds = if most > 0 then math.min(most, f.w.ammo or most) else f.w.ammo or 0
+            Native.call("WEAPON::SET_PED_AMMO_BY_TYPE", "h,u32,i32,u32->", f.ped, f.kind, f.rounds, BOUGHT)
+        end
     end
+    local owned = if f.kind ~= 0
+        then number_of(Native.call("WEAPON::GET_PED_AMMO_BY_TYPE", "h,u32->i32", f.ped, f.kind)) else 0
     local loaded = false
-    if there then
-        local id = buffer.create(16)
-        local _, bag = Native.call("INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED", "h->i32", f.ped)
-        local _, found = Native.call("INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID", "i32,u64,u32,u32,buf->b", bag or -1, 0,
-            f.w.hash, ANY_PLACE, id)
-        local _, size = Native.call("WEAPON::GET_MAX_AMMO_IN_CLIP", "h,u32->i32", f.ped, f.w.hash)
-        if found == true and type(size) == "number" and size > 0 then
+    if owned > 0 and id ~= nil then
+        local size = number_of(Native.call("WEAPON::_GET_MAX_AMMO_IN_CLIP_BY_GUID", "i32,buf->i32", bag, id))
+        if size <= 0 then
+            size = number_of(Native.call("WEAPON::GET_MAX_AMMO_IN_CLIP", "h,u32->i32", f.ped, f.w.hash))
+        end
+        if size > 0 then
             local _, done = Native.call("WEAPON::SET_AMMO_IN_CLIP", "h,buf,i32->b", f.ped, id, math.min(size, owned))
             loaded = done == true
         end
     end
     if loaded or f.waited >= FILL_S then
-        Log.info(string.format("gear: %s has %s rounds of %d, magazine full: %s", f.w.name, tostring(owned), f.rounds, tostring(loaded)))
+        Log.info(string.format("gear: %s: ammunition %08X, %d rounds of %d, magazine full %s, id %s", f.w.name, f.kind, owned,
+            f.rounds, tostring(loaded), tostring(id ~= nil)))
         table.remove(filling, 1)
     end
 end

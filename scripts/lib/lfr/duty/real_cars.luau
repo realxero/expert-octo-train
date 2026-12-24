@@ -9,6 +9,7 @@ local Log = require("lfr/core/log")
 local Store = require("lfr/core/store")
 local OfficerAgency = require("lfr/data/officer_agencies")
 local Known = require("lfr/data/real_looks")
+local Departments = require("lfr/data/department_looks")
 local Agencies = require("lfr/data/agencies")
 local Cars = require("lfr/data/cars")
 local Places = require("lfr/duty/places")
@@ -59,20 +60,6 @@ local function parts_of(text: string): { number }
     return parts
 end
 
-local function load_known()
-    for _, row in Known.looks do
-        local list: { Types.Look } = looks[row.agency] or {}
-        looks[row.agency] = list
-        local there = false
-        for _, look in list do
-            there = there or (look.model == row.model and look.livery == row.livery)
-        end
-        if not there then
-            table.insert(list, { model = row.model, livery = row.livery, parts = parts_of(row.parts) })
-        end
-    end
-end
-
 local function load_saved()
     local saved = Store.get("real_cars")
     if type(saved) ~= "table" then
@@ -104,6 +91,37 @@ local function same(a: Types.Look, b: Types.Look): boolean
         return table.find(a.parts, b.paint :: number) ~= nil
     end
     return b.paint == nil and table.find(b.parts, a.paint) ~= nil
+end
+
+local function add_known(agency: string, look: Types.Look)
+    local list: { Types.Look } = looks[agency] or {}
+    looks[agency] = list
+    for _, other in list do
+        if same(other, look) then
+            return
+        end
+    end
+    table.insert(list, look)
+end
+
+local function load_known()
+    for _, row in Known.looks do
+        add_known(row.agency, { model = row.model, livery = row.livery, parts = parts_of(row.parts) })
+    end
+end
+
+local read_rows = 0
+
+-- One row at a time: reading all of them at once is too much for one tick.
+local function load_departments()
+    read_rows += 1
+    local row = Departments[read_rows]
+    if row ~= nil then
+        add_known(row.agency, { model = row.model, livery = row.livery, paint = row.paint, parts = parts_of(row.parts) })
+        if read_rows == #Departments then
+            Events.emit("car.chosen")
+        end
+    end
 end
 
 -- The ones parked at its stations first, the most common of them on top, then those seen elsewhere.
@@ -309,6 +327,9 @@ function RealCars.start()
 end
 
 function RealCars.tick(dt: number)
+    if read_rows < #Departments then
+        load_departments()
+    end
     next_look -= dt
     if next_look <= 0 and State.now.player.visible then
         next_look = LOOK_S

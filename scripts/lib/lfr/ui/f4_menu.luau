@@ -9,6 +9,7 @@ local Text = require("lfr/core/text")
 local List = require("lfr/data/settings")
 local Garage = require("lfr/duty/garage")
 local Arrow = require("lfr/duty/arrow")
+local Siren = require("lfr/duty/siren")
 local Keybinds = require("lfr/core/keybinds")
 local MenuBridge = require("menu_bridge")
 
@@ -24,10 +25,11 @@ local shift: any, car: any, lights: any, options: any = nil, nil, nil, nil
 local next_poll = 0.0
 
 -- Which page a setting is on. The others are on the settings page.
-local PAGE_OF: { [string]: string } = { any_car = "car", patrol_car = "car" }
+local PAGE_OF: { [string]: string } = { any_car = "car", patrol_car = "car", glow = "lights" }
 
 local function page_of(id: string): any
-    return if PAGE_OF[id] == "car" then car else options
+    local page = PAGE_OF[id]
+    return if page == "car" then car elseif page == "lights" then lights else options
 end
 
 local function keys(id: string): { [string]: string }
@@ -43,11 +45,16 @@ local function arrow_label(): string
     return t("menu.arrow", { way = t(if Arrow.with_blinker() then "arrow.auto" else "arrow.off") })
 end
 
+local function siren_label(): string
+    return t("menu.siren_tone", { tone = t(Siren.tone()) })
+end
+
 -- The rows show what is true now, also after a change that was refused.
 local function refresh()
     shift:set_toggle("duty", State.now.duty.on)
     car:set_label("car_next", car_label())
     lights:set_label("arrow", arrow_label())
+    lights:set_label("siren_tone", siren_label())
     for _, s in List do
         page_of(s.id):set_toggle(s.id, Settings.get(s.id))
     end
@@ -84,6 +91,7 @@ function F4Menu.start()
     action(lights, "chirp", t("menu.chirp"), t("menu.chirp.help", keys("chirp")), "key.chirp")
     action(lights, "siren", t("menu.siren"), t("menu.siren.help", keys("siren")), "key.siren")
     action(lights, "pattern", t("menu.pattern"), t("menu.pattern.help"), "key.light_pattern")
+    action(lights, "siren_tone", siren_label(), t("menu.siren_tone.help"), "siren.next")
     action(lights, "yellow", t("menu.yellow"), t("menu.yellow.help"), "lights.yellow")
     action(lights, "arrow", arrow_label(), t("menu.arrow.help"), "arrow.next")
 
@@ -97,6 +105,7 @@ function F4Menu.start()
     Events.on("duty.changed", refresh)
     Events.on("car.chosen", refresh)
     Events.on("arrow.changed", refresh)
+    Events.on("siren.changed", refresh)
     Events.on("setting.changed", refresh)
 end
 

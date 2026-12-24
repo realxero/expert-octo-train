@@ -1,0 +1,75 @@
+# How GTA VI modding works (game 1.0.2.1, VISE 0.9.9)
+
+Read this before changing anything that touches the game. Every line says how it is known: **seen** = seen in the running
+game (by us or by the mod named), **read** = from the game's code or files by the VISE project, **claimed** = somebody
+says so. Do not build on a guess: look for a mod that already does it, and copy the method with credit.
+
+## The ways to change the game
+
+| What you want | How | Where it goes | Risk |
+| --- | --- | --- | --- |
+| Behaviour, missions, menus, our mod | Luau script for VISE | `scripts/` | low, reloads while the game runs |
+| What scripts cannot do: write memory, hook game code | C++ plugin (`.asi`) for VISE | `plugins/` | a mistake crashes the game; needs a restart |
+| Change values in the game's text settings (`.meta`, `.xml`) | patch file `*.vpatch.json` | `mods/patches/<mod>/` | low; several mods can change the same file |
+| Replace a whole settings file | same path as in the game | `mods/common/...`, `mods/platform/...` | clashes with other mods |
+| Replace or add a model, map piece, collision | single game resource (`.zft`, `.zdr`, `.ztd`, `.zbn`, `.ztyp` ...) | `mods/stream/` | medium |
+| Your own picture on a thing | PNG made into `.dgtex` | `mods/textures/` | medium |
+| A new weapon | `vise.weapon.register`, starting from an existing one | script | low |
+| A new car | 3D model through Vehicle Forge | its own add-on package | high effort |
+| Sounds | `.wav` or `.opus` from a script; `.awc` + `.dat151` for the game's own banks | `scripts/`, `mods/stream/` | low for scripts |
+
+The game's own archives (`.rpf`, version 9, encrypted) are never touched. VISE answers when the game asks for a file and
+hands over the loose one. A path longer than 250 letters is ignored. A model that is loaded already is swapped after the
+next start. (read)
+
+Limits of a script: 262,144 bytes a file, 120,000 steps in one go, game functions only from a tick, memory can be read but
+not written.
+
+## Cars
+
+- A car is a model plus about 150 **parts**; paint, livery, light bar and siren are parts too. (seen)
+- The parts it accepts depend on its **kit**, and the version (preset) put on it decides the kit. **The police versions sit
+  on the police kit, which takes no paint: the car stays black.** On the civilian version every part of the real police
+  car goes on, paint and light bar included, and the lights work. (seen, Sorry Officer!, 2026-12-18)
+- Adding and removing is a request; the game does it some time later and now and then drops one. Read the list back and ask
+  again. (seen: VISE's garage, Sorry Officer!, VISE's notes)
+- A part replaces what is in its place. One that hangs on another needs that one first: keep the order of the real car.
+- `SET_VEHICLE_FIXED` can put a car back to its factory look. Repair with the three health functions, 0 to 1. (VISE's trainer)
+- Delete a car of ours with `_DELETE_ENTITY_DEFERRED`, once. Never touch a deleted one again: the handle leads to freed
+  memory. Never delete one of the game's own cars, give it back. (VISE's trainer)
+- Best of all is a real one: a parked police car can simply be taken over. (seen, 0.2.5)
+
+## Light bars
+
+- `_SET_EMERGENCY_VEHICLE_SIREN_STATE` picks flash pattern 1 to 5; a car has only some of them.
+  `_HAS_NAMED_VEHICLE_CONTROL_INPUT` (a wrong name for it) answers which. One it lacks counts as on and stays dark. (seen,
+  ViceNativeELS)
+- The game rebuilds the list of patterns each time a part goes on. (read, ViceNativeELS)
+- Pattern 2 is white to the front and yellow to the back, always both sides. (seen)
+- **Left and right alone:** every pattern is a table with one entry for each lamp. VIbrant writes into it, and the two
+  yellow lamps have entries of their own. That needs a plugin, and the exact table of each car; its source has the ones of
+  the Buffalo, Coquette, Stanier and Lowline. (seen, VIbrant 0.15.5, GPL-3.0)
+- Light on the road: `DRAW_LIGHT_WITH_RANGE`, every tick. (seen, VIbrant)
+
+## Weapons
+
+- The game hands the taser to officers, almost never to Jason and Lucia. (seen)
+- Ammunition: ask the kind of that one weapon by its id, buy the rounds with a reason, wait until they are there, then fill
+  the magazine by the id. (VISE's trainer; its refill filled the taser in game)
+
+## Other police mods, all for VISE
+
+- [Leonida Patrol](https://github.com/vixco/leonida-patrol) (GPL-3.0): duty, dispatch, stops, arrests; uses plugins
+- [viDuty](https://github.com/kunaiss/viDuty) (GPL-3.0): stops, arrests, calls
+- [Sorry Officer!](https://github.com/keiranross/SorryOfficer) (GPL-3.0): patrols that stop you; car looks of 11 departments
+- [Lightbar](https://github.com/keiranross/lightbar) (GPL-3.0), [ViceNativeELS](https://github.com/paulohenriquekavasouza/vicenativeels) (MIT),
+  [VIbrant](https://github.com/properrrr/VIbrant) (GPL-3.0): lights and sirens
+
+Two mods that work the same lights or buttons fight each other: run one.
+
+## Before every change
+
+1. Is it in the log? If not, log it first.
+2. Has another mod solved it? Search its code for the game function.
+3. Does a test behave like the game does, refusals and delays included?
+4. After asking the game for something, read back whether it happened, and log what is missing.

@@ -26,7 +26,8 @@ local list: { Types.Binding } = {
     { id = "chirp", key = "Shift+G", pad = "double L3", ready = true },
     { id = "light_pattern", key = "Shift+Q", pad = nil, ready = true },
     { id = "siren", key = "G", pad = nil, ready = true },
-    { id = "siren_sound", key = "Shift+T", pad = "L3+R3", ready = true },
+    -- One key, for controller tools that send a single one. No pad: both sticks are the game's Eagle Eye (a player, in game).
+    { id = "siren_sound", key = "F1", pad = nil, ready = true },
     -- The game's own blinkers are on D-pad left and right, and the light bar follows them. Both sides at once:
     { id = "hazards", key = nil, pad = "double DPAD_DOWN", ready = true },
     -- step 3: arrest

@@ -3,9 +3,11 @@
   "language": "en",
   "notes": [
     "IDs are permanent. Select one alternative per speaker and situation.",
-    "For check results, dispatch reports first. For other situations, the officer speaks first.",
+    "For check results, dispatch reports first. For other situations, the officer speaks first unless listed otherwise below.",
     "Use only lines matching known facts and available fields. Use short spoken values and check length after substitution.",
-    "A warrant hit requires confirmation. A stolen vehicle return does not identify the thief."
+    "A warrant hit requires confirmation. A stolen vehicle return does not identify the thief.",
+    "The officer speaks first for plate_check_request, license_check_request, backup_arrived, and stop_complete.",
+    "The dispatcher speaks first for warrant_confirmed, warrant_cleared, backup_en_route, and backup_unavailable."
   ],
   "lines": [
     {
@@ -282,7 +284,7 @@
       "id": "lfr.radio.dispatcher.stolen_vehicle.01",
       "speaker": "dispatcher",
       "situation": "stolen_vehicle",
-      "text_en": "{unit}, vehicle registered to {plate} is reported stolen."
+      "text_en": "{unit}, the vehicle on plate {plate} is reported stolen."
     },
     {
       "id": "lfr.radio.dispatcher.stolen_vehicle.02",
@@ -475,6 +477,294 @@
       "speaker": "dispatcher",
       "situation": "callout_decline",
       "text_en": "Understood, {unit}. I'll keep looking for an available unit."
+    },
+    {
+      "id": "lfr.radio.officer.plate_check_request.01",
+      "speaker": "officer",
+      "situation": "plate_check_request",
+      "text_en": "Dispatch, run plate {plate} for {unit}, please."
+    },
+    {
+      "id": "lfr.radio.officer.plate_check_request.02",
+      "speaker": "officer",
+      "situation": "plate_check_request",
+      "text_en": "{unit} requesting a plate check on {plate}."
+    },
+    {
+      "id": "lfr.radio.officer.plate_check_request.03",
+      "speaker": "officer",
+      "situation": "plate_check_request",
+      "text_en": "Can you check plate {plate} for me?"
+    },
+    {
+      "id": "lfr.radio.dispatcher.plate_check_request.01",
+      "speaker": "dispatcher",
+      "situation": "plate_check_request",
+      "text_en": "Stand by, {unit}. I'm running that plate."
+    },
+    {
+      "id": "lfr.radio.dispatcher.plate_check_request.02",
+      "speaker": "dispatcher",
+      "situation": "plate_check_request",
+      "text_en": "Plate {plate} received. Stand by for the return."
+    },
+    {
+      "id": "lfr.radio.dispatcher.plate_check_request.03",
+      "speaker": "dispatcher",
+      "situation": "plate_check_request",
+      "text_en": "Copy, {unit}. Stand by while I check the registration."
+    },
+    {
+      "id": "lfr.radio.officer.license_check_request.01",
+      "speaker": "officer",
+      "situation": "license_check_request",
+      "text_en": "Dispatch, can you run the driver's license for {unit}?"
+    },
+    {
+      "id": "lfr.radio.officer.license_check_request.02",
+      "speaker": "officer",
+      "situation": "license_check_request",
+      "text_en": "{unit} requesting a license check on the driver."
+    },
+    {
+      "id": "lfr.radio.officer.license_check_request.03",
+      "speaker": "officer",
+      "situation": "license_check_request",
+      "text_en": "I've got the driver's license ready. Can you check it?"
+    },
+    {
+      "id": "lfr.radio.dispatcher.license_check_request.01",
+      "speaker": "dispatcher",
+      "situation": "license_check_request",
+      "text_en": "Stand by, {unit}. I'll run the license."
+    },
+    {
+      "id": "lfr.radio.dispatcher.license_check_request.02",
+      "speaker": "dispatcher",
+      "situation": "license_check_request",
+      "text_en": "Copy, {unit}. Stand by for the license return."
+    },
+    {
+      "id": "lfr.radio.dispatcher.license_check_request.03",
+      "speaker": "dispatcher",
+      "situation": "license_check_request",
+      "text_en": "Checking the driver's license now. Stand by."
+    },
+    {
+      "id": "lfr.radio.officer.warrant_confirmed.01",
+      "speaker": "officer",
+      "situation": "warrant_confirmed",
+      "text_en": "{unit} copies. Warrant confirmed active."
+    },
+    {
+      "id": "lfr.radio.officer.warrant_confirmed.02",
+      "speaker": "officer",
+      "situation": "warrant_confirmed",
+      "text_en": "Received, dispatch. I copy the active warrant."
+    },
+    {
+      "id": "lfr.radio.officer.warrant_confirmed.03",
+      "speaker": "officer",
+      "situation": "warrant_confirmed",
+      "text_en": "Copy that, {unit} received warrant confirmation."
+    },
+    {
+      "id": "lfr.radio.dispatcher.warrant_confirmed.01",
+      "speaker": "dispatcher",
+      "situation": "warrant_confirmed",
+      "text_en": "{unit}, the issuing agency confirms the warrant is active."
+    },
+    {
+      "id": "lfr.radio.dispatcher.warrant_confirmed.02",
+      "speaker": "dispatcher",
+      "situation": "warrant_confirmed",
+      "text_en": "Warrant confirmed, {unit}. It's still active."
+    },
+    {
+      "id": "lfr.radio.dispatcher.warrant_confirmed.03",
+      "speaker": "dispatcher",
+      "situation": "warrant_confirmed",
+      "text_en": "{unit}, I have confirmation. That warrant remains active."
+    },
+    {
+      "id": "lfr.radio.officer.warrant_cleared.01",
+      "speaker": "officer",
+      "situation": "warrant_cleared",
+      "text_en": "{unit} copies. Disregarding that warrant hit."
+    },
+    {
+      "id": "lfr.radio.officer.warrant_cleared.02",
+      "speaker": "officer",
+      "situation": "warrant_cleared",
+      "text_en": "Received. No active warrant from that check."
+    },
+    {
+      "id": "lfr.radio.officer.warrant_cleared.03",
+      "speaker": "officer",
+      "situation": "warrant_cleared",
+      "text_en": "Copy, dispatch. That warrant doesn't apply to this driver."
+    },
+    {
+      "id": "lfr.radio.dispatcher.warrant_cleared.01",
+      "speaker": "dispatcher",
+      "situation": "warrant_cleared",
+      "text_en": "{unit}, different person. Disregard the warrant hit."
+    },
+    {
+      "id": "lfr.radio.dispatcher.warrant_cleared.02",
+      "speaker": "dispatcher",
+      "situation": "warrant_cleared",
+      "text_en": "{unit}, the issuing agency confirms that warrant is no longer active."
+    },
+    {
+      "id": "lfr.radio.dispatcher.warrant_cleared.03",
+      "speaker": "dispatcher",
+      "situation": "warrant_cleared",
+      "text_en": "{unit}, that warrant has been recalled. Disregard the alert."
+    },
+    {
+      "id": "lfr.radio.officer.backup_en_route.01",
+      "speaker": "officer",
+      "situation": "backup_en_route",
+      "text_en": "{unit} copies. Backup's on the way."
+    },
+    {
+      "id": "lfr.radio.officer.backup_en_route.02",
+      "speaker": "officer",
+      "situation": "backup_en_route",
+      "text_en": "Received, dispatch. I'll watch for the second unit."
+    },
+    {
+      "id": "lfr.radio.officer.backup_en_route.03",
+      "speaker": "officer",
+      "situation": "backup_en_route",
+      "text_en": "Copy. I'll update the responding unit if anything changes."
+    },
+    {
+      "id": "lfr.radio.dispatcher.backup_en_route.01",
+      "speaker": "dispatcher",
+      "situation": "backup_en_route",
+      "text_en": "{unit}, backup is en route to {location}."
+    },
+    {
+      "id": "lfr.radio.dispatcher.backup_en_route.02",
+      "speaker": "dispatcher",
+      "situation": "backup_en_route",
+      "text_en": "I've got a second unit headed your way."
+    },
+    {
+      "id": "lfr.radio.dispatcher.backup_en_route.03",
+      "speaker": "dispatcher",
+      "situation": "backup_en_route",
+      "text_en": "{unit}, another car is on the way to you."
+    },
+    {
+      "id": "lfr.radio.officer.backup_arrived.01",
+      "speaker": "officer",
+      "situation": "backup_arrived",
+      "text_en": "{unit} here. My backup just arrived."
+    },
+    {
+      "id": "lfr.radio.officer.backup_arrived.02",
+      "speaker": "officer",
+      "situation": "backup_arrived",
+      "text_en": "Dispatch, the second unit is on scene with me."
+    },
+    {
+      "id": "lfr.radio.officer.backup_arrived.03",
+      "speaker": "officer",
+      "situation": "backup_arrived",
+      "text_en": "{unit} at {location}. Backup's here."
+    },
+    {
+      "id": "lfr.radio.dispatcher.backup_arrived.01",
+      "speaker": "dispatcher",
+      "situation": "backup_arrived",
+      "text_en": "Copy, {unit}. I'll mark backup on scene."
+    },
+    {
+      "id": "lfr.radio.dispatcher.backup_arrived.02",
+      "speaker": "dispatcher",
+      "situation": "backup_arrived",
+      "text_en": "Received. I've got both units at {location}."
+    },
+    {
+      "id": "lfr.radio.dispatcher.backup_arrived.03",
+      "speaker": "dispatcher",
+      "situation": "backup_arrived",
+      "text_en": "Copy that. Second unit on scene with {unit}."
+    },
+    {
+      "id": "lfr.radio.officer.backup_unavailable.01",
+      "speaker": "officer",
+      "situation": "backup_unavailable",
+      "text_en": "{unit} copies. No backup available."
+    },
+    {
+      "id": "lfr.radio.officer.backup_unavailable.02",
+      "speaker": "officer",
+      "situation": "backup_unavailable",
+      "text_en": "Understood. Let me know when a unit clears."
+    },
+    {
+      "id": "lfr.radio.officer.backup_unavailable.03",
+      "speaker": "officer",
+      "situation": "backup_unavailable",
+      "text_en": "Copy, dispatch. Keep my request open."
+    },
+    {
+      "id": "lfr.radio.dispatcher.backup_unavailable.01",
+      "speaker": "dispatcher",
+      "situation": "backup_unavailable",
+      "text_en": "{unit}, no units are free right now."
+    },
+    {
+      "id": "lfr.radio.dispatcher.backup_unavailable.02",
+      "speaker": "dispatcher",
+      "situation": "backup_unavailable",
+      "text_en": "All nearby cars are tied up, {unit}. Nobody available yet."
+    },
+    {
+      "id": "lfr.radio.dispatcher.backup_unavailable.03",
+      "speaker": "dispatcher",
+      "situation": "backup_unavailable",
+      "text_en": "{unit}, I don't have a unit to send you."
+    },
+    {
+      "id": "lfr.radio.officer.stop_complete.01",
+      "speaker": "officer",
+      "situation": "stop_complete",
+      "text_en": "{unit} clear of the traffic stop and available."
+    },
+    {
+      "id": "lfr.radio.officer.stop_complete.02",
+      "speaker": "officer",
+      "situation": "stop_complete",
+      "text_en": "Dispatch, stop complete at {location}. I'm back in service."
+    },
+    {
+      "id": "lfr.radio.officer.stop_complete.03",
+      "speaker": "officer",
+      "situation": "stop_complete",
+      "text_en": "Traffic stop's wrapped up. Show {unit} available for calls."
+    },
+    {
+      "id": "lfr.radio.dispatcher.stop_complete.01",
+      "speaker": "dispatcher",
+      "situation": "stop_complete",
+      "text_en": "Copy, {unit}. Stop closed. You're back in service."
+    },
+    {
+      "id": "lfr.radio.dispatcher.stop_complete.02",
+      "speaker": "dispatcher",
+      "situation": "stop_complete",
+      "text_en": "Received. I've cleared the stop and marked you available."
+    },
+    {
+      "id": "lfr.radio.dispatcher.stop_complete.03",
+      "speaker": "dispatcher",
+      "situation": "stop_complete",
+      "text_en": "{unit}, traffic stop complete. You're available for calls."
     }
   ]
 }

@@ -34,7 +34,7 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 | Light bar and siren together, on or off | F4 page | hold L3 |
 | Siren chirp | Shift+G | tap L3 twice |
 | Siren on or off, the light bar stays | G | F4 page |
-| Next siren sound, while the siren is on | Shift+T | L3 and R3 together |
+| Next siren sound, while the siren is on | F1 | |
 | Turn signal left or right | the game's own | D-pad Left or Right, the game's own |
 | Hazard lights, the light bar runs outwards | | tap D-pad Down twice |
 | Next light bar pattern | Shift+Q | F4 page |

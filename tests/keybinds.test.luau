@@ -55,6 +55,7 @@ T.test("both sticks: a combination of its own, neither of them does anything els
         Events.on("key." .. id, function() table.insert(got, id) end)
     end
     local function run(s) for _ = 1, math.ceil(s / 0.05) do Keybinds.tick(0.05) end end
+    T.equal(Keybinds.set("siren_sound", nil, "L3+R3"), true) -- no pad button of its own
     T.pad_hold("L3"); run(0.1)
     T.pad_hold("R3"); run(1)
     T.equal(got, { "siren_sound" })
@@ -63,6 +64,7 @@ T.test("both sticks: a combination of its own, neither of them does anything els
     T.equal(got, { "siren_sound" })
     T.pad_hold("L3"); run(0.1); T.pad_release("L3"); run(0.6)
     T.equal(got, { "siren_sound", "lights" })
+    Keybinds.reset()
 end)
 
 T.test("changing a key: conflicts are refused, a good one is kept", function()

@@ -40,12 +40,21 @@ local list: { Types.Binding } = {
     { id = "radio", key = "F6", pad = nil, ready = false },
     { id = "backup", key = "Alt+B", pad = nil, ready = false },
     -- step 8: HUD
-    { id = "hud", key = "Alt+H", pad = nil, ready = true },
-    { id = "menu", key = "Alt+M", pad = "RB+DPAD_DOWN", ready = true },
+    -- Alt does not keep the game from seeing the letter: M opens its map and pauses it, H is the headlights in a car.
+    { id = "hud", key = "Alt+U", pad = nil, ready = true },
+    { id = "menu", key = "Alt+O", pad = "RB+DPAD_DOWN", ready = true },
 }
 
 return {
     list = list,
+    -- What the settings offer for a key, one after the other. The first one is the default.
+    choices = {
+        { id = "menu", keys = { "Alt+O", "Alt+L", "Alt+I" } },
+        { id = "hud", keys = { "Alt+U", "Alt+K" } },
+        { id = "duty", keys = { "Alt+P", "Alt+J" } },
+    },
+    -- The letters the game itself uses, in every control scheme of larp-more-better 0.8.1 (bin/presets).
+    game_letters = "ACDEFGHMPQRSVWX",
     -- Nothing of ours may use these.
     taken = {
         { id = "VISE menu", key = "F4", pad = "RB+DPAD_LEFT", ready = true },

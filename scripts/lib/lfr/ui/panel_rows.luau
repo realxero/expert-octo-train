@@ -7,6 +7,7 @@ local Keybinds = require("lfr/core/keybinds")
 local Settings = require("lfr/core/settings")
 local Text = require("lfr/core/text")
 local List = require("lfr/data/settings")
+local Keys = require("lfr/data/keys")
 local Arrow = require("lfr/duty/arrow")
 local Garage = require("lfr/duty/garage")
 local Siren = require("lfr/duty/siren")
@@ -156,6 +157,16 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
 
     local options = add("settings_page", t("panel.settings"), t("page.settings.help"))
     table.insert(options.rows, { id = "hud", kind = "folder", page = "hud", label = t("panel.hud"), help = t("panel.hud.help") })
+    local own_keys: Menu.Page = { title = t("panel.keys"), rows = {} }
+    pages.keys_page = own_keys
+    table.insert(options.rows, { id = "keys_page", kind = "folder", page = "keys_page", label = t("panel.keys"), help = t("panel.keys.help") })
+    for _, choice in Keys.choices do
+        local id = choice.id
+        row(own_keys, "keys." .. id, "button", t("key." .. id), t("panel.keys.row.help"), {
+            text = function() return Keybinds.label(id, false) end,
+            act = function() Keybinds.next_key(id) end,
+        })
+    end
     local elsewhere: { [string]: boolean } = { patrol_car = true, any_car = true, glow = true }
     for _, s in List do
         if not elsewhere[s.id] then

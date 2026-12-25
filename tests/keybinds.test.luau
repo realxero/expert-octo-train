@@ -11,6 +11,35 @@ T.test("no two bindings share a key or a controller combination, VISE's menu and
     T.equal(Keybinds.problems(all), {})
 end)
 
+T.test("the keys for the menu and the HUD are letters the game does nothing with", function()
+    local before = { duty = "Alt+P" } -- P pauses the game too, but it is the key players of the old mod know
+    for _, choice in Keys.choices do
+        for i, key in choice.keys do
+            local letter = Keybinds.parse_key(key).key
+            if key ~= before[choice.id] then
+                T.equal(string.find(Keys.game_letters, letter, 1, true), nil)
+            end
+            if i == 1 then
+                for _, b in Keys.list do
+                    if b.id == choice.id then T.equal(b.key, key) end
+                end
+            end
+        end
+    end
+end)
+
+T.test("the next key: around the list, past one that is taken, saved", function()
+    local Store = require("lfr/core/store")
+    T.equal(Keybinds.set("duty", "Alt+L", nil), true)
+    Keybinds.next_key("menu")
+    T.equal(Keybinds.label("menu", false), "Alt + I")
+    T.equal(Store.get("keybinds").menu.key, "Alt+I")
+    T.equal(Keybinds.label("menu", true), "RB + D-pad Down")
+    Keybinds.next_key("menu")
+    T.equal(Keybinds.label("menu", false), "Alt + O")
+    Keybinds.reset()
+end)
+
 T.test("the conflict check finds what it should", function()
     local function row(id, key, pad) return { id = id, key = key, pad = pad, ready = true } end
     T.equal(#Keybinds.problems({ row("a", "Alt+P"), row("b", "alt+p") }), 1)

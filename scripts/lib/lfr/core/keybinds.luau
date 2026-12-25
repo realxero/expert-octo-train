@@ -182,6 +182,27 @@ function Keybinds.reset()
     install(changed(nil))
 end
 
+-- The next key data/keys offers for a binding. One that another binding has is passed over.
+function Keybinds.next_key(id: string)
+    for _, choice in Data.choices do
+        if choice.id == id then
+            local at = 0
+            for _, b in active do
+                if b.id == id then
+                    at = table.find(choice.keys, b.key or "") or 0
+                end
+            end
+            for i = 1, #choice.keys do
+                if Keybinds.set(id, choice.keys[(at + i - 1) % #choice.keys + 1], nil) then
+                    Log.info("keybinds: " .. id .. " is " .. Keybinds.label(id, false))
+                    Events.emit("keys.changed")
+                    return
+                end
+            end
+        end
+    end
+end
+
 local BUTTON_NAMES = {
     DPAD_UP = "D-pad Up", DPAD_DOWN = "D-pad Down", DPAD_LEFT = "D-pad Left", DPAD_RIGHT = "D-pad Right",
 }

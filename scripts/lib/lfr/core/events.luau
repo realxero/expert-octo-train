@@ -21,6 +21,7 @@
 --   stop.stage          "pulling_over", "parked" or nil: how far the traffic stop is
 --   stop.ended          { warned: boolean, citations: { { id: string, fine: number } } }: you let a driver go
 --   setting.changed     { id: string, value: boolean }
+--   keys.changed        the player picked another key
 --   module.failed       the name of a module that was switched off after repeated errors
 local Log = require("lfr/core/log")
 

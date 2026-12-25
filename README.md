@@ -38,8 +38,8 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 | Turn signal left or right | the game's own | D-pad Left or Right, the game's own |
 | Hazard lights, the light bar runs outwards | | tap D-pad Down twice |
 | Next light bar pattern | Shift+Q | F4 page |
-| LFR menu: all of this and the settings | Alt+M | RB + D-pad Down |
-| Show or hide the HUD | Alt+H | LFR menu |
+| LFR menu: all of this and the settings | Alt+O | RB + D-pad Down |
+| Show or hide the HUD | Alt+U | LFR menu |
 | The same rows in VISE's menu, as a backup | F4 → Extensions & Custom Menus → LFR 1 to 4 | the same menu |
 
 ## Traffic stop

@@ -55,7 +55,7 @@ local function key(name)
     T.hold(name) run(0.05) T.wait(1) run(0.05) T.release(name) T.wait(1) run(0.1)
 end
 local function pad(name) T.pad_hold(name) run(0.1) T.pad_release(name) run(0.1) end
-local function open() T.hold("ALT") key("M") T.release("ALT") T.wait(1) run(0.2) end
+local function open() T.hold("ALT") key("O") T.release("ALT") T.wait(1) run(0.2) end
 local function sees(text) return table.find(shown, text) ~= nil end
 local function menu_is_open() return sees("LFR  /  PATROL CONTROL") end
 local function fresh()
@@ -172,6 +172,21 @@ T.test("panel: it closes by itself and gives the buttons back", function()
     open() -- not over VISE's menu either
     Panel.vise_menu()
     fresh()
+end)
+
+T.test("panel: another key for the menu, from its settings", function()
+    fresh()
+    open()
+    for _ = 1, 6 do key("DOWN") end
+    key("RETURN") key("DOWN") key("RETURN")
+    T.truthy(sees(Text.t("key.menu")) and sees("Alt + O"))
+    key("RETURN")
+    T.truthy(sees("Alt + L"))
+    open() -- the old key does nothing now
+    T.truthy(menu_is_open())
+    T.hold("ALT") key("L") T.release("ALT") T.wait(1) run(0.2)
+    T.equal(menu_is_open(), false)
+    Keybinds.reset()
 end)
 
 T.test("panel: pulling over a car closes the menu first", function()

@@ -14,12 +14,12 @@ static int failures = 0, checks = 0;
 template <class T> static uint64_t at(const T *p) { return reinterpret_cast<uint64_t>(p); }
 template <class T> static void put(std::vector<uint8_t> &m, size_t offset, T v) { std::memcpy(m.data() + offset, &v, sizeof(v)); }
 
-constexpr uint32_t ENDS_LEFT = 0x5B71746F, ENDS_RIGHT = 0x06EB1E68, SECOND = 0x3DDD5275;
+constexpr uint32_t END_RIGHT = 0x5B71746F, END_LEFT = 0x06EB1E68, SECOND = 0x3DDD5275;
 
 // One table, which every car of one kind shares. The names are those of real lamps, one word a lamp here.
 struct Kind {
-    // roof_siren12, 10, 9, a headlight, right and left yellow one, 8, 7, 6, then the front 1, 3
-    std::vector<uint32_t> names{ENDS_LEFT, 0x81063F98, 0x3DF80C81, 0xD7EB1F35, RIGHT_LAMP, LEFT_LAMP, 0x744AF926, 0x5A64C55A, ENDS_RIGHT, 0xA8366104, 0x123334F8};
+    // roof_siren12, 10, 9, a headlight, the two in the middle, 8, 7, 6, then the front 3 (left) and 1 (right)
+    std::vector<uint32_t> names{END_RIGHT, 0x81063F98, 0x3DF80C81, 0xD7EB1F35, MIDDLE_LEFT, MIDDLE_RIGHT, 0x744AF926, 0x5A64C55A, END_LEFT, 0x123334F8, 0xA8366104};
     std::vector<uint32_t> words{0x000034CC, 0x000C0000, 0x000C3547, 0x000C3547, 0x000C0000, 0x000C34CC, 0, 0, 0x50000, 0x50000, 0x60000};
     std::vector<uint8_t> rows, def = std::vector<uint8_t>(160);
     explicit Kind(uint32_t group = ROOF_GROUP)
@@ -97,15 +97,17 @@ struct Fake {
             x->ticks_off = 0;
         x->on = on;
     }
-    // what is lit now, from the left: the back, or the two at the front
+    // What is lit now, from the left: the back, or the two at the front. The places are written down here once more, as they
+    // were seen in the game, so that the plugin's own list cannot be wrong without a test failing.
     std::string bar() const
     {
-        std::string out = "......";
+        constexpr uint32_t SEEN[] = {0x06EB1E68, 0x5A64C55A, 0x744AF926, 0xC4F8D32C, 0x9FC888CC, 0x3DF80C81, 0x81063F98, 0x5B71746F};
+        std::string out = "........";
         for (const Group &x : groups)
             for (size_t i = 0; x.on && i < x.shown.size(); ++i)
-                for (const Lamp &l : LAMPS)
-                    if (l.name == x.kind->names[i] && l.back && x.shown[i] == STEADY_YELLOW)
-                        out[static_cast<size_t>(l.column)] = 'Y';
+                for (size_t c = 0; c < out.size(); ++c)
+                    if (SEEN[c] == x.kind->names[i] && x.shown[i] == STEADY_YELLOW)
+                        out[c] = 'Y';
         return out;
     }
     std::string front() const
@@ -158,7 +160,8 @@ static std::string join(const std::vector<std::string> &v, size_t n)
 int main()
 {
     uint64_t now = 1000000;
-    const std::string RIGHT = "Y..... YY.... YYY... YYYY.. YYYYY. YYYYYY YYYYYY YYYYYY YYYYYY ...... ...... ...... ...... Y..... ";
+    const std::string RIGHT = "Y....... YY...... YYY..... YYYY.... YYYYY... YYYYYY.. YYYYYYY. YYYYYYYY YYYYYYYY YYYYYYYY YYYYYYYY "
+                              "........ ........ ........ ........ Y....... ";
     { // directing traffic: the back fills up, the front flashes red and blue, everything is put back
         Kind kind;
         const auto stock = kind.words;
@@ -166,11 +169,11 @@ int main()
         Lamps<Fake> lamps(game);
         auto steps = run(lamps, game, now, 4000, CAR, Side::right, false);
         CHECK(game.last == "yes");
-        CHECK(join(steps, 14) == RIGHT);
+        CHECK(join(steps, 16) == RIGHT);
         steps = run(lamps, game, now, 1500, CAR, Side::left, false); // the other way without an off in between
-        CHECK(join(steps, 4) == ".....Y ....YY ...YYY ..YYYY ");
+        CHECK(join(steps, 4) == ".......Y ......YY .....YYY ....YYYY ");
         steps = run(lamps, game, now, 1500, CAR, Side::both, false);
-        CHECK(join(steps, 6) == "..YY.. ..YY.. .YYYY. .YYYY. YYYYYY YYYYYY ");
+        CHECK(join(steps, 9) == "...YY... ...YY... ..YYYY.. ..YYYY.. .YYYYYY. .YYYYYY. YYYYYYYY YYYYYYYY YYYYYYYY ");
         bool red = false, blue = false;
         for (int i = 0; i < 80; ++i) {
             run(lamps, game, now, 33, CAR, Side::both, false);
@@ -191,7 +194,7 @@ int main()
             game.off();
         Lamps<Fake> lamps(game);
         auto steps = run(lamps, game, now, 4000, CAR, Side::right, alone);
-        CHECK(join(steps, 14) == RIGHT);
+        CHECK(join(steps, 16) == RIGHT);
         CHECK(dark <= 1);
         CHECK(game.log.find("2 table(s)") != std::string::npos);
         run(lamps, game, now, 4000, CAR, Side::left, alone);
@@ -256,14 +259,38 @@ int main()
         kind.fill();
         Fake game(kind);
         Lamps<Fake> lamps(game);
-        CHECK(join(run(lamps, game, now, 3000, CAR, Side::right, false), 6) == "...... .Y.... .YY... .YYY.. .YYYY. .YYYY. ");
+        CHECK(join(run(lamps, game, now, 3000, CAR, Side::right, false), 6) == ".Y...... .YY..... .YYY.... .YYYY... .YYYYY.. .YYYYYY. ");
         Kind gauntlet;
         gauntlet.names[4] = 0x333;
         gauntlet.names[5] = 0x444;
         gauntlet.fill();
         Fake game2(gauntlet);
         Lamps<Fake> lamps2(game2);
-        CHECK(join(run(lamps2, game2, now, 4000, CAR, Side::right, false), 14) == RIGHT);
+        CHECK(join(run(lamps2, game2, now, 4000, CAR, Side::right, false), 6) == "Y....... YY...... YYY..... YYY..Y.. YYY..YY. YYY..YYY ");
+        CHECK(join(run(lamps2, game2, now, 1500, CAR, Side::both, false), 6) == "..Y..Y.. ..Y..Y.. .YY..YY. .YY..YY. YYY..YYY YYY..YYY ");
+    }
+    { // a second table without the two in the middle still takes turns, they stay dark then; one that has them goes first
+        for (const bool full : {false, true}) {
+            Kind kind, poor(0xAF0295EA), rich(SECOND);
+            poor.names[4] = 0x333;
+            poor.names[5] = 0x444;
+            poor.fill();
+            const auto stock = kind.words;
+            Fake game(kind, &poor);
+            if (full) {
+                game.groups.push_back({&rich});
+                game.list.resize(160);
+                put<uint64_t>(game.list, 128, at(rich.def.data()));
+                put<uint32_t>(game.component, 0x6C, 4);
+                put<uint64_t>(game.component, 0x70, at(game.list.data()));
+            }
+            Lamps<Fake> lamps(game);
+            const auto steps = run(lamps, game, now, 4000, CAR, Side::left, false);
+            CHECK(game.log.find("2 table(s)") != std::string::npos && dark <= 1);
+            CHECK(join(steps, 4) == (full ? ".......Y ......YY .....YYY ....YYYY " : ".......Y ......YY .....YYY ..Y..YYY "));
+            lamps.clear();
+            CHECK(kind.words == stock && poor.words == stock && rich.words == stock);
+        }
     }
     { // the script goes quiet
         Kind kind;

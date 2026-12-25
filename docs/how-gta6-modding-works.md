@@ -54,8 +54,12 @@ not written.
   the Buffalo, Coquette, Stanier and Lowline. (seen, VIbrant 0.15.5, GPL-3.0)
 - `plugins-source/lfr_lamps` does that for our mod, by the lamps' names instead of by car model. Worked in the Montagne,
   Lowline, Buffalo, Stanier, Bison and Landstalker. (seen, 2026-12-24)
-- The lamps are called `roof_siren1` to `roof_siren12`: 1 to 4 front from left to right, 5 right side, 6 right end, 7 to 10 back
-  from right to left, 11 left side, 12 left end. Their numbers in the table are the usual name hash. (checked)
+- The lamps are called `roof_siren1` to `roof_siren12`, and the numbers run round the bar: 1 to 4 front from the car's right to
+  its left, 5 and 6 left end, 7 to 10 back from left to right, 11 and 12 right end. Read from before the car 1 to 4 go from left to
+  right, which is how we had both sides wrong first. Their numbers in the table are the usual name hash. (seen on the
+  Montagne from behind and from the front, 2026-12-25; other cars not checked)
+- Between 8 and 9 at the back, and 2 and 3 at the front, there are two more lamps each: `C4F8D32C` left and `9FC888CC` right at the
+  back, `0D756428` left and `3DCFBEAD` right at the front. (sides seen on the Montagne; that they are the inner ones is worked out)
 - Some bars, the Gauntlet's for one, have no extra yellow lamps: any lamp takes any colour. (seen, 2026-12-24)
 - A table is read when its lamps come on. To change what is shown without a dark moment, write into the table of a group that
   is off and swap the two. (read in the game's code; ours not yet seen)

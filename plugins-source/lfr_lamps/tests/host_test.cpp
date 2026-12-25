@@ -139,7 +139,7 @@ static void build_game()
     set(def + 0x90, uint32_t{4});
     set(def + 0x94, uint32_t{4});
     set(def + 0x98, address(rows));
-    const uint32_t names[4] = {0xD7EB1F35, lfr::LEFT_LAMP, lfr::RIGHT_LAMP, 0x5B71746F};
+    const uint32_t names[4] = {0xD7EB1F35, lfr::MIDDLE_LEFT, lfr::MIDDLE_RIGHT, 0x5B71746F};
     for (int i = 0; i < 4; ++i) {
         set(rows + 24 * i, names[i]);
         set(rows + 24 * i + 8, uint32_t{1});

@@ -13,7 +13,7 @@ if(WIN32)
     set(VISE_SDK "" CACHE PATH "VISE's sdk folder")
     add_library(lfr_lamps MODULE src/main.cpp)
     target_include_directories(lfr_lamps PRIVATE "${VISE_SDK}/include")
-    target_compile_definitions(lfr_lamps PRIVATE LFR_LAMPS_VERSION="1.2.0")
+    target_compile_definitions(lfr_lamps PRIVATE LFR_LAMPS_VERSION="1.2.1")
     set_target_properties(lfr_lamps PROPERTIES PREFIX "" SUFFIX ".asi" MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     # the finished file, in a very small game
     add_executable(host_test tests/host_test.cpp)

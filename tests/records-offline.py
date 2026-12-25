@@ -31,7 +31,7 @@ for situation in ("plate_clear", "license_clear", "license_suspended", "warrant_
     assert situation in radio and '"' + situation + '"' in source
 print("Content cross-check: memory rows and radio situations match", flush=True)
 
-basic = r"(?:any|number|string|boolean|Backend|Entry|Result|DecodeStep|Clock|Random|Store|Candidate|VehicleInput|Encounter|PlateResult|LicenseResult|Warrant|Recall|Save|Stop|Outcome|Citation|Row|Rule|(?:Types|Schema)\.\w+)\??"
+basic = r"(?:any|number|string|boolean|Backend|Entry|Result|DecodeStep|Encoded|Person|Vehicle|Clock|Random|Store|Candidate|VehicleInput|Encounter|PlateResult|LicenseResult|Warrant|Recall|Save|Stop|Outcome|Citation|Row|Rule|(?:Types|Schema)\.\w+)\??"
 annotation = rf"(?:\{{\s*\[\s*(?:string|number)\s*\]\s*:\s*{basic}\s*\}}|\{{\s*{basic}\s*\}}|\(\s*{basic}(?:\s*,\s*{basic})+\s*\)|{basic})\??"
 def convert(src):
     # Type declarations have balanced record braces; one-line aliases (e.g.
@@ -76,18 +76,35 @@ with tempfile.TemporaryDirectory() as tmp:
     runner = tmp / "run.lua"
     runner.write_text(f'package.path="{tmp}/?.lua;"..package.path\n' + """
 math.clamp=function(n,lo,hi) return math.max(lo,math.min(n,hi)) end
-vise={storage={get=function() end,set=function() end,remove=function() end},time={clock=function() return 0 end}}
+local scratch={}
+local function copy(v)
+    if type(v)~="table" then return v end
+    local out={}; for k,x in pairs(v) do out[k]=copy(x) end; return out
+end
+local function equal(a,b)
+    if a==b then return true end
+    if type(a)~="table" or type(b)~="table" then return false end
+    for k,v in pairs(a) do if not equal(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k]==nil then return false end end
+    return true
+end
+vise={storage={get=function(k) return copy(scratch[k]) end,
+    set=function(k,v) scratch[k]=copy(v); return true end,
+    remove=function(k) scratch[k]=nil; return true end},
+    time={clock=function() return 0 end},log=print}
 local passed,failed=0,0
 package.preload.vise_test=function()
     return {test=function(name,fn)
         local ok,err=pcall(fn)
         if ok then passed=passed+1; print("PASS "..name)
         else failed=failed+1; print("FAIL "..name..": "..tostring(err)) end
-    end,equal=function(a,b) assert(a==b,tostring(a).." != "..tostring(b)) end,
+    end,equal=function(a,b) assert(equal(a,b),tostring(a).." != "..tostring(b)) end,
     truthy=function(a,msg) assert(a,msg) end,wait=function() end}
 end
 dofile("tests/records.test.luau")
 dofile("tests/records-store.test.luau")
+print("NOTE: storage stress below uses a simulated adapter, not real VISE storage")
+dofile("tests/records-storage.test.luau")
 print("RESULT",passed,failed)
 if failed>0 then os.exit(1) end
 """)

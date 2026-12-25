@@ -66,7 +66,7 @@ end
 local function contact(r,name,vehicle,personality,warrant)
     local e,err = r.begin(profile(name,personality),vehicle,OFFICER,nil,warrant)
     T.truthy(e,err)
-    close(r,e)
+    T.wait(0); close(r,e)
     return e
 end
 
@@ -171,7 +171,7 @@ T.test("records: unsupported enforcement, duplicate, unknown and bad fine reject
     for _, bad in ipairs(cases) do
         local o=Schema.emptyOutcome()
         for k,v in pairs(bad) do o[k]=v end
-        local success,err=r.finish(e.stop_id,o,true)
+        local success,err=r.checkpoint(e.stop_id,o)
         T.equal(success,false); T.equal(err,"invalid_outcome")
     end
     T.equal(#f.writes,1); T.equal(r.getPerson(e.person.id).history[1].status,"open")
@@ -206,7 +206,7 @@ T.test("records: possible warrant needs confirmation, active warrant permits ind
     local e=r.begin(profile(),nil,OFFICER,nil,{status="possible",reference="W-12"})
     T.equal(r.lookupLicense(e.person.id).situations[1],"warrant_hit")
     local o=Schema.emptyOutcome(); o.warrant_arrest=true
-    local ok,err=r.finish(e.stop_id,o,true)
+    local ok,err=r.checkpoint(e.stop_id,o)
     T.equal(ok,false); T.equal(err,"warrant_not_confirmed")
     local changed,situation=r.setWarrant(e.person.id,{status="active",reference="W-12"})
     T.truthy(changed); T.equal(situation,"warrant_confirmed")
@@ -225,12 +225,12 @@ T.test("records: stored active warrant alone is not confirmation and clearing re
     local after=f.open()
     local b=after.begin(nil,nil,OFFICER,a.person.id)
     local o=Schema.emptyOutcome(); o.warrant_arrest=true
-    T.equal(after.finish(b.stop_id,o,true),false)
+    T.equal(after.checkpoint(b.stop_id,o),false)
     T.truthy(after.setWarrant(a.person.id,{status="active",reference="W-1"}))
     local ok,situation=after.setWarrant(a.person.id,{status="cleared",reference="W-1"})
     T.truthy(ok); T.equal(situation,"warrant_cleared")
     T.equal(after.finish(b.stop_id,o,true),false)
-    close(after,b)
+    T.equal(after.getPerson(a.person.id).history[2].status,"interrupted")
     T.equal(after.lookupLicense(a.person.id).situations[1],"license_clear")
 end)
 
@@ -359,7 +359,7 @@ T.test("records: full retention prunes oldest unprotected record and preserves w
     local old=contact(r,"Old",car("OLD"))
     for i=4,Schema.MAX_PEOPLE do
         contact(r,"Driver "..i,car("CAR "..i))
-        if i%4==0 then T.wait(0) end
+        T.wait(0)
     end
     local newest=contact(r,"Newest",car("NEWEST"))
     local after=f.open()
@@ -379,7 +379,7 @@ T.test("records: full protected save refuses write, clear one warrant then admit
     for i=1,Schema.MAX_PEOPLE do
         local e=contact(r,"Warrant "..i,nil,nil,{status="active",reference="W-"..i})
         if i==1 then first=e.person.id end
-        if i%4==0 then T.wait(0) end
+        T.wait(0)
     end
     local count=#f.writes
     local nextId=f.disk[Records.KEY].next_id
@@ -392,28 +392,45 @@ T.test("records: full protected save refuses write, clear one warrant then admit
     T.equal(after.getPerson(first),nil)
 end)
 
-T.test("records: maximum history and actions round-trip in a full save",function()
+T.test("records: byte budget prunes oldest stops before people, full save round-trips",function()
     local f=fake(); local r=f.open()
     local all={}
     local o=Schema.emptyOutcome()
     o.warnings={SIGN,"lfr.offense.seat_belt","lfr.offense.no_signal"}
     o.citations={{id=SPEED,fine=100},{id="lfr.offense.red_light",fine=150}}
     o.charges={DUI,BATTERY,"lfr.offense.fleeing"}
+    local maxBytes=0
+    local pruned=false
     for i=1,Schema.MAX_PEOPLE do
         local e=r.begin(profile("Full "..i),car("FULL "..i),OFFICER)
-        close(r,e,o); table.insert(all,e.person.id)
+        T.truthy(e); T.wait(0); close(r,e,o); table.insert(all,e.person.id)
+        T.wait(0)
         for j=2,Schema.MAX_HISTORY do
-            local repeated=r.begin(nil,{id=e.vehicle.id},OFFICER,e.person.id); close(r,repeated,o)
+            local repeated=r.begin(nil,{id=e.vehicle.id},OFFICER,e.person.id)
+            T.truthy(repeated); T.wait(0); close(r,repeated,o)
+            local size=Schema.encodedSize(f.disk[Records.KEY])
+            T.truthy(size and size<=Schema.MAX_ENCODED_BYTES)
+            maxBytes=math.max(maxBytes,size)
             T.wait(0)
         end
+        local first=r.getPerson(all[1])
+        if first and #first.history<Schema.MAX_HISTORY and i>1 then pruned=true end
     end
+    T.truthy(pruned,"history must be pruned")
     local after=f.open(); T.equal(after.status(),"ready")
     for _,id in ipairs(all) do
-        local p=after.getPerson(id); T.equal(#p.history,Schema.MAX_HISTORY)
-        T.equal(#p.history[1].outcome.charges,3)
-        T.equal(#p.history[1].outcome.citations,2)
+        local p=after.getPerson(id)
+        if p then
+            T.truthy(#p.history>=1 and #p.history<=Schema.MAX_HISTORY)
+            T.equal(#p.history[#p.history].outcome.charges,3)
+            T.equal(#p.history[#p.history].outcome.citations,2)
+        end
+        T.wait(0)
     end
-    T.equal(#f.disk[Records.KEY].people,Schema.MAX_PEOPLE)
+    local last=r.recent(1)[1]
+    T.equal(after.recent(1)[1].id,last.id)
+    T.equal(after.recent(1)[1].history[#last.history].id,last.history[#last.history].id)
+    T.truthy(maxBytes>15000)
 end)
 
 T.test("records: damaged and future saves remain untouched, never report clear",function()
@@ -421,10 +438,10 @@ T.test("records: damaged and future saves remain untouched, never report clear",
     contact(r,"Protected",nil,nil,{status="active"})
     local raw=Schema.copy(seed.disk[Records.KEY])
     local cases={false,"bad",{}, {version=99}, Schema.copy(raw), Schema.copy(raw), Schema.copy(raw), Schema.copy(raw)}
-    cases[5].people[1].warrant.status="typo"
+    cases[5].people[1]=string.gsub(cases[5].people[1],"\tactive\t","\ttypo\t",1)
     cases[6].next_id=1
     cases[7].people[2]=cases[7].people[1]
-    cases[8].people[1].history[1].outcome.citations={[10]={id=SPEED,fine=100}}
+    cases[8].people[1]=cases[8].people[1].."\tunexpected"
     for i,damaged in ipairs(cases) do
         local f=fake(damaged); local closed=f.open()
         local status,writable=closed.status()
@@ -435,24 +452,6 @@ T.test("records: damaged and future saves remain untouched, never report clear",
         T.equal(closed.begin(profile(),nil,OFFICER),nil)
         T.equal(#f.writes,0); T.equal(#f.removed,0); T.equal(f.disk[Records.KEY],damaged)
     end
-end)
-
-T.test("records: v1 upgrade keeps IDs, history and active warrant, queues v2 only on a mutation",function()
-    local f=fake()
-    local r=f.open()
-    local a=contact(r,"Legacy",car(),nil,{status="active"})
-    local v1=Schema.copy(f.disk[Records.KEY])
-    v1.version=1; v1.people[1].warrant="active"; v1.people[1].memory=nil
-    v1.people[1].history[1].outcome.treatment=nil
-    local prior=fake(v1); local upgraded=prior.open()
-    T.equal(upgraded.status(),"upgraded"); T.equal(#prior.writes,0); T.equal(prior.disk[Records.KEY].version,1)
-    local p=upgraded.getPerson(a.person.id)
-    T.equal(p.id,a.person.id); T.equal(p.warrant.status,"active"); T.equal(p.history[1].id,a.stop_id)
-    T.equal(p.history[1].outcome.treatment,"neutral"); T.equal(p.memory,nil)
-    local nextE=contact(upgraded,"New",nil)
-    T.truthy(nextE.person.id~=a.person.id)
-    T.equal(prior.disk[Records.KEY].version,2); T.equal(prior.open().status(),"ready")
-    T.equal(prior.open().getPerson(a.person.id).warrant.status,"active")
 end)
 
 T.test("records: read failures and ambiguous writes fail closed without resetting save",function()
@@ -487,8 +486,10 @@ T.test("records: copies, invalid inputs, and single open contact protect authori
     T.equal(r.setLicense(copy.id,"bad"),false)
     T.equal(r.setWarrant(copy.id,{status="bad"}),false)
     f.clock(0/0); T.equal(r.finish(e.stop_id,Schema.emptyOutcome(),true),false)
-    f.clock(50); close(r,e)
     T.equal(r.getPerson(copy.id).history[1].ended_at,100)
+    T.equal(r.getPerson(copy.id).history[1].status,"interrupted")
+    f.clock(50); local next=r.begin(nil,nil,OFFICER,copy.id)
+    T.truthy(next); close(r,next)
 end)
 
 T.test("records: checkpoints are cumulative, identical checkpoints do not write, reload keeps actions",function()
@@ -499,7 +500,6 @@ T.test("records: checkpoints are cumulative, identical checkpoints do not write,
     local n=#f.writes
     T.truthy(r.checkpoint(e.stop_id,o)); T.equal(#f.writes,n)
     T.equal(r.checkpoint(e.stop_id,Schema.emptyOutcome()),false)
-    T.equal(r.finish(e.stop_id,Schema.emptyOutcome(),true),false)
     o.citations={{id=SPEED,fine=100}}
     T.truthy(r.checkpoint(e.stop_id,o))
     local after=f.open(); T.equal(after.status(),"recovered_interrupted")
@@ -549,9 +549,136 @@ T.test("records: bounded loader does not expose partial data or mutate while val
     T.equal(steps,7); T.equal(loading.status(),"ready")
     T.truthy(loading.getPerson(ids[1])); T.equal(#f.writes,before)
     -- Damaged last vehicle must not publish the otherwise valid earlier rows.
-    local raw=Schema.copy(f.disk[Records.KEY]); raw.vehicles[6].stolen="bad"
+    local raw=Schema.copy(f.disk[Records.KEY]); raw.vehicles[6]=string.gsub(raw.vehicles[6],"\tclear\t","\tbad\t",1)
     local corrupted=fake(raw)
     local closed=corrupted.open()
     T.equal(closed.status(),"damaged"); T.equal(closed.getPerson(ids[1]),nil)
     T.equal(#corrupted.writes,0)
+end)
+
+T.test("records: refused finish always interrupts with checkpoint, stale finish does not close unrelated contact",function()
+    local f=fake(); local r=f.open()
+    local a=r.begin(profile(),nil,OFFICER)
+    local o=Schema.emptyOutcome(); o.citations={{id=SPEED,fine=100}}
+    T.truthy(r.checkpoint(a.stop_id,o))
+    local invalid=Schema.emptyOutcome(); invalid.charges={SPEED}
+    local ok,why=r.finish(a.stop_id,invalid,true)
+    T.equal(ok,false); T.equal(why,"invalid_outcome")
+    local h=r.getPerson(a.person.id).history[1]
+    T.equal(h.status,"interrupted"); T.equal(h.outcome.citations[1].fine,100); T.equal(#h.outcome.charges,0)
+    T.equal(r.getPerson(a.person.id).memory,nil)
+    local b=r.begin(profile("Next"),nil,OFFICER); T.truthy(b)
+    T.equal(r.finish(a.stop_id,o,true),false)
+    T.equal(r.getPerson(b.person.id).history[1].status,"open")
+    T.truthy(r.checkpoint(b.stop_id,o))
+    local ok2,why2=r.finish(b.stop_id,Schema.emptyOutcome(),true)
+    T.equal(ok2,false); T.equal(why2,"action_already_recorded")
+    T.equal(r.getPerson(b.person.id).history[1].outcome.citations[1].id,SPEED)
+    local c=r.begin(nil,nil,OFFICER,b.person.id); T.truthy(c)
+    T.truthy(r.checkpoint(c.stop_id,o)); f.clock(0/0)
+    local ok3,why3=r.finish(c.stop_id,o,true)
+    T.equal(ok3,false); T.equal(why3,"invalid_clock")
+    local last=r.getPerson(b.person.id).history[2]
+    T.equal(last.status,"interrupted"); T.equal(last.ended_at,last.started_at)
+    T.equal(last.outcome.citations[1].id,SPEED)
+    f.clock(200); T.truthy(r.begin(profile("After"),nil,OFFICER))
+end)
+
+T.test("records: unknown saved personality and retired offense survive, neutral memory survives reload",function()
+    local f=fake(); local r=f.open()
+    local e=r.begin(profile(),nil,OFFICER)
+    local o=Schema.emptyOutcome(); o.warnings={SIGN}; o.treatment="respectful"; close(r,e,o)
+    local raw=Schema.copy(f.disk[Records.KEY])
+    raw.people[1]=string.gsub(raw.people[1],"\tfriendly\t","\tretired-personality\t",1)
+    raw.people[1]=string.gsub(raw.people[1],"\tstop_sign$","\tretired_offense",1)
+    local g=fake(raw); local reopened=g.open()
+    T.equal(reopened.status(),"ready")
+    local p=reopened.getPerson(e.person.id)
+    T.equal(p.personality,"lfr.personality.retired-personality")
+    T.equal(p.history[1].outcome.warnings[1],"lfr.offense.retired_offense")
+    local next=reopened.begin(nil,nil,OFFICER,p.id); T.truthy(next)
+    near(next.cooperation,0.75); T.equal(next.again,nil)
+    close(reopened,next,o)
+    local stored=g.open().getPerson(p.id)
+    T.equal(stored.personality,p.personality); near(stored.memory.cooperation,0.75); T.equal(stored.memory.again,nil)
+end)
+
+T.test("records: recent returns detached newest-first identities, survives a backwards clock and a repeat",function()
+    local f=fake(); local r=f.open()
+    local a=contact(r,"First",nil)
+    local b=contact(r,"Second",nil)
+    f.clock(5); local c=r.begin(nil,nil,OFFICER,a.person.id); close(r,c)
+    local recent=r.recent(2)
+    T.equal(#recent,2); T.equal(recent[1].id,a.person.id); T.equal(recent[2].id,b.person.id)
+    T.equal(#r.recent(0),0); T.equal(#r.recent(0/0),0)
+    T.equal(#r.recent(1000),2)
+    recent[1].name="tampered"; T.equal(r.recent(1)[1].name,"First")
+    T.equal(f.open().recent(1)[1].id,a.person.id)
+end)
+
+T.test("records: packed strings omit implicit prefixes, exact escape-accounted size and invalid oversized saves",function()
+    local f=fake(); local r=f.open()
+    local name='A"\\é'
+    local e=r.begin(profile(name),nil,OFFICER)
+    local o=Schema.emptyOutcome(); o.citations={{id=SPEED,fine=100}}; close(r,e,o)
+    local packed=f.disk[Records.KEY]
+    T.equal(packed.version,1); T.equal(type(packed.people[1]),"string")
+    T.equal(string.find(packed.people[1],"lfr.offense.",1,true),nil)
+    T.equal(string.find(packed.people[1],"lfr.personality.",1,true),nil)
+    local row=packed.people[1]
+    local escaped=string.gsub(row,'[\\"\t\n]',function(s)
+        if s=="\t" then return "\\t" elseif s=="\n" then return "\\n" else return "\\"..s end
+    end)
+    local expected='{"lfr.records":{"version":1,"next_id":'..packed.next_id..',"last_person_id":"'..packed.last_person_id
+        ..'","last_repeat":false,"people":["'..escaped..'"],"vehicles":[]}}'
+    T.equal(Schema.encodedSize(packed),#expected)
+    T.equal(f.open().getPerson(e.person.id).name,name)
+    local big=Schema.copy(packed); big.people[1]=string.rep("X",16001)
+    local bad=fake(big); T.equal(bad.open().status(),"damaged"); T.equal(#bad.writes,0)
+end)
+
+T.test("records: byte-full protected population rejects expansion and closes refused finish",function()
+    local f=fake(); local r=f.open()
+    local o=Schema.emptyOutcome()
+    o.warnings={SIGN,"lfr.offense.seat_belt","lfr.offense.no_signal"}
+    o.citations={{id=SPEED,fine=100},{id="lfr.offense.red_light",fine=150}}
+    o.charges={DUI,BATTERY,"lfr.offense.fleeing"}
+    local protected={}
+    local refusedFinish=false
+    local refusedBegin=false
+    for i=1,Schema.MAX_PEOPLE do
+        local vehicle=car("PROT "..i)
+        vehicle.model=string.rep("M",64)
+        local e,why=r.begin(profile(string.rep("N",77)..string.format("%03d",i)),vehicle,string.rep("O",64),nil,
+            {status=i%2==0 and "possible" or "active",reference=string.rep("W",64)})
+        if not e then T.equal(why,"people_full_protected"); refusedBegin=true; break end
+        protected[#protected+1]=e.person.id
+        T.wait(0)
+        local ok,err=r.finish(e.stop_id,o,true)
+        if not ok then
+            T.equal(err,"people_full_protected")
+            local h=r.getPerson(e.person.id).history[1]
+            T.equal(h.status,"interrupted"); T.equal(#h.outcome.charges,0)
+            refusedFinish=true
+        end
+        T.truthy(Schema.encodedSize(f.disk[Records.KEY])<=16000)
+        T.wait(0)
+    end
+    T.truthy(refusedBegin,"must reach the byte cap before person count cap")
+    T.truthy(#protected<Schema.MAX_PEOPLE)
+    local reopened=f.open()
+    for _,id in ipairs(protected) do
+        local p=reopened.getPerson(id)
+        T.truthy(p and (p.warrant.status=="active" or p.warrant.status=="possible"))
+    end
+    -- The last accepted contact must be terminal even at capacity.
+    T.equal(r.status(),"ready")
+    local previous=r.getPerson(protected[#protected])
+    T.truthy(previous.history[#previous.history].status~="open")
+    T.truthy(refusedFinish,"must exercise rejected final outcome at byte cap")
+    T.truthy(r.setWarrant(protected[1],{status="cleared"}))
+    T.wait(0)
+    local e,err=r.begin(profile("Replacement"),nil,OFFICER)
+    T.truthy(e,err); T.wait(0); close(r,e)
+    T.truthy(r.getPerson(protected[2]))
 end)

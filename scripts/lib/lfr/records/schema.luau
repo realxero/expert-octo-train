@@ -5,7 +5,10 @@ local Types = require("lfr/core/types")
 local Memory = require("lfr/records/memory")
 
 local Schema = {}
-Schema.VERSION = 2
+Schema.VERSION = 1
+Schema.MAX_ENCODED_BYTES = 16000
+-- An open stop must always have room for an interruption timestamp.
+Schema.CLOSE_RESERVE = 32
 Schema.MAX_PEOPLE = 32
 Schema.MAX_VEHICLES = 32
 Schema.MAX_HISTORY = 5
@@ -30,6 +33,10 @@ export type Person = {
 export type Vehicle = {
     id: string, plate: string, model: string, owner_id: string?, owner_name: string?,
     registration: string, insurance: string, stolen: string, last_seen: number,
+}
+export type Encoded = {
+    version: number, next_id: number, last_person_id: string?, last_repeat: boolean,
+    people: {string}, vehicles: {string},
 }
 export type Save = {
     version: number, next_id: number, last_person_id: string?, last_repeat: boolean,
@@ -155,10 +162,9 @@ local function offenseList(value: any, kind: string, historic: boolean): {string
     return list
 end
 
-function Schema.outcome(value: any, historic: boolean, legacy: boolean): Outcome?
+function Schema.outcome(value: any, historic: boolean): Outcome?
     if type(value) ~= "table" then return nil end
     local treatment = value.treatment
-    if legacy and treatment == nil then treatment = "neutral" end
     if type(value.general_warning) ~= "boolean" or type(value.warrant_arrest) ~= "boolean"
         or type(treatment) ~= "string" or not TREATMENT[treatment] then return nil end
     local warnings = offenseList(value.warnings, "warning", historic)
@@ -181,9 +187,10 @@ function Schema.outcome(value: any, historic: boolean, legacy: boolean): Outcome
         warrant_arrest=value.warrant_arrest,treatment=treatment}
 end
 
-function Schema.profile(v: any): boolean
+function Schema.profile(v: any, historic: boolean?): boolean
     return type(v) == "table" and Schema.text(v.name, 80) and Schema.integer(v.age,18,120)
-        and type(v.personality) == "string" and Memory[v.personality] ~= nil and Schema.license(v.license)
+        and Schema.text(v.personality,80) and string.match(v.personality,"^lfr%.personality%.[%w_.%-]+$") ~= nil
+        and (historic == true or Memory[v.personality] ~= nil) and Schema.license(v.license)
 end
 
 local function recall(v: any): Recall?
@@ -197,7 +204,7 @@ local function recall(v: any): Recall?
     return parsed
 end
 
-local function stop(v: any, legacy: boolean): Stop?
+local function stop(v: any): Stop?
     if type(v) ~= "table" or not Schema.sequence(v.id,"s") or not Schema.text(v.officer,64)
         or not Schema.finite(v.started_at) or v.started_at < 0 or not STOP_STATE[v.status]
         or (v.vehicle_id ~= nil and not Schema.sequence(v.vehicle_id,"v"))
@@ -206,14 +213,188 @@ local function stop(v: any, legacy: boolean): Stop?
     if v.status == "open" then
         if v.ended_at ~= nil then return nil end
     elseif not Schema.finite(v.ended_at) or v.ended_at < v.started_at then return nil end
-    local outcome = Schema.outcome(v.outcome,true,legacy)
+    local outcome = Schema.outcome(v.outcome,true)
     if not outcome then return nil end
     return {id=v.id,officer=v.officer,started_at=v.started_at,ended_at=v.ended_at,status=v.status,
         vehicle_id=v.vehicle_id,plate=v.plate,outcome=outcome}
 end
 
+-- On disk: one tab-delimited string per vehicle; one person header plus
+-- newline-delimited stops per person. All user text rejects controls, and
+-- offense/personality prefixes are implicit. Numbers round-trip as doubles.
+local function numberText(n: number?): string
+    if n == nil then return "" end
+    return string.format("%.17g",n)
+end
+
+local function bit(value: boolean): string
+    if value then return "1" end
+    return "0"
+end
+
+local STOP_CODE: {[string]: string} = {open="o",completed="c",interrupted="i"}
+local STOP_NAME: {[string]: string} = {o="open",c="completed",i="interrupted"}
+
+local function encodeStop(h: Stop): string
+    local o = h.outcome
+    local fields: {string} = {h.id,h.officer,numberText(h.started_at),numberText(h.ended_at),
+        STOP_CODE[h.status],h.vehicle_id or "",h.plate or "",bit(o.general_warning),bit(o.warrant_arrest),
+        o.treatment,tostring(#o.warnings),tostring(#o.citations),tostring(#o.charges)}
+    for _, id in ipairs(o.warnings) do table.insert(fields,string.sub(id,#"lfr.offense."+1)) end
+    for _, c in ipairs(o.citations) do
+        table.insert(fields,string.sub(c.id,#"lfr.offense."+1))
+        table.insert(fields,tostring(c.fine))
+    end
+    for _, id in ipairs(o.charges) do table.insert(fields,string.sub(id,#"lfr.offense."+1)) end
+    return table.concat(fields,"\t")
+end
+
+function Schema.encodePerson(p: Person): string
+    local officer, cooperation, again = "","",""
+    local m = p.memory
+    if m then officer,cooperation,again = m.officer,numberText(m.cooperation),m.again or "" end
+    local lines: {string} = {table.concat({p.id,p.name,tostring(p.age),string.sub(p.personality,#"lfr.personality."+1),
+        p.license,p.warrant.status,p.warrant.reference or "",officer,cooperation,again},"\t")}
+    for _, h in ipairs(p.history) do table.insert(lines,encodeStop(h)) end
+    return table.concat(lines,"\n")
+end
+
+function Schema.encodeVehicle(v: Vehicle): string
+    return table.concat({v.id,v.plate,v.model,v.owner_id or "",v.owner_name or "",v.registration,
+        v.insurance,v.stolen,tostring(v.last_seen)},"\t")
+end
+
+function Schema.encode(d: Save): Encoded
+    local packed: Encoded = {version=d.version,next_id=d.next_id,last_person_id=d.last_person_id,
+        last_repeat=d.last_repeat,people={},vehicles={}}
+    for _, p in ipairs(d.people) do table.insert(packed.people,Schema.encodePerson(p)) end
+    for _, v in ipairs(d.vehicles) do table.insert(packed.vehicles,Schema.encodeVehicle(v)) end
+    return packed
+end
+
+-- Count the exact compact JSON contribution including the enclosing key
+-- and braces, following VISE v0.9.0 storage.cpp serialize_string. Only tab,
+-- newline, quotes and backslashes can require escaping in our strings.
+-- Count UTF-8 bytes, not characters; reject other controls in damaged input.
+local function quotedSize(s: any): number?
+    if type(s) ~= "string" or #s > Schema.MAX_ENCODED_BYTES
+        or string.find(s,"[%z\1-\8\11-\31\127]") then return nil end
+    local _, extra = string.gsub(s,'[\\"\t\n]',"")
+    return #s+extra+2
+end
+
+function Schema.encodedSize(packed: any): number?
+    if type(packed) ~= "table" or packed.version ~= Schema.VERSION
+        or not Schema.integer(packed.next_id,1,Schema.MAX_SEQUENCE)
+        or type(packed.last_repeat) ~= "boolean" then return nil end
+    local np,nv = Schema.array(packed.people,Schema.MAX_PEOPLE),Schema.array(packed.vehicles,Schema.MAX_VEHICLES)
+    if not np or not nv then return nil end
+    for k in pairs(packed) do
+        if k ~= "version" and k ~= "next_id" and k ~= "last_person_id" and k ~= "last_repeat"
+            and k ~= "people" and k ~= "vehicles" then return nil end
+    end
+    local size = #'{"lfr.records":{"version":' + #tostring(packed.version)
+        + #',"next_id":' + #tostring(packed.next_id) + #',"last_repeat":' + #tostring(packed.last_repeat)
+        + #',"people":[' + #'],"vehicles":[' + #']}}'
+    if packed.last_person_id ~= nil then
+        if not Schema.sequence(packed.last_person_id,"p") then return nil end
+        local n = quotedSize(packed.last_person_id)
+        if not n then return nil end
+        size = size + #',"last_person_id":' + n
+    end
+    for _, list in ipairs({packed.people,packed.vehicles}) do
+        for i, row in ipairs(list) do
+            local n = quotedSize(row)
+            if not n then return nil end
+            size = size + n
+            if i > 1 then size = size + 1 end
+        end
+    end
+    return size
+end
+
+-- Exact field counts, including empty optional fields. Bound the split before
+-- creating many strings from corrupt data. No recursive reads from storage.
+local function split(s: any, delim: string, limit: number): {string}?
+    if type(s) ~= "string" or #s > Schema.MAX_ENCODED_BYTES then return nil end
+    local out: {string} = {}
+    local start = 1
+    while true do
+        if #out >= limit then return nil end
+        local at = string.find(s,delim,start,true)
+        if not at then table.insert(out,string.sub(s,start)); return out end
+        table.insert(out,string.sub(s,start,at-1))
+        start = at+1
+    end
+end
+
+local function optional(s: string): string?
+    if s == "" then return nil end
+    return s
+end
+
+local function unpackStop(line: string): Stop?
+    local f = split(line,"\t",13+Schema.MAX_ACTIONS*2)
+    if not f or #f < 13 then return nil end
+    local nw,nc,na = tonumber(f[11]),tonumber(f[12]),tonumber(f[13])
+    if not nw or not nc or not na or not Schema.integer(nw,0,Schema.MAX_ACTIONS)
+        or not Schema.integer(nc,0,Schema.MAX_ACTIONS) or not Schema.integer(na,0,Schema.MAX_ACTIONS)
+        or nw+nc+na > Schema.MAX_ACTIONS or #f ~= 13+nw+2*nc+na
+        or (f[8] ~= "0" and f[8] ~= "1") or (f[9] ~= "0" and f[9] ~= "1") then return nil end
+    local warnings: {string} = {}
+    local citations: {any} = {}
+    local charges: {string} = {}
+    local at = 14
+    for _ = 1,nw do table.insert(warnings,"lfr.offense."..f[at]); at=at+1 end
+    for _ = 1,nc do
+        table.insert(citations,{id="lfr.offense."..f[at],fine=tonumber(f[at+1])})
+        at=at+2
+    end
+    for _ = 1,na do table.insert(charges,"lfr.offense."..f[at]); at=at+1 end
+    -- Nonempty invalid numerals must not masquerade as absent timestamps.
+    local ended = tonumber(f[4])
+    if f[4] ~= "" and ended == nil then return nil end
+    return stop({id=f[1],officer=f[2],started_at=tonumber(f[3]),ended_at=ended,status=STOP_NAME[f[5]],
+        vehicle_id=optional(f[6]),plate=optional(f[7]),outcome={general_warning=f[8]=="1",
+        warrant_arrest=f[9]=="1",treatment=f[10],warnings=warnings,citations=citations,charges=charges}})
+end
+
+local function unpackPerson(row: any): Person?
+    local lines = split(row,"\n",Schema.MAX_HISTORY+1)
+    if not lines or #lines < 2 then return nil end
+    local f = split(lines[1],"\t",10)
+    if not f or #f ~= 10 then return nil end
+    local age = tonumber(f[3])
+    local personality = "lfr.personality."..f[4]
+    if not age or not Schema.profile({name=f[2],age=age,personality=personality,license=f[5]},true) then return nil end
+    local w = Schema.warrant({status=f[6],reference=optional(f[7])})
+    if not w then return nil end
+    local m: Recall? = nil
+    if f[8] ~= "" or f[9] ~= "" or f[10] ~= "" then
+        m = recall({officer=f[8],cooperation=tonumber(f[9]),again=optional(f[10])})
+        if not m then return nil end
+    end
+    local history: {Stop} = {}
+    for j=2,#lines do
+        local h = unpackStop(lines[j])
+        if not h then return nil end
+        table.insert(history,h)
+    end
+    local person: Person = {id=f[1],name=f[2],age=age,personality=personality,license=f[5],warrant=w,memory=m,history=history}
+    return person
+end
+
+local function unpackVehicle(row: any): Vehicle?
+    local f = split(row,"\t",9)
+    if not f or #f ~= 9 then return nil end
+    local seen = tonumber(f[9])
+    if not seen then return nil end
+    local vehicle: Vehicle = {id=f[1],plate=f[2],model=f[3],owner_id=optional(f[4]),owner_name=optional(f[5]),
+        registration=f[6],insurance=f[7],stolen=f[8],last_seen=seen}
+    return vehicle
+end
+
 -- Decode by reconstructing trusted fields, with bounded non-recursive reads.
--- v1: same structure, warrant is a status string, no memory/treatment.
 -- Anything damaged or from a newer version stays untouched, not "repaired"
 -- by dropping active warrant records or resetting the sequence.
 export type DecodeStep = () -> (Save?, string)
@@ -222,8 +403,9 @@ function Schema.decoder(raw: any): (DecodeStep?, Save?, string)
     if raw == nil then return nil,Schema.empty(),"new" end
     if type(raw) ~= "table" then return nil,nil,"damaged" end
     if Schema.integer(raw.version,Schema.VERSION+1,Schema.MAX_SEQUENCE) then return nil,nil,"future_version" end
-    local legacy = raw.version == 1
-    if not legacy and raw.version ~= Schema.VERSION then return nil,nil,"damaged" end
+    if raw.version ~= Schema.VERSION then return nil,nil,"damaged" end
+    local size = Schema.encodedSize(raw)
+    if not size or size > Schema.MAX_ENCODED_BYTES then return nil,nil,"damaged" end
     if not Schema.integer(raw.next_id,1,Schema.MAX_SEQUENCE) or type(raw.last_repeat) ~= "boolean" then return nil,nil,"damaged" end
     local np, nv = Schema.array(raw.people,Schema.MAX_PEOPLE), Schema.array(raw.vehicles,Schema.MAX_VEHICLES)
     if not np or not nv then return nil,nil,"damaged" end
@@ -242,23 +424,13 @@ function Schema.decoder(raw: any): (DecodeStep?, Save?, string)
         return true
     end
     local function readPerson(i: number): boolean
-        local p = raw.people[i]
-        if not Schema.profile(p) or not claim(p.id,"p") then return false end
-        local warrantValue = p.warrant
-        if legacy then warrantValue = {status=p.warrant} end
-        local w = Schema.warrant(warrantValue)
-        local m: Recall? = nil
-        if not legacy and p.memory ~= nil then
-            m = recall(p.memory)
-            if not m then return false end
-        end
-        local nh = Schema.array(p.history,Schema.MAX_HISTORY)
-        if not w or not nh or nh == 0 then return false end
-        local history: {Stop} = {}
+        local p = unpackPerson(raw.people[i])
+        if not p or not claim(p.id,"p") then return false end
+        local nh = #p.history
         local prev = 0
         for j = 1, nh do
-            local h = stop(p.history[j],legacy)
-            if not h or not claim(h.id,"s") then return false end
+            local h = p.history[j]
+            if not claim(h.id,"s") then return false end
             local seq = Schema.sequence(h.id,"s") or 0
             if seq <= prev then return false end
             prev = seq
@@ -274,22 +446,19 @@ function Schema.decoder(raw: any): (DecodeStep?, Save?, string)
                 -- encounter as interrupted, with no invented outcome or memory.
                 h.status, h.ended_at = "interrupted", h.started_at
             end
-            table.insert(history,h)
         end
         people[p.id] = true
-        table.insert(data.people,{id=p.id,name=p.name,age=p.age,personality=p.personality,license=p.license,
-            warrant=w,memory=m,history=history})
+        table.insert(data.people,p)
         return true
     end
     local function readVehicle(i: number): boolean
-        local v = raw.vehicles[i]
-        if type(v) ~= "table" or not claim(v.id,"v") or Schema.plate(v.plate) ~= v.plate or v.plate == nil
+        local v = unpackVehicle(raw.vehicles[i])
+        if not v or not claim(v.id,"v") or Schema.plate(v.plate) ~= v.plate or v.plate == nil
             or not Schema.text(v.model,64) or not Schema.optionalText(v.owner_name,80)
             or (v.owner_id ~= nil and (type(v.owner_id) ~= "string" or not people[v.owner_id] or v.owner_name == nil))
             or not Schema.vehicleStatus(v.registration,v.insurance,v.stolen)
             or not Schema.integer(v.last_seen,1,data.next_id-1) then return false end
-        table.insert(data.vehicles,{id=v.id,plate=v.plate,model=v.model,owner_id=v.owner_id,owner_name=v.owner_name,
-            registration=v.registration,insurance=v.insurance,stolen=v.stolen,last_seen=v.last_seen})
+        table.insert(data.vehicles,v)
         return true
     end
     local personIndex, vehicleIndex = 1, 1
@@ -302,9 +471,8 @@ function Schema.decoder(raw: any): (DecodeStep?, Save?, string)
                 if not readVehicle(vehicleIndex) then return nil,"damaged" end
                 vehicleIndex = vehicleIndex + 1
             else
-                if data.last_person_id ~= newestPerson or data.last_repeat ~= newestRepeated
-                    or (openCount > 0 and openSequence ~= newestStop) then return nil,"damaged" end
-                if legacy then return data,"upgraded" end
+                if data.last_person_id ~= newestPerson or (newestRepeated and not data.last_repeat)
+                    or (newestPerson == nil and data.last_repeat) or (openCount > 0 and openSequence ~= newestStop) then return nil,"damaged" end
                 if openCount > 0 then return data,"recovered_interrupted" end
                 return data,"ready"
             end

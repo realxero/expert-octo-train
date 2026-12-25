@@ -73,12 +73,12 @@ end
 
 -- Eviction never removes active or possible warrant holders. Preserve owner
 -- name as a snapshot if their person record is pruned; never invent an owner.
-local function makePersonRoom(d: Schema.Save, protected: string?): boolean
-    if #d.people < Schema.MAX_PEOPLE then return true end
+local function evictPerson(d: Schema.Save, protected: string?, keepLast: boolean): boolean
     local oldest, index = math.huge, 0
     for i, p in ipairs(d.people) do
         local seq = lastSeen(p)
-        if p.id ~= protected and p.warrant.status ~= "active" and p.warrant.status ~= "possible" and seq < oldest then
+        if p.id ~= protected and (not keepLast or p.id ~= d.last_person_id)
+            and p.warrant.status ~= "active" and p.warrant.status ~= "possible" and seq < oldest then
             oldest,index = seq,i
         end
     end
@@ -93,6 +93,46 @@ local function makePersonRoom(d: Schema.Save, protected: string?): boolean
         end
     end
     return true
+end
+
+local function makePersonRoom(d: Schema.Save, protected: string?): boolean
+    if #d.people < Schema.MAX_PEOPLE then return true end
+    return evictPerson(d,protected,false)
+end
+
+-- First discard the oldest historical stops globally, keeping each person's
+-- newest contact for identity/recency. Only then evict the least recent
+-- unprotected person. The last person (and an explicitly edited person)
+-- must survive the mutation. Work on the fork, not the committed state.
+local function fit(d: Schema.Save, protected: string?): (Schema.Encoded?, string?)
+    local packed = Schema.encode(d)
+    local limit = Schema.MAX_ENCODED_BYTES
+    local newest = d.last_person_id
+    if newest then
+        local p = personById(d,newest)
+        if p and p.history[#p.history].status == "open" then limit = limit - Schema.CLOSE_RESERVE end
+    end
+    while true do
+        local bytes = Schema.encodedSize(packed)
+        if not bytes then return nil,"invalid_encoding" end
+        if bytes <= limit then return packed,nil end
+        local oldest,index = math.huge,0
+        for i,p in ipairs(d.people) do
+            if #p.history > 1 then
+                local seq = Schema.sequence(p.history[1].id,"s") or 0
+                if seq < oldest then oldest,index = seq,i end
+            end
+        end
+        if index ~= 0 then
+            local copy: Schema.Person = Schema.copy(d.people[index])
+            table.remove(copy.history,1)
+            d.people[index] = copy
+            packed.people[index] = Schema.encodePerson(copy)
+        else
+            if not evictPerson(d,protected,true) then return nil,"people_full_protected" end
+            packed = Schema.encode(d)
+        end
+    end
 end
 
 local function makeVehicleRoom(d: Schema.Save)
@@ -112,13 +152,21 @@ local function allocate(d: Schema.Save, prefix: string): string?
 end
 
 local function score(p: Schema.Person, officer: string): (number, string?)
+    local rule = Memory[p.personality]
+    if not rule then return 0.75,nil end
     local m = p.memory
     if m and m.officer == officer then return m.cooperation,m.again end
-    return Memory[p.personality].base,nil
+    return rule.base,nil
 end
 
 local function remember(p: Schema.Person, officer: string, o: Schema.Outcome)
     local rule = Memory[p.personality]
+    if not rule then
+        -- Retired/unknown personality: retain ID, neutral cooperation and no
+        -- invented good/bad reaction. Existing historical outcomes survive.
+        p.memory = {officer=officer,cooperation=0.75}
+        return
+    end
     local before = score(p,officer)
     local delta = 0
     -- One disposition, strongest applicable, plus one treatment, once.
@@ -174,8 +222,10 @@ function Records.new(store: Store, clock: Clock, random: Random)
     -- coalesces writes and owns actual disk retries/flush. No disk-success claim.
     -- Failure could occur after enqueueing: freeze this instance, do not retry
     -- over an ambiguous state. Host must reopen from the authoritative store.
-    local function commit(next: Schema.Save): (boolean, string?)
-        local success, result = pcall(store.set,Records.KEY,next)
+    local function commit(next: Schema.Save, protected: string?): (boolean, string?)
+        local packed, reason = fit(next,protected)
+        if not packed then return false,reason end
+        local success, result = pcall(store.set,Records.KEY,packed)
         if not success or result == false then
             writable,loadState = false,"write_uncertain"
             return false,loadState
@@ -230,6 +280,18 @@ function Records.new(store: Store, clock: Clock, random: Random)
             if string.find(string.lower(p.name),needle,1,true) then table.insert(list,Schema.copy(p)) end
         end
         return list,"ready"
+    end
+
+    -- Most recently encountered identities, newest first. Use stop sequence
+    -- rather than clock (which can go backwards across sessions).
+    function API.recent(limit: number): {Schema.Person}
+        local list: {Schema.Person} = {}
+        if not writable or not Schema.finite(limit) or limit < 1 then return list end
+        for _, p in ipairs(data.people) do table.insert(list,p) end
+        table.sort(list,function(a,b) return lastSeen(a)>lastSeen(b) end)
+        local result: {Schema.Person} = {}
+        for i=1,math.min(#list,math.floor(limit)) do table.insert(result,Schema.copy(list[i])) end
+        return result
     end
 
     function API.lookupPlate(plate: string): PlateResult
@@ -384,10 +446,14 @@ function Records.new(store: Store, clock: Clock, random: Random)
         local repeated = knownId ~= nil
         next.last_person_id,next.last_repeat = p.id,repeated
         local cooperation, again = score(p,officer)
-        local saved, err = commit(next)
+        local saved, err = commit(next,p.id)
         if not saved then return nil,err end
         openId,openPerson,warrantConfirmedFor,rolled = stopId,p.id,nil,false
-        return {stop_id=stopId,person=Schema.copy(p),vehicle=Schema.copy(v),repeat_encounter=repeated,
+        -- Size pruning can replace p or remove an unrelated vehicle owner.
+        local retained = personById(data,p.id) or p
+        local retainedVehicle: Schema.Vehicle? = nil
+        if v then retainedVehicle = vehicleById(data,v.id) end
+        return {stop_id=stopId,person=Schema.copy(retained),vehicle=Schema.copy(retainedVehicle),repeat_encounter=repeated,
             cooperation=cooperation,again=again},nil
     end
 
@@ -405,7 +471,7 @@ function Records.new(store: Store, clock: Clock, random: Random)
         local unchanged = w.status == p.warrant.status and w.reference == p.warrant.reference
         if not unchanged then
             p.warrant = w
-            local saved, err = commit(next)
+            local saved, err = commit(next,id)
             if not saved then return false,err end
         end
         if openPerson == id then
@@ -426,7 +492,7 @@ function Records.new(store: Store, clock: Clock, random: Random)
         if not p then return false,"person_not_found" end
         if p.license == license then return true,nil end
         p.license = license
-        return commit(next)
+        return commit(next,id)
     end
 
     function API.setVehicleStatus(id: string, registration: string, insurance: string, stolen: string): (boolean, string?)
@@ -437,18 +503,18 @@ function Records.new(store: Store, clock: Clock, random: Random)
         if not v then return false,"vehicle_not_found" end
         if v.registration == registration and v.insurance == insurance and v.stolen == stolen then return true,nil end
         v.registration,v.insurance,v.stolen = registration,insurance,stolen
-        return commit(next)
+        return commit(next,v.owner_id)
     end
 
     -- Update a cumulative outcome, optionally closing the contact. Persist
     -- actual actions at their occurrence; changing treatment can wait until
     -- finish. Never remove already issued warnings/citations/arrests.
-    local function record(stopId: string, outcome: Schema.Outcome, finish: boolean, completed: boolean): (boolean, string?)
+    local function record(stopId: string, outcome: Schema.Outcome, finish: boolean, completed: boolean, endedAt: number?): (boolean, string?)
         if not writable then return false,loadState end
         local personId = openPerson
         if not openId or stopId ~= openId or not personId then return false,"stop_not_open" end
         if type(completed) ~= "boolean" then return false,"invalid_completion" end
-        local o = Schema.outcome(outcome,false,false)
+        local o = Schema.outcome(outcome,false)
         if not o then return false,"invalid_outcome" end
         local next = fork(data)
         local p = editPerson(next,personId)
@@ -463,27 +529,55 @@ function Records.new(store: Store, clock: Clock, random: Random)
         if not finish and preserves(o,h.outcome) and o.treatment == h.outcome.treatment then return true,nil end
         h.outcome = o
         if finish then
-            local time = now()
-            if not time then return false,"invalid_clock" end
-            h.ended_at = math.max(time,h.started_at)
+            if not endedAt then return false,"invalid_clock" end
+            h.ended_at = math.max(endedAt,h.started_at)
             h.status = "interrupted"
             if completed then h.status = "completed"; remember(p,h.officer,o) end
         end
-        local saved, err = commit(next)
+        local saved, err = commit(next,personId)
         if not saved then return false,err end
         if finish then openId,openPerson,warrantConfirmedFor = nil,nil,nil end
         return true,nil
     end
 
     function API.checkpoint(stopId: string, outcome: Schema.Outcome): (boolean, string?)
-        return record(stopId,outcome,false,false)
+        return record(stopId,outcome,false,false,nil)
     end
 
-    -- Finalize exactly once. An interruption keeps actual actions but does
-    -- not apply completed-stop memory. The caller may pass the full outcome
-    -- at finish even if checkpoints were not used.
+    -- A matching finish is terminal even if its proposed outcome is refused.
+    -- Keep the last checkpoint, do not invent any new enforcement or memory.
+    -- A stale/mismatched stop ID must never close a different current stop.
     function API.finish(stopId: string, outcome: Schema.Outcome, completed: boolean): (boolean, string?)
-        return record(stopId,outcome,true,completed)
+        local personId = openPerson
+        if not openId or stopId ~= openId or not personId then return false,"stop_not_open" end
+        local endedAt = now()
+        local saved, err = record(stopId,outcome,true,completed,endedAt)
+        if saved then return true,nil end
+
+        -- If a store write may have succeeded, do not overwrite an ambiguous
+        -- revision. Otherwise the reserved bytes guarantee a checkpoint-only
+        -- close fits even when every retained person has a protected warrant.
+        if writable then
+            local next = fork(data)
+            local p = editPerson(next,personId)
+            if p then
+                local h = p.history[#p.history]
+                if h.id == stopId and h.status == "open" then
+                    h.status,h.ended_at = "interrupted",math.max(endedAt or h.started_at,h.started_at)
+                    local closed, closeErr = commit(next,personId)
+                    if not closed then
+                        writable,loadState = false,closeErr or "close_failed"
+                        err = loadState
+                    end
+                else
+                    writable,loadState,err = false,"close_failed","close_failed"
+                end
+            else
+                writable,loadState,err = false,"close_failed","close_failed"
+            end
+        end
+        openId,openPerson,warrantConfirmedFor,rolled = nil,nil,nil,false
+        return false,err
     end
 
     return API

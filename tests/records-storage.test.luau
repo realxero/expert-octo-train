@@ -55,6 +55,7 @@ T.test("records: real VISE storage accepts 15998-byte peak, long names and eight
         T.truthy(e,err)
         ids[i]=e.person.id
         if i==1 then active=e.person.id elseif i==2 then possible=e.person.id end
+        T.wait(0)
         local queued=store.get(Records.KEY)
         local size=Schema.encodedSize(queued)
         T.truthy(size and size<=Schema.MAX_ENCODED_BYTES)
@@ -64,17 +65,21 @@ T.test("records: real VISE storage accepts 15998-byte peak, long names and eight
             if j>1 then
                 e,err=r.begin(nil,{id=e.vehicle.id},officer,e.person.id)
                 T.truthy(e,err)
+                T.wait(0)
                 size=Schema.encodedSize(store.get(Records.KEY))
                 T.truthy(size and size<=Schema.MAX_ENCODED_BYTES)
                 high=math.max(high,size)
                 T.wait(0)
             end
             local ok,why=r.finish(e.stop_id,outcome,true); T.truthy(ok,why)
+            T.wait(0)
             size=Schema.encodedSize(store.get(Records.KEY))
             T.truthy(size and size<=Schema.MAX_ENCODED_BYTES)
             high=math.max(high,size)
             -- Queue was coalesced, flush goes through the real VISE adapter.
+            T.wait(0)
             T.truthy(store.flush()); T.equal(store.pending_count(),0)
+            T.wait(0)
             local onDisk=vise.storage.get(Records.KEY)
             local diskSize=Schema.encodedSize(onDisk)
             T.equal(diskSize,size); T.truthy(diskSize<=16000)

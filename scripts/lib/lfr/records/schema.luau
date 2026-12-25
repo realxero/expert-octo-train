@@ -34,6 +34,7 @@ export type Vehicle = {
     id: string, plate: string, model: string, owner_id: string?, owner_name: string?,
     registration: string, insurance: string, stolen: string, last_seen: number,
 }
+export type RowSizes = {[string]: number}
 export type Encoded = {
     version: number, next_id: number, last_person_id: string?, last_repeat: boolean,
     people: {string}, vehicles: {string},
@@ -283,7 +284,9 @@ local function quotedSize(s: any): number?
     return #s+extra+2
 end
 
-function Schema.encodedSize(packed: any): number?
+-- A writer may pass a bounded cache of already checked, immutable row
+-- strings. The loader and standalone measurement never trust such a cache.
+function Schema.encodedSize(packed: any, cache: RowSizes?): number?
     if type(packed) ~= "table" or packed.version ~= Schema.VERSION
         or not Schema.integer(packed.next_id,1,Schema.MAX_SEQUENCE)
         or type(packed.last_repeat) ~= "boolean" then return nil end
@@ -304,8 +307,14 @@ function Schema.encodedSize(packed: any): number?
     end
     for _, list in ipairs({packed.people,packed.vehicles}) do
         for i, row in ipairs(list) do
-            local n = quotedSize(row)
-            if not n then return nil end
+            if type(row) ~= "string" then return nil end
+            local n: number? = nil
+            if cache then n = cache[row] end
+            if not n then
+                n = quotedSize(row)
+                if not n then return nil end
+                if cache then cache[row] = n end
+            end
             size = size + n
             if i > 1 then size = size + 1 end
         end

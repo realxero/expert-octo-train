@@ -31,7 +31,7 @@ for situation in ("plate_clear", "license_clear", "license_suspended", "warrant_
     assert situation in radio and '"' + situation + '"' in source
 print("Content cross-check: memory rows and radio situations match", flush=True)
 
-basic = r"(?:any|number|string|boolean|Backend|Entry|Result|DecodeStep|Encoded|Person|Vehicle|Clock|Random|Store|Candidate|VehicleInput|Encounter|PlateResult|LicenseResult|Warrant|Recall|Save|Stop|Outcome|Citation|Row|Rule|(?:Types|Schema)\.\w+)\??"
+basic = r"(?:any|number|string|boolean|Backend|Entry|Result|DecodeStep|RowSizes|Encoded|Person|Vehicle|Clock|Random|Store|Candidate|VehicleInput|Encounter|PlateResult|LicenseResult|Warrant|Recall|Save|Stop|Outcome|Citation|Row|Rule|(?:Types|Schema)\.\w+)\??"
 annotation = rf"(?:\{{\s*\[\s*(?:string|number)\s*\]\s*:\s*{basic}\s*\}}|\{{\s*{basic}\s*\}}|\(\s*{basic}(?:\s*,\s*{basic})+\s*\)|{basic})\??"
 def convert(src):
     # Type declarations have balanced record braces; one-line aliases (e.g.

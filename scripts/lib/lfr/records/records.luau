@@ -104,7 +104,12 @@ end
 -- newest contact for identity/recency. Only then evict the least recent
 -- unprotected person. The last person (and an explicitly edited person)
 -- must survive the mutation. Work on the fork, not the committed state.
-local function fit(d: Schema.Save, protected: string?): (Schema.Encoded?, string?)
+local function fit(d: Schema.Save, protected: string?, previousSizes: Schema.RowSizes): (Schema.Encoded?, string?, Schema.RowSizes?)
+    -- Only changed immutable rows need their escaped byte counts rescanned.
+    -- Copy the previous accepted cache so a failed mutation cannot retain
+    -- rows. Restrict the returned cache to the accepted snapshot.
+    local sizes: Schema.RowSizes = {}
+    for row,n in pairs(previousSizes) do sizes[row] = n end
     local packed = Schema.encode(d)
     local limit = Schema.MAX_ENCODED_BYTES
     local newest = d.last_person_id
@@ -113,9 +118,14 @@ local function fit(d: Schema.Save, protected: string?): (Schema.Encoded?, string
         if p and p.history[#p.history].status == "open" then limit = limit - Schema.CLOSE_RESERVE end
     end
     while true do
-        local bytes = Schema.encodedSize(packed)
-        if not bytes then return nil,"invalid_encoding" end
-        if bytes <= limit then return packed,nil end
+        local bytes = Schema.encodedSize(packed,sizes)
+        if not bytes then return nil,"invalid_encoding",nil end
+        if bytes <= limit then
+            local kept: Schema.RowSizes = {}
+            for _,row in ipairs(packed.people) do kept[row] = sizes[row] end
+            for _,row in ipairs(packed.vehicles) do kept[row] = sizes[row] end
+            return packed,nil,kept
+        end
         local oldest,index = math.huge,0
         for i,p in ipairs(d.people) do
             if #p.history > 1 then
@@ -129,7 +139,7 @@ local function fit(d: Schema.Save, protected: string?): (Schema.Encoded?, string
             d.people[index] = copy
             packed.people[index] = Schema.encodePerson(copy)
         else
-            if not evictPerson(d,protected,true) then return nil,"people_full_protected" end
+            if not evictPerson(d,protected,true) then return nil,"people_full_protected",nil end
             packed = Schema.encode(d)
         end
     end
@@ -217,13 +227,14 @@ function Records.new(store: Store, clock: Clock, random: Random)
     local warrantConfirmedFor: string? = nil
     local rolled = false
     local API = {}
+    local rowSizes: Schema.RowSizes = {}
 
     -- Queue an immutable whole snapshot once per logical mutation. Core Store
     -- coalesces writes and owns actual disk retries/flush. No disk-success claim.
     -- Failure could occur after enqueueing: freeze this instance, do not retry
     -- over an ambiguous state. Host must reopen from the authoritative store.
     local function commit(next: Schema.Save, protected: string?): (boolean, string?)
-        local packed, reason = fit(next,protected)
+        local packed, reason, sizes = fit(next,protected,rowSizes)
         if not packed then return false,reason end
         local success, result = pcall(store.set,Records.KEY,packed)
         if not success or result == false then
@@ -231,6 +242,7 @@ function Records.new(store: Store, clock: Clock, random: Random)
             return false,loadState
         end
         data,loadState = next,"ready"
+        rowSizes = sizes or {}
         return true,nil
     end
 

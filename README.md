@@ -2,7 +2,7 @@
 
 A free police mod for **GTA VI on PC**, in the spirit of LSPDFR, built on [VISE](https://github.com/letilav0/VISE). This is the rewrite: English throughout, small modules, and an in-car computer at its centre.
 
-It is built step by step. **Here so far:** going on and off duty, at the station door or anywhere, with a uniform, duty weapons and a patrol car. Next is the traffic stop.
+It is built step by step. **Here so far:** going on and off duty, at the station door or anywhere, with a uniform, duty weapons and a patrol car. The traffic stop is here as a first version: pull over, talk, papers, warnings and citations. **It has not been tried in the game yet.**
 
 | Step | What it brings |
 | --- | --- |
@@ -28,31 +28,45 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 
 | | Keyboard | Controller |
 | --- | --- | --- |
-| Go on or off duty | Alt+P | LB + D-pad Down |
+| Go on or off duty | F3 | LB + D-pad Down |
+| Pull over the car ahead, or let it go | Alt+R | LB + D-pad Up |
 | Light bar on or off (no siren) | Q | tap L3 |
 | Light bar and siren together, on or off | F4 page | hold L3 |
 | Siren chirp | Shift+G | tap L3 twice |
 | Siren on or off, the light bar stays | G | F4 page |
-| Next siren sound, while the siren is on | Shift+T | L3 and R3 together |
+| Next siren sound, while the siren is on | F1 | |
 | Turn signal left or right | the game's own | D-pad Left or Right, the game's own |
 | Hazard lights, the light bar runs outwards | | tap D-pad Down twice |
 | Next light bar pattern | Shift+Q | F4 page |
-| Duty and settings | F4 → Extensions & Custom Menus → LFR 1 to 4 | the same menu |
+| LFR menu: all of this and the settings | Alt+O | RB + D-pad Down |
+| Show or hide the HUD | Alt+U | LFR menu |
+| The same rows in VISE's menu, as a backup | F4 → Extensions & Custom Menus → LFR 1 to 4 | the same menu |
+
+## Traffic stop
+
+1. On duty and at the wheel, get right behind a car, closer than 150 feet, and press Alt+R. A blue marker shows which car it is. It drives to the right and stops.
+2. Get out, walk up to the driver, who lowers the window, and press TALK. In the list you ask for the papers, ask what happened, give a warning, write a citation for anything you found, and choose your tone.
+3. *Let the driver go* ends the stop. Alt+R does so at any moment, and so do the end of your shift and driving far away.
+
+Every driver stops: those who flee, searches and arrests come later. What somebody did and who they are is made up when you stop them, and forgotten when the game closes. The game does not tell the speed limit, so speeding only counts from 85 mph. The offenses, the kinds of drivers and what they say are in [content](content/README.md).
 
 ## Your shift
 
 - **Stations.** Every department is on the map, and the closest one shows a badge over its door. Use the prompt there to go on or off duty. *Go to the station at my waypoint* takes you to the door. A marker that is off can be moved with *Put the station marker here*.
 - **Uniform.** You wear the clothes of that department's officers and keep your own head and hair. Your own clothes come back after the shift. End your shift before you save and quit.
 - **Weapons.** Baton and pistol, only into free places; with a handgun of your own you get no second one. Only what you were handed is taken back. The game gives a taser to officers but not to Jason and Lucia.
-- **Play as an officer** (off by default). For the shift you get the body of one of the department's officers, and with it the taser. Your own character waits unseen and you are back in it at the end. Never save the game during such a shift.
+- **Play as an officer** (locked in this version: the row in the menu says so, and you keep your own body also when it was switched on before). For the shift you get the body of one of the department's officers, and with it the taser. Your own character waits unseen and you are back in it at the end. Never save the game during such a shift.
 - **Patrol car.** When you start at a station, one of the cars parked there becomes yours. *Bring my patrol car* brings it to you wherever you are. Where none like it is parked, a copy is made: on the nearest street, or on open ground where there is only a motorway or nothing. It is open and the key is in it. Departments only drive certain models, so you choose among the cars known to be theirs; the same livery on white and on black counts as two. A new choice comes by itself while you are on duty. *Choose from every police car* opens the whole list. The mod learns more from officers at the wheel and from cars parked at the stations; *Copy the police car next to me* does it by hand. A police car that has no light bar in the game gets one.
 - **Gates.** The gates in the yard of a police station open for you on duty and close behind you. Needs the plugin.
 - **Respect.** On duty nobody pulls you out of your car, and after a shot people run instead of fighting you.
 - **Lights.** On duty L3 works the light bar of a police car instead of the horn, and the bar works without the siren. It colours the road and the houses around (*Glow around the car*, on the lights page). The Coast Guard's Granger has no lights in the game at all.
-- **Turn signals on the light bar.** With the emergency lights off the whole bar, front and back, fills up in yellow towards the side of the blinker, and outwards with the hazard lights. With the emergency lights on there is no yellow while you drive; below 5 mph the blinker makes an arrow at the back and the front flashes red and blue, to direct traffic. *Turn signal by hand* in the F4 menu does it without a blinker. This needs the plugin `lfr_lamps.asi`.
+- **HUD.** On duty it shows your unit, the traffic stop and what people say; in your patrol car also the lights, the siren and the yellow direction LFR asked for, which is not read back from the lamps. Move, resize or hide each part in the LFR menu under *Settings*, *Patrol HUD*.
+- **LFR menu.** Arrows, Enter and Backspace, or the D-pad, A and B. While it is open the game does not get those buttons; gas, brake and steering stay yours.
+
+**Turn signals on the light bar.** With the emergency lights off the whole bar, front and back, fills up in yellow towards the side of the blinker, and outwards with the hazard lights. With the emergency lights on there is no yellow while you drive; below 5 mph the blinker makes an arrow at the back and the front flashes red and blue, to direct traffic. *Turn signal by hand* in the F4 menu does it without a blinker. If it runs the wrong way on a car, *Swap left and right on this light bar* in the F4 menu or the LFR menu turns it round for every car of that model. This needs the plugin `lfr_lamps.asi`.
 - **Siren sounds.** Four other sirens instead of the game's, from *Siren sound* on the lights page, once the sound files are in `scripts/lfr/sirens` (see the note there). Heard from where the car is.
 
-Uniform, weapons, the car at the station and the map badges can be switched off in the F4 page.
+Uniform, weapons, the car at the station and the map badges can be switched off in the F4 page. `[*]` in front of a row means on, `[ ]` means off, `[-]` locked in this version. The row changes up to about a second after your click; clicking again in that second changes nothing.
 
 ## Working on it
 

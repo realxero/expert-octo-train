@@ -1,0 +1,270 @@
+--!strict
+-- Works somebody else's car: to the side of the road, held there, and back into the traffic.
+-- The method, the numbers and the game functions are from Leonida Dispatch by Fritix, where they worked in the game.
+--
+-- While it is ours the car and its driver are mission entities: otherwise the traffic takes the driver back or removes the
+-- car. So every car taken here must go through Driving.release or Driving.give_back.
+local Log = require("lfr/core/log")
+local Native = require("lfr/world/native")
+
+local Driving = {}
+
+local OBEY_TRAFFIC = 786603 -- the driving style
+local RIGHT_M = 4.0 -- so far right of its lane it parks
+local RIGHT_OK_M = 2.0 -- less than this is still in the lane: steer once more
+local ARRIVED_M = 4.0
+local PULL_MPS, ON_MPS = 8.0, 12.0
+local DRIVE_S = 8 -- so long it may drive to the side, then it is braked
+local GIVE_UP_S = 20
+local STILL_MPS = 1.0
+local LOCK_S = 1.5
+local ROLL_S, ROLL_TRIES, ROLLING_MPS = 2.5, 4, 2.0
+
+type Pull = { x: number, y: number, fx: number, fy: number, tx: number, ty: number, again: boolean, stay: boolean }
+
+export type Taken = {
+    car: string,
+    driver: string,
+    car_model: string,
+    driver_model: string,
+    pull: Pull?,
+    steered: boolean, -- the driver took the order to drive to the side
+    braked: boolean,
+    timer: number,
+    window: boolean, -- the driver's window is down
+}
+
+function Driving.speed(car: string): number
+    local ok, v = Native.call("ENTITY::GET_ENTITY_SPEED", "h->f32", car)
+    return if ok and type(v) == "number" then v else 0
+end
+
+-- Right of the heading (fx, fy) is (fy, -fx).
+function Driving.spot(x: number, y: number, fx: number, fy: number, ahead: number, right: number): (number, number)
+    return x + fx * ahead + fy * right, y + fy * ahead - fx * right
+end
+
+-- How far right of the line through (x, y) along (fx, fy) the point (px, py) is.
+function Driving.right_of(px: number, py: number, x: number, y: number, fx: number, fy: number): number
+    return (px - x) * fy - (py - y) * fx
+end
+
+-- Still the same car and the same driver? A handle can come to stand for something else after its owner is gone.
+local function car_ok(t: Taken): boolean
+    return Native.exists(t.car) and Native.model(t.car) == t.car_model
+end
+
+local function driver_ok(t: Taken): boolean
+    return Native.exists(t.driver) and Native.model(t.driver) == t.driver_model
+end
+
+-- nil while all is well, else why it is over.
+function Driving.lost(t: Taken): string?
+    if not car_ok(t) or not driver_ok(t) then
+        return "gone"
+    elseif Native.is_dead(t.driver) then
+        return "dead"
+    elseif Native.driver(t.car) ~= t.driver then
+        return "out"
+    end
+    return nil
+end
+
+-- The driver ignores the horn, bumps and shots, and keeps to the order.
+local function obey(driver: string, on: boolean)
+    Native.call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", driver, on)
+    Native.call("PED::SET_PED_KEEP_TASK", "h,b->", driver, on)
+end
+
+local function handbrake(car: string, on: boolean)
+    Native.call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", car, on)
+end
+
+-- Not SET_VEHICLE_UNDRIVEABLE: the driver would get out and walk off.
+local function lock(car: string)
+    Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", car, false, true, true)
+    handbrake(car, true)
+end
+
+local function brake(t: Taken)
+    t.braked = true
+    Native.call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", t.car, 10.0, 5, false, false)
+    handbrake(t.car, true)
+end
+
+-- A little ahead and to the right of the lane. The second time only what is still missing to the right.
+-- Measured along the heading at the start, so a bend skews it.
+local function steer(t: Taken): boolean
+    local x, y, z = Native.position(t.car)
+    if x == nil or y == nil or z == nil then
+        return false
+    end
+    local v = Driving.speed(t.car)
+    local ahead, right = math.clamp(v * 2, 12, 30), RIGHT_M
+    local p = t.pull
+    if p == nil then
+        local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", t.car)
+        if not ok or type(fx) ~= "number" or type(fy) ~= "number" then
+            return false
+        end
+        -- one that stands already is not pushed any further over
+        p = { x = x, y = y, fx = fx, fy = fy, tx = x, ty = y, again = false, stay = v < ROLLING_MPS }
+        t.pull = p
+    else
+        ahead, right = 10, math.clamp(RIGHT_M - Driving.right_of(x, y, p.x, p.y, p.fx, p.fy), 0, RIGHT_M)
+    end
+    local at = p :: Pull
+    at.tx, at.ty = Driving.spot(x, y, at.fx, at.fy, ahead, right)
+    return (Native.call("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->", t.driver, t.car, at.tx,
+        at.ty, z, PULL_MPS, 1, 0, OBEY_TRAFFIC, 2.5, 12.0))
+end
+
+-- Takes a car out of the traffic and sends it to the side.
+function Driving.take(car: string, driver: string): Taken?
+    local car_model, driver_model = Native.model(car), Native.model(driver)
+    if car_model == nil or driver_model == nil then
+        return nil
+    end
+    local t: Taken = { car = car, driver = driver, car_model = car_model, driver_model = driver_model, pull = nil,
+        steered = false, braked = false, timer = 0, window = false }
+    Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", car, true, true)
+    Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", driver, true, true)
+    obey(driver, true)
+    t.steered = steer(t)
+    Log.info(string.format("stop: taken at %.1f m/s, driver sent to the side: %s", Driving.speed(car), tostring(t.steered)))
+    return t
+end
+
+-- Every tick until it says "parked", or "failed" when the car would not stop.
+function Driving.pull_over(t: Taken, dt: number): string?
+    t.timer += dt
+    local v = Driving.speed(t.car)
+    local x, y = Native.position(t.car)
+    local p = t.pull
+    local parked = false
+    if t.steered and p ~= nil and x ~= nil and y ~= nil and t.timer < DRIVE_S then
+        -- one that stands early waits at a light or in a queue
+        local left = (p.tx - x) * p.fx + (p.ty - y) * p.fy
+        parked = t.timer > 2.5 and v < STILL_MPS and left <= ARRIVED_M
+    else
+        if not t.braked and v >= STILL_MPS then
+            Log.info(string.format("stop: still %.1f m/s after %.0f s, braking it", v, t.timer))
+            brake(t)
+        end
+        parked = v < STILL_MPS
+        if not parked and t.timer > GIVE_UP_S then
+            return "failed"
+        end
+    end
+    if not parked then
+        return nil
+    end
+    if p ~= nil and x ~= nil and y ~= nil then
+        local right = Driving.right_of(x, y, p.x, p.y, p.fx, p.fy)
+        Log.info(string.format("stop: stands %.1f m to the right after %.0f s%s", right, t.timer, if p.again then ", second try" else ""))
+        if t.steered and right < RIGHT_OK_M and not p.stay and not p.again then
+            p.again = true
+            handbrake(t.car, false)
+            if steer(t) then
+                t.braked, t.timer = false, 0
+                return nil
+            end
+        end
+    end
+    lock(t.car)
+    t.timer = 0
+    return "parked"
+end
+
+-- The driver's window, down for the talk and up again before it drives on. 0 is the front left one in the GTA games before.
+local DRIVER_WINDOW = 0
+
+function Driving.window(t: Taken, down: boolean)
+    if t.window == down or not car_ok(t) then
+        return
+    end
+    t.window = down
+    local ok, bike = Native.call("VEHICLE::IS_THIS_MODEL_A_BIKE", "u64->b", t.car_model)
+    if ok and bike == true then
+        return
+    end
+    local done = Native.call(if down then "VEHICLE::ROLL_DOWN_WINDOW" else "VEHICLE::ROLL_UP_WINDOW", "h,i32->", t.car, DRIVER_WINDOW)
+    Log.info(string.format("stop: driver's window %s: %s", if down then "down" else "up", tostring(done)))
+end
+
+-- Every tick while it stands: the driver would start the engine and leave.
+function Driving.hold(t: Taken, dt: number)
+    t.timer += dt
+    if t.timer >= LOCK_S then
+        t.timer = 0
+        lock(t.car)
+    end
+end
+
+-- Cars on their way back into the traffic: they used to stay parked now and then, so each is watched until it rolls.
+local leaving: { { taken: Taken, wait: number, tries: number } } = {}
+
+local function drive_on(t: Taken)
+    obey(t.driver, false)
+    handbrake(t.car, false)
+    Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
+    Native.call("TASK::TASK_VEHICLE_DRIVE_WANDER", "h,h,f32,u32,b->", t.driver, t.car, ON_MPS, OBEY_TRAFFIC, false)
+    Native.call("PED::SET_PED_KEEP_TASK", "h,b->", t.driver, true)
+end
+
+-- Both belong to the game again, now. Only what is still what we took is touched.
+function Driving.give_back(t: Taken)
+    if car_ok(t) then
+        handbrake(t.car, false)
+        Native.let_go(t.car)
+    end
+    if driver_ok(t) then
+        if not Native.is_dead(t.driver) then
+            Native.call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", t.driver, false)
+        end
+        Native.let_go(t.driver)
+    end
+end
+
+-- Sends the driver on. `now`: there will be no more ticks to watch it.
+function Driving.release(t: Taken, now: boolean?)
+    Driving.window(t, false)
+    if Driving.lost(t) == nil then
+        drive_on(t)
+        if not now then
+            table.insert(leaving, { taken = t, wait = ROLL_S, tries = 0 })
+            return
+        end
+    end
+    Driving.give_back(t)
+end
+
+function Driving.tick(dt: number)
+    for i = #leaving, 1, -1 do
+        local l = leaving[i]
+        l.wait -= dt
+        if l.wait <= 0 then
+            local lost = Driving.lost(l.taken) ~= nil
+            local v = if lost then 0 else Driving.speed(l.taken.car)
+            if lost or v >= ROLLING_MPS or l.tries >= ROLL_TRIES then
+                Log.info(string.format("stop: car handed back at %.1f m/s after %d more tries", v, l.tries))
+                table.remove(leaving, i)
+                Driving.give_back(l.taken)
+            else
+                l.tries += 1
+                l.wait = ROLL_S
+                drive_on(l.taken)
+            end
+        end
+    end
+end
+
+-- Everything goes back at once.
+function Driving.stop()
+    for _, l in leaving do
+        Driving.give_back(l.taken)
+    end
+    table.clear(leaving)
+end
+
+return Driving

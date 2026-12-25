@@ -5,14 +5,28 @@
 -- a module owns its part of the state (lib/lfr/core/types) and tells the others what happened with events
 -- (lib/lfr/core/events).
 local State = require("lfr/core/state")
-local resumed = State.restore(vise.hot.take()) -- before the modules load, they may look at the state
-vise.hot.keep(State.keep)
+local Store = require("lfr/core/store")
+local kept: any = vise.hot.take()
+local resumed = State.restore(kept) -- before the modules load, they may look at the state
+if type(kept) == "table" then
+    Store.restore(kept.unsaved) -- and at the saved data, which the old version may not have written yet
+end
+vise.hot.keep(function(): any
+    local out = State.keep()
+    out.unsaved = Store.keep()
+    return out
+end)
 
 local Log = require("lfr/core/log")
-local Store = require("lfr/core/store")
 local Keybinds = require("lfr/core/keybinds")
 local Runner = require("lfr/core/runner")
 local VERSION = require("lfr/version")
+
+-- Our own menu and HUD. Handlers for drawing are only taken while the script loads.
+local Panel = require("lfr/ui/panel")
+vise.ui.on_hud(function()
+    Panel.draw(vise.ui)
+end)
 
 -- The order matters: a module may use what the ones above it prepared this tick.
 Runner.add(require("lfr/world/player"))
@@ -34,8 +48,16 @@ Runner.add(require("lfr/duty/siren"))
 Runner.add(require("lfr/duty/glow"))
 Runner.add(require("lfr/duty/arrow"))
 Runner.add(require("lfr/duty/travel"))
+Runner.add(require("lfr/stop/stop"))
 Runner.add(require("lfr/ui/f4_menu"))
-Runner.add({ name = "keybinds", tick = Keybinds.tick }) -- last, so every module already listens
+Runner.add(Panel)
+Runner.add({ name = "keybinds", tick = function(dt: number) -- last, so every module already listens
+    if Panel.has_buttons() then
+        Keybinds.tick_quiet("menu")
+    else
+        Keybinds.tick(dt)
+    end
+end })
 
 local v = vise.version()
 Log.info(string.format("version %s on %s, %s", VERSION, tostring((v :: any).version or "VISE"),
@@ -53,7 +75,7 @@ end)
 vise.on_unload(function(reason: string)
     Runner.stop(reason)
     if reason ~= "reload" then
-        Store.flush() -- on a reload the save file already belongs to the new version
+        Store.flush() -- on a reload the save file already belongs to the new version, see Store.keep above
     end
     Log.flush(16)
 end)

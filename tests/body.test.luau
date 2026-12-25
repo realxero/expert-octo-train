@@ -9,6 +9,11 @@ local Nearby = require("lfr/world/nearby")
 local Uniforms = require("lfr/data/uniforms")
 local Body = require("lfr/duty/body")
 
+-- Locked in this version, see body_locked.test. The way in and the way back are still tested here.
+for _, s in require("lfr/data/settings") do
+    if s.id == "officer_body" then s.locked = false end
+end
+
 local JASON, OFFICER, CAR = T.handle(1), T.handle(2), T.handle(3)
 local player, near, gone, frozen, seen, at, driving = JASON, {}, {}, {}, {}, {}, {}
 local groups = {} -- whose side somebody is on

@@ -6,7 +6,7 @@ import pathlib
 import re
 import sys
 
-ENTRY_LIMIT, MODULE_LIMIT = 30_000, 60_000
+ENTRY_LIMIT, MODULE_LIMIT, CONTENT_LIMIT = 30_000, 60_000, 200_000
 errors = []
 scripts = sorted(pathlib.Path("scripts").rglob("*.luau"))
 english = pathlib.Path("scripts/lib/lfr/text/en.luau")
@@ -27,6 +27,8 @@ errors += [f'{english}: nothing uses "{i}"' for i in lines
 # room under VISE's limit of 262144 bytes per script
 for p in scripts:
     limit = ENTRY_LIMIT if p.parent.name == "scripts" else MODULE_LIMIT
+    if p.read_text(encoding="utf-8").startswith("--!strict\n-- Made from content/"):
+        limit = CONTENT_LIMIT
     if p.stat().st_size > limit:
         errors.append(f"{p} is {p.stat().st_size} bytes, the limit is {limit}: split it")
 

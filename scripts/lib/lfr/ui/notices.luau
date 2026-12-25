@@ -15,13 +15,14 @@ local Notices: Types.Module = { name = "notices" }
 
 local SHOW_S = 5
 local GAP_S = 1.5 -- before the next one may replace it
+local SLOW_GAP_S = 4 -- for what takes longer to read
 local MAX_WAITING = 5
 
-local waiting: { { topic: string, title: string, body: string } } = {}
+local waiting: { { topic: string, title: string, body: string, gap: number } } = {}
 local gap = 0.0
 
 -- A new message replaces a waiting one on the same topic, so quick on-off-on does not queue up old news.
-local function show(topic: string, title: string, body: string)
+local function show(topic: string, title: string, body: string, gap_s: number?)
     for i = #waiting, 1, -1 do
         if waiting[i].topic == topic then
             table.remove(waiting, i)
@@ -30,7 +31,7 @@ local function show(topic: string, title: string, body: string)
     if #waiting >= MAX_WAITING then
         table.remove(waiting, 1)
     end
-    table.insert(waiting, { topic = topic, title = title, body = body })
+    table.insert(waiting, { topic = topic, title = title, body = body, gap = gap_s or GAP_S })
 end
 
 function Notices.start()
@@ -47,7 +48,12 @@ function Notices.start()
         show("duty", t("duty.refused.title"), t(why))
     end)
     Events.on("notice", function(e: any)
-        show(e.topic, t("mod.name"), t(e.id, e.values))
+        show(e.topic, t("mod.name"), t(e.id, e.values), if e.slow then SLOW_GAP_S else nil)
+    end)
+    Events.on("speech", function(e: any)
+        if not State.now.subtitles then
+            show("speech", e.title, e.body, SLOW_GAP_S)
+        end
     end)
     Events.on("module.failed", function(name: any)
         show("module." .. tostring(name), t("module.failed.title"), t("module.failed.body", { name = name }))
@@ -66,7 +72,7 @@ function Notices.tick(dt: number)
     if n == nil then
         return
     end
-    gap = GAP_S
+    gap = n.gap
     local id, err = GameUI.notice("tip", n.title, n.body, { seconds = SHOW_S })
     if not id then
         Log.once("notices.tip", "notices: no tip box, using the hint box: " .. tostring(err))

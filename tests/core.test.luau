@@ -59,6 +59,144 @@ T.test("store: a table is saved as it was, and flush writes everything", functio
     T.equal(vise.storage.get("k1"), nil)
 end)
 
+-- A separate backend allows deterministic fault injection without modifying VISE's real storage.
+local function faulty_store()
+    local disk, calls, logs = {}, {}, {}
+    local failures = {}
+    local function attempt(kind, key, value)
+        table.insert(calls, { kind, key })
+        local failure = failures[key]
+        if failure == "throw" then error("disk error") end
+        if failure == "false" then return false end
+        disk[key] = value
+        return true
+    end
+    local store = Store.new({
+        get = function(key)
+            if failures[key] == "read" then error("read error") end
+            return disk[key]
+        end,
+        set = function(key, value) return attempt("set", key, value) end,
+        remove = function(key) return attempt("remove", key, nil) end,
+    }, function() return 0 end, function(line) table.insert(logs, line) end)
+    return store, disk, calls, failures, logs
+end
+
+T.test("store: a returned failure retains the newest value and retries with backoff", function()
+    local store, disk, calls, failures = faulty_store()
+    failures.name = "false"
+    store.set("name", "old")
+    store.tick(1)
+    T.equal(#calls, 1)
+    T.equal(store.pending_count(), 1)
+    T.equal(store.get("name"), "old")
+    store.set("name", "new")
+    store.tick(0.1)
+    T.equal(#calls, 1)
+    failures.name = nil
+    store.tick(1)
+    T.equal(disk.name, "new")
+    T.equal(store.pending_count(), 0)
+end)
+
+T.test("store: a throwing write does not block other keys forever", function()
+    local store, disk, calls, failures = faulty_store()
+    failures.bad = "throw"
+    store.set("bad", 1)
+    store.set("good", 2)
+    store.tick(1)
+    store.tick(1)
+    T.equal(disk.good, 2)
+    T.equal(store.get("bad"), 1)
+    T.equal(store.pending_count(), 1)
+    failures.bad = nil
+    store.tick(1)
+    T.equal(disk.bad, 1)
+    T.equal(store.pending_count(), 0)
+end)
+
+T.test("store: failed deletion remains a pending tombstone until the backend recovers", function()
+    local store, disk, calls, failures = faulty_store()
+    disk.name = "saved"
+    failures.name = "false"
+    store.set("name", nil)
+    store.tick(1)
+    T.equal(store.get("name"), nil)
+    T.equal(disk.name, "saved")
+    T.equal(store.pending_count(), 1)
+    T.equal(calls[1][1], "remove")
+    failures.name = nil
+    store.tick(1)
+    T.equal(disk.name, nil)
+    T.equal(store.pending_count(), 0)
+end)
+
+T.test("store: a failed read preserves the pending value without attempting a write", function()
+    local store, disk, calls, failures = faulty_store()
+    failures.name = "read"
+    store.set("name", 3)
+    store.tick(1)
+    T.equal(#calls, 0)
+    T.equal(store.get("name"), 3)
+    T.equal(store.pending_count(), 1)
+    failures.name = nil
+    store.tick(1)
+    T.equal(disk.name, 3)
+    T.equal(store.pending_count(), 0)
+end)
+
+-- Three tries for each at the end: it is the last chance, and nothing waits in between.
+T.test("store: a permanent failure cannot trap flush, and a later flush can retry", function()
+    local store, disk, calls, failures, logs = faulty_store()
+    failures.bad = "throw"
+    store.set("bad", 1)
+    store.set("good", 2)
+    T.equal(store.flush(), false)
+    T.equal(#calls, 4) -- bad three times, good once
+    T.equal(disk.good, 2)
+    T.equal(store.get("bad"), 1)
+    T.equal(store.pending_count(), 1)
+    T.truthy(string.find(logs[#logs], "flush incomplete", 1, true))
+    failures.bad = nil
+    T.equal(store.flush(), true)
+    T.equal(disk.bad, 1)
+    T.equal(store.pending_count(), 0)
+end)
+
+T.test("store: repeated failures increase the retry delay up to a bounded maximum", function()
+    local store, disk, calls, failures = faulty_store()
+    failures.bad = "false"
+    store.set("bad", 1)
+    store.tick(1) -- failure 1, 0.5 s delay
+    store.tick(1) -- failure 2, 1 s delay
+    store.tick(0.5)
+    T.equal(#calls, 2)
+    store.tick(0.5) -- failure 3, 2 s delay
+    T.equal(#calls, 3)
+    for _ = 1, 5 do store.tick(10) end
+    local before = #calls
+    failures.bad = nil
+    store.tick(5)
+    T.equal(#calls, before + 1)
+    T.equal(disk.bad, 1)
+end)
+
+T.test("store: a failed read at a reload keeps what is in the file", function()
+    local store, disk, _, failures = faulty_store()
+    disk.name = "saved"
+    failures.name = "read"
+    store.set("name", "made from defaults")
+    local kept = store.keep()
+    T.equal(kept, { { key = "name", value = "made from defaults", seen = false } })
+    local after, disk2, _, failures2 = faulty_store()
+    disk2.name = "saved"
+    after.restore(kept)
+    T.equal(after.pending_count(), 0)
+    failures2.name = "read" -- still not readable: also then not replaced
+    after.restore(kept)
+    T.equal(after.pending_count(), 0)
+end)
+
 T.test("events: one listener that fails does not stop the next", function()
     local heard = 0
     Events.on("test", function() error("broken on purpose") end)

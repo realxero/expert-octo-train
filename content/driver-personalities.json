@@ -1,0 +1,265 @@
+{
+  "schema_version": "1.2.0",
+  "status": "draft_for_review",
+  "notes": [
+    "Personality affects presentation, never guilt, evidence, enforcement eligibility or warrant validity.",
+    "Offense scenarios are independently generated; personality is not evidence.",
+    "Repeat recognition depends on persistent person identity and prior encounter with the same officer; no recognition on uncertain identity. Prior treatment affects tone, not legal outcomes.",
+    "These are behavior descriptions, not dialogue lines.",
+    "Traits are initial values, not guilt indicators. Flee and resist chances are per eligible encounter, not per frame; situational modifiers require separate rules and may change these values.",
+    "Spawn weights are relative. Memory deltas are additive: apply one disposition and one treatment delta once per completed encounter, clamp cooperation to [0,1], and use only for confirmed same-person/same-officer encounters.",
+    "Apply each true situation modifier once, multiply base chances, then clamp each to 0.6. Conditions are actual scenario state, not officer suspicion; lawful weapon possession is not an offense.",
+    "Roll fleeing once per eligible stop; roll resistance once per eligible arrest, not every frame. Honesty governs optional factual answers, not guilt or refusal."
+  ],
+  "personalities": [
+    {
+      "id": "lfr.personality.friendly",
+      "name": "Friendly",
+      "description": "Warm, conversational and generally cooperative.",
+      "reactions": {
+        "stopped": "Greets officer and waits for instructions.",
+        "questioned": "Answers directly, may make small talk.",
+        "cited": "Accepts decision, may ask how to pay.",
+        "arrested": "Surprised but follows clear instructions; asks what happens next.",
+        "repeat_encounter": "Recognizes officer warmly; remembers whether prior treatment was fair."
+      },
+      "traits": {
+        "cooperation": 0.9,
+        "honesty": 0.9,
+        "patience": 0.8,
+        "flee_chance": 0.016,
+        "resist_chance": 0.024
+      },
+      "spawn_weight": 24,
+      "memory": {
+        "warning": 0.04,
+        "citation": -0.03,
+        "arrest": -0.08,
+        "respectful_stop": 0.08,
+        "rude_stop": -0.12
+      }
+    },
+    {
+      "id": "lfr.personality.nervous",
+      "name": "Nervous",
+      "description": "Anxious even when innocent.",
+      "reactions": {
+        "stopped": "Fidgets and asks why they were stopped.",
+        "questioned": "May stumble over words or request clarification.",
+        "cited": "Worries about consequences and asks for next steps.",
+        "arrested": "May freeze or cry; responds to calm repeated instructions.",
+        "repeat_encounter": "Recognizes officer and may relax after a respectful prior encounter or become more anxious after a tense one."
+      },
+      "traits": {
+        "cooperation": 0.75,
+        "honesty": 0.78,
+        "patience": 0.45,
+        "flee_chance": 0.032,
+        "resist_chance": 0.04
+      },
+      "spawn_weight": 18,
+      "memory": {
+        "warning": 0.04,
+        "citation": -0.03,
+        "arrest": -0.08,
+        "respectful_stop": 0.08,
+        "rude_stop": -0.12
+      }
+    },
+    {
+      "id": "lfr.personality.hostile",
+      "name": "Hostile",
+      "description": "Irritable and confrontational, not inherently violent.",
+      "reactions": {
+        "stopped": "Complains about being stopped.",
+        "questioned": "Challenges questions and may decline to answer.",
+        "cited": "Argues about fairness but can accept paperwork.",
+        "arrested": "Protests verbally; physical compliance remains independently determined.",
+        "repeat_encounter": "Remembers perceived disrespect; a fair previous encounter can soften their tone."
+      },
+      "traits": {
+        "cooperation": 0.35,
+        "honesty": 0.55,
+        "patience": 0.25,
+        "flee_chance": 0.072,
+        "resist_chance": 0.096
+      },
+      "spawn_weight": 5,
+      "memory": {
+        "warning": 0.06,
+        "citation": -0.05,
+        "arrest": -0.1,
+        "respectful_stop": 0.12,
+        "rude_stop": -0.16
+      }
+    },
+    {
+      "id": "lfr.personality.reserved",
+      "name": "Reserved",
+      "description": "Quiet and private.",
+      "reactions": {
+        "stopped": "Waits silently for the officer to speak.",
+        "questioned": "Gives brief answers or declines optional questions.",
+        "cited": "Reads paperwork without much comment.",
+        "arrested": "Asks only essential procedural questions.",
+        "repeat_encounter": "Acknowledges recognition with a nod; remains private."
+      },
+      "traits": {
+        "cooperation": 0.75,
+        "honesty": 0.85,
+        "patience": 0.8,
+        "flee_chance": 0.016,
+        "resist_chance": 0.024
+      },
+      "spawn_weight": 15,
+      "memory": {
+        "warning": 0.04,
+        "citation": -0.03,
+        "arrest": -0.08,
+        "respectful_stop": 0.08,
+        "rude_stop": -0.12
+      }
+    },
+    {
+      "id": "lfr.personality.hurried",
+      "name": "Hurried",
+      "description": "Preoccupied with a deadline.",
+      "reactions": {
+        "stopped": "Checks the time and explains urgency.",
+        "questioned": "Answers quickly and may interrupt.",
+        "cited": "Asks how soon they can leave.",
+        "arrested": "Worries about missed obligations and asks to notify someone.",
+        "repeat_encounter": "Recalls prior delay or efficient handling; urgency depends on current circumstances."
+      },
+      "traits": {
+        "cooperation": 0.65,
+        "honesty": 0.65,
+        "patience": 0.3,
+        "flee_chance": 0.04,
+        "resist_chance": 0.032
+      },
+      "spawn_weight": 14,
+      "memory": {
+        "warning": 0.04,
+        "citation": -0.03,
+        "arrest": -0.08,
+        "respectful_stop": 0.08,
+        "rude_stop": -0.12
+      }
+    },
+    {
+      "id": "lfr.personality.confused",
+      "name": "Confused",
+      "description": "Needs extra time to understand the situation.",
+      "reactions": {
+        "stopped": "Asks whether they should turn off the engine.",
+        "questioned": "Requests plain language and may misunderstand instructions.",
+        "cited": "Asks what the paperwork means.",
+        "arrested": "Needs clear sequential instructions; confusion alone is not resistance.",
+        "repeat_encounter": "May remember the officer but not the details; prior clear explanations help."
+      },
+      "traits": {
+        "cooperation": 0.75,
+        "honesty": 0.8,
+        "patience": 0.55,
+        "flee_chance": 0.016,
+        "resist_chance": 0.032
+      },
+      "spawn_weight": 10,
+      "memory": {
+        "warning": 0.04,
+        "citation": -0.03,
+        "arrest": -0.08,
+        "respectful_stop": 0.08,
+        "rude_stop": -0.12
+      }
+    },
+    {
+      "id": "lfr.personality.charming",
+      "name": "Charming",
+      "description": "Socially confident and eager to make a good impression.",
+      "reactions": {
+        "stopped": "Offers a cheerful greeting or harmless joke.",
+        "questioned": "Gives expansive answers and may redirect conversation.",
+        "cited": "Politely asks for reconsideration, then responds to the decision.",
+        "arrested": "Drops the banter and asks about procedure.",
+        "repeat_encounter": "Uses familiar greetings; remembers prior boundaries without assuming special treatment."
+      },
+      "traits": {
+        "cooperation": 0.85,
+        "honesty": 0.4,
+        "patience": 0.7,
+        "flee_chance": 0.024,
+        "resist_chance": 0.032
+      },
+      "spawn_weight": 8,
+      "memory": {
+        "warning": 0.04,
+        "citation": -0.03,
+        "arrest": -0.08,
+        "respectful_stop": 0.08,
+        "rude_stop": -0.12
+      }
+    },
+    {
+      "id": "lfr.personality.by_the_book",
+      "name": "By the book",
+      "description": "Formal and attentive to procedure.",
+      "reactions": {
+        "stopped": "Keeps hands visible and asks what is required.",
+        "questioned": "Distinguishes required information from optional questions.",
+        "cited": "Requests the reason and review process.",
+        "arrested": "Asks for the basis and follows lawful instructions or raises concerns verbally.",
+        "repeat_encounter": "Recalls prior procedural details and expects consistent treatment."
+      },
+      "traits": {
+        "cooperation": 0.8,
+        "honesty": 0.95,
+        "patience": 0.75,
+        "flee_chance": 0.016,
+        "resist_chance": 0.024
+      },
+      "spawn_weight": 6,
+      "memory": {
+        "warning": 0.04,
+        "citation": -0.03,
+        "arrest": -0.08,
+        "respectful_stop": 0.08,
+        "rude_stop": -0.12
+      }
+    }
+  ],
+  "chance_cap": 0.6,
+  "situation_modifiers": [
+    {
+      "id": "lfr.modifier.active_warrant",
+      "condition": "active_warrant",
+      "flee_multiplier": 3,
+      "resist_multiplier": 2
+    },
+    {
+      "id": "lfr.modifier.drugs_in_vehicle",
+      "condition": "drugs_in_vehicle",
+      "flee_multiplier": 2,
+      "resist_multiplier": 1.5
+    },
+    {
+      "id": "lfr.modifier.weapon_in_vehicle",
+      "condition": "weapon_in_vehicle",
+      "flee_multiplier": 1.5,
+      "resist_multiplier": 2
+    },
+    {
+      "id": "lfr.modifier.stolen_vehicle",
+      "condition": "stolen_vehicle",
+      "flee_multiplier": 3,
+      "resist_multiplier": 2
+    },
+    {
+      "id": "lfr.modifier.rude_officer",
+      "condition": "rude_officer",
+      "flee_multiplier": 1.5,
+      "resist_multiplier": 1.5
+    }
+  ]
+}

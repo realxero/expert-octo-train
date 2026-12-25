@@ -1,0 +1,547 @@
+{
+  "schema_version": "1.0.0",
+  "status": "review_draft",
+  "notes": [
+    "Fictional scenarios; all enforcement requires independently established evidence and applicable authority. Record entries are allegations or contacts, not convictions. Only the named subject receives the listed update; other people receive no adverse record. Followups require persistent identity and are optional, not automatic grounds for a stop."
+  ],
+  "callouts": [
+    {
+      "id": "lfr.callout.pool_float",
+      "title": "Float in the Fast Lane",
+      "priority": "low",
+      "location_type": "arterial",
+      "dispatch_line": "Caller reports a giant inflatable flamingo blocking a lane.",
+      "setup": "A driver stopped to retrieve a pool float. Establish who left it and whether driving was unsafe.",
+      "people_involved": [
+        {
+          "id": "driver",
+          "role": "driver",
+          "personality_id": "lfr.personality.confused"
+        },
+        {
+          "id": "caller",
+          "role": "witness",
+          "personality_id": "lfr.personality.reserved"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.pool_float.outcome.01",
+          "description": "Driver removes float; no violation established.",
+          "record_updates": [
+            {
+              "person_id": "driver",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Assistance only; no offense.",
+              "conviction": false
+            }
+          ],
+          "later_encounter": {
+            "person_id": "driver",
+            "trigger": "Later roadside assistance: driver recognizes officer.",
+            "require_same_persistent_person": true
+          }
+        },
+        {
+          "id": "lfr.callout.pool_float.outcome.02",
+          "description": "Observed unsafe driving supports a citation.",
+          "record_updates": [
+            {
+              "person_id": "driver",
+              "disposition": "citation",
+              "offense_ids": [
+                "lfr.offense.careless_driving"
+              ],
+              "note": "Citation pending adjudication.",
+              "conviction": false
+            }
+          ],
+          "later_encounter": {
+            "person_id": "driver",
+            "trigger": "Later routine stop: driver recalls the citation.",
+            "require_same_persistent_person": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.parking_lot_bump",
+      "title": "The Missing Bumper",
+      "priority": "medium",
+      "location_type": "shopping_center",
+      "dispatch_line": "Report of a parking lot collision; one driver may have left.",
+      "setup": "A damaged parked car and a witness. Compare vehicle damage and accounts; confirm duty to stop.",
+      "people_involved": [
+        {
+          "id": "suspect",
+          "role": "driver",
+          "personality_id": "lfr.personality.hurried"
+        },
+        {
+          "id": "owner",
+          "role": "complainant",
+          "personality_id": "lfr.personality.friendly"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.parking_lot_bump.outcome.01",
+          "description": "Driver stayed and exchanged details; allegation disproved.",
+          "record_updates": [
+            {
+              "person_id": "suspect",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Collision contact only.",
+              "conviction": false
+            }
+          ]
+        },
+        {
+          "id": "lfr.callout.parking_lot_bump.outcome.02",
+          "description": "Evidence establishes leaving after property damage.",
+          "record_updates": [
+            {
+              "person_id": "suspect",
+              "disposition": "citation",
+              "offense_ids": [
+                "lfr.offense.hit_run_property"
+              ],
+              "note": "Citation and collision report; no conviction.",
+              "conviction": false
+            }
+          ],
+          "later_encounter": {
+            "person_id": "suspect",
+            "trigger": "Later follow-up: same driver provides repair paperwork.",
+            "require_same_persistent_person": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.gator_queue",
+      "title": "Gator at the Drive-Thru",
+      "priority": "low",
+      "location_type": "drive_through",
+      "dispatch_line": "Customers report an alligator near a drive-through queue.",
+      "setup": "A customer refuses to leave the restaurant property after staff ask; wildlife responders handle the animal.",
+      "people_involved": [
+        {
+          "id": "customer",
+          "role": "subject",
+          "personality_id": "lfr.personality.hostile"
+        },
+        {
+          "id": "manager",
+          "role": "complainant",
+          "personality_id": "lfr.personality.friendly"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.gator_queue.outcome.01",
+          "description": "Customer leaves voluntarily before any offense is established.",
+          "record_updates": [
+            {
+              "person_id": "customer",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Assistance contact only.",
+              "conviction": false
+            }
+          ]
+        },
+        {
+          "id": "lfr.callout.gator_queue.outcome.02",
+          "description": "Evidence establishes unlawful remaining after valid notice.",
+          "record_updates": [
+            {
+              "person_id": "customer",
+              "disposition": "citation",
+              "offense_ids": [
+                "lfr.offense.trespass"
+              ],
+              "note": "Trespass citation pending adjudication.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.missing_sedan",
+      "title": "Not My Sedan",
+      "priority": "high",
+      "location_type": "residential_street",
+      "dispatch_line": "Possible stolen sedan located; caller requests an officer.",
+      "setup": "Verify vehicle identity and theft report; distinguish innocent borrower from knowing thief.",
+      "people_involved": [
+        {
+          "id": "driver",
+          "role": "subject",
+          "personality_id": "lfr.personality.nervous"
+        },
+        {
+          "id": "owner",
+          "role": "complainant",
+          "personality_id": "lfr.personality.reserved"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.missing_sedan.outcome.01",
+          "description": "Owner confirms authorized use.",
+          "record_updates": [
+            {
+              "person_id": "driver",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Vehicle cleared; no offense.",
+              "conviction": false
+            }
+          ]
+        },
+        {
+          "id": "lfr.callout.missing_sedan.outcome.02",
+          "description": "Independent evidence establishes vehicle theft.",
+          "record_updates": [
+            {
+              "person_id": "driver",
+              "disposition": "arrest",
+              "offense_ids": [
+                "lfr.offense.vehicle_theft"
+              ],
+              "note": "Arrest and alleged charge; no conviction.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.beach_bag",
+      "title": "Beach Bag Mix-Up",
+      "priority": "medium",
+      "location_type": "beach_parking",
+      "dispatch_line": "Visitor reports a missing bag near the beach access.",
+      "setup": "Two similar bags; witness and ownership evidence may resolve the dispute.",
+      "people_involved": [
+        {
+          "id": "visitor",
+          "role": "complainant",
+          "personality_id": "lfr.personality.nervous"
+        },
+        {
+          "id": "holder",
+          "role": "subject",
+          "personality_id": "lfr.personality.charming"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.beach_bag.outcome.01",
+          "description": "Accidental swap confirmed; bags returned.",
+          "record_updates": [
+            {
+              "person_id": "holder",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Property returned; no offense.",
+              "conviction": false
+            }
+          ],
+          "later_encounter": {
+            "person_id": "holder",
+            "trigger": "Later beach contact: same person recognizes officer.",
+            "require_same_persistent_person": true
+          }
+        },
+        {
+          "id": "lfr.callout.beach_bag.outcome.02",
+          "description": "Evidence establishes intentional low-value theft.",
+          "record_updates": [
+            {
+              "person_id": "holder",
+              "disposition": "citation",
+              "offense_ids": [
+                "lfr.offense.petit_theft"
+              ],
+              "note": "Theft citation pending adjudication.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.late_night_swerve",
+      "title": "Lane Trouble",
+      "priority": "high",
+      "location_type": "highway",
+      "dispatch_line": "Caller reports a vehicle weaving across lanes.",
+      "setup": "Locate vehicle and independently establish driving behavior and impairment; medical causes remain possible.",
+      "people_involved": [
+        {
+          "id": "driver",
+          "role": "driver",
+          "personality_id": "lfr.personality.reserved"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.late_night_swerve.outcome.01",
+          "description": "Medical issue suspected; EMS takes over.",
+          "record_updates": [
+            {
+              "person_id": "driver",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Medical assistance only; no offense.",
+              "conviction": false
+            }
+          ]
+        },
+        {
+          "id": "lfr.callout.late_night_swerve.outcome.02",
+          "description": "Evidence establishes impaired driving.",
+          "record_updates": [
+            {
+              "person_id": "driver",
+              "disposition": "arrest",
+              "offense_ids": [
+                "lfr.offense.dui"
+              ],
+              "note": "DUI arrest and alleged charge.",
+              "conviction": false
+            }
+          ]
+        },
+        {
+          "id": "lfr.callout.late_night_swerve.outcome.03",
+          "description": "Only careless driving established.",
+          "record_updates": [
+            {
+              "person_id": "driver",
+              "disposition": "citation",
+              "offense_ids": [
+                "lfr.offense.careless_driving"
+              ],
+              "note": "Traffic citation pending adjudication.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.sprinkler_feud",
+      "title": "Sprinkler Diplomacy",
+      "priority": "medium",
+      "location_type": "residential",
+      "dispatch_line": "Neighbors arguing over a sprinkler spraying a driveway.",
+      "setup": "One neighbor alleges deliberate damage to a sprinkler; inspect damage and establish intent.",
+      "people_involved": [
+        {
+          "id": "neighbor",
+          "role": "subject",
+          "personality_id": "lfr.personality.by_the_book"
+        },
+        {
+          "id": "caller",
+          "role": "complainant",
+          "personality_id": "lfr.personality.hostile"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.sprinkler_feud.outcome.01",
+          "description": "Accidental damage; parties separate.",
+          "record_updates": [
+            {
+              "person_id": "neighbor",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Civil dispute contact only.",
+              "conviction": false
+            }
+          ]
+        },
+        {
+          "id": "lfr.callout.sprinkler_feud.outcome.02",
+          "description": "Intentional low-value damage established.",
+          "record_updates": [
+            {
+              "person_id": "neighbor",
+              "disposition": "citation",
+              "offense_ids": [
+                "lfr.offense.criminal_mischief"
+              ],
+              "note": "Property damage citation pending adjudication.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.store_alarm",
+      "title": "After Closing",
+      "priority": "high",
+      "location_type": "retail_store",
+      "dispatch_line": "Alarm company reports possible unauthorized entry.",
+      "setup": "A person is outside a closed shop. Verify access authorization and evidence of entry and intent.",
+      "people_involved": [
+        {
+          "id": "subject",
+          "role": "subject",
+          "personality_id": "lfr.personality.hurried"
+        },
+        {
+          "id": "manager",
+          "role": "witness",
+          "personality_id": "lfr.personality.reserved"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.store_alarm.outcome.01",
+          "description": "Authorized cleaner confirmed.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Alarm cleared; no offense.",
+              "conviction": false
+            }
+          ]
+        },
+        {
+          "id": "lfr.callout.store_alarm.outcome.02",
+          "description": "Evidence establishes burglary.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "arrest",
+              "offense_ids": [
+                "lfr.offense.burglary"
+              ],
+              "note": "Arrest and alleged burglary charge.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.boat_ramp",
+      "title": "Ramp Rage",
+      "priority": "high",
+      "location_type": "boat_ramp",
+      "dispatch_line": "Caller reports a physical altercation at a boat ramp.",
+      "setup": "Separate parties and obtain witness accounts; distinguish verbal dispute from unlawful physical contact.",
+      "people_involved": [
+        {
+          "id": "subject",
+          "role": "subject",
+          "personality_id": "lfr.personality.hostile"
+        },
+        {
+          "id": "other",
+          "role": "complainant",
+          "personality_id": "lfr.personality.friendly"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.boat_ramp.outcome.01",
+          "description": "No offense established; parties separate.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Dispute contact only.",
+              "conviction": false
+            }
+          ]
+        },
+        {
+          "id": "lfr.callout.boat_ramp.outcome.02",
+          "description": "Evidence establishes unlawful battery.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "arrest",
+              "offense_ids": [
+                "lfr.offense.battery"
+              ],
+              "note": "Battery arrest and alleged charge.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.warrant_check",
+      "title": "Wrong Name, Right Person",
+      "priority": "medium",
+      "location_type": "gas_station",
+      "dispatch_line": "Caller requests assistance with a disputed identity.",
+      "setup": "A person may match an active warrant. Confirm identity and warrant validity independently; no detention solely for personality.",
+      "people_involved": [
+        {
+          "id": "subject",
+          "role": "subject",
+          "personality_id": "lfr.personality.charming"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.warrant_check.outcome.01",
+          "description": "Identity mismatch; no independent offense.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Identity cleared; no offense.",
+              "conviction": false
+            }
+          ]
+        },
+        {
+          "id": "lfr.callout.warrant_check.outcome.02",
+          "description": "Confirmed applicable active warrant.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "arrest",
+              "offense_ids": [],
+              "note": "Warrant execution recorded separately; no new offense.",
+              "conviction": false
+            }
+          ]
+        },
+        {
+          "id": "lfr.callout.warrant_check.outcome.03",
+          "description": "Evidence establishes false name during lawful detention; no valid warrant.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "citation",
+              "offense_ids": [
+                "lfr.offense.false_name"
+              ],
+              "note": "False-name citation pending adjudication.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

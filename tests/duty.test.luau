@@ -7,9 +7,7 @@ local function last(native: string, signature: string): any
 end
 
 local function press_duty()
-    T.hold("ALT")
-    T.press("P")
-    T.release("ALT")
+    T.press("F3")
     T.wait(200)
 end
 
@@ -20,20 +18,23 @@ T.test("the mod loads, says so, and touches nothing before you go on duty", func
     T.fake("ENTITY::GET_ENTITY_COORDS", "v3", -1250, -1380, 5) -- in Vice City
     T.wait(1000)
     T.logged("lfr: version")
-    T.logged("Leonida First Responder is ready. Go on duty: Alt + P")
+    T.logged("Leonida First Responder is ready. Go on duty: F3")
     T.assert_not_called("PLAYER::SET_MAX_WANTED_LEVEL")
     T.assert_not_called("PLAYER::SET_POLICE_IGNORE_PLAYER")
     T.assert_not_called("MISC::SET_MISSION_FLAG")
     T.assert_not_called("LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED")
 end)
 
-T.test("P without Alt does nothing", function()
+T.test("F3 with Alt, or P with it, does nothing", function()
+    T.hold("ALT")
+    T.press("F3")
     T.press("P")
+    T.release("ALT")
     T.wait(200)
     T.equal(T.log_count("duty: on"), 0)
 end)
 
-T.test("Alt+P goes on duty: nearest agency, no wanted level, police calm, story paused", function()
+T.test("F3 goes on duty: nearest agency, no wanted level, police calm, story paused", function()
     press_duty()
     T.logged("duty: on, Vice City Police Department")
     T.equal(last("PLAYER::SET_MAX_WANTED_LEVEL", "i32")[1], 0)
@@ -98,7 +99,7 @@ T.test("a reload of the script stays on duty without going through it again", fu
     T.equal(last("PLAYER::SET_MAX_WANTED_LEVEL", "i32")[1], 0)
 end)
 
-T.test("Alt+P again ends the shift and gives back what the game had", function()
+T.test("F3 again ends the shift and gives back what the game had", function()
     press_duty()
     T.logged("duty: off")
     T.equal(last("PLAYER::SET_MAX_WANTED_LEVEL", "i32")[1], 4) -- the limit from before, also across the reload
@@ -164,9 +165,7 @@ T.test("quick on-off-on shows only the newest message", function()
     local function count() return T.log_count("notice: ON DUTY") + T.log_count("notice: OFF DUTY") end
     local before = count()
     for _ = 1, 6 do
-        T.hold("ALT")
-        T.press("P")
-        T.release("ALT")
+        T.press("F3")
         T.wait(60)
     end
     T.wait(6000)

@@ -14,10 +14,16 @@
 --   station.travel      go to the station at the waypoint
 --   arrow.next          the yellow arrow's next setting
 --   arrow.changed       its setting changed
+--   bar.swap            left and right of the light bar change places on this model of car
+--   bar.changed         they did
 --   car.chosen          the choice changed
 --   station.move_here   put the nearest station's marker where the player stands
---   notice              { topic: string, id: string, values: table? }: show this line of text
+--   notice              { topic: string, id: string, values: table?, slow: boolean? }: show this line of text, slow = give time to read
+--   speech              { title: string, body: string }: what somebody says, as it is
+--   stop.stage          "pulling_over", "parked" or nil: how far the traffic stop is
+--   stop.ended          { warned: boolean, citations: { { id: string, fine: number } } }: you let a driver go
 --   setting.changed     { id: string, value: boolean }
+--   keys.changed        the player picked another key
 --   module.failed       the name of a module that was switched off after repeated errors
 local Log = require("lfr/core/log")
 

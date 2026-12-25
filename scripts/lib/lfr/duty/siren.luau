@@ -22,6 +22,7 @@ Siren.audio = vise.audio :: any -- the tests put a stand-in here
 local tone = 1
 local broken: { [string]: boolean } = {}
 local playing: number? = nil
+local fading: number? = nil -- previous round, still audible during its fade-out
 local played = 0.0 -- how long this round has been going
 
 local function file(): string?
@@ -38,11 +39,20 @@ function Siren.tone(): string
     return List[tone].text
 end
 
+local function stop_fading()
+    if fading ~= nil then
+        Siren.audio.stop(fading)
+        fading = nil
+    end
+end
+
 local function hush()
+    stop_fading()
     if playing ~= nil then
         Siren.audio.stop(playing)
         playing = nil
     end
+    played = 0
 end
 
 -- The ears are at the camera.
@@ -83,6 +93,13 @@ function Siren.tick(dt: number)
         return
     end
     listen()
+    if fading ~= nil then
+        if Siren.audio.playing(fading) then
+            Siren.audio.move(fading, x, y, z)
+        else
+            fading = nil -- finished naturally
+        end
+    end
     played += dt
     local round = List[tone].round
     if playing ~= nil and Siren.audio.playing(playing) then
@@ -91,15 +108,22 @@ function Siren.tick(dt: number)
             return
         end
         -- the next round starts while this one fades out by itself
+    else
+        playing = nil -- finished naturally
     end
+    -- Bound the overlap even if an older round has not finished as expected.
+    stop_fading()
     local ok, id = pcall(Siren.audio.play_at, f, x, y, z, VOLUME)
-    playing = if ok and type(id) == "number" then id else nil
-    played = if round ~= nil and played + dt / 2 >= round and played < round + 0.5 then played - round else 0
-    if playing == nil then
+    if not ok or type(id) ~= "number" then
+        hush() -- stop the still-owned previous round before enabling native fallback
         broken[f] = true
         Log.info("siren: could not play " .. f .. ", the game's siren sounds instead")
         Events.emit("siren.changed")
+        return
     end
+    fading = if playing ~= id then playing else nil
+    playing = id
+    played = if round ~= nil and played + dt / 2 >= round and played < round + 0.5 then played - round else 0
 end
 
 function Siren.stop(_reason: string)

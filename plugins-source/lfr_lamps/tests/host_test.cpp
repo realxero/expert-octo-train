@@ -14,7 +14,7 @@ static uint8_t *game;
 static vise_tick_fn tick;
 static vise_event_fn event;
 static std::string answers, logs, doors;
-static bool ready = false, group = true;
+static bool ready = false, group = true, held = false;
 static int left = 0, right = 0;
 static vise_event_fn door_event;
 static bool (*hooked)(const uint8_t *, const uint8_t *);
@@ -81,7 +81,13 @@ static vise_status_t VISE_CALL host_native(void *, uint64_t hash, vise_native_ct
             right += words[2] == lfr::STEADY_YELLOW;
         }
         group = c->args[3] != 0;
-    } else
+        held = true;
+    } else if (hash == 0xE4DD7ADCA161102BULL) {
+        CHECK(c->arg_count == 6 && c->args[2] == lfr::ROOF_GROUP);
+        held = held && c->args[3] == 0; // the harder case: only "on" releases it
+    } else if (hash == 0x4D649D5A69C1BD17ULL)
+        c->returns[0] = c->args[2] == lfr::ROOF_GROUP && held;
+    else
         CHECK(false);
     return VISE_OK;
 }
@@ -139,7 +145,7 @@ static void build_game()
     set(def + 0x90, uint32_t{4});
     set(def + 0x94, uint32_t{4});
     set(def + 0x98, address(rows));
-    const uint32_t names[4] = {0xD7EB1F35, lfr::LEFT_LAMP, lfr::RIGHT_LAMP, 0x5B71746F};
+    const uint32_t names[4] = {0xD7EB1F35, lfr::MIDDLE_LEFT, lfr::MIDDLE_RIGHT, 0x5B71746F};
     for (int i = 0; i < 4; ++i) {
         set(rows + 24 * i, names[i]);
         set(rows + 24 * i + 8, uint32_t{1});
@@ -232,6 +238,22 @@ int main(int argc, char **argv)
     CHECK(answers == "\"ready\"\"yes\"" && left >= 2 && right >= 2); // it runs, so both take turns
     run(1500, "\"2 0 88776655443322119900000000000000\"");
     send("\"0 0 88776655443322119900000000000000\"");
+    run(20, nullptr);
+    CHECK(words[0] == 0x000C0000 && words[1] == 0x000C34CC && words[2] == 0x000C0000 && words[3] == 0x00050000 && !group && !held);
+
+    // The new plugin still accepts the legacy transaction above. Now negotiate a tagged transaction.
+    answers.clear();
+    send("\"hello2 0123456789abcdef\"");
+    CHECK(answers == "\"ready2 0123456789abcdef\"");
+    run(1500, "\"v2 0123456789abcdef 00000001 1 1 88776655443322119900000000000000\"");
+    CHECK(answers.find("\"yes2 0123456789abcdef 00000001 88776655443322119900000000000000\"") != std::string::npos);
+    // A newer generation replaces the first. Its heartbeat remains acknowledged after a stale clear.
+    run(1000, "\"v2 0123456789abcdef 00000002 2 1 88776655443322119900000000000000\"");
+    send("\"v2 0123456789abcdef 00000001 0 0 88776655443322119900000000000000\"");
+    answers.clear();
+    run(600, "\"v2 0123456789abcdef 00000002 2 1 88776655443322119900000000000000\"");
+    CHECK(answers.find("\"yes2 0123456789abcdef 00000002 88776655443322119900000000000000\"") != std::string::npos);
+    send("\"v2 0123456789abcdef 00000002 0 0 88776655443322119900000000000000\"");
     run(20, nullptr);
     CHECK(words[0] == 0x000C0000 && words[1] == 0x000C34CC && words[2] == 0x000C0000 && words[3] == 0x00050000 && !group);
 

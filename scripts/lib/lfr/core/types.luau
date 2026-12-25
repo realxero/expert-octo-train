@@ -25,7 +25,9 @@ export type State = {
         groups: { { ours: number, theirs: number, to_them: number, to_us: number } },
     },
     -- owner: duty/lights. What the light bar shows, for the glow and the siren sounds.
-    lights: { car: string?, flashing: boolean, yellow: number, siren: boolean },
+    lights: { car: string?, flashing: boolean, red_blue: boolean, yellow: number, siren: boolean },
+    -- owner: ui/panel. The HUD shows what people say, so the tip box need not.
+    subtitles: boolean,
     -- What you were handed for the shift and give back afterwards.
     kit: {
         -- owner: duty/body
@@ -64,6 +66,7 @@ export type Binding = {
 export type Setting = {
     id: string,
     default: boolean,
+    locked: boolean?, -- cannot be used in this version, whatever is saved. Needs the line setting.<id>.locked
 }
 
 export type Agency = {
@@ -117,6 +120,55 @@ export type Weapon = {
     kind: string?, -- the game's name for the weapon type, where known
     ammo: number?, -- rounds, nil = takes none
     spare: boolean?, -- true: only for someone without a handgun
+}
+
+-- One row of data/offenses, made from content/.
+export type Offense = {
+    id: string,
+    name: string,
+    severity: string, -- "infraction", "misdemeanor" or "felony"
+    category: string,
+    fine_min: number,
+    fine_max: number,
+    warning: boolean, -- what an officer may do about it
+    citation: boolean,
+    arrest: boolean,
+}
+
+-- One row of data/personalities, made from content/.
+export type Personality = {
+    id: string,
+    name: string,
+    weight: number, -- how often it comes, relative to the others
+    cooperation: number,
+    honesty: number,
+    patience: number,
+    flee_chance: number,
+    resist_chance: number,
+}
+
+-- One row of data/stop_lines, made from content/.
+export type Line = {
+    id: string,
+    speaker: string, -- "driver" or "officer"
+    stage: string,
+    personality: string?, -- nil = anybody
+    tone: string?, -- officers only
+    again: string?, -- "good" or "bad": only for somebody who remembers you
+    topic: string?, -- what it is about. nil = fits any question
+    text: string,
+}
+
+-- Who sits at the wheel of a stopped car. Made up when you stop them; a guess at nothing in the game.
+export type Person = {
+    name: string,
+    age: number,
+    personality: string,
+    license: string, -- the id of a text
+    registration: string,
+    insurance: string,
+    visible: { string }, -- offenses you see at the window
+    papers: { string }, -- offenses the papers show
 }
 
 return {}

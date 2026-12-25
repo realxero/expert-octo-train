@@ -11,6 +11,35 @@ T.test("no two bindings share a key or a controller combination, VISE's menu and
     T.equal(Keybinds.problems(all), {})
 end)
 
+T.test("the keys for the menu and the HUD are letters the game does nothing with", function()
+    local before = { duty = "Alt+P" } -- P pauses the game, but players of the old mod may still want it back
+    for _, choice in Keys.choices do
+        for i, key in choice.keys do
+            local letter = Keybinds.parse_key(key).key
+            if key ~= before[choice.id] and #letter == 1 then
+                T.equal(string.find(Keys.game_letters, letter, 1, true), nil)
+            end
+            if i == 1 then
+                for _, b in Keys.list do
+                    if b.id == choice.id then T.equal(b.key, key) end
+                end
+            end
+        end
+    end
+end)
+
+T.test("the next key: around the list, past one that is taken, saved", function()
+    local Store = require("lfr/core/store")
+    T.equal(Keybinds.set("duty", "Alt+L", nil), true)
+    Keybinds.next_key("menu")
+    T.equal(Keybinds.label("menu", false), "Alt + I")
+    T.equal(Store.get("keybinds").menu.key, "Alt+I")
+    T.equal(Keybinds.label("menu", true), "RB + D-pad Down")
+    Keybinds.next_key("menu")
+    T.equal(Keybinds.label("menu", false), "Alt + O")
+    Keybinds.reset()
+end)
+
 T.test("the conflict check finds what it should", function()
     local function row(id, key, pad) return { id = id, key = key, pad = pad, ready = true } end
     T.equal(#Keybinds.problems({ row("a", "Alt+P"), row("b", "alt+p") }), 1)
@@ -55,6 +84,7 @@ T.test("both sticks: a combination of its own, neither of them does anything els
         Events.on("key." .. id, function() table.insert(got, id) end)
     end
     local function run(s) for _ = 1, math.ceil(s / 0.05) do Keybinds.tick(0.05) end end
+    T.equal(Keybinds.set("siren_sound", nil, "L3+R3"), true) -- no pad button of its own
     T.pad_hold("L3"); run(0.1)
     T.pad_hold("R3"); run(1)
     T.equal(got, { "siren_sound" })
@@ -63,6 +93,7 @@ T.test("both sticks: a combination of its own, neither of them does anything els
     T.equal(got, { "siren_sound" })
     T.pad_hold("L3"); run(0.1); T.pad_release("L3"); run(0.6)
     T.equal(got, { "siren_sound", "lights" })
+    Keybinds.reset()
 end)
 
 T.test("changing a key: conflicts are refused, a good one is kept", function()
@@ -72,10 +103,10 @@ T.test("changing a key: conflicts are refused, a good one is kept", function()
     T.equal(Keybinds.set("duty", "F4", nil), false)
     T.equal(Keybinds.set("duty", nil, "RB+DPAD_LEFT"), false)
     T.equal(Keybinds.set("duty", nil, "hold DPAD_RIGHT"), false) -- the game's partner menu
-    T.equal(Keybinds.label("duty", false), "Alt + P")
+    T.equal(Keybinds.label("duty", false), "F3")
     T.equal(Keybinds.set("duty", "F9", nil), true)
     T.equal(Keybinds.label("duty", false), "F9")
     T.equal(Keybinds.label("duty", true), "LB + D-pad Down")
     Keybinds.reset()
-    T.equal(Keybinds.label("duty", false), "Alt + P")
+    T.equal(Keybinds.label("duty", false), "F3")
 end)

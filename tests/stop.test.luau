@@ -1,0 +1,354 @@
+--!nonstrict
+-- The traffic stop, with a stand-in for the game: cars that drive, brake and forget their orders.
+local T = require("vise_test")
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Native = require("lfr/world/native")
+local Nearby = require("lfr/world/nearby")
+local Offenses = require("lfr/data/offenses")
+local Personalities = require("lfr/data/personalities")
+local Person = require("lfr/stop/person")
+local Lines = require("lfr/stop/lines")
+local Target = require("lfr/stop/target")
+local Driving = require("lfr/stop/driving")
+local Talk = require("lfr/stop/talk")
+local GameUI = require("game_ui")
+local Stop = require("lfr/stop/stop")
+
+local ME, MINE, CAR, DRIVER, OTHER, OTHER_DRIVER = T.handle(1), T.handle(2), T.handle(3), T.handle(4), T.handle(5), T.handle(6)
+
+-- the world: things[h] = { x, y, z, model, fx, fy, v, driver, seat, mission, cop, dead, brake, engine, task, blocked }
+local things, calls, refuse, told, spoken, ended, list, prompt, blips = {}, {}, {}, {}, {}, {}, nil, nil, {}
+local function count(name, of)
+    local n = 0
+    for _, c in calls do if c[1] == name and (of == nil or c[2] == of) then n += 1 end end
+    return n
+end
+
+Native.exists = function(h) return things[h] ~= nil end
+Native.is_dead = function(h) return things[h].dead == true end
+Native.model = function(h) return things[h] and things[h].model end
+Native.driver = function(h) return things[h] and things[h].driver end
+Native.vehicle = function(h) return things[h] and things[h].seat end
+Native.position = function(h)
+    local o = things[h]
+    if o == nil then return nil, nil, nil end
+    if o.seat then o = things[o.seat] end
+    return o.x, o.y, o.z or 0
+end
+Native.let_go = function(h) things[h].mission = false; table.insert(calls, { "let_go", h }) end
+Nearby.vehicles = function() local out = {} for h, o in things do if o.fx and h ~= MINE then table.insert(out, h) end end return out end
+Native.call = function(name, _, ...)
+    local a = { ... }
+    table.insert(calls, { name, ... })
+    if refuse[name] then return false end
+    local o = things[a[1]]
+    if name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, o.fx, o.fy, 0
+    elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, o.v
+    elseif name == "PED::_IS_PED_A_COP" then return true, o.cop == true
+    elseif name == "ENTITY::IS_ENTITY_A_MISSION_ENTITY" then return true, o.mission == true
+    elseif name == "VEHICLE::IS_THIS_MODEL_A_BICYCLE" then return true, a[1] == "0xB1"
+    elseif name == "VEHICLE::IS_THIS_MODEL_A_BIKE" then return true, a[1] == "0xB2"
+    elseif name == "VEHICLE::ROLL_DOWN_WINDOW" then T.equal(a[2], 0); o.window = true
+    elseif name == "VEHICLE::ROLL_UP_WINDOW" then T.equal(a[2], 0); o.window = false
+    elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.mission = true
+    elseif name == "PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS" then o.blocked = a[2]
+    elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then o.brake = a[2]
+    elseif name == "VEHICLE::SET_VEHICLE_ENGINE_ON" then o.engine = a[2]
+    elseif name == "VEHICLE::BRING_VEHICLE_TO_HALT" then o.halt = true
+    elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then things[a[2]].task = { x = a[3], y = a[4] }
+    elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then things[a[2]].task = "wander" end
+    return true, nil
+end
+GameUI.menu = function(rows, opts) list = { rows = rows, opts = opts } return true end
+GameUI.close_menu = function() list = nil end
+GameUI.prompt_on = function(_, _, _, press)
+    local p = { gone = false, press = press }
+    p.exists = function() return not p.gone end
+    p.remove = function() p.gone = true end
+    prompt = p
+    return p
+end
+GameUI.blip = function() table.insert(blips, true) return #blips end
+GameUI.remove_blip = function(id) blips[id] = false return true end
+Events.on("notice", function(e) table.insert(told, e.id) end)
+Events.on("speech", function(e) table.insert(spoken, e.body) end)
+Events.on("stop.ended", function(e) table.insert(ended, e) end)
+
+local function drive(o, dt)
+    if o.driver == nil or o.driver == ME then return end
+    if o.brake or o.engine == false or o.halt then
+        o.v = math.max(0, o.v - 8 * dt)
+        if o.v == 0 then o.halt = nil end
+        return
+    end
+    if type(o.task) == "table" and not o.stubborn then
+        local dx, dy = o.task.x - o.x, o.task.y - o.y
+        local d = math.sqrt(dx * dx + dy * dy)
+        o.v = if d < 1 then 0 else math.min(8, d * 2)
+        if d > 0.01 then o.x += dx / d * o.v * dt; o.y += dy / d * o.v * dt end
+        return
+    end
+    if o.task == "wander" and o.lazy and o.lazy > 0 then return end
+    if o.task == "wander" then o.v = 12 end
+    o.x += o.fx * o.v * dt; o.y += o.fy * o.v * dt
+end
+local function run(s)
+    for i = 1, math.ceil(s / 0.1) do
+        if i % 10 == 0 then T.wait(0) end -- a new tick: one has only so many steps
+        for _, o in things do if o.fx then drive(o, 0.1) end end
+        Stop.tick(0.1)
+    end
+end
+local function world()
+    State.now.duty.on = true
+    Stop.stop("reload")
+    table.clear(things); table.clear(calls); table.clear(refuse); table.clear(told); table.clear(spoken); table.clear(ended)
+    table.clear(blips)
+    list, prompt = nil, nil
+    things[ME] = { model = "0xA", seat = MINE }
+    things[MINE] = { x = 0, y = 0, fx = 0, fy = 1, v = 10, model = "0xC", driver = ME }
+    things[DRIVER] = { model = "0xD", seat = CAR }
+    things[CAR] = { x = 0, y = 15, fx = 0, fy = 1, v = 10, model = "0xE", driver = DRIVER }
+    State.now.player.ped, State.now.player.visible = ME, true
+end
+local function key() Events.emit("key.stop") end
+local function walk_up()
+    things[ME].seat = nil
+    things[ME].x, things[ME].y = things[CAR].x + 1, things[CAR].y
+    run(0.5)
+end
+local function pick(text)
+    for i, row in list.rows do
+        if string.find(row.text, text, 1, true) then
+            T.truthy(row.enabled, text .. " is grey")
+            local opts = list.opts
+            list = nil
+            opts.on_select(i, row.text)
+            run(0.6)
+            return
+        end
+    end
+    T.fail("no row " .. text)
+end
+local function clean() -- nothing of ours is left on the car, the driver, the map or the screen
+    T.equal(things[CAR].mission, false); T.equal(things[DRIVER].mission, false)
+    T.equal(things[DRIVER].blocked, false); T.equal(things[CAR].brake, false)
+    T.truthy(not things[CAR].window)
+    T.equal(list, nil)
+    T.truthy(prompt == nil or prompt.gone)
+    for _, there in blips do T.equal(there, false) end
+end
+Stop.start()
+
+T.test("content: every personality has a line for each moment of the talk, and so has each tone", function()
+    for _, stage in { "approach", "id_request", "questioning", "warning", "citation", "release" } do
+        for _, p in Personalities do
+            T.truthy(Lines.pick("driver", stage, { personality = p.id }, math.random), stage .. " " .. p.id)
+        end
+        for _, tone in { "neutral", "friendly", "firm" } do
+            T.truthy(Lines.pick("officer", stage, { tone = tone }, math.random), stage .. " " .. tone)
+        end
+    end
+    T.equal(Lines.pick("driver", "no_such_stage", {}, math.random), nil)
+end)
+
+T.test("lines: the offense is filled in, a line that needs one is not used without, and none comes twice in a row", function()
+    local mine = {
+        { id = "a", speaker = "driver", stage = "x", text = "For {offense}? 100%" },
+        { id = "b", speaker = "driver", stage = "x", text = "Oh." },
+        { id = "c", speaker = "driver", stage = "x", text = "You again.", again = "good" },
+    }
+    T.equal(Lines.pick("driver", "x", {}, function() return 0 end, mine), "Oh.")
+    T.equal(Lines.pick("driver", "x", { offense = "Speeding %1" }, function() return 0 end, mine), "For speeding %1? 100%")
+    T.equal(Lines.pick("driver", "x", { offense = "Speeding" }, function() return 0 end, mine), "Oh.")
+    local lie = { { id = "d", speaker = "driver", stage = "lying", text = "Renewed.", topic = "paperwork" } }
+    T.equal(Lines.pick("driver", "lying", { topic = "property" }, math.random, lie), nil)
+    T.equal(Lines.pick("driver", "lying", { topic = "paperwork" }, math.random, lie), "Renewed.")
+    T.equal(Lines.pick("driver", "x", { again = "good" }, function() return 0 end, mine), "You again.")
+end)
+
+T.test("person: all they are found with is in the content, and the fine stays in its range", function()
+    for i = 1, 300 do
+        if i % 50 == 0 then T.wait(0) end
+        local p = Person.make(math.random)
+        T.truthy(p.age >= 18 and p.age < 75)
+        for _, ids in { p.visible, p.papers } do
+            for _, id in ids do T.truthy(Person.offense(id), id) end
+        end
+    end
+    local low, high = Person.make(function() return 0 end), Person.make(function() return 0.999999 end)
+    T.equal(low.license, "license.suspended"); T.equal(high.license, "license.valid"); T.equal(#high.papers, 0)
+    for _, o in Offenses do
+        local fine = Person.fine(o, math.random)
+        T.truthy(fine >= o.fine_min and fine <= o.fine_max, o.id)
+    end
+end)
+
+T.test("stop: the driver lowers the window when you walk up, once, and closes it before driving on", function()
+    world(); key(); run(12)
+    T.equal(count("VEHICLE::ROLL_DOWN_WINDOW"), 0)
+    walk_up()
+    T.equal(things[CAR].window, true)
+    prompt.press(); run(3)
+    T.equal(count("VEHICLE::ROLL_DOWN_WINDOW"), 1)
+    key(); run(12)
+    T.equal(count("VEHICLE::ROLL_UP_WINDOW"), 1)
+    clean()
+    world(); things[CAR].model = "0xB2"; key(); run(12); walk_up() -- a motorbike has none
+    T.equal(count("VEHICLE::ROLL_DOWN_WINDOW"), 0)
+    world(); key(); run(12); walk_up(); things[CAR] = nil; things[DRIVER] = nil; run(1)
+    T.equal(count("VEHICLE::ROLL_UP_WINDOW"), 0)
+end)
+
+T.test("target: ahead and near, not beside, behind, far, or on the bridge above", function()
+    T.truthy(Target.score(0, 15, 0, 0, 1, 1))
+    T.equal(Target.score(0, -15, 0, 0, 1, 1), nil)
+    T.equal(Target.score(15, 5, 0, 0, 1, 1), nil)
+    T.equal(Target.score(0, 46, 0, 0, 1, 1), nil)
+    T.equal(Target.score(0, 2, 0, 0, 1, 1), nil)
+    T.equal(Target.score(0, 15, 8, 0, 1, 1), nil)
+    T.truthy(Target.score(0, 20, 0, 0, 1, 1) < Target.score(6, 14, 0, 0, 1, 1), "the one straight ahead")
+    T.truthy(Target.score(0, 30, 0, 0, 1, 1) < Target.score(-3, 15, 0, 0, 1, -1), "not the one that comes towards you")
+end)
+
+T.test("target: no officers, story people, bicycles or empty cars, and an unanswered question is a no", function()
+    world()
+    T.equal(Target.ahead(ME, MINE).car, CAR)
+    things[DRIVER].cop = true; T.equal(Target.ahead(ME, MINE), nil); things[DRIVER].cop = nil
+    things[CAR].mission = true; T.equal(Target.ahead(ME, MINE), nil); things[CAR].mission = nil
+    things[CAR].model = "0xB1"; T.equal(Target.ahead(ME, MINE), nil); things[CAR].model = "0xE"
+    refuse["PED::_IS_PED_A_COP"] = true; T.equal(Target.ahead(ME, MINE), nil); refuse["PED::_IS_PED_A_COP"] = nil
+    things[CAR].driver = nil; T.equal(Target.ahead(ME, MINE), nil)
+end)
+
+T.test("driving: right is right, whichever way the car faces", function()
+    local x, y = Driving.spot(0, 0, 0, 1, 10, 4); T.equal(x, 4); T.equal(y, 10)
+    x, y = Driving.spot(0, 0, 1, 0, 10, 4); T.equal(x, 10); T.equal(y, -4)
+    T.equal(Driving.right_of(x, y, 0, 0, 1, 0), 4)
+end)
+
+T.test("stop: not off duty, not on foot, and a word when nobody is ahead", function()
+    world(); State.now.duty.on = false; key(); T.equal(told, { "car.off_duty" })
+    world(); things[ME].seat = nil; things[ME].x, things[ME].y = 0, 0; key(); T.equal(told, { "stop.in_car" })
+    world(); things[CAR].y = 200; key(); T.equal(told, { "stop.nobody" })
+    T.equal(count("ENTITY::SET_ENTITY_AS_MISSION_ENTITY"), 0)
+end)
+
+T.test("stop: the car goes to the right, stands, stays there, and drives on after the talk", function()
+    world(); key(); run(8)
+    T.equal(told, { "stop.pulling_over", "stop.parked" })
+    T.truthy(things[CAR].x > 2, "to the right")
+    T.equal(things[CAR].v, 0)
+    T.equal(count("VEHICLE::SET_VEHICLE_UNDRIVEABLE"), 0)
+    things[CAR].engine = true; run(2); T.equal(things[CAR].engine, false)
+    T.equal(prompt, nil) -- still in your car
+    walk_up()
+    T.truthy(prompt and not prompt.gone)
+    prompt.press(); run(0.2)
+    T.truthy(prompt.gone); T.equal(#spoken, 1)
+    pick("license and registration"); pick("what happened"); pick("Give a warning")
+    T.equal(#spoken, 4)
+    T.equal(list.rows[1].enabled, false); T.equal(list.rows[3].enabled, false)
+    pick("Let the driver go")
+    T.equal(#ended, 1); T.equal(ended[1].warned, true)
+    run(4); T.truthy(things[CAR].v > 2); clean()
+end)
+
+T.test("talk: what you only see at the window is not given as the reason for the stop", function()
+    local person = Person.make(function() return 0.999999 end)
+    person.visible = { "lfr.offense.seat_belt" }
+    for i = 1, 30 do
+        T.wait(0); table.clear(spoken)
+        Talk.start(Talk.new_case(person, if i > 15 then { "lfr.offense.speeding" } else {}), function() end); Talk.close()
+        T.equal(string.find(string.lower(spoken[1]), "belt", 1, true), nil)
+        if i <= 15 then T.equal(string.find(spoken[1], "speeding", 1, true), nil) end
+    end
+end)
+
+T.test("stop: a citation for what was found, once, with its fine", function()
+    world(); things[CAR].v = 45; key(); run(12); walk_up()
+    prompt.press(); run(0.2)
+    pick("Write a citation"); pick("Speeding")
+    T.truthy(table.find(told, "talk.cited"))
+    if list.rows[4].enabled then
+        pick("Write a citation")
+        for _, row in list.rows do T.truthy(row.text ~= "Speeding") end
+        pick("Back")
+    end
+    pick("Let the driver go")
+    T.equal(ended[1].citations[1].id, "lfr.offense.speeding")
+    T.truthy(ended[1].citations[1].fine >= 75)
+    run(4); clean()
+end)
+
+T.test("stop: the key lets the car go, while it pulls over and when it stands", function()
+    world(); key(); run(1); key(); T.equal(told[#told], "stop.let_go"); run(4); clean()
+    world(); key(); run(8); key(); run(4); T.truthy(things[CAR].v > 2); clean()
+    T.equal(count("let_go", CAR), 1); T.equal(count("let_go", DRIVER), 1)
+end)
+
+T.test("stop: backing out of the list keeps the stop, and TALK comes back", function()
+    world(); key(); run(8); walk_up(); prompt.press(); run(0.2)
+    local opts = list.opts; list = nil; opts.on_cancel(); run(0.5)
+    T.equal(Talk.is_on(), false); T.truthy(prompt and not prompt.gone)
+    prompt.press(); run(0.2); T.equal(#spoken, 1) -- you have met already
+    key(); run(4); clean()
+end)
+
+T.test("stop: a driver who does not listen is braked, and one who cannot be braked is let go", function()
+    world(); things[CAR].stubborn = true; key(); run(22) -- braked, and asked once more to go to the side
+    T.equal(count("VEHICLE::BRING_VEHICLE_TO_HALT"), 1); T.truthy(table.find(told, "stop.parked"))
+    key(); run(4)
+    world(); things[CAR].stubborn = true
+    refuse["VEHICLE::BRING_VEHICLE_TO_HALT"], refuse["VEHICLE::SET_VEHICLE_HANDBRAKE"] = true, true
+    things[MINE].fy = 1; key()
+    for _ = 1, 21 do things[ME].seat = MINE; things[MINE].y = things[CAR].y - 15; run(1) end
+    T.truthy(table.find(told, "stop.failed")); run(12)
+    T.equal(things[CAR].mission, false); T.equal(things[DRIVER].mission, false)
+end)
+
+T.test("stop: the shift, the player's death and a drive away each end it cleanly", function()
+    world(); key(); run(8); State.now.duty.on = false; Events.emit("duty.changed", { on = false }); run(4); clean()
+    world(); key(); run(8); things[ME].dead = true; run(5); clean()
+    world(); key(); run(8); things[MINE].y = 900; run(10); T.equal(told[#told], "stop.too_far"); run(8); clean()
+end)
+
+T.test("stop: what is gone is not touched, and neither is another car with the same handle", function()
+    world(); key(); run(8); things[CAR], things[DRIVER] = nil, nil
+    local before = #calls; run(1)
+    T.equal(#calls, before); T.equal(told[#told], "stop.gone")
+    world(); key(); run(8); things[CAR].model = "0xF0"; run(1)
+    T.equal(count("let_go", CAR), 0); T.equal(count("let_go", DRIVER), 1)
+    world(); key(); run(8); things[CAR].driver, things[DRIVER].seat = nil, nil
+    things[DRIVER].x, things[DRIVER].y = 0, 0; run(1); clean() -- the driver got out
+end)
+
+T.test("stop: a car that does not get going is asked again, and handed back in the end", function()
+    world(); key(); run(8); things[CAR].lazy = 1; key(); run(20)
+    T.equal(count("TASK::TASK_VEHICLE_DRIVE_WANDER"), 5); clean()
+end)
+
+T.test("stop: a reload hands everything back at once, also a car that is just leaving", function()
+    world(); key(); run(8); walk_up(); prompt.press(); run(0.2); Stop.stop("reload"); clean()
+    T.equal(things[CAR].task, "wander")
+    world(); key(); run(8); key(); run(0.2); T.equal(things[CAR].mission, true); Stop.stop("reload"); clean()
+    world(); key(); run(1); table.clear(calls); Stop.stop("shutdown"); T.equal(#calls, 0); Stop.stop("reload")
+end)
+
+T.test("stop: a module that was switched off lets go as well", function()
+    world(); key(); run(8); Events.emit("module.failed", "stop"); clean()
+end)
+
+T.test("stop: a driver you stop twice is the same person", function()
+    world()
+    local names = {}
+    for i = 1, 2 do
+        things[CAR].x, things[CAR].y, things[ME].seat, things[MINE].y = 0, 15, MINE, 0
+        things[CAR].mission, things[CAR].task = false, nil
+        key(); run(8); walk_up(); prompt.press(); run(0.2)
+        Events.on("notice", function(e) if e.id == "talk.papers" then names[i] = names[i] or e.values.name end end)
+        pick("license and registration"); key(); run(5)
+    end
+    T.truthy(names[1]); T.equal(names[2] , names[1])
+end)

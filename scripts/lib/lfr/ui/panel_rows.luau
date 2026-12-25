@@ -1,0 +1,219 @@
+--!strict
+-- What stands in our own menu, and what each row does. A row asks with the same events as the F4 menu and the keys, and
+-- shows what the module that owns the thing says.
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Keybinds = require("lfr/core/keybinds")
+local Settings = require("lfr/core/settings")
+local Text = require("lfr/core/text")
+local List = require("lfr/data/settings")
+local Keys = require("lfr/data/keys")
+local Arrow = require("lfr/duty/arrow")
+local Garage = require("lfr/duty/garage")
+local Siren = require("lfr/duty/siren")
+local Menu = require("lfr/ui/kit/menu")
+local KitPages = require("lfr/ui/kit/pages")
+
+local t = Text.t
+
+-- What the panel knows and the rows need.
+export type Facts = {
+    vehicle: boolean, -- you sit in one
+    lights: boolean, -- and it is the one whose light bar is ours
+    stage: string?, -- of the traffic stop
+}
+
+-- value: of a switch. text: what a button is set to. enabled: nil = always. closes: the menu goes away with it.
+type Action = {
+    act: (any) -> (),
+    value: ((Facts) -> any)?,
+    text: ((Facts) -> string)?,
+    enabled: ((Facts) -> boolean)?,
+    closes: boolean?,
+}
+
+local Rows = {}
+
+local SIDES = { [0] = "arrow.off", "arrow.left", "arrow.right", "arrow.both" }
+local actions: { [string]: Action } = {}
+
+local function keys(id: string): { [string]: string }
+    local key, pad = Keybinds.label(id, false), Keybinds.label(id, true)
+    return { keys = if key == pad then key else key .. " / " .. pad }
+end
+
+local function on_duty(_: Facts): boolean
+    return State.now.duty.on
+end
+
+local function has_lights(facts: Facts): boolean
+    return facts.lights
+end
+
+local function emit(event: string): (any) -> ()
+    return function()
+        Events.emit(event)
+    end
+end
+
+local function row(page: Menu.Page, id: string, kind: string, label: string, help: string, action: Action)
+    actions[id] = action
+    table.insert(page.rows, { id = id, kind = kind, label = label, help = help })
+end
+
+local function later(page: Menu.Page, id: string, label: string)
+    table.insert(page.rows, { id = id, kind = "button", label = label, help = t("panel.later.help"), enabled = false })
+end
+
+local function setting(page: Menu.Page, id: string)
+    if Settings.locked(id) then
+        table.insert(page.rows, { id = "setting." .. id, kind = "switch", label = t("setting." .. id),
+            help = t("setting." .. id .. ".locked"), enabled = false })
+        return
+    end
+    row(page, "setting." .. id, "switch", t("setting." .. id), t("setting." .. id .. ".help"), {
+        value = function() return Settings.get(id) end,
+        act = function(on: any) Settings.set(id, on == true) end,
+    })
+end
+
+local function fill_duty(page: Menu.Page)
+    row(page, "duty", "switch", t("key.duty"), t("menu.duty.help"), {
+        value = function() return State.now.duty.on end,
+        act = emit("duty.toggle"),
+    })
+    row(page, "travel", "button", t("menu.travel"), t("menu.travel.help"), { act = emit("station.travel"), closes = true })
+    row(page, "station_here", "button", t("menu.station_here"), t("menu.station_here.help"), { act = emit("station.move_here") })
+end
+
+local function fill_car(page: Menu.Page)
+    row(page, "car_bring", "button", t("menu.car_bring"), t("menu.car_bring.help"), { act = emit("car.bring"), enabled = on_duty })
+    row(page, "car_next", "button", t("panel.car_next"), t("menu.car_next.help"), {
+        text = function() return Garage.label(State.now.duty.agency) end,
+        act = emit("car.next"),
+    })
+    row(page, "car_copy", "button", t("menu.car_copy"), t("menu.car_copy.help"), { act = emit("car.copy"), enabled = on_duty })
+    setting(page, "patrol_car")
+    setting(page, "any_car")
+end
+
+local function fill_lights(page: Menu.Page)
+    row(page, "lights_on", "switch", t("panel.lights_on"), t("menu.lights.help", keys("lights")), {
+        value = function() return State.now.lights.red_blue end,
+        enabled = has_lights,
+        -- the key for the lights only stops the siren while that is on
+        act = function(on: any) Events.emit(if not on and State.now.lights.siren then "key.code3" else "key.lights") end,
+    })
+    row(page, "siren_on", "switch", t("panel.siren_on"), t("menu.siren.help", keys("siren")), {
+        value = function() return State.now.lights.siren end, enabled = has_lights, act = emit("key.siren"),
+    })
+    row(page, "pattern", "button", t("menu.pattern"), t("menu.pattern.help"), { enabled = has_lights, act = emit("key.light_pattern") })
+    row(page, "chirp", "button", t("menu.chirp"), t("menu.chirp.help", keys("chirp")), { enabled = has_lights, act = emit("key.chirp") })
+    row(page, "siren_tone", "button", t("panel.siren_tone"), t("menu.siren_tone.help", keys("siren_sound")), {
+        text = function() return t(Siren.tone()) end, act = emit("siren.next"),
+    })
+    row(page, "yellow", "button", t("panel.yellow"), t("menu.yellow.help"), {
+        text = function() return t(SIDES[Arrow.by_hand]) end, enabled = has_lights, act = emit("lights.yellow"),
+    })
+    row(page, "arrow", "switch", t("panel.arrow"), t("menu.arrow.help"), {
+        value = function() return Arrow.with_blinker() end, act = emit("arrow.next"),
+    })
+    row(page, "bar_swap", "button", t("menu.bar_swap"), t("menu.bar_swap.help"), { enabled = has_lights, act = emit("bar.swap") })
+    setting(page, "glow")
+end
+
+local function fill_stop(page: Menu.Page)
+    row(page, "stop_start", "button", t("panel.stop_start"), t("panel.stop_start.help", keys("stop")), {
+        enabled = function(facts: Facts) return State.now.duty.on and facts.vehicle and facts.stage == nil end,
+        act = emit("key.stop"), closes = true,
+    })
+    row(page, "stop_end", "button", t("panel.stop_end"), t("panel.stop_end.help", keys("stop")), {
+        enabled = function(facts: Facts) return facts.stage ~= nil end,
+        act = emit("key.stop"), closes = true,
+    })
+end
+
+-- reset_hud: puts the parts of the HUD back where they were at first.
+function Rows.pages(reset_hud: () -> ()): Menu.Pages
+    table.clear(actions)
+    local pages: Menu.Pages = {}
+    local root: Menu.Page = { title = t("panel.root"), rows = {} }
+    pages.root = root
+    local function add(id: string, title: string, help: string): Menu.Page
+        local page: Menu.Page = { title = title, rows = {} }
+        pages[id] = page
+        table.insert(root.rows, { id = id, kind = "folder", page = id, label = title, help = help })
+        return page
+    end
+    fill_duty(add("duty_page", t("panel.duty"), t("page.shift.help")))
+    fill_car(add("car_page", t("panel.car"), t("page.car.help")))
+    fill_lights(add("lights_page", t("panel.lights"), t("page.lights.help")))
+    fill_stop(add("stop_page", t("panel.stop"), t("panel.stop.help")))
+    local radio = add("radio_page", t("panel.radio"), t("panel.radio.help"))
+    later(radio, "radio_backup", t("panel.radio.backup"))
+    later(radio, "radio_accept", t("panel.radio.accept"))
+    local records = add("records_page", t("panel.records"), t("panel.records.help"))
+    later(records, "records_plate", t("panel.records.plate"))
+    later(records, "records_license", t("panel.records.license"))
+
+    local options = add("settings_page", t("panel.settings"), t("page.settings.help"))
+    table.insert(options.rows, { id = "hud", kind = "folder", page = "hud", label = t("panel.hud"), help = t("panel.hud.help") })
+    local own_keys: Menu.Page = { title = t("panel.keys"), rows = {} }
+    pages.keys_page = own_keys
+    table.insert(options.rows, { id = "keys_page", kind = "folder", page = "keys_page", label = t("panel.keys"), help = t("panel.keys.help") })
+    for _, choice in Keys.choices do
+        local id = choice.id
+        row(own_keys, "keys." .. id, "button", t("key." .. id), t("panel.keys.row.help"), {
+            text = function() return Keybinds.label(id, false) end,
+            act = function() Keybinds.next_key(id) end,
+        })
+    end
+    local elsewhere: { [string]: boolean } = { patrol_car = true, any_car = true, glow = true }
+    for _, s in List do
+        if not elsewhere[s.id] then
+            setting(options, s.id)
+        end
+    end
+    -- the pages for the parts of the HUD come with the kit
+    for id, page in KitPages.make() do
+        if id == "hud" or string.sub(id, 1, 4) == "hud." then
+            pages[id] = page
+        end
+    end
+    row(pages.hud, "hud_reset", "button", t("panel.hud_reset"), t("panel.hud_reset.help"), { act = function() reset_hud() end })
+    return pages
+end
+
+-- What is true now for the rows of one page, as the kit wants it.
+function Rows.values(page: Menu.Page, facts: Facts): Menu.Values
+    local values: Menu.Values = {}
+    for _, r in page.rows do
+        local action = actions[r.id]
+        if action ~= nil then
+            local enabled, value, text = action.enabled, action.value, action.text
+            values[r.id .. ".enabled"] = enabled == nil or enabled(facts)
+            if value ~= nil then
+                values[r.id] = value(facts)
+            end
+            if text ~= nil then
+                values[r.id .. ".text"] = text(facts)
+            end
+        end
+    end
+    return values
+end
+
+-- True when the menu has to close before the row does its work.
+function Rows.closes(id: string): boolean
+    local action = actions[id]
+    return action ~= nil and action.closes == true
+end
+
+function Rows.act(id: string, value: any)
+    local action = actions[id]
+    if action ~= nil then
+        action.act(value)
+    end
+end
+
+return Rows

@@ -1,0 +1,281 @@
+--!strict
+-- The traffic stop: from the key behind a car, through the talk at its window, until it drives on.
+--
+--   none -> pulling over -> parked -> none
+--
+-- There is one stop at a time, and one way out of it, `finish`. Whatever ends it (you, the end of the shift, a dead or
+-- vanished driver, a reload), the car and the driver go back to the game there.
+-- Every driver stops: drivers who flee come with the pursuits.
+local Types = require("lfr/core/types")
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Keybinds = require("lfr/core/keybinds")
+local Log = require("lfr/core/log")
+local Text = require("lfr/core/text")
+local Native = require("lfr/world/native")
+local Driving = require("lfr/stop/driving")
+local Person = require("lfr/stop/person")
+local Talk = require("lfr/stop/talk")
+local Target = require("lfr/stop/target")
+local GameUI = require("game_ui")
+
+local t = Text.t
+
+local Stop: Types.Module = { name = "stop" }
+
+local MPH = 2.23694
+local SPEEDING_MPH = 85 -- too fast on any road there is; slower the mod cannot know the limit
+local SPEEDING = "lfr.offense.speeding"
+local TALK_M = 5
+local LEFT_M, LEFT_S = 150, 8 -- you drove off without letting them go
+local CHECK_S = 0.25
+local MARK_S = 0.5
+local PROMPT_AGAIN_S = 1.5 -- after the game refused one
+local COLOR, WAYPOINT = 0x333FC632, 0x85C4987B -- the colour and the kind of marker, as Leonida Dispatch has them: it is blue (seen)
+local MAX_KNOWN = 40
+
+type Current = {
+    taken: Driving.Taken,
+    case: Talk.Case,
+    parked: boolean,
+    marker: number?,
+    prompt: any?,
+    check: number,
+    mark: number,
+    prompt_wait: number,
+    away: number,
+}
+
+local duty, player = State.now.duty, State.now.player
+local now: Current? = nil
+
+-- Who somebody was the last time, so that a driver you stop twice is the same person. Only until the game closes.
+local known: { { ped: string, model: string, person: Types.Person } } = {}
+
+local function person_of(taken: Driving.Taken): Types.Person
+    for _, k in known do
+        if k.ped == taken.driver and k.model == taken.driver_model then
+            return k.person
+        end
+    end
+    local person = Person.make(math.random)
+    table.insert(known, { ped = taken.driver, model = taken.driver_model, person = person })
+    if #known > MAX_KNOWN then
+        table.remove(known, 1)
+    end
+    return person
+end
+
+local function tell(id: string, values: { [string]: any }?)
+    Events.emit("notice", { topic = "stop", id = id, values = values })
+end
+
+local function drop_prompt(s: Current)
+    local p = s.prompt
+    s.prompt = nil
+    if p ~= nil then
+        pcall(function()
+            p:remove()
+        end)
+    end
+end
+
+local function distance(a: string, b: string): number?
+    local x, y, z = Native.position(a)
+    local u, v, w = Native.position(b)
+    if x == nil or y == nil or z == nil or u == nil or v == nil or w == nil then
+        return nil
+    end
+    return math.sqrt((x - u) ^ 2 + (y - v) ^ 2 + (z - w) ^ 2)
+end
+
+-- at_once: no more ticks will come to see the car off
+local function finish(why: string, values: { [string]: any }?, at_once: boolean?)
+    local s = now
+    if s == nil then
+        return
+    end
+    now = nil -- first, so that nothing below can end it twice
+    Events.emit("stop.stage", nil)
+    Log.info("stop: over, " .. why)
+    Driving.release(s.taken, at_once)
+    Talk.close()
+    drop_prompt(s)
+    if s.marker ~= nil then
+        pcall(GameUI.remove_blip, s.marker)
+    end
+    tell(why, values)
+end
+
+local function let_go()
+    local s = now
+    if s == nil then
+        return
+    end
+    local case = s.case
+    if not case.warned and #case.cited == 0 then
+        finish("stop.let_go")
+    else
+        local sum = 0
+        for _, c in case.cited do
+            sum += c.fine
+        end
+        finish("stop.done", { warning = t(if case.warned then "stop.yes" else "stop.no"), count = #case.cited, sum = sum })
+    end
+    Events.emit("stop.ended", { warned = case.warned, citations = case.cited })
+end
+
+local function begin(me: string)
+    local mine = Native.vehicle(me)
+    if mine == nil or Native.driver(mine) ~= me then
+        tell("stop.in_car")
+        return
+    end
+    local found = Target.ahead(me, mine)
+    if found == nil then
+        tell("stop.nobody")
+        return
+    end
+    local mph = math.floor(Driving.speed(found.car) * MPH + 0.5)
+    local taken = Driving.take(found.car, found.driver)
+    if taken == nil then
+        tell("stop.nobody")
+        return
+    end
+    now = { taken = taken, case = Talk.new_case(person_of(taken), if mph >= SPEEDING_MPH then { SPEEDING } else {}),
+        parked = false, marker = nil, prompt = nil, check = CHECK_S, mark = 0, prompt_wait = 0, away = 0 }
+    Events.emit("stop.stage", "pulling_over")
+    tell("stop.pulling_over", { mph = mph, key = Keybinds.label("stop", State.now.pad) })
+end
+
+local function on_key()
+    local me = player.ped
+    if now ~= nil then
+        let_go()
+    elseif not duty.on then
+        tell("car.off_duty")
+    elseif me ~= nil and player.visible and not Native.is_dead(me) then
+        begin(me)
+    end
+end
+
+-- The marker shows which car it is. It is moved along until the car stands.
+local function mark(s: Current, dt: number)
+    s.mark -= dt
+    if s.mark > 0 or (s.parked and s.marker ~= nil) then
+        return
+    end
+    s.mark = MARK_S
+    local x, y, z = Native.position(s.taken.car)
+    if x == nil or y == nil or z == nil then
+        return
+    end
+    if s.marker == nil then
+        local id, err = GameUI.blip({ coords = { x = x, y = y, z = z }, style = WAYPOINT, color = COLOR, text = t("stop.marker") })
+        if id == nil then
+            id, err = GameUI.blip({ coords = { x = x, y = y, z = z }, style = WAYPOINT, color = COLOR }) -- no text hook
+        end
+        if id == nil then
+            Log.once("stop.marker", "stop: no marker: " .. tostring(err))
+        end
+        s.marker = id
+    else
+        Native.call("MAP::SET_BLIP_COORDS", "i32,v3->b", s.marker, x, y, z)
+    end
+end
+
+-- TALK over the driver, while you stand next to them on foot. They open the window when you come up.
+local function offer_talk(s: Current, me: string, far: number?, dt: number)
+    s.prompt_wait = math.max(0, s.prompt_wait - dt)
+    if Talk.is_on() or far == nil or far > TALK_M or Native.vehicle(me) ~= nil then
+        drop_prompt(s)
+        return
+    end
+    if s.prompt_wait > 0 or (s.prompt ~= nil and s.prompt:exists()) then
+        return
+    end
+    drop_prompt(s)
+    Driving.window(s.taken, true)
+    local handle, err = GameUI.prompt_on(s.taken.driver, t("stop.talk"), { x = 0, y = 0, z = 1 }, function()
+        if now == s and not Talk.is_on() then
+            Talk.start(s.case, let_go)
+        end
+    end)
+    if handle == nil then
+        s.prompt_wait = PROMPT_AGAIN_S
+        Log.once("stop.prompt", "stop: no prompt at the driver: " .. tostring(err))
+    end
+    s.prompt = handle
+end
+
+-- What ends a stop by itself. nil = go on.
+local function over(s: Current, me: string?, far: number?): string?
+    if not duty.on or me == nil or Native.is_dead(me) then
+        return "stop.let_go"
+    end
+    s.away = if far ~= nil and far > LEFT_M then s.away + CHECK_S else 0
+    return if s.away >= LEFT_S then "stop.too_far" else nil
+end
+
+function Stop.start()
+    Events.on("key.stop", on_key)
+    Events.on("duty.changed", function(e: any)
+        if not e.on then
+            finish("stop.let_go")
+        end
+    end)
+    Events.on("module.failed", function(name: any)
+        if name == Stop.name then -- no more ticks for us
+            finish("stop.let_go", nil, true)
+            Driving.stop()
+        end
+    end)
+end
+
+function Stop.tick(dt: number)
+    Driving.tick(dt)
+    local s = now
+    if s == nil then
+        return
+    end
+    if Driving.lost(s.taken) ~= nil then -- every tick: nothing below may ask about a car that is gone
+        finish("stop.gone")
+        return
+    end
+    local me = player.ped
+    s.check -= dt
+    if s.check <= 0 then
+        s.check = CHECK_S
+        local why = over(s, me, if me ~= nil then distance(me, s.taken.driver) else nil)
+        if why ~= nil then
+            finish(why)
+            return
+        end
+    end
+    mark(s, dt)
+    if s.parked then
+        Driving.hold(s.taken, dt)
+        if me ~= nil then
+            offer_talk(s, me, distance(me, s.taken.driver), dt)
+        end
+        Talk.tick(dt)
+        return
+    end
+    local result = Driving.pull_over(s.taken, dt)
+    if result == "parked" then
+        s.parked = true
+        Events.emit("stop.stage", "parked")
+        tell("stop.parked")
+    elseif result == "failed" then
+        finish("stop.failed")
+    end
+end
+
+function Stop.stop(reason: string)
+    if reason ~= "shutdown" then
+        finish("stop.let_go", nil, true)
+        Driving.stop()
+    end
+end
+
+return Stop

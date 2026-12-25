@@ -14,7 +14,7 @@
 --   station.travel      go to the station at the waypoint
 --   arrow.next          the yellow arrow's next setting
 --   arrow.changed       its setting changed
---   bar.swap            left and right of the light bar change places on this model of car
+--   bar.swap            left and right of the light bar change places on this car
 --   bar.changed         they did
 --   car.chosen          the choice changed
 --   station.move_here   put the nearest station's marker where the player stands

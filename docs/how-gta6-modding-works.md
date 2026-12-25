@@ -44,8 +44,9 @@ not written.
 
 ## Traffic and the siren
 
-- With the siren on, the cars ahead stop at once, in their lane. (seen, 2026-12-25, builds without any code of ours for traffic) The
-  cause is most likely the game's own reaction: LFR gave these drivers no order. Which function does it is not known.
+- With the siren on, the cars ahead stop at once, in their lane: **the game does that.** With the lights alone a truck ahead drove on;
+  its brake lights came on within about a second of the siren, it stood some 1.5 s later, and so did the van in the next lane, 15 s
+  before LFR touched it. That build had no code of ours for traffic. (video and log, 2026-12-25) Which function does it is not known.
 - `stop/yield` gives each driver ahead an order of their own instead: drive to a point at the side, slower and slower. Whether the
   game's reaction lets that order through is not known until it is tried. The log says for each car how fast it was, where it was
   sent, and how far to the right it was when it was let go (`yield:`).
@@ -67,13 +68,10 @@ not written.
   its left, 5 and 6 left end, 7 to 10 back from left to right, 11 and 12 right end. Read from before the car 1 to 4 go from left to
   right, which is how we had both sides wrong first. Their numbers in the table are the usual name hash. (seen on the
   Montagne from behind and from the front, 2026-12-25)
-- **On the Buffalo the same names are the other way round**, left and right, although both cars wear the same bar (part
-  `B7EC0DD7`). (seen in a video, 2026-12-25) So it goes by the car and not by the bar. `duty/bar_side` has the rule: the
-  Montagne one way, all others the other way, as VIbrant's tables for the Buffalo, Coquette, Stanier and Lowline say. The
-  Stanier, Lowline, Landstalker, Bison, Gauntlet and Coquette were not looked at again.
-  The lamps are bones too, so their places can be measured: on the Buffalo, the Bison and the Montagne `roof_siren6` is 0.67 m
-  right and `roof_siren12` 0.67 m left. (log, 2026-12-25) For the Montagne that contradicts the videos of the two tests before;
-  Nate found nothing wrong in the third.
+- **On other cars the same names are the other way round**, left and right, with the same bar on the roof (part `B7EC0DD7`). It
+  goes by the single car, not by the model: of two Montagnes one had `roof_siren6` 0.67 m left and one 0.67 m right. The lamps are
+  bones, so `duty/bar_side` measures it, and both Montagnes, measured, ran the right way. (log and video, 2026-12-25) The Buffalo and
+  the Bison measured had it at the right. The list by model is only for a car that cannot be measured.
 - Between 8 and 9 at the back, and 2 and 3 at the front, there are two more lamps each: `C4F8D32C` left and `9FC888CC` right at the
   back, `0D756428` left and `3DCFBEAD` right at the front. (sides seen on the Montagne; that they are the inner ones is worked out)
 - Some bars, the Gauntlet's for one, have no extra yellow lamps: any lamp takes any colour. (seen, 2026-12-24)

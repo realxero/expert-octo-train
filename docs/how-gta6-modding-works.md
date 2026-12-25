@@ -42,6 +42,15 @@ not written.
   memory. Never delete one of the game's own cars, give it back. (VISE's trainer)
 - Best of all is a real one: a parked police car can simply be taken over. (seen, 0.2.5)
 
+## Traffic and the siren
+
+- With the siren on, the cars ahead stop at once, in their lane. (seen, 2026-12-25, builds without any code of ours for traffic) The
+  cause is most likely the game's own reaction: LFR gave these drivers no order. Which function does it is not known.
+- `stop/yield` gives each driver ahead an order of their own instead: drive to a point at the side, slower and slower. Whether the
+  game's reaction lets that order through is not known until it is tried. The log says for each car how fast it was, where it was
+  sent, and how far to the right it was when it was let go (`yield:`).
+- `_SET_VEHICLE_CAN_PULL_OVER` exists, but its name is a guess by VISE. Not used.
+
 ## Light bars
 
 - `_SET_EMERGENCY_VEHICLE_SIREN_STATE` picks flash pattern 1 to 5; a car has only some of them.
@@ -61,8 +70,10 @@ not written.
 - **On the Buffalo the same names are the other way round**, left and right, although both cars wear the same bar (part
   `B7EC0DD7`). (seen in a video, 2026-12-25) So it goes by the car and not by the bar. `duty/bar_side` has the rule: the
   Montagne one way, all others the other way, as VIbrant's tables for the Buffalo, Coquette, Stanier and Lowline say. The
-  Stanier, Lowline, Landstalker, Bison, Gauntlet and Coquette were not looked at again. Whether the lamps are bones too, so that
-  their places can be measured, is not known; the log says so (`bar: roof_siren6 ... right`).
+  Stanier, Lowline, Landstalker, Bison, Gauntlet and Coquette were not looked at again.
+  The lamps are bones too, so their places can be measured: on the Buffalo, the Bison and the Montagne `roof_siren6` is 0.67 m
+  right and `roof_siren12` 0.67 m left. (log, 2026-12-25) For the Montagne that contradicts the videos of the two tests before;
+  Nate found nothing wrong in the third.
 - Between 8 and 9 at the back, and 2 and 3 at the front, there are two more lamps each: `C4F8D32C` left and `9FC888CC` right at the
   back, `0D756428` left and `3DCFBEAD` right at the front. (sides seen on the Montagne; that they are the inner ones is worked out)
 - Some bars, the Gauntlet's for one, have no extra yellow lamps: any lamp takes any colour. (seen, 2026-12-24)
@@ -74,7 +85,7 @@ not written.
   for both blinkers after the first use, long after they went off. The blinker flashes 0.4 s on, 0.4 s off. (seen, log and
   video of 2026-12-25)
 - A group switched by hand no longer follows the flash patterns: after a turn signal the car said "lit" and the bar stayed dark.
-  (seen, 2026-12-25) `_SET_LIGHTS_TO_CONTROL_INPUT_STATE` gives it back. (read in VISE's notes; ours not yet seen in game)
+  (seen, 2026-12-25) `_SET_LIGHTS_TO_CONTROL_INPUT_STATE` gives it back. (Nate's third test, 2026-12-25: red and blue come back)
 - A lamp group switched on with `_SET_LIGHTS_STATE` stays lit when the pattern changes or ends. Switch it off yourself.
   Off and on again within one tick is not noticed. (seen, 2026-12-24)
 - Light on the road: `DRAW_LIGHT_WITH_RANGE`, every tick. (seen, VIbrant)

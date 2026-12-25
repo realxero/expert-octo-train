@@ -1,5 +1,6 @@
 --!strict
--- Works somebody else's car: to the side of the road, held there, and back into the traffic.
+-- Works somebody else's car: to the side of the road, held there, and back into the traffic. For the traffic stop, and for
+-- those who make way for the siren (stop/yield).
 -- The method, the numbers and the game functions are from Leonida Dispatch by Fritix, where they worked in the game.
 --
 -- While it is ours the car and its driver are mission entities: otherwise the traffic takes the driver back or removes the
@@ -32,6 +33,7 @@ export type Taken = {
     braked: boolean,
     timer: number,
     window: boolean, -- the driver's window is down
+    who: string, -- whom it was taken for: "stop" or "yield"
 }
 
 function Driving.speed(car: string): number
@@ -76,20 +78,26 @@ local function obey(driver: string, on: boolean)
     Native.call("PED::SET_PED_KEEP_TASK", "h,b->", driver, on)
 end
 
-local function handbrake(car: string, on: boolean)
+function Driving.handbrake(car: string, on: boolean)
     Native.call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", car, on)
 end
 
 -- Not SET_VEHICLE_UNDRIVEABLE: the driver would get out and walk off.
 local function lock(car: string)
     Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", car, false, true, true)
-    handbrake(car, true)
+    Driving.handbrake(car, true)
 end
 
 local function brake(t: Taken)
     t.braked = true
     Native.call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", t.car, 10.0, 5, false, false)
-    handbrake(t.car, true)
+    Driving.handbrake(t.car, true)
+end
+
+-- Sends the driver to that point.
+function Driving.go(t: Taken, x: number, y: number, z: number, mps: number): boolean
+    return (Native.call("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->", t.driver, t.car, x, y, z,
+        mps, 1, 0, OBEY_TRAFFIC, 2.5, 12.0))
 end
 
 -- A little ahead and to the right of the lane. The second time only what is still missing to the right.
@@ -115,21 +123,29 @@ local function steer(t: Taken): boolean
     end
     local at = p :: Pull
     at.tx, at.ty = Driving.spot(x, y, at.fx, at.fy, ahead, right)
-    return (Native.call("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->", t.driver, t.car, at.tx,
-        at.ty, z, PULL_MPS, 1, 0, OBEY_TRAFFIC, 2.5, 12.0))
+    return Driving.go(t, at.tx, at.ty, z, PULL_MPS)
 end
 
--- Takes a car out of the traffic and sends it to the side.
-function Driving.take(car: string, driver: string): Taken?
+-- Takes a car out of the traffic. It gets no order yet.
+function Driving.claim(car: string, driver: string, who: string): Taken?
     local car_model, driver_model = Native.model(car), Native.model(driver)
     if car_model == nil or driver_model == nil then
         return nil
     end
     local t: Taken = { car = car, driver = driver, car_model = car_model, driver_model = driver_model, pull = nil,
-        steered = false, braked = false, timer = 0, window = false }
+        steered = false, braked = false, timer = 0, window = false, who = who }
     Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", car, true, true)
     Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", driver, true, true)
     obey(driver, true)
+    return t
+end
+
+-- Takes a car for the traffic stop and sends it to the side.
+function Driving.take(car: string, driver: string): Taken?
+    local t = Driving.claim(car, driver, "stop")
+    if t == nil then
+        return nil
+    end
     t.steered = steer(t)
     Log.info(string.format("stop: taken at %.1f m/s, driver sent to the side: %s", Driving.speed(car), tostring(t.steered)))
     return t
@@ -164,7 +180,7 @@ function Driving.pull_over(t: Taken, dt: number): string?
         Log.info(string.format("stop: stands %.1f m to the right after %.0f s%s", right, t.timer, if p.again then ", second try" else ""))
         if t.steered and right < RIGHT_OK_M and not p.stay and not p.again then
             p.again = true
-            handbrake(t.car, false)
+            Driving.handbrake(t.car, false)
             if steer(t) then
                 t.braked, t.timer = false, 0
                 return nil
@@ -206,7 +222,7 @@ local leaving: { { taken: Taken, wait: number, tries: number } } = {}
 
 local function drive_on(t: Taken)
     obey(t.driver, false)
-    handbrake(t.car, false)
+    Driving.handbrake(t.car, false)
     Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
     Native.call("TASK::TASK_VEHICLE_DRIVE_WANDER", "h,h,f32,u32,b->", t.driver, t.car, ON_MPS, OBEY_TRAFFIC, false)
     Native.call("PED::SET_PED_KEEP_TASK", "h,b->", t.driver, true)
@@ -215,7 +231,7 @@ end
 -- Both belong to the game again, now. Only what is still what we took is touched.
 function Driving.give_back(t: Taken)
     if car_ok(t) then
-        handbrake(t.car, false)
+        Driving.handbrake(t.car, false)
         Native.let_go(t.car)
     end
     if driver_ok(t) then
@@ -247,7 +263,7 @@ function Driving.tick(dt: number)
             local lost = Driving.lost(l.taken) ~= nil
             local v = if lost then 0 else Driving.speed(l.taken.car)
             if lost or v >= ROLLING_MPS or l.tries >= ROLL_TRIES then
-                Log.info(string.format("stop: car handed back at %.1f m/s after %d more tries", v, l.tries))
+                Log.info(string.format("%s: car handed back at %.1f m/s after %d more tries", l.taken.who, v, l.tries))
                 table.remove(leaving, i)
                 Driving.give_back(l.taken)
             else
@@ -255,6 +271,25 @@ function Driving.tick(dt: number)
                 l.wait = ROLL_S
                 drive_on(l.taken)
             end
+        end
+    end
+end
+
+-- On its way back after making way for the siren?
+function Driving.leaves_yield(car: string): boolean
+    for _, l in leaving do
+        if l.taken.car == car and l.taken.who == "yield" then
+            return true
+        end
+    end
+    return false
+end
+
+-- Somebody else took this car over: it is not watched and not handed back from here any more.
+function Driving.forget(car: string)
+    for i = #leaving, 1, -1 do
+        if leaving[i].taken.car == car then
+            table.remove(leaving, i)
         end
     end
 end

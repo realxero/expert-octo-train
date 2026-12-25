@@ -52,18 +52,20 @@ local function emergency(car: string, model: string): boolean
     return SERVICE[model] == true or (CIVILIAN[model] ~= true and Parts.is_emergency(car))
 end
 
-local function allowed(car: string, driver: string): boolean
+-- ours: we hold it already, so that it counts as a mission's car means nothing
+function Target.allowed(car: string, driver: string, ours: boolean?): boolean
     local model, body = Native.model(car), Native.model(driver)
     return model ~= nil and body ~= nil and Models[body] ~= true
         and not emergency(car, model)
         and not Native.is_dead(driver)
         and says_no("PED::_IS_PED_A_COP", "h->b", driver)
-        and says_no("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", car)
-        and says_no("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", driver)
+        and (ours == true or (says_no("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", car)
+            and says_no("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", driver)))
         and says_no("VEHICLE::IS_THIS_MODEL_A_BICYCLE", "u64->b", model)
 end
 
-function Target.ahead(me: string, mine: string): Found?
+-- is_ours: cars that make way for the siren, which may be stopped all the same
+function Target.ahead(me: string, mine: string, is_ours: ((string) -> boolean)?): Found?
     local x, y, z = Native.position(mine)
     local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", mine)
     if x == nil or y == nil or z == nil or not ok or type(fx) ~= "number" or type(fy) ~= "number" then
@@ -88,7 +90,7 @@ function Target.ahead(me: string, mine: string): Found?
         local score = Target.score(cx - x, cy - y, cz - z, fx, fy, fx * gx + fy * gy)
         if score ~= nil then
             ahead += 1
-            if score < best_score and allowed(car, driver) then
+            if score < best_score and Target.allowed(car, driver, is_ours ~= nil and is_ours(car)) then
                 best, best_score = { car = car, driver = driver }, score
             end
         end

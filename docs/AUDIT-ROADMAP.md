@@ -27,7 +27,7 @@ The earlier map was an HTML snapshot supplied by the owner, titled *Leonida Firs
 | panel.luau | new | 30 | Own menu: input, pages and HUD |
 | stop.luau | new | 26 | Traffic stop states, cancel and cleanup |
 
-Graph degree measures graph connectivity, not runtime frequency, performance or code quality. Verify inferred edges in source. The map does not link `scripts/lfr.luau` to the modules it loads, and it does not show the messages between the scripts and the light plugin. Use the map to select impacted tests, not as evidence they pass.
+Graph degree measures graph connectivity, not runtime frequency, performance or code quality. Verify inferred edges in source. The map links `scripts/lfr.luau` only to `version.luau`, not to the other modules it loads, and it does not show the messages between the scripts and the light plugin. Use the map to select impacted tests, not as evidence they pass.
 
 Regenerate after material changes and record the commit and tool versions here:
 1. In an empty folder outside the repository, copy the Luau files from `scripts` to `scripts` and the files from `plugins-source/lfr_lamps/src` to `plugin`.

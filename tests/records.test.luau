@@ -42,13 +42,18 @@ local function fake(seed)
         remove=function(key) table.insert(removed,key); disk[key]=nil end,
     }
     local time, roll, randomCalls = 100, 0.5, 0
-    local function open()
+    local function openRaw()
         return Records.new(store,function() return time end,function()
             randomCalls = randomCalls+1
             return roll
         end)
     end
-    return {open=open,disk=disk,writes=writes,removed=removed,faults=faults,
+    local function open()
+        local r=openRaw()
+        while r.status()=="loading" do T.wait(0); r.loadStep() end
+        return r
+    end
+    return {open=open,openRaw=openRaw,disk=disk,writes=writes,removed=removed,faults=faults,
         clock=function(n) time=n end,roll=function(n) roll=n end,calls=function() return randomCalls end}
 end
 
@@ -515,4 +520,38 @@ T.test("records: warrant arrest checkpoint remains history after warrant clearan
     close(r,e,o)
     local p=f.open().getPerson(e.person.id)
     T.equal(p.warrant.status,"cleared"); T.truthy(p.history[1].outcome.warrant_arrest)
+end)
+
+T.test("records: bounded loader does not expose partial data or mutate while validating",function()
+    local f=fake(); local r=f.open()
+    local ids={}
+    for i=1,6 do
+        local e=contact(r,"Batch "..i,car("BATCH "..i))
+        table.insert(ids,e.person.id)
+    end
+    local before=#f.writes
+    local loading=f.openRaw()
+    T.equal(loading.status(),"loading")
+    T.equal(loading.getPerson(ids[1]),nil)
+    T.equal(loading.lookupLicense(ids[1]).status,"unavailable")
+    T.equal(loading.begin(profile(),nil,OFFICER),nil)
+    local steps=0
+    while loading.status()=="loading" do
+        T.wait(0)
+        loading.loadStep()
+        steps=steps+1
+        T.truthy(steps<=7)
+        if loading.status()=="loading" then
+            T.equal(loading.getPerson(ids[1]),nil)
+            T.equal(loading.lookupPlate("BATCH 1").status,"unavailable")
+        end
+    end
+    T.equal(steps,7); T.equal(loading.status(),"ready")
+    T.truthy(loading.getPerson(ids[1])); T.equal(#f.writes,before)
+    -- Damaged last vehicle must not publish the otherwise valid earlier rows.
+    local raw=Schema.copy(f.disk[Records.KEY]); raw.vehicles[6].stolen="bad"
+    local corrupted=fake(raw)
+    local closed=corrupted.open()
+    T.equal(closed.status(),"damaged"); T.equal(closed.getPerson(ids[1]),nil)
+    T.equal(#corrupted.writes,0)
 end)

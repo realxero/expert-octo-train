@@ -20,20 +20,25 @@ T.test("records and core store: pending snapshot coalesces, failed disk write re
             remove=function(key) error("records must not remove the snapshot") end,
         },function() return 0 end,function() end)
     end
+    local function open(store, time)
+        local r=Records.new(store,function() return time end,function() return 0.5 end)
+        while r.status()=="loading" do T.wait(0); r.loadStep() end
+        return r
+    end
     local store=newStore()
-    local r=Records.new(store,function() return 10 end,function() return 0.5 end)
+    local r=open(store,10)
     local e=r.begin({name="Queue Test",age=30,personality="lfr.personality.nervous",license="license.valid"},nil,"officer-1")
     T.truthy(e)
     local outcome=Schema.emptyOutcome(); outcome.warnings={"lfr.offense.stop_sign"}
     T.truthy(r.checkpoint(e.stop_id,outcome)); T.truthy(r.finish(e.stop_id,outcome,true))
     T.equal(store.pending_count(),1); T.equal(writes,0)
     T.equal(disk[Records.KEY],nil)
-    local pending=Records.new(store,function() return 10 end,function() return 0.5 end)
+    local pending=open(store,10)
     T.equal(pending.getPerson(e.person.id).history[1].status,"completed")
     store.tick(1); T.equal(store.pending_count(),1); T.equal(writes,1)
     failure=false
     T.truthy(store.flush()); T.equal(store.pending_count(),0); T.equal(writes,2)
-    local restarted=Records.new(newStore(),function() return 11 end,function() return 0.5 end)
+    local restarted=open(newStore(),11)
     local p=restarted.getPerson(e.person.id)
     T.equal(p.id,e.person.id); T.equal(p.history[1].outcome.warnings[1],"lfr.offense.stop_sign")
 end)

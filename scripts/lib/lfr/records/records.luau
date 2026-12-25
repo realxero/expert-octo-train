@@ -154,10 +154,11 @@ end
 function Records.new(store: Store, clock: Clock, random: Random)
     local ok, raw = pcall(store.get,Records.KEY)
     local decoded: Schema.Save? = nil
+    local loader: Schema.DecodeStep? = nil
     local loadState = "read_failed"
     if ok then
-        local valid, value, detail = pcall(Schema.decode,raw)
-        if valid then decoded,loadState = value,detail else loadState = "damaged" end
+        local valid, step, value, detail = pcall(Schema.decoder,raw)
+        if valid then loader,decoded,loadState = step,value,detail else loadState = "damaged" end
     end
     local data: Schema.Save = decoded or Schema.empty()
     local writable = decoded ~= nil
@@ -187,6 +188,24 @@ function Records.new(store: Store, clock: Clock, random: Random)
         local success, n = pcall(clock)
         if not success or not Schema.finite(n) or n < 0 then return nil end
         return n
+    end
+
+    -- Host calls once per update while loading. No partial results, mutations,
+    -- or clear radio replies until all records and references pass validation.
+    function API.loadStep(): (string, boolean)
+        local step = loader
+        if not step then return loadState,writable end
+        local okStep, value, detail = pcall(step)
+        if not okStep then
+            loader,loadState = nil,"damaged"
+        else
+            loadState = detail
+            if detail ~= "loading" then
+                loader = nil
+                if value then data,writable = value,true end
+            end
+        end
+        return loadState,writable
     end
 
     function API.status(): (string, boolean)

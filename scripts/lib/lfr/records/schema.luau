@@ -209,15 +209,18 @@ end
 -- v1: same structure, warrant is a status string, no memory/treatment.
 -- Anything damaged or from a newer version stays untouched, not "repaired"
 -- by dropping active warrant records or resetting the sequence.
-function Schema.decode(raw: any): (Save?, string)
-    if raw == nil then return Schema.empty(),"new" end
-    if type(raw) ~= "table" then return nil,"damaged" end
-    if Schema.integer(raw.version,Schema.VERSION+1,Schema.MAX_SEQUENCE) then return nil,"future_version" end
+export type DecodeStep = () -> (Save?, string)
+
+function Schema.decoder(raw: any): (DecodeStep?, Save?, string)
+    if raw == nil then return nil,Schema.empty(),"new" end
+    if type(raw) ~= "table" then return nil,nil,"damaged" end
+    if Schema.integer(raw.version,Schema.VERSION+1,Schema.MAX_SEQUENCE) then return nil,nil,"future_version" end
     local legacy = raw.version == 1
-    if not legacy and raw.version ~= Schema.VERSION then return nil,"damaged" end
-    if not Schema.integer(raw.next_id,1,Schema.MAX_SEQUENCE) or type(raw.last_repeat) ~= "boolean" then return nil,"damaged" end
+    if not legacy and raw.version ~= Schema.VERSION then return nil,nil,"damaged" end
+    if not Schema.integer(raw.next_id,1,Schema.MAX_SEQUENCE) or type(raw.last_repeat) ~= "boolean" then return nil,nil,"damaged" end
     local np, nv = Schema.array(raw.people,Schema.MAX_PEOPLE), Schema.array(raw.vehicles,Schema.MAX_VEHICLES)
-    if not np or not nv then return nil,"damaged" end
+    if not np or not nv then return nil,nil,"damaged" end
+    local peopleCount, vehicleCount = np,nv
     local data = Schema.empty()
     data.next_id, data.last_person_id, data.last_repeat = raw.next_id, raw.last_person_id, raw.last_repeat
     local used: {[number]: boolean} = {}
@@ -231,35 +234,35 @@ function Schema.decode(raw: any): (Save?, string)
         used[n] = true
         return true
     end
-    for i = 1, np do
+    local function readPerson(i: number): boolean
         local p = raw.people[i]
-        if not Schema.profile(p) or not claim(p.id,"p") then return nil,"damaged" end
+        if not Schema.profile(p) or not claim(p.id,"p") then return false end
         local warrantValue = p.warrant
         if legacy then warrantValue = {status=p.warrant} end
         local w = Schema.warrant(warrantValue)
         local m: Recall? = nil
         if not legacy and p.memory ~= nil then
             m = recall(p.memory)
-            if not m then return nil,"damaged" end
+            if not m then return false end
         end
         local nh = Schema.array(p.history,Schema.MAX_HISTORY)
-        if not w or not nh or nh == 0 then return nil,"damaged" end
+        if not w or not nh or nh == 0 then return false end
         local history: {Stop} = {}
         local prev = 0
         for j = 1, nh do
             local h = stop(p.history[j],legacy)
-            if not h or not claim(h.id,"s") then return nil,"damaged" end
+            if not h or not claim(h.id,"s") then return false end
             local seq = Schema.sequence(h.id,"s") or 0
-            if seq <= prev then return nil,"damaged" end
+            if seq <= prev then return false end
             prev = seq
             if seq > newestStop then
                 newestStop,newestPerson,newestRepeated = seq,p.id,nh>1
             end
-            if h.vehicle_id and (Schema.sequence(h.vehicle_id,"v") or data.next_id) >= data.next_id then return nil,"damaged" end
+            if h.vehicle_id and (Schema.sequence(h.vehicle_id,"v") or data.next_id) >= data.next_id then return false end
             if h.status == "open" then
                 openCount = openCount + 1
                 openSequence = seq
-                if openCount > 1 or j ~= nh then return nil,"damaged" end
+                if openCount > 1 or j ~= nh then return false end
                 -- A reload cannot finish the old live interaction. Retain the
                 -- encounter as interrupted, with no invented outcome or memory.
                 h.status, h.ended_at = "interrupted", h.started_at
@@ -269,22 +272,39 @@ function Schema.decode(raw: any): (Save?, string)
         people[p.id] = true
         table.insert(data.people,{id=p.id,name=p.name,age=p.age,personality=p.personality,license=p.license,
             warrant=w,memory=m,history=history})
+        return true
     end
-    if data.last_person_id ~= newestPerson or data.last_repeat ~= newestRepeated
-        or (openCount > 0 and openSequence ~= newestStop) then return nil,"damaged" end
-    for i = 1, nv do
+    local function readVehicle(i: number): boolean
         local v = raw.vehicles[i]
         if type(v) ~= "table" or not claim(v.id,"v") or Schema.plate(v.plate) ~= v.plate or v.plate == nil
             or not Schema.text(v.model,64) or not Schema.optionalText(v.owner_name,80)
             or (v.owner_id ~= nil and (type(v.owner_id) ~= "string" or not people[v.owner_id] or v.owner_name == nil))
             or not Schema.vehicleStatus(v.registration,v.insurance,v.stolen)
-            or not Schema.integer(v.last_seen,1,data.next_id-1) then return nil,"damaged" end
+            or not Schema.integer(v.last_seen,1,data.next_id-1) then return false end
         table.insert(data.vehicles,{id=v.id,plate=v.plate,model=v.model,owner_id=v.owner_id,owner_name=v.owner_name,
             registration=v.registration,insurance=v.insurance,stolen=v.stolen,last_seen=v.last_seen})
+        return true
     end
-    if legacy then return data,"upgraded" end
-    if openCount > 0 then return data,"recovered_interrupted" end
-    return data,"ready"
+    local personIndex, vehicleIndex = 1, 1
+    local function step(): (Save?, string)
+        for _ = 1, 2 do
+            if personIndex <= peopleCount then
+                if not readPerson(personIndex) then return nil,"damaged" end
+                personIndex = personIndex + 1
+            elseif vehicleIndex <= vehicleCount then
+                if not readVehicle(vehicleIndex) then return nil,"damaged" end
+                vehicleIndex = vehicleIndex + 1
+            else
+                if data.last_person_id ~= newestPerson or data.last_repeat ~= newestRepeated
+                    or (openCount > 0 and openSequence ~= newestStop) then return nil,"damaged" end
+                if legacy then return data,"upgraded" end
+                if openCount > 0 then return data,"recovered_interrupted" end
+                return data,"ready"
+            end
+        end
+        return nil,"loading"
+    end
+    return step,nil,"loading"
 end
 
 return Schema

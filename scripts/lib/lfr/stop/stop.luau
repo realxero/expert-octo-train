@@ -17,6 +17,7 @@ local Driving = require("lfr/stop/driving")
 local Person = require("lfr/stop/person")
 local Talk = require("lfr/stop/talk")
 local Target = require("lfr/stop/target")
+local Yield = require("lfr/stop/yield")
 local GameUI = require("game_ui")
 
 local t = Text.t
@@ -99,6 +100,7 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
     Events.emit("stop.stage", nil)
     Log.info("stop: over, " .. why)
     Driving.release(s.taken, at_once)
+    Yield.resume()
     Talk.close()
     drop_prompt(s)
     if s.marker ~= nil then
@@ -131,7 +133,7 @@ local function begin(me: string)
         tell("stop.in_car")
         return
     end
-    local found = Target.ahead(me, mine)
+    local found = Target.ahead(me, mine, Yield.has)
     if found == nil then
         tell("stop.nobody")
         return
@@ -142,6 +144,7 @@ local function begin(me: string)
         tell("stop.nobody")
         return
     end
+    Yield.pause(taken.car)
     now = { taken = taken, case = Talk.new_case(person_of(taken), if mph >= SPEEDING_MPH then { SPEEDING } else {}),
         parked = false, marker = nil, prompt = nil, check = CHECK_S, mark = 0, prompt_wait = 0, away = 0 }
     Events.emit("stop.stage", "pulling_over")

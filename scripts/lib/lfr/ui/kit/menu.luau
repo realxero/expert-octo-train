@@ -67,6 +67,7 @@ end
 
 local function enabled(row: Row, values: Values): boolean
     if row.enabled == false or values[row.id .. ".enabled"] == false then return false end
+    if row.kind == "button" then return values[row.id .. ".enabled"] == true end
     if row.kind == "switch" then return type(values[row.id]) == "boolean" end
     if row.kind == "choice" then
         local n, options = values[row.id], row.options
@@ -201,9 +202,10 @@ function Menu.prepare(state: State, g: Layout, values: Values, out: {Paint.Comma
     text(18, foot+10, "HELP", Theme.small, 100, c.cyan)
     text(width-18, foot+10, tostring(f.selected) .. " / " .. tostring(total), Theme.small, 100, c.muted, 1, 2)
     local help = rowAt(state, f.selected).help or "Select an item."
-    local first, second = Paint.wrap(help, math.floor((width-36)/(Theme.small*1.04)))
-    text(18, foot+32, first, Theme.small, width-36, c.ink)
-    if second ~= "" then text(18, foot+51, second, Theme.small, width-36, c.ink) end
+    local lines = Paint.wrap(help, width-36, Theme.small, 2)
+    for i, line in ipairs(lines) do
+        text(18, foot+32+(i-1)*19, line, Theme.small, width-36, c.ink)
+    end
     text(18, foot+77, "UP/DOWN Move     LEFT/RIGHT Adjust", Theme.small, width-36, c.muted)
     text(18, foot+99, "SELECT Confirm     BACK Return", Theme.small, width-36, c.muted)
 end

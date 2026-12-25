@@ -4,7 +4,7 @@ local Paint = require("lfr/ui/kit/paint")
 local Hud = {}
 export type Placement = {x: number, y: number, scale: number, visible: boolean}
 export type Config = {[string]: Placement}
-export type Snapshot = {visible: boolean, unit: string?, status: string?, lights: string?, siren: string?, direction: string?, stopStage: string?, subtitle: {speaker: string, text: string}?}
+export type Snapshot = {visible: boolean, unit: string?, status: string?, lights: string?, siren: string?, direction: string?, stopActive: boolean?, stopStage: string?, subtitle: {speaker: string, text: string}?}
 
 function Hud.defaults(): Config
     local config: Config = {}
@@ -54,9 +54,11 @@ function Hud.prepare(config: Config, w: number, h: number, snap: Snapshot?, out:
     if not snap or not snap.visible then return end
     local bds = cached or Hud.bounds(config, w, h)
     local c = Theme.color
+    local hasStop = snap.stopActive == true or (snap.stopActive ~= false and snap.stopStage ~= nil and snap.stopStage ~= "")
     for _, def in ipairs(Theme.widgets) do
         local b, p = bds[def.id], config[def.id]
-        if not b or not p or not p.visible or (def.id == "subtitle" and not snap.subtitle) then
+        if not b or not p or not p.visible or (def.id == "subtitle" and not snap.subtitle)
+            or (def.id == "stop" and not hasStop) then
             -- Hidden parts generate no commands.
         else
             local s = b.w / def.w
@@ -97,16 +99,59 @@ function Hud.prepare(config: Config, w: number, h: number, snap: Snapshot?, out:
                 end
                 text(14, 52, label, Theme.body, def.w-28, c.ink, 2)
             elseif def.id == "stop" then
-                text(14, 38, snap.stopStage or "UNKNOWN", Theme.body, def.w-28, c.ink, 2)
+                text(14, 38, (snap.stopStage and snap.stopStage ~= "" and snap.stopStage) or "UNKNOWN", Theme.body, def.w-28, c.ink, 2)
             elseif def.id == "subtitle" and snap.subtitle then
                 text(14, 30, snap.subtitle.speaker, Theme.small, def.w-28, c.cyan, 2)
-                -- Two lines, split at the nearest space; ellipsis if oversized.
-                local budget = math.floor((def.w-28)/(Theme.body*1.04))
-                local first, second = Paint.wrap(snap.subtitle.text, budget)
-                text(14, 52, first, Theme.body, def.w-28, c.ink)
-                if second ~= "" then text(14, 78, second, Theme.body, def.w-28, c.ink) end
+                local lines = Paint.wrap(snap.subtitle.text, def.w-28, Theme.body, 3)
+                for i, line in ipairs(lines) do
+                    text(14, 52+(i-1)*Theme.subtitleLine, line, Theme.body, def.w-28, c.ink)
+                end
             end
         end
+    end
+end
+
+-- A scaled, labeled viewport next to the settings menu. Sample data keeps
+-- every visible part editable even when no traffic stop or subtitle is active.
+-- Remapping the real cached bounds lets the player move a part anywhere
+-- without the menu obscuring that location.
+function Hud.preview(config: Config, w: number, h: number, bounds: {[string]: Paint.Box}, panel: Paint.Box,
+    selected: string?, out: {Paint.Command}, s: number)
+    local c = Theme.color
+    local pad, header = Theme.padding*s, Theme.previewHeader*s
+    local roomW, roomH = panel.w-2*pad, panel.h-header-2*pad
+    if roomW <= 0 or roomH <= 0 or w <= 0 or h <= 0 then return end
+    local scale = math.min(roomW/w, roomH/h)
+    local pw, ph = w*scale, h*scale
+    local px, py = panel.x+(panel.w-pw)/2, panel.y+header+pad
+    Paint.rect(out, Paint.box(panel.x, panel.y, panel.w, header+ph+2*pad), c.panel, Theme.radius*s)
+    Paint.label(out, panel.x+pad, panel.y+10*s, "HUD PREVIEW  /  SAMPLE DATA", Theme.body*s, roomW, c.cyan, 2)
+    local caption = "Move, resize or hide a part to preview its layout."
+    if selected and config[selected] then
+        for _, def in ipairs(Theme.widgets) do
+            if def.id == selected then
+                caption = def.title .. "  /  " .. (config[selected].visible and "VISIBLE" or "HIDDEN")
+                break
+            end
+        end
+    end
+    Paint.label(out, panel.x+pad, panel.y+36*s, caption, Theme.small*s, roomW, c.muted)
+    Paint.rect(out, Paint.box(px, py, pw, ph), c.header, 0)
+    local mapped: {[string]: Paint.Box} = {}
+    for id, b in pairs(bounds) do
+        mapped[id] = Paint.box(px+b.x*scale, py+b.y*scale, b.w*scale, b.h*scale)
+    end
+    local sample: Snapshot = {visible = true, unit = "LFR-12", status = "ON PATROL", lights = "on", siren = "off",
+        direction = "left", stopActive = true, stopStage = "ID CHECK",
+        subtitle = {speaker = "DISPATCH / RADIO", text = "Plate comes back clear. No flags on that vehicle."}}
+    Hud.prepare(config, w, h, sample, out, mapped)
+    if selected and config[selected] and config[selected].visible and mapped[selected] then
+        local b = mapped[selected]
+        local edge = math.min(2*s, b.w/2, b.h/2)
+        Paint.rect(out, Paint.box(b.x, b.y, b.w, edge), c.amber, 0)
+        Paint.rect(out, Paint.box(b.x, b.y+b.h-edge, b.w, edge), c.amber, 0)
+        Paint.rect(out, Paint.box(b.x, b.y, edge, b.h), c.amber, 0)
+        Paint.rect(out, Paint.box(b.x+b.w-edge, b.y, edge, b.h), c.amber, 0)
     end
 end
 

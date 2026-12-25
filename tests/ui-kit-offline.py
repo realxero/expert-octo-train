@@ -11,7 +11,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--preview-dir", type=pathlib.Path)
 args = parser.parse_args()
 root = pathlib.Path.cwd()
-annotation = r"(?:\{\[string\]: [\w.]+\}|\{[\w.]+\}|\(string, string\)|(?:any|number|string|boolean|State|Pages|Page|Row|Frame|Layout|Values|Intent|Config|Snapshot|Box|Command|Menu\.[A-Z]\w*|Paint\.[A-Z]\w*|Hud\.[A-Z]\w*))\??"
+annotation = r"(?:\{\[(?:string|number)\]: [\w.]+\}|\{[\w.]+\}|\(string, string\)|(?:any|number|string|boolean|State|Pages|Page|Row|Frame|Layout|Values|Intent|Config|Snapshot|Box|Command|Menu\.[A-Z]\w*|Paint\.[A-Z]\w*|Hud\.[A-Z]\w*))\??"
 with tempfile.TemporaryDirectory() as directory:
     out = pathlib.Path(directory)
     for p in (root / "scripts/lib/lfr/ui/kit").glob("*.luau"):

@@ -17,12 +17,13 @@ return {
     margin = 32, padding = 18, radius = 7,
     menuWidth = 584, header = 96, rowHeight = 48, footer = 126,
     maxRows = 9, minRows = 1, title = 26, body = 18, small = 14,
+    subtitleLine = 24, previewGap = 24, previewHeader = 62,
     bar = 4, maxScale = 2, minWidgetScale = 0.65, maxWidgetScale = 1.5,
     widgets = {
-        {id = "unit", title = "UNIT STATUS", w = 244, h = 80, x = 0, y = 0},
+        {id = "unit", title = "UNIT STATUS", w = 244, h = 80, x = 1, y = 0.27},
         {id = "lights", title = "LIGHTS / SIREN", w = 292, h = 94, x = 1, y = 0},
         {id = "direction", title = "TURN SIGNAL", w = 292, h = 94, x = 1, y = 0.12},
-        {id = "stop", title = "TRAFFIC STOP", w = 244, h = 80, x = 0, y = 0.12},
-        {id = "subtitle", title = "COMMUNICATIONS", w = 740, h = 112, x = 0.5, y = 0.94},
+        {id = "stop", title = "TRAFFIC STOP", w = 244, h = 80, x = 1, y = 0.39},
+        {id = "subtitle", title = "COMMUNICATIONS", w = 740, h = 136, x = 0.5, y = 0.94},
     },
 }

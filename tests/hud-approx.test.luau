@@ -1,4 +1,4 @@
-local T = require('vise:test')
+local T = require('vise_test')
 local Hud = require('lfr/ui/hud')
 T.test('approximate sweep and capture', function()
     local function allOff(c) for i = 1, 6 do assert(c[i] == false) end end

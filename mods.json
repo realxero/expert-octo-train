@@ -57,6 +57,7 @@
     "scripts/lib/lfr/duty/uniform.luau",
     "scripts/lib/lfr/text/en.luau",
     "scripts/lib/lfr/ui/f4_menu.luau",
+	"scripts/lib/lfr/ui/hud.luau",
     "scripts/lib/lfr/ui/notices.luau",
     "scripts/lib/lfr/version.luau",
     "scripts/lib/lfr/world/car_parts.luau",

@@ -1,9 +1,10 @@
+--!strict
 -- Isolated renderer prototype. No native reads or controls are performed here.
 -- The caller must provide an immutable, game-thread-published snapshot.
 local Hud = {}
 
 -- An illustrative directional sweep, not a lamp readback.
-function Hud.approx_columns(direction, clock)
+function Hud.approx_columns(direction: any, clock: any): {boolean}?
     if direction == "off" then return {false, false, false, false, false, false} end
     if direction ~= "left" and direction ~= "right" and direction ~= "out" then return nil end
     if type(clock) ~= "number" or clock ~= clock or clock < 0 or clock == math.huge then return nil end
@@ -17,7 +18,7 @@ function Hud.approx_columns(direction, clock)
     return columns
 end
 
-function Hud.draw(ui, snapshot)
+function Hud.draw(ui: any, snapshot: {visible: boolean, lights: string, direction: string, clock: any}?)
 	if not snapshot or not snapshot.visible then
 		return
 	end
@@ -26,10 +27,10 @@ function Hud.draw(ui, snapshot)
 	local s = math.min(1.5, width / 300, height / 1080)
 	local x, y = width - 284 * s, height - 174 * s
 
-	local function rect(dx, dy, w, h, r, g, b, a)
+    local function rect(dx: number, dy: number, w: number, h: number, r: number, g: number, b: number, a: number)
 		ui.draw_rect(x + dx*s, y + dy*s, w*s, h*s, r, g, b, a, 4*s)
 	end
-	local function label(dx, dy, str, size, r, g, b, align)
+    local function label(dx: number, dy: number, str: string, size: number, r: number, g: number, b: number, align: number?)
 		ui.draw_text_px(x + dx*s, y + dy*s, str, size*s, r, g, b, 1, 1, align)
 	end
 
@@ -51,7 +52,7 @@ function Hud.draw(ui, snapshot)
 	local dirText = not known and "DIR ?" or (direction == "off" and "DIR OFF" or "DIRECTION")
 	label(12, 56, dirText, 11, 0.75, 0.78, 0.82, 0)
 
-	local function button(dx, title, active)
+    local function button(dx: number, title: string, active: boolean)
 		if active then
 			rect(dx, 74, 76, 26, 0.95, 0.62, 0.12, 1)
 			label(dx + 38, 79, title, 13, 0.08, 0.08, 0.08, 1)
@@ -77,7 +78,7 @@ function Hud.draw(ui, snapshot)
 end
 
 -- Capture only published LFR state, not a physical-lamp reading.
-function Hud.capture(now, vehicle)
+function Hud.capture(now: any, vehicle: any): {visible: boolean, lights: string, direction: string, clock: any}?
     if now == nil or not now.duty.on or not now.player.visible or now.player.ped == nil
         or vehicle == nil or now.lights.car ~= vehicle then
         return nil

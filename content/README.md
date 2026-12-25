@@ -1,0 +1,12 @@
+# Game content
+
+The offenses, the driver personalities and the lines spoken at a traffic stop. Edit these files, not the Luau ones made from them:
+
+    python3 -I tools/content.py          # writes scripts/lib/lfr/data/{offenses,personalities,stop_lines}.luau
+    python3 -I tools/content.py --check  # what CI runs: the content is sound and the Luau files are up to date
+
+- **IDs are permanent.** Code and, later, saved records point at them. Never rename one or use it again for something else. Text, numbers and the count of rows may change freely.
+- A line belongs to a `speaker` (`driver` or `officer`) and a `stage`. The mod asks for a stage by name, so lines for a stage it does not know yet do no harm.
+- `{offense}` in a line becomes the name of the offense in question. A line with it is only used when there is one.
+- `flee_chance`, `resist_chance`, `honesty` and `memory` are carried over but not used yet: every driver stops, and nobody remembers you after the game closes.
+- The statute references are not checked against the law. They stay here and do not go into the game.

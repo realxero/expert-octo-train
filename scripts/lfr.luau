@@ -61,6 +61,7 @@ Runner.add(require("lfr/duty/siren"))
 Runner.add(require("lfr/duty/glow"))
 Runner.add(require("lfr/duty/arrow"))
 Runner.add(require("lfr/duty/travel"))
+Runner.add(require("lfr/stop/stop"))
 Runner.add(require("lfr/ui/f4_menu"))
 Runner.add({ name = "keybinds", tick = Keybinds.tick }) -- last, so every module already listens
 

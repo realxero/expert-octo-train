@@ -18,7 +18,7 @@ local list: { Types.Binding } = {
     -- Step 2 gives LB+DPAD_DOWN to the computer, with duty inside; Alt+P stays.
     { id = "duty", key = "Alt+P", pad = "LB+DPAD_DOWN", ready = true },
     -- step 2: traffic stop
-    { id = "stop", key = "Alt+R", pad = "LB+DPAD_UP", ready = false },
+    { id = "stop", key = "Alt+R", pad = "LB+DPAD_UP", ready = true },
     { id = "computer", key = "Alt+C", pad = nil, ready = false },
     -- L3 is the horn; in a police car on duty it works the lights instead (duty/lights keeps the game off it).
     { id = "lights", key = "Q", pad = "L3", ready = true },

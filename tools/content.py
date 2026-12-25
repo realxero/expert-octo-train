@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Makes the Luau data in scripts/lib/lfr/data from the JSON in content/. Run from the repository's top folder.
+
+    python3 -I tools/content.py          write the files
+    python3 -I tools/content.py --check  only look: is the content sound, are the files up to date?
+"""
+import json
+import pathlib
+import re
+import sys
+
+ID = re.compile(r"lfr\.[a-z_]+(\.[a-z0-9_]+)+")
+ENFORCEMENT = {"warning", "citation", "arrest"}
+SEVERITY = {"infraction", "misdemeanor", "felony"}
+TRAITS = ("cooperation", "honesty", "patience", "flee_chance", "resist_chance")
+MAX_LINE = 160  # what fits in the game's tip box next to a second line
+PLACEHOLDERS = {"offense"}
+PLAIN = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u2026": "...", "\u00a0": " "})
+errors = []
+
+
+def load(name, key):
+    rows = json.loads(pathlib.Path("content", name).read_text(encoding="utf-8"))[key]
+    seen = set()
+    for row in rows:
+        i = row.get("id")
+        if not isinstance(i, str) or not ID.fullmatch(i):
+            errors.append(f"content/{name}: bad id {i!r}")
+        elif i in seen:
+            errors.append(f"content/{name}: {i} is there twice")
+        seen.add(i)
+    return rows
+
+
+def need(ok, row, what):
+    if not ok:
+        errors.append(f"{row.get('id')}: {what}")
+
+
+def number(v, low, high):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and low <= v <= high
+
+
+def text(v):
+    return isinstance(v, str) and v.strip() != "" and "\n" not in v
+
+
+def lua(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    return json.dumps(v.translate(PLAIN), ensure_ascii=False)
+
+
+def fields(pairs):
+    return "{ " + ", ".join(f"{k} = {v}" for k, v in pairs if v is not None) + " }"
+
+
+def write_module(kind, source, rows):
+    return (f"--!strict\n-- Made from content/{source} by tools/content.py. Change that file, not this one.\n"
+            f'local Types = require("lfr/core/types")\n\nlocal list: {{ Types.{kind} }} = {{\n'
+            + "".join(f"    {r},\n" for r in rows) + "}\n\nreturn list\n")
+
+
+def offenses():
+    out = []
+    for o in load("offenses.json", "offenses"):
+        fine, how = o.get("fine_range", {}), o.get("enforcement", [])
+        need(text(o.get("name")), o, "no name")
+        need(o.get("severity") in SEVERITY, o, f"severity {o.get('severity')!r}")
+        need(text(o.get("category")), o, "no category")
+        need(number(fine.get("min"), 0, 1e6) and number(fine.get("max"), fine.get("min") or 0, 1e6), o, "bad fine_range")
+        need(how and set(how) <= ENFORCEMENT, o, f"enforcement {how!r}")
+        need(o.get("arrest_allowed") == ("arrest" in how), o, "arrest_allowed and enforcement do not agree")
+        if errors:
+            continue
+        out.append(fields([("id", lua(o["id"])), ("name", lua(o["name"])), ("severity", lua(o["severity"])),
+                           ("category", lua(o["category"])), ("fine_min", lua(fine["min"])), ("fine_max", lua(fine["max"]))]
+                          + [(k, "true" if k in how else "false") for k in ("warning", "citation", "arrest")]))
+    return write_module("Offense", "offenses.json", out)
+
+
+def personalities():
+    out, ids = [], set()
+    for p in load("driver-personalities.json", "personalities"):
+        ids.add(p.get("id"))
+        traits = p.get("traits", {})
+        need(text(p.get("name")), p, "no name")
+        need(number(p.get("spawn_weight"), 0, 1e6), p, "bad spawn_weight")
+        for t in TRAITS:
+            need(number(traits.get(t), 0, 1), p, f"trait {t} is not 0 to 1")
+        if errors:
+            continue
+        out.append(fields([("id", lua(p["id"])), ("name", lua(p["name"])), ("weight", lua(p["spawn_weight"]))]
+                          + [(t, lua(traits[t])) for t in TRAITS]))
+    return write_module("Personality", "driver-personalities.json", out), ids
+
+
+def lines(known):
+    out = []
+    for x in load("traffic-stop-dialogue.json", "lines"):
+        speaker, who, tone = x.get("speaker"), x.get("personality_id"), x.get("tone")
+        need(speaker in ("driver", "officer"), x, f"speaker {speaker!r}")
+        need(text(x.get("stage")), x, "no stage")
+        need(who is None or who in known, x, f"no personality {who!r}")
+        need(speaker != "officer" or text(tone), x, "an officer line needs a tone")
+        need(x.get("repeat_context") in (None, "good", "bad"), x, "repeat_context")
+        need(text(x.get("text_en")) and len(x["text_en"]) <= MAX_LINE, x, f"no text, or longer than {MAX_LINE}")
+        odd = set(re.findall(r"\{(.*?)\}", x.get("text_en") or "")) - PLACEHOLDERS
+        need(not odd, x, f"unknown placeholder {odd}")
+        if errors:
+            continue
+        out.append(fields([("id", lua(x["id"])), ("speaker", lua(speaker)), ("stage", lua(x["stage"]))]
+                          + [(k, lua(v) if v else None) for k, v in
+                             (("personality", who), ("tone", tone), ("again", x["repeat_context"]))]
+                          + [("text", lua(x["text_en"]))]))
+    return write_module("Line", "traffic-stop-dialogue.json", out)
+
+
+made = {"offenses": offenses()}
+made["personalities"], known_ids = personalities()
+made["stop_lines"] = lines(known_ids)
+if not errors:
+    for name, body in made.items():
+        path = pathlib.Path(f"scripts/lib/lfr/data/{name}.luau")
+        if "--check" not in sys.argv[1:]:
+            path.write_text(body, encoding="utf-8", newline="\n")
+        elif not path.exists() or path.read_text(encoding="utf-8") != body:
+            errors.append(f"{path} does not match content/: run python3 -I tools/content.py")
+print("\n".join(errors) if errors else "content: " + ", ".join(f"{b.count('{ id = ')} {n}" for n, b in made.items()))
+sys.exit(1 if errors else 0)

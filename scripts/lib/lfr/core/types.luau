@@ -120,4 +120,52 @@ export type Weapon = {
     spare: boolean?, -- true: only for someone without a handgun
 }
 
+-- One row of data/offenses, made from content/.
+export type Offense = {
+    id: string,
+    name: string,
+    severity: string, -- "infraction", "misdemeanor" or "felony"
+    category: string,
+    fine_min: number,
+    fine_max: number,
+    warning: boolean, -- what an officer may do about it
+    citation: boolean,
+    arrest: boolean,
+}
+
+-- One row of data/personalities, made from content/.
+export type Personality = {
+    id: string,
+    name: string,
+    weight: number, -- how often it comes, relative to the others
+    cooperation: number,
+    honesty: number,
+    patience: number,
+    flee_chance: number,
+    resist_chance: number,
+}
+
+-- One row of data/stop_lines, made from content/.
+export type Line = {
+    id: string,
+    speaker: string, -- "driver" or "officer"
+    stage: string,
+    personality: string?, -- nil = anybody
+    tone: string?, -- officers only
+    again: string?, -- "good" or "bad": only for somebody who remembers you
+    text: string,
+}
+
+-- Who sits at the wheel of a stopped car. Made up when you stop them; a guess at nothing in the game.
+export type Person = {
+    name: string,
+    age: number,
+    personality: string,
+    license: string, -- the id of a text
+    registration: string,
+    insurance: string,
+    visible: { string }, -- offenses you see at the window
+    papers: { string }, -- offenses the papers show
+}
+
 return {}

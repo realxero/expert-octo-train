@@ -28,5 +28,8 @@ cp "$vise"/scripts/lib/*.luau "$tmp/mod/scripts/lib/"
 echo "== Text ids, file sizes, mods.json"
 python3 -I tools/check-files.py || fail=1
 
+echo "== Game content"
+python3 -I tools/content.py --check || fail=1
+
 if [ "$fail" -ne 0 ]; then echo "Checks FAILED"; exit 1; fi
 echo "All checks passed"

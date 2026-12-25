@@ -1,0 +1,2199 @@
+{
+  "schema_version": "1.0.0",
+  "status": "draft_for_review",
+  "language": "en",
+  "notes": [
+    "Permanent IDs must not be reused. Officer personality_id is null because officer lines are shared across driver personalities; tone selects officer delivery.",
+    "Repeat context is good or bad only when same officer and person identity and prior treatment are confirmed; otherwise use ordinary approach.",
+    "Lines are alternatives, not a sequence. Select only when stage and context apply; arrest lines require independently established authority."
+  ],
+  "lines": [
+    {
+      "id": "lfr.dialogue.driver.friendly.approach.any.01",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Morning, officer!"
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.approach.any.02",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Hey there, everything alright?"
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.approach.any.03",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Good afternoon. What can I do for you?"
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.id_request.any.01",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Sure, my wallet is right here."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.id_request.any.02",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Absolutely. May I reach into my bag?"
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.id_request.any.03",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Of course, give me a second."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.questioning.any.01",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Happy to explain."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.questioning.any.02",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Sure, what would you like to know?"
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.questioning.any.03",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'll tell you what I remember."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.warning.any.01",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Thanks for giving me a break."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.warning.any.02",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I appreciate the heads up."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.warning.any.03",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "That's a relief. I'll be careful."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.citation.any.01",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Fair enough. Where do I pay?"
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.citation.any.02",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Thanks for explaining the paperwork."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.citation.any.03",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Well, there goes my lunch budget."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.arrest.any.01",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Oh. What happens now?"
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.arrest.any.02",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Alright, tell me where to stand."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.arrest.any.03",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Can I let my family know?"
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.release.any.01",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Thanks, officer. Stay safe."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.release.any.02",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Hope the rest of your shift goes smoothly."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.release.any.03",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Take care. I'll watch the road."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.repeat_encounter.good.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "Hey, good to see you again."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.repeat_encounter.good.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "You were decent with me last time."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.repeat_encounter.good.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "Small world! Hope your shift's going well."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.repeat_encounter.bad.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "I remember you. Last time was rough."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.repeat_encounter.bad.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "Can we keep things civil today?"
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.repeat_encounter.bad.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "I hope this goes better than before."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.approach.any.01",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Oh, hi. Am I in trouble?"
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.approach.any.02",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Sorry, I'm a little shaky."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.approach.any.03",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Is here okay? Should I move?"
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.id_request.any.01",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "It's in my wallet. Can I reach?"
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.id_request.any.02",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "One second, my hands are shaking."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.id_request.any.03",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I have it somewhere. Please give me a moment."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.questioning.any.01",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Could you repeat that, please?"
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.questioning.any.02",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'm trying to remember exactly."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.questioning.any.03",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Sorry, I get nervous around uniforms."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.warning.any.01",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Really? Thank goodness."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.warning.any.02",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Okay. I'll be more careful."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.warning.any.03",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "My heart can finally slow down."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.citation.any.01",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Is this going on my record?"
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.citation.any.02",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "What do I do with this?"
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.citation.any.03",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Okay. When is it due?"
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.arrest.any.01",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Wait, I'm being arrested?"
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.arrest.any.02",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Please tell me what to do next."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.arrest.any.03",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I need a second to understand."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.release.any.01",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I can go now, right?"
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.release.any.02",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Thank you. Sorry about the nerves."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.release.any.03",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Okay, I'll pull out carefully."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.repeat_encounter.good.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "Oh, it's you. That helps, actually."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.repeat_encounter.good.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "You were patient with me before."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.repeat_encounter.good.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "I remember you. I'm a little calmer now."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.repeat_encounter.bad.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "Oh no, not again."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.repeat_encounter.bad.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "Last time really shook me up."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.repeat_encounter.bad.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "Please explain things slowly this time."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.approach.any.01",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Seriously? What's the problem now?"
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.approach.any.02",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Great. Just what I needed today."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.approach.any.03",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Alright, let's hear it."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.id_request.any.01",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Fine. It's in my pocket."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.id_request.any.02",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Tell me when I can reach for it."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.id_request.any.03",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Here. Anything else?"
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.questioning.any.01",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "What's that got to do with this?"
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.questioning.any.02",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'm not answering that one."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.questioning.any.03",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Ask me something relevant, then."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.warning.any.01",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Fine. Are we finished?"
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.warning.any.02",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "At least that's settled."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.warning.any.03",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'll take the warning and move on."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.citation.any.01",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "You've got to be kidding me."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.citation.any.02",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'll contest this properly."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.citation.any.03",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Fine, give me the paperwork."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.arrest.any.01",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I disagree. Tell me what you need me to do."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.arrest.any.02",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'm not happy about this."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.arrest.any.03",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "What's the reason for the arrest?"
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.release.any.01",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Finally. Have a day."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.release.any.02",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "We're done? Good."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.release.any.03",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Alright, I'm leaving when it's clear."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.repeat_encounter.good.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "You were fair last time, I'll give you that."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.repeat_encounter.good.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "At least I know who I'm dealing with."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.repeat_encounter.good.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "Okay, you handled it alright before."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.repeat_encounter.bad.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "You again? Fantastic."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.repeat_encounter.bad.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "Last time was a mess."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.repeat_encounter.bad.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "Don't talk down to me like before."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.approach.any.01",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Hello."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.approach.any.02",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Evening, officer."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.approach.any.03",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'm listening."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.id_request.any.01",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "It's in the console. May I reach?"
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.id_request.any.02",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Here you go."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.id_request.any.03",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "One moment, please."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.questioning.any.01",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'd rather not discuss that."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.questioning.any.02",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "That's all I remember."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.questioning.any.03",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Could you be more specific?"
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.warning.any.01",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Understood."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.warning.any.02",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Thank you for the warning."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.warning.any.03",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'll keep that in mind."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.citation.any.01",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Where are the instructions?"
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.citation.any.02",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'll read it."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.citation.any.03",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Understood. Thank you."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.arrest.any.01",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "What happens next?"
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.arrest.any.02",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'll follow your instructions."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.arrest.any.03",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "May I ask why?"
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.release.any.01",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Thank you. Goodbye."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.release.any.02",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Understood. I'm leaving now."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.release.any.03",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Have a safe shift."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.repeat_encounter.good.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "I remember you."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.repeat_encounter.good.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "Last time was straightforward."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.repeat_encounter.good.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "Good to see a familiar face."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.repeat_encounter.bad.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "I remember how that went."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.repeat_encounter.bad.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "I'd prefer fewer comments today."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.repeat_encounter.bad.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "Let's keep this professional."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.approach.any.01",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'm running late, officer."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.approach.any.02",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Of course, today of all days."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.approach.any.03",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Is this going to take long?"
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.id_request.any.01",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Wallet's right here. May I grab it?"
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.id_request.any.02",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Sure, let me get everything together."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.id_request.any.03",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I can have that ready in a second."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.questioning.any.01",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Can we keep this brief?"
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.questioning.any.02",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I've got somewhere to be, but go ahead."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.questioning.any.03",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Sorry, my mind's on the clock."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.warning.any.01",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Thank you. I'll make up time later, safely."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.warning.any.02",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "That's a relief. I can still make it."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.warning.any.03",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Appreciate it. I'll slow down."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.citation.any.01",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Can I handle the paperwork later?"
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.citation.any.02",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Where's the payment deadline?"
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.citation.any.03",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Well, there goes my appointment."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.arrest.any.01",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Can someone notify my work?"
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.arrest.any.02",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I need to cancel an appointment."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.arrest.any.03",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Okay. What happens to my car?"
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.release.any.01",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Thanks. I'll wait for a gap."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.release.any.02",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Appreciate it. I'm already late."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.release.any.03",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Time to reschedule my whole morning."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.repeat_encounter.good.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "You kept things moving last time."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.repeat_encounter.good.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "Hey, we met before. You were efficient."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.repeat_encounter.good.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "Glad it's you. Last time was straightforward."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.repeat_encounter.bad.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "Last time cost me half my afternoon."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.repeat_encounter.bad.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "Please don't drag this out again."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.repeat_encounter.bad.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "I've already missed enough appointments."
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.approach.any.01",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Hello. Was I supposed to stop somewhere else?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.approach.any.02",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Should I turn the engine off?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.approach.any.03",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Oh, were those lights for me?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.id_request.any.01",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "My license first, or the registration?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.id_request.any.02",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Can I open the glove box now?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.id_request.any.03",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Which card do you need again?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.questioning.any.01",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Sorry, what does that mean?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.questioning.any.02",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Could you ask that another way?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.questioning.any.03",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'm not sure I understood the question."
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.warning.any.01",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "So that's a warning, not a ticket?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.warning.any.02",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Okay, I think I understand now."
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.warning.any.03",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Thank you for explaining it."
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.citation.any.01",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Which part tells me what to do?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.citation.any.02",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Do I keep this whole sheet?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.citation.any.03",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Could you explain the next step?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.arrest.any.01",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Am I supposed to get out now?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.arrest.any.02",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Could you give me one instruction at a time?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.arrest.any.03",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Where are we going after this?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.release.any.01",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "So I can drive away now?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.release.any.02",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Okay, mirror first, then traffic."
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.release.any.03",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Thanks. I think I've got it."
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.repeat_encounter.good.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "Oh, you explained everything last time."
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.repeat_encounter.good.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "I remember your face, I think."
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.repeat_encounter.good.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "You helped me understand the paperwork before."
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.repeat_encounter.bad.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "Last time I left more confused than before."
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.repeat_encounter.bad.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "Could we go slower than last time?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.repeat_encounter.bad.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "I hope I understand what's happening today."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.approach.any.01",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Well, this wasn't on my itinerary."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.approach.any.02",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Hello, officer. Lovely day for an unexpected meeting."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.approach.any.03",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I promise the coffee's more interesting than I am."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.id_request.any.01",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Certainly. May I retrieve my wallet?"
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.id_request.any.02",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "One license, coming right up."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.id_request.any.03",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Let me find the least embarrassing photo in here."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.questioning.any.01",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "That's a fair question."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.questioning.any.02",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I could tell a long story, but I'll spare you."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.questioning.any.03",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Alright, here's what I remember."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.warning.any.01",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Much appreciated. I'll retire my comedy routine now."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.warning.any.02",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "You've made my afternoon considerably better."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.warning.any.03",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "A warning I can live with. Thank you."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.citation.any.01",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Any chance you'd reconsider?"
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.citation.any.02",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "That's an expensive little souvenir."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.citation.any.03",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'll save my objections for the proper place."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.arrest.any.01",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Alright, jokes aside. What's next?"
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.arrest.any.02",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I understand. Please explain the process."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.arrest.any.03",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Can I arrange for someone to collect my car?"
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.release.any.01",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Thanks. May your coffee stay hot."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.release.any.02",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'll leave the road clear for you."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.release.any.03",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Take care. No encore performance today."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.repeat_encounter.good.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "Our paths cross again. You were fair before."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.repeat_encounter.good.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "Hello again! Last time was refreshingly civil."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.repeat_encounter.good.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "I remember you. No complaints about last time."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.repeat_encounter.bad.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "Ah, our previous meeting wasn't exactly charming."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.repeat_encounter.bad.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "Can we skip the unpleasant part this time?"
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.repeat_encounter.bad.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "I'd prefer a fresh start after last time."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.approach.any.01",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Good afternoon. What's the reason for the stop?"
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.approach.any.02",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "My hands are visible. What do you need?"
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.approach.any.03",
+      "speaker": "driver",
+      "stage": "approach",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Officer, please explain the stop."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.id_request.any.01",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "My license is in my wallet. May I retrieve it?"
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.id_request.any.02",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I have the documents ready."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.id_request.any.03",
+      "speaker": "driver",
+      "stage": "id_request",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Please confirm which documents you need."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.questioning.any.01",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Is that information required?"
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.questioning.any.02",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'd prefer not to answer optional questions."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.questioning.any.03",
+      "speaker": "driver",
+      "stage": "questioning",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Could you clarify the scope of your question?"
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.warning.any.01",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Understood. Is any further action required?"
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.warning.any.02",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Thank you for explaining your decision."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.warning.any.03",
+      "speaker": "driver",
+      "stage": "warning",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'll take note of that."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.citation.any.01",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Where are the instructions for contesting this?"
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.citation.any.02",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "May I confirm the stated reason?"
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.citation.any.03",
+      "speaker": "driver",
+      "stage": "citation",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'll review the paperwork carefully."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.arrest.any.01",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Please state the basis for the arrest."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.arrest.any.02",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I understand. I would like legal counsel."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.arrest.any.03",
+      "speaker": "driver",
+      "stage": "arrest",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'll comply with clear instructions."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.release.any.01",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Am I free to leave?"
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.release.any.02",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Understood. I'll rejoin traffic safely."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.release.any.03",
+      "speaker": "driver",
+      "stage": "release",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Thank you for confirming the stop is complete."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.repeat_encounter.good.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "You explained the process clearly last time."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.repeat_encounter.good.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "I recall our previous encounter was professional."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.repeat_encounter.good.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": "good",
+      "text_en": "Good afternoon again. I appreciate consistency."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.repeat_encounter.bad.01",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "Last time the explanation was unclear."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.repeat_encounter.bad.02",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "I'd like a clear account of today's stop."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.repeat_encounter.bad.03",
+      "speaker": "driver",
+      "stage": "repeat_encounter",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": "bad",
+      "text_en": "Please keep this encounter professional."
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.approach.any.01",
+      "speaker": "officer",
+      "stage": "approach",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "Hello there. Let me explain why I stopped you."
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.id_request.any.01",
+      "speaker": "officer",
+      "stage": "id_request",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "May I see your license and registration, please?"
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.questioning.any.01",
+      "speaker": "officer",
+      "stage": "questioning",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "Could you tell me what happened?"
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.warning.any.01",
+      "speaker": "officer",
+      "stage": "warning",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "I’m issuing a warning today. Please drive carefully."
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.citation.any.01",
+      "speaker": "officer",
+      "stage": "citation",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "I’m issuing a citation. Let me explain your options."
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.arrest.any.01",
+      "speaker": "officer",
+      "stage": "arrest",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "You’re under arrest. I’ll explain what happens next."
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.release.any.01",
+      "speaker": "officer",
+      "stage": "release",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "You’re free to go. Take care pulling out."
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.repeat_encounter.good.01",
+      "speaker": "officer",
+      "stage": "repeat_encounter",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": "good",
+      "text_en": "Good to see you again. Let’s handle today’s stop."
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.repeat_encounter.bad.01",
+      "speaker": "officer",
+      "stage": "repeat_encounter",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": "bad",
+      "text_en": "I know last time was difficult. Let’s keep this respectful."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.approach.any.01",
+      "speaker": "officer",
+      "stage": "approach",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "Hello. I’ll explain the reason for this stop."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.id_request.any.01",
+      "speaker": "officer",
+      "stage": "id_request",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "Please provide your license and registration."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.questioning.any.01",
+      "speaker": "officer",
+      "stage": "questioning",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "Can you describe what happened?"
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.warning.any.01",
+      "speaker": "officer",
+      "stage": "warning",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "This is a warning. No citation is being issued."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.citation.any.01",
+      "speaker": "officer",
+      "stage": "citation",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "This citation includes instructions for responding."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.arrest.any.01",
+      "speaker": "officer",
+      "stage": "arrest",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "You are under arrest. Listen to the next instructions."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.release.any.01",
+      "speaker": "officer",
+      "stage": "release",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "The stop is complete. You may leave when safe."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.repeat_encounter.good.01",
+      "speaker": "officer",
+      "stage": "repeat_encounter",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": "good",
+      "text_en": "I recognize you from a previous stop."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.repeat_encounter.bad.01",
+      "speaker": "officer",
+      "stage": "repeat_encounter",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": "bad",
+      "text_en": "We’ve met before. I’ll explain today’s stop."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.approach.any.01",
+      "speaker": "officer",
+      "stage": "approach",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "Keep your hands visible, please. I’ll explain the stop."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.id_request.any.01",
+      "speaker": "officer",
+      "stage": "id_request",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "Provide your license and registration. Tell me before reaching."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.questioning.any.01",
+      "speaker": "officer",
+      "stage": "questioning",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "Please let me finish the question."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.warning.any.01",
+      "speaker": "officer",
+      "stage": "warning",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "This is a warning. Follow the traffic rules."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.citation.any.01",
+      "speaker": "officer",
+      "stage": "citation",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "I’m issuing a citation. Review the instructions provided."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.arrest.any.01",
+      "speaker": "officer",
+      "stage": "arrest",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "You are under arrest. Follow my instructions one at a time."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.release.any.01",
+      "speaker": "officer",
+      "stage": "release",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "You are free to leave. Check traffic before moving."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.repeat_encounter.good.01",
+      "speaker": "officer",
+      "stage": "repeat_encounter",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": "good",
+      "text_en": "We’ve met before. Focus on today’s stop, please."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.repeat_encounter.bad.01",
+      "speaker": "officer",
+      "stage": "repeat_encounter",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": "bad",
+      "text_en": "We’ve met before. Keep this encounter civil, please."
+    }
+  ]
+}

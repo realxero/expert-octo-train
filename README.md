@@ -2,7 +2,7 @@
 
 A free police mod for **GTA VI on PC**, in the spirit of LSPDFR, built on [VISE](https://github.com/letilav0/VISE). This is the rewrite: English throughout, small modules, and an in-car computer at its centre.
 
-It is built step by step. **Here so far:** going on and off duty, at the station door or anywhere, with a uniform, duty weapons and a patrol car. Next is the traffic stop.
+It is built step by step. **Here so far:** going on and off duty, at the station door or anywhere, with a uniform, duty weapons and a patrol car. The traffic stop is here as a first version: pull over, talk, papers, warnings and citations. **It has not been tried in the game yet.**
 
 | Step | What it brings |
 | --- | --- |
@@ -29,6 +29,7 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 | | Keyboard | Controller |
 | --- | --- | --- |
 | Go on or off duty | Alt+P | LB + D-pad Down |
+| Pull over the car ahead, or let it go | Alt+R | LB + D-pad Up |
 | Light bar on or off (no siren) | Q | tap L3 |
 | Light bar and siren together, on or off | F4 page | hold L3 |
 | Siren chirp | Shift+G | tap L3 twice |
@@ -38,6 +39,14 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 | Hazard lights, the light bar runs outwards | | tap D-pad Down twice |
 | Next light bar pattern | Shift+Q | F4 page |
 | Duty and settings | F4 → Extensions & Custom Menus → LFR 1 to 4 | the same menu |
+
+## Traffic stop
+
+1. On duty and at the wheel, get right behind a car, closer than 150 feet, and press Alt+R. A red marker shows which car it is. It drives to the right and stops.
+2. Get out, walk up to the driver and press TALK. In the list you ask for the papers, ask what happened, give a warning, write a citation for anything you found, and choose your tone.
+3. *Let the driver go* ends the stop. Alt+R does so at any moment, and so do the end of your shift and driving far away.
+
+Every driver stops: those who flee, searches and arrests come later. What somebody did and who they are is made up when you stop them, and forgotten when the game closes. The game does not tell the speed limit, so speeding only counts from 85 mph. The offenses, the kinds of drivers and what they say are in [content](content/README.md).
 
 ## Your shift
 

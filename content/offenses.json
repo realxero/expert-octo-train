@@ -1,0 +1,1180 @@
+{
+  "schema_version": "1.2.0",
+  "status": "draft_for_review",
+  "notes": [
+    "Original fictional gameplay content. All fines are game balance values, not Florida statutory penalties. Criminal fines are potential court outcomes, not roadside citations.",
+    "Arrest eligibility is a gameplay flag, not legal authority; require probable cause, lawful process and applicable exceptions. Infraction alone never authorizes arrest in this model.",
+    "Evidence lists are investigative prompts, not automatic proof. Check defenses, exceptions and contradictory evidence. Personality, silence or nervousness alone never establish guilt.",
+    "Official Florida statute index located, but individual section text could not be verified in this session. All section references, classifications and links require review.",
+    "IDs are permanent; do not reuse retired IDs. No runtime integration is implied.",
+    "Outstanding warrants are person-record flags, not offenses; a confirmed active applicable warrant may independently authorize arrest after identity and validity checks.",
+    "Enforcement lists are gameplay options, not legal authority. Criminal citation means an eligible summons or notice to appear, not a roadside criminal fine.",
+    "Drug possession models a selected felony-level controlled-substance scenario, not all substances or quantities. Concealed firearm offense models prohibited carry, not lawful permitless carry. Insurance and suspension entries model selected basic scenarios; statutory classifications remain unverified.",
+    "Felony and DUI scenarios are arrest-only gameplay options when legal prerequisites are met; otherwise do not enforce the unsupported charge."
+  ],
+  "offenses": [
+    {
+      "id": "lfr.offense.speeding",
+      "name": "Speeding",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 75,
+        "max": 300,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Measured speed",
+        "applicable speed limit",
+        "driver identification"
+      ],
+      "statute": {
+        "section": "316.183",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.183.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.red_light",
+      "name": "Running a red light",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 100,
+        "max": 250,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Signal phase at entry",
+        "vehicle crossing stop line"
+      ],
+      "statute": {
+        "section": "316.075",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.075.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.stop_sign",
+      "name": "Running a stop sign",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 75,
+        "max": 175,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Posted stop sign",
+        "observed failure to stop"
+      ],
+      "statute": {
+        "section": "316.123",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.123.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.careless_driving",
+      "name": "Careless driving",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 100,
+        "max": 300,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Specific unsafe driving conduct",
+        "road and traffic conditions"
+      ],
+      "statute": {
+        "section": "316.1925",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.1925.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.unsafe_lane_change",
+      "name": "Unsafe lane change",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 75,
+        "max": 175,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Lane movement",
+        "nearby traffic",
+        "unsafe clearance"
+      ],
+      "statute": {
+        "section": "316.089",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.089.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.no_signal",
+      "name": "Failure to signal",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 50,
+        "max": 125,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Turn or lane movement",
+        "missing required signal",
+        "affected traffic"
+      ],
+      "statute": {
+        "section": "316.155",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.155.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.following_close",
+      "name": "Following too closely",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 75,
+        "max": 175,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Following distance",
+        "speed",
+        "traffic conditions"
+      ],
+      "statute": {
+        "section": "316.0895",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.0895.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.wrong_way",
+      "name": "Wrong-way driving",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 100,
+        "max": 300,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Road direction designation",
+        "observed travel direction"
+      ],
+      "statute": {
+        "section": "316.088",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.088.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.failure_yield",
+      "name": "Failure to yield at intersection",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 75,
+        "max": 200,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Intersection layout",
+        "conflicting traffic",
+        "right-of-way facts"
+      ],
+      "statute": {
+        "section": "316.121",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.121.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.pedestrian_yield",
+      "name": "Failure to yield to pedestrian",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 100,
+        "max": 250,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Pedestrian location",
+        "crossing conditions",
+        "driver conduct"
+      ],
+      "statute": {
+        "section": "316.130",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.130.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.move_over",
+      "name": "Failure to move over or slow down",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 100,
+        "max": 250,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Qualifying roadside vehicle",
+        "lane availability",
+        "speed and clearance"
+      ],
+      "statute": {
+        "section": "316.126",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.126.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.school_bus",
+      "name": "Passing stopped school bus",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 200,
+        "max": 500,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Bus stop signal",
+        "passing movement",
+        "roadway divider configuration"
+      ],
+      "statute": {
+        "section": "316.172",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.172.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.seat_belt",
+      "name": "Seat belt violation",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 30,
+        "max": 100,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Unrestrained covered occupant",
+        "vehicle movement",
+        "applicable exceptions"
+      ],
+      "statute": {
+        "section": "316.614",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.614.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "equipment",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.texting",
+      "name": "Texting while driving",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 50,
+        "max": 150,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Observed prohibited device use while operating vehicle",
+        "applicable exceptions"
+      ],
+      "statute": {
+        "section": "316.305",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.305.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.headlights",
+      "name": "Required headlights not used",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 50,
+        "max": 125,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Lighting or weather conditions",
+        "vehicle operation",
+        "lamps not illuminated"
+      ],
+      "statute": {
+        "section": "316.217",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.217.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "equipment",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.defective_lamps",
+      "name": "Defective rear lamps",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 40,
+        "max": 125,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Inspection of required rear lamps",
+        "vehicle operation"
+      ],
+      "statute": {
+        "section": "316.221",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.221.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "equipment",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.illegal_parking",
+      "name": "Prohibited parking",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 35,
+        "max": 100,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Vehicle position",
+        "prohibited location",
+        "applicable signs or markings"
+      ],
+      "statute": {
+        "section": "316.1945",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.1945.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.open_container",
+      "name": "Open alcohol container in vehicle",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 50,
+        "max": 150,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Open container",
+        "occupant possession or control",
+        "vehicle location",
+        "exceptions"
+      ],
+      "statute": {
+        "section": "316.1936",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.1936.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "impaired",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.expired_registration",
+      "name": "Expired registration, six months or less",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 50,
+        "max": 150,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Registration record",
+        "expiration date",
+        "vehicle operation"
+      ],
+      "statute": {
+        "section": "320.07",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0320/Sections/0320.07.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "documents",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.license_not_carried",
+      "name": "Driver license not carried",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 25,
+        "max": 75,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Driver identity",
+        "valid license record",
+        "failure to display required license"
+      ],
+      "statute": {
+        "section": "322.15",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0322/Sections/0322.15.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "documents",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.no_insurance_proof",
+      "name": "Failure to provide insurance proof",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 50,
+        "max": 150,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Required proof not provided",
+        "vehicle and policy records",
+        "distinguish missing proof from no coverage"
+      ],
+      "statute": {
+        "section": "316.646",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.646.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "documents",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.reckless_driving",
+      "name": "Reckless driving, basic offense",
+      "severity": "misdemeanor",
+      "fine_range": {
+        "min": 250,
+        "max": 500,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Specific conduct showing willful or wanton disregard for safety",
+        "driver identity"
+      ],
+      "statute": {
+        "section": "316.192",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.192.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "citation",
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.street_racing",
+      "name": "Street racing, driver participation",
+      "severity": "misdemeanor",
+      "fine_range": {
+        "min": 500,
+        "max": 1000,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Observed qualifying race or competition",
+        "driver participation",
+        "location"
+      ],
+      "statute": {
+        "section": "316.191",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.191.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "citation",
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.dui",
+      "name": "Driving under the influence, basic offense",
+      "severity": "misdemeanor",
+      "fine_range": {
+        "min": 500,
+        "max": 1000,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Driving or actual physical control",
+        "impairment observations or valid chemical test",
+        "identity"
+      ],
+      "statute": {
+        "section": "316.193",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.193.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "impaired",
+      "enforcement": [
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.no_license",
+      "name": "Driving without valid license, basic offense",
+      "severity": "misdemeanor",
+      "fine_range": {
+        "min": 100,
+        "max": 500,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Driver identity",
+        "operation",
+        "licensing record",
+        "applicable exemptions"
+      ],
+      "statute": {
+        "section": "322.03",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0322/Sections/0322.03.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "documents",
+      "enforcement": [
+        "citation",
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.suspended_license",
+      "name": "Knowingly driving with suspended license",
+      "severity": "misdemeanor",
+      "fine_range": {
+        "min": 150,
+        "max": 500,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Driver identity",
+        "operation",
+        "suspension record",
+        "evidence of knowledge"
+      ],
+      "statute": {
+        "section": "322.34",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0322/Sections/0322.34.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "documents",
+      "enforcement": [
+        "citation",
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.hit_run_property",
+      "name": "Leaving crash involving attended property damage",
+      "severity": "misdemeanor",
+      "fine_range": {
+        "min": 200,
+        "max": 500,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Crash involvement",
+        "property damage",
+        "failure to stop or fulfill duties"
+      ],
+      "statute": {
+        "section": "316.061",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.061.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "citation",
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.hit_run_injury",
+      "name": "Leaving crash involving nonfatal injury",
+      "severity": "felony",
+      "fine_range": {
+        "min": 500,
+        "max": 5000,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Crash involvement",
+        "injury",
+        "evidence of required duties and failure to remain"
+      ],
+      "statute": {
+        "section": "316.027",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.027.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.fleeing",
+      "name": "Fleeing or attempting to elude police",
+      "severity": "felony",
+      "fine_range": {
+        "min": 500,
+        "max": 5000,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Lawful stop order",
+        "driver awareness",
+        "intentional flight",
+        "applicable statutory circumstances"
+      ],
+      "statute": {
+        "section": "316.1935",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.1935.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "moving",
+      "enforcement": [
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.assault",
+      "name": "Simple assault",
+      "severity": "misdemeanor",
+      "fine_range": {
+        "min": 100,
+        "max": 500,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Intentional unlawful threat",
+        "apparent ability",
+        "well-founded fear of imminent violence"
+      ],
+      "statute": {
+        "section": "784.011",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0784/Sections/0784.011.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "violent",
+      "enforcement": [
+        "citation",
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.battery",
+      "name": "Simple battery",
+      "severity": "misdemeanor",
+      "fine_range": {
+        "min": 150,
+        "max": 1000,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Intentional unwanted touching or striking, or intentional bodily harm",
+        "identity",
+        "defenses"
+      ],
+      "statute": {
+        "section": "784.03",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0784/Sections/0784.03.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "violent",
+      "enforcement": [
+        "citation",
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.aggravated_battery",
+      "name": "Aggravated battery involving serious injury",
+      "severity": "felony",
+      "fine_range": {
+        "min": 500,
+        "max": 5000,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Battery evidence",
+        "qualifying serious injury and intent",
+        "medical or witness evidence"
+      ],
+      "statute": {
+        "section": "784.045",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0784/Sections/0784.045.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "violent",
+      "enforcement": [
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.petit_theft",
+      "name": "Petit theft, low-value first offense",
+      "severity": "misdemeanor",
+      "fine_range": {
+        "min": 100,
+        "max": 500,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Property ownership",
+        "value",
+        "unauthorized taking or use",
+        "intent to deprive"
+      ],
+      "statute": {
+        "section": "812.014",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0800-0899/0812/Sections/0812.014.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "property",
+      "enforcement": [
+        "citation",
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.vehicle_theft",
+      "name": "Motor vehicle theft",
+      "severity": "felony",
+      "fine_range": {
+        "min": 500,
+        "max": 5000,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Vehicle ownership",
+        "unauthorized taking or use",
+        "intent to deprive",
+        "identity"
+      ],
+      "statute": {
+        "section": "812.014",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0800-0899/0812/Sections/0812.014.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "property",
+      "enforcement": [
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.burglary",
+      "name": "Burglary of unoccupied structure, basic offense",
+      "severity": "felony",
+      "fine_range": {
+        "min": 500,
+        "max": 5000,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Unauthorized entry or qualifying remaining",
+        "intent to commit offense",
+        "occupancy and permission facts"
+      ],
+      "statute": {
+        "section": "810.02",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0800-0899/0810/Sections/0810.02.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "property",
+      "enforcement": [
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.trespass",
+      "name": "Trespass on property other than structure or conveyance, basic offense",
+      "severity": "misdemeanor",
+      "fine_range": {
+        "min": 100,
+        "max": 500,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Property boundaries",
+        "lack of authorization",
+        "legally sufficient notice",
+        "presence"
+      ],
+      "statute": {
+        "section": "810.09",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0800-0899/0810/Sections/0810.09.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "property",
+      "enforcement": [
+        "citation",
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.criminal_mischief",
+      "name": "Criminal mischief, low-value damage",
+      "severity": "misdemeanor",
+      "fine_range": {
+        "min": 100,
+        "max": 500,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Property belonging to another",
+        "willful malicious damage",
+        "repair value",
+        "identity"
+      ],
+      "statute": {
+        "section": "806.13",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0800-0899/0806/Sections/0806.13.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "property",
+      "enforcement": [
+        "citation",
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.resist_nonviolent",
+      "name": "Resisting officer without violence",
+      "severity": "misdemeanor",
+      "fine_range": {
+        "min": 100,
+        "max": 1000,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Lawful execution of duty",
+        "specific obstructive conduct",
+        "identity",
+        "not mere criticism or silence"
+      ],
+      "statute": {
+        "section": "843.02",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0800-0899/0843/Sections/0843.02.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "public order",
+      "enforcement": [
+        "citation",
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.resist_violent",
+      "name": "Resisting officer with violence",
+      "severity": "felony",
+      "fine_range": {
+        "min": 500,
+        "max": 5000,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Lawful execution of duty",
+        "knowing resistance with violence or threat",
+        "identity"
+      ],
+      "statute": {
+        "section": "843.01",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0800-0899/0843/Sections/0843.01.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "violent",
+      "enforcement": [
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.disorderly",
+      "name": "Disorderly conduct, basic offense",
+      "severity": "misdemeanor",
+      "fine_range": {
+        "min": 50,
+        "max": 500,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Specific qualifying disruptive conduct",
+        "context",
+        "distinguish protected speech"
+      ],
+      "statute": {
+        "section": "877.03",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0800-0899/0877/Sections/0877.03.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "public order",
+      "enforcement": [
+        "citation",
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.drug_possession",
+      "name": "Drug possession",
+      "severity": "felony",
+      "fine_range": {
+        "min": 250,
+        "max": 2500,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Identified controlled substance and applicable quantity",
+        "Knowing possession or control supported by evidence",
+        "No applicable prescription or authorization; lawful recovery and reliable identification"
+      ],
+      "statute": {
+        "section": "893.13",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0800-0899/0893/Sections/0893.13.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "drugs",
+      "enforcement": [
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.unlawful_concealed_firearm",
+      "name": "Unlawfully carrying a concealed firearm",
+      "severity": "felony",
+      "fine_range": {
+        "min": 500,
+        "max": 2500,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Concealed firearm and knowing carry",
+        "Facts establishing ineligibility for lawful concealed carry",
+        "Applicable exceptions checked; absence of a permit alone is insufficient"
+      ],
+      "statute": {
+        "section": "790.01",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0700-0799/0790/Sections/0790.01.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "weapons",
+      "enforcement": [
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.false_name",
+      "name": "Giving police a false name",
+      "severity": "misdemeanor",
+      "fine_range": {
+        "min": 100,
+        "max": 500,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "False identifying information knowingly given",
+        "Lawful arrest or detention",
+        "Reliable identity comparison; distinguish mistake or silence"
+      ],
+      "statute": {
+        "section": "901.36",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0900-0999/0901/Sections/0901.36.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "public order",
+      "enforcement": [
+        "citation",
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.no_insurance_coverage",
+      "name": "Driving without insurance coverage",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 100,
+        "max": 300,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Operation of vehicle subject to coverage requirement",
+        "Reliable confirmation required coverage was absent at time of operation",
+        "Check exemptions and distinguish missing proof from missing coverage"
+      ],
+      "statute": {
+        "section": "316.646",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0316/Sections/0316.646.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "documents",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    },
+    {
+      "id": "lfr.offense.suspended_license_unaware",
+      "name": "Driving on a suspended license without knowing it",
+      "severity": "infraction",
+      "fine_range": {
+        "min": 75,
+        "max": 200,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": false,
+      "evidence_needed": [
+        "Driver identity and operation",
+        "Confirmed active suspension or revocation",
+        "No established knowledge of suspension; check notice and statutory exceptions"
+      ],
+      "statute": {
+        "section": "322.34",
+        "url": "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0300-0399/0322/Sections/0322.34.html",
+        "verification_status": "unverified_section_text"
+      },
+      "category": "documents",
+      "enforcement": [
+        "warning",
+        "citation"
+      ]
+    }
+  ]
+}

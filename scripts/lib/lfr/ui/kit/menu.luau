@@ -2,7 +2,7 @@
 local Theme = require("lfr/ui/kit/theme")
 local Paint = require("lfr/ui/kit/paint")
 local Menu = {}
-export type Row = {id: string, label: string, help: string?, kind: string, page: string?, options: {string}?, min: number?, max: number?, step: number?, enabled: boolean?}
+export type Row = {id: string, label: string, help: string?, kind: string, page: string?, options: {string}?, min: number?, max: number?, step: number?, enabled: boolean?, value: string?}
 export type Page = {title: string, rows: {Row}}
 export type Pages = {[string]: Page}
 export type Frame = {page: string, selected: number, first: number}
@@ -127,9 +127,13 @@ function Menu.input(state: State, action: string, capacity: number, values: Valu
 end
 
 local function valueText(row: Row, values: Values): string
-    if row.kind == "folder" then return "OPEN >" end
     if row.kind == "back" then return "< RETURN" end
+    if row.kind == "info" then return row.value or "" end
     if not enabled(row, values) then return "UNAVAILABLE" end
+    if row.kind == "folder" then
+        if row.value then return row.value .. " >" end
+        return "OPEN >"
+    end
     if row.kind == "switch" then
         if values[row.id] then return "ON" end
         return "OFF"

@@ -27,7 +27,7 @@ export type Known = {
 }
 
 type Book = typeof(Records.new(Store, vise.time.now, math.random))
-type Open = { stop: string, case: Talk.Case }
+type Open = { stop: string, case: Talk.Case, person: string, car: string? }
 
 local book: Book? = nil
 local loading = false
@@ -36,6 +36,12 @@ local open: Open? = nil
 -- For the menu: nil until the mod has started. Look at its status() first.
 function CaseFile.book(): Book?
     return book
+end
+
+-- For the menu: whom you have stopped now, once you have talked to them, and whether you have seen their papers.
+function CaseFile.current(): { person: string, car: string?, papers: boolean }?
+    local o = open
+    return if o ~= nil then { person = o.person, car = o.car, papers = o.case.papers } else nil
 end
 
 function CaseFile.start()
@@ -157,7 +163,7 @@ function CaseFile.meet(case: Talk.Case, known: Known, car_model: string)
         return
     end
     local e = met :: Records.Encounter
-    open = { stop = e.stop_id, case = case }
+    open = { stop = e.stop_id, case = case, person = e.person.id, car = if e.vehicle ~= nil then e.vehicle.id else nil }
     known.record = e.person.id
     if e.vehicle ~= nil then
         known.car, known.car_model = e.vehicle.id, car_model

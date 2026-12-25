@@ -158,6 +158,9 @@ T.test("lines: the offense is filled in, a line that needs one is not used witho
     T.equal(Lines.pick("driver", "x", {}, function() return 0 end, mine), "Oh.")
     T.equal(Lines.pick("driver", "x", { offense = "Speeding %1" }, function() return 0 end, mine), "For speeding %1? 100%")
     T.equal(Lines.pick("driver", "x", { offense = "Speeding" }, function() return 0 end, mine), "Oh.")
+    local lie = { { id = "d", speaker = "driver", stage = "lying", text = "Renewed.", topic = "paperwork" } }
+    T.equal(Lines.pick("driver", "lying", { topic = "property" }, math.random, lie), nil)
+    T.equal(Lines.pick("driver", "lying", { topic = "paperwork" }, math.random, lie), "Renewed.")
     T.equal(Lines.pick("driver", "x", { again = "good" }, function() return 0 end, mine), "You again.")
 end)
 
@@ -230,6 +233,17 @@ T.test("stop: the car goes to the right, stands, stays there, and drives on afte
     pick("Let the driver go")
     T.equal(#ended, 1); T.equal(ended[1].warned, true)
     run(4); T.truthy(things[CAR].v > 2); clean()
+end)
+
+T.test("talk: what you only see at the window is not given as the reason for the stop", function()
+    local person = Person.make(function() return 0.999999 end)
+    person.visible = { "lfr.offense.seat_belt" }
+    for i = 1, 30 do
+        T.wait(0); table.clear(spoken)
+        Talk.start(Talk.new_case(person, if i > 15 then { "lfr.offense.speeding" } else {}), function() end); Talk.close()
+        T.equal(string.find(string.lower(spoken[1]), "belt", 1, true), nil)
+        if i <= 15 then T.equal(string.find(spoken[1], "speeding", 1, true), nil) end
+    end
 end)
 
 T.test("stop: a citation for what was found, once, with its fine", function()

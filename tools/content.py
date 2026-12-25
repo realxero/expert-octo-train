@@ -15,6 +15,7 @@ SEVERITY = {"infraction", "misdemeanor", "felony"}
 TRAITS = ("cooperation", "honesty", "patience", "flee_chance", "resist_chance")
 MAX_LINE = 160  # what fits in the game's tip box next to a second line
 PLACEHOLDERS = {"offense"}
+TOPICS = {"general", "paperwork", "payment", "presence", "property", "vehicle"}  # what a lie is about
 PLAIN = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u2026": "...", "\u00a0": " "})
 errors = []
 
@@ -94,6 +95,10 @@ def personalities():
             continue
         out.append(fields([("id", lua(p["id"])), ("name", lua(p["name"])), ("weight", lua(p["spawn_weight"]))]
                           + [(t, lua(traits[t])) for t in TRAITS]))
+    for m in load("driver-personalities.json", "situation_modifiers"):  # only looked at, nothing uses them yet
+        need(text(m.get("condition")), m, "no condition")
+        for k in ("flee_multiplier", "resist_multiplier"):
+            need(number(m.get(k), 0, 100), m, f"bad {k}")
     return write_module("Personality", "driver-personalities.json", out), ids
 
 
@@ -109,18 +114,34 @@ def lines(known):
         need(text(x.get("text_en")) and len(x["text_en"]) <= MAX_LINE, x, f"no text, or longer than {MAX_LINE}")
         odd = set(re.findall(r"\{(.*?)\}", x.get("text_en") or "")) - PLACEHOLDERS
         need(not odd, x, f"unknown placeholder {odd}")
+        topic = x.get("topic")
+        need(topic in TOPICS if x.get("stage") == "lying" else topic is None or topic in TOPICS, x, f"topic {topic!r}")
         if errors:
             continue
         out.append(fields([("id", lua(x["id"])), ("speaker", lua(speaker)), ("stage", lua(x["stage"]))]
                           + [(k, lua(v) if v else None) for k, v in
-                             (("personality", who), ("tone", tone), ("again", x["repeat_context"]))]
+                             (("personality", who), ("tone", tone), ("again", x.get("repeat_context")), ("topic", topic))]
                           + [("text", lua(x["text_en"]))]))
     return write_module("Line", "traffic-stop-dialogue.json", out)
+
+
+def check_callouts(personality_ids):
+    """Only looked at: callouts come in a later step."""
+    offense_ids = {o["id"] for o in load("offenses.json", "offenses")}
+    for c in load("callouts.json", "callouts"):
+        people = {p.get("id") for p in c.get("people_involved", [])}
+        for p in c.get("people_involved", []):
+            need(p.get("personality_id") in personality_ids, c, f"no personality {p.get('personality_id')!r}")
+        for o in c.get("outcomes", []):
+            for r in o.get("record_updates", []):
+                need(r.get("person_id") in people, c, f"no person {r.get('person_id')!r}")
+                need(set(r.get("offense_ids", [])) <= offense_ids, c, "an offense that is not there")
 
 
 made = {"offenses": offenses()}
 made["personalities"], known_ids = personalities()
 made["stop_lines"] = lines(known_ids)
+check_callouts(known_ids)
 if not errors:
     for name, body in made.items():
         path = pathlib.Path(f"scripts/lib/lfr/data/{name}.luau")

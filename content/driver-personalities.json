@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.1.0",
+  "schema_version": "1.2.0",
   "status": "draft_for_review",
   "notes": [
     "Personality affects presentation, never guilt, evidence, enforcement eligibility or warrant validity.",
@@ -7,7 +7,9 @@
     "Repeat recognition depends on persistent person identity and prior encounter with the same officer; no recognition on uncertain identity. Prior treatment affects tone, not legal outcomes.",
     "These are behavior descriptions, not dialogue lines.",
     "Traits are initial values, not guilt indicators. Flee and resist chances are per eligible encounter, not per frame; situational modifiers require separate rules and may change these values.",
-    "Spawn weights are relative. Memory deltas are additive: apply one disposition and one treatment delta once per completed encounter, clamp cooperation to [0,1], and use only for confirmed same-person/same-officer encounters."
+    "Spawn weights are relative. Memory deltas are additive: apply one disposition and one treatment delta once per completed encounter, clamp cooperation to [0,1], and use only for confirmed same-person/same-officer encounters.",
+    "Apply each true situation modifier once, multiply base chances, then clamp each to 0.6. Conditions are actual scenario state, not officer suspicion; lawful weapon possession is not an offense.",
+    "Roll fleeing once per eligible stop; roll resistance once per eligible arrest, not every frame. Honesty governs optional factual answers, not guilt or refusal."
   ],
   "personalities": [
     {
@@ -23,10 +25,10 @@
       },
       "traits": {
         "cooperation": 0.9,
-        "honesty": 0.8,
+        "honesty": 0.9,
         "patience": 0.8,
-        "flee_chance": 0.002,
-        "resist_chance": 0.003
+        "flee_chance": 0.016,
+        "resist_chance": 0.024
       },
       "spawn_weight": 24,
       "memory": {
@@ -50,10 +52,10 @@
       },
       "traits": {
         "cooperation": 0.75,
-        "honesty": 0.8,
+        "honesty": 0.78,
         "patience": 0.45,
-        "flee_chance": 0.004,
-        "resist_chance": 0.005
+        "flee_chance": 0.032,
+        "resist_chance": 0.04
       },
       "spawn_weight": 18,
       "memory": {
@@ -77,10 +79,10 @@
       },
       "traits": {
         "cooperation": 0.35,
-        "honesty": 0.75,
+        "honesty": 0.55,
         "patience": 0.25,
-        "flee_chance": 0.009,
-        "resist_chance": 0.012
+        "flee_chance": 0.072,
+        "resist_chance": 0.096
       },
       "spawn_weight": 5,
       "memory": {
@@ -104,10 +106,10 @@
       },
       "traits": {
         "cooperation": 0.75,
-        "honesty": 0.8,
+        "honesty": 0.85,
         "patience": 0.8,
-        "flee_chance": 0.002,
-        "resist_chance": 0.003
+        "flee_chance": 0.016,
+        "resist_chance": 0.024
       },
       "spawn_weight": 15,
       "memory": {
@@ -131,10 +133,10 @@
       },
       "traits": {
         "cooperation": 0.65,
-        "honesty": 0.8,
+        "honesty": 0.65,
         "patience": 0.3,
-        "flee_chance": 0.005,
-        "resist_chance": 0.004
+        "flee_chance": 0.04,
+        "resist_chance": 0.032
       },
       "spawn_weight": 14,
       "memory": {
@@ -160,8 +162,8 @@
         "cooperation": 0.75,
         "honesty": 0.8,
         "patience": 0.55,
-        "flee_chance": 0.002,
-        "resist_chance": 0.004
+        "flee_chance": 0.016,
+        "resist_chance": 0.032
       },
       "spawn_weight": 10,
       "memory": {
@@ -185,10 +187,10 @@
       },
       "traits": {
         "cooperation": 0.85,
-        "honesty": 0.75,
+        "honesty": 0.4,
         "patience": 0.7,
-        "flee_chance": 0.003,
-        "resist_chance": 0.004
+        "flee_chance": 0.024,
+        "resist_chance": 0.032
       },
       "spawn_weight": 8,
       "memory": {
@@ -212,10 +214,10 @@
       },
       "traits": {
         "cooperation": 0.8,
-        "honesty": 0.85,
+        "honesty": 0.95,
         "patience": 0.75,
-        "flee_chance": 0.002,
-        "resist_chance": 0.003
+        "flee_chance": 0.016,
+        "resist_chance": 0.024
       },
       "spawn_weight": 6,
       "memory": {
@@ -225,6 +227,39 @@
         "respectful_stop": 0.08,
         "rude_stop": -0.12
       }
+    }
+  ],
+  "chance_cap": 0.6,
+  "situation_modifiers": [
+    {
+      "id": "lfr.modifier.active_warrant",
+      "condition": "active_warrant",
+      "flee_multiplier": 3,
+      "resist_multiplier": 2
+    },
+    {
+      "id": "lfr.modifier.drugs_in_vehicle",
+      "condition": "drugs_in_vehicle",
+      "flee_multiplier": 2,
+      "resist_multiplier": 1.5
+    },
+    {
+      "id": "lfr.modifier.weapon_in_vehicle",
+      "condition": "weapon_in_vehicle",
+      "flee_multiplier": 1.5,
+      "resist_multiplier": 2
+    },
+    {
+      "id": "lfr.modifier.stolen_vehicle",
+      "condition": "stolen_vehicle",
+      "flee_multiplier": 3,
+      "resist_multiplier": 2
+    },
+    {
+      "id": "lfr.modifier.rude_officer",
+      "condition": "rude_officer",
+      "flee_multiplier": 1.5,
+      "resist_multiplier": 1.5
     }
   ]
 }

@@ -19,6 +19,7 @@ local MAX_ROWS = 12
 
 export type Case = {
     person: Types.Person,
+    reason: string?, -- the offense you stopped them for, where there was one
     found: { string }, -- the offenses you know of
     met: boolean, -- you have talked
     papers: boolean, -- you have seen them
@@ -35,7 +36,7 @@ local page = "main"
 local at = 1 -- the row to stand on
 
 function Talk.new_case(person: Types.Person, seen: { string }): Case
-    return { person = person, found = table.clone(seen), met = false, papers = false, warned = false, cited = {} }
+    return { person = person, reason = seen[1], found = table.clone(seen), met = false, papers = false, warned = false, cited = {} }
 end
 
 local function learn(c: Case, ids: { string })
@@ -46,9 +47,10 @@ local function learn(c: Case, ids: { string })
     end
 end
 
--- about: the name of an offense, else the first one you know of
+-- about: the name of an offense, else the first one you know of. At the start only the reason for the stop counts: what
+-- you see at the window you did not know before.
 local function say(c: Case, stage: string, about: string?)
-    local first = Person.offense(c.found[1] or "")
+    local first = Person.offense((if stage == "approach" then c.reason else c.found[1]) or "")
     local offense = about or (if first ~= nil then first.name else nil)
     local officer = Lines.pick("officer", stage, { tone = TONES[tone], offense = offense }, math.random)
     local driver = Lines.pick("driver", stage, { personality = c.person.personality, offense = offense }, math.random)

@@ -153,6 +153,7 @@ export type Line = {
     personality: string?, -- nil = anybody
     tone: string?, -- officers only
     again: string?, -- "good" or "bad": only for somebody who remembers you
+    topic: string?, -- what it is about. nil = fits any question
     text: string,
 }
 

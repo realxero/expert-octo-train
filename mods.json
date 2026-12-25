@@ -56,6 +56,7 @@
     "scripts/lib/lfr/duty/parking.luau",
     "scripts/lib/lfr/duty/places.luau",
     "scripts/lib/lfr/duty/real_cars.luau",
+    "scripts/lib/lfr/duty/saved_looks.luau",
     "scripts/lib/lfr/duty/siren.luau",
     "scripts/lib/lfr/duty/stations.luau",
     "scripts/lib/lfr/duty/travel.luau",

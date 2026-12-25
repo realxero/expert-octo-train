@@ -12,6 +12,7 @@ local Departments = require("lfr/data/department_looks")
 local Agencies = require("lfr/data/agencies")
 local Cars = require("lfr/data/cars")
 local Places = require("lfr/duty/places")
+local SavedLooks = require("lfr/duty/saved_looks")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
 local Parts = require("lfr/world/car_parts")
@@ -36,50 +37,30 @@ local seen_count = 0
 local next_look = 0.0
 
 local function save()
-    local out: { [string]: any } = {}
-    for agency, list in looks do
-        local rows = {}
-        for _, look in list do
-            local hex = {}
-            for _, part in look.parts do
-                table.insert(hex, string.format("%08X", part))
-            end
-            table.insert(rows, { model = look.model, livery = look.livery, paint = look.paint, parts = table.concat(hex) })
-        end
-        out[agency] = rows
+    local packed, left_out = SavedLooks.pack(looks)
+    if left_out > 0 then
+        Log.once("real_cars.full", string.format("real cars: no room to save %d of them, they are known until the game closes", left_out))
     end
-    Store.set("real_cars", out)
-end
-
-local function parts_of(text: string): { number }
-    local parts: { number } = {}
-    for hex in string.gmatch(text, "%x%x%x%x%x%x%x%x") do
-        table.insert(parts, tonumber(hex, 16) :: number)
-    end
-    return parts
+    Store.set("real_cars", packed)
 end
 
 local function load_saved()
-    local saved = Store.get("real_cars")
-    if type(saved) ~= "table" then
-        return
-    end
+    local saved, old = SavedLooks.unpack(Store.get("real_cars"))
     for agency, rows in saved do
-        if type(agency) == "string" and Agencies.get(agency) ~= nil and type(rows) == "table" then
+        if Agencies.get(agency) ~= nil then
             local list: { Types.Look } = {}
-            for _, row in rows do
-                if type(row) == "table" and type(row.model) == "string" and type(row.livery) == "number"
-                    and type(row.parts) == "string" then
-                    local parts = parts_of(row.parts)
-                    local whose = Known.liveries[row.livery]
-                    if #parts >= MIN_PARTS and (whose == nil or whose == agency) then
-                        table.insert(list, { model = row.model, livery = row.livery,
-                            paint = if type(row.paint) == "number" then row.paint else nil, parts = parts })
-                    end
+            for _, look in rows do
+                local whose = Known.liveries[look.livery]
+                if #look.parts >= MIN_PARTS and (whose == nil or whose == agency) then
+                    table.insert(list, look)
                 end
             end
             looks[agency] = list
         end
+    end
+    if old then
+        Log.info("real cars: saved again in the short form")
+        save()
     end
 end
 
@@ -105,7 +86,7 @@ end
 
 local function load_known()
     for _, row in Known.looks do
-        add_known(row.agency, { model = row.model, livery = row.livery, parts = parts_of(row.parts) })
+        add_known(row.agency, SavedLooks.from_data({ model = row.model, livery = row.livery, parts = row.parts }))
     end
 end
 
@@ -116,7 +97,7 @@ local function load_departments()
     read_rows += 1
     local row = Departments[read_rows]
     if row ~= nil then
-        add_known(row.agency, { model = row.model, livery = row.livery, paint = row.paint, parts = parts_of(row.parts) })
+        add_known(row.agency, SavedLooks.from_data(row))
         if read_rows == #Departments then
             Events.emit("car.chosen")
         end

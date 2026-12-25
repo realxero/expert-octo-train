@@ -1,0 +1,301 @@
+--!strict
+-- Our own menu and HUD in the game: the kit in ui/kit draws them, this module feeds it and gives it the buttons.
+-- The F4 menu does the same things and needs none of this, so whatever goes wrong here, that one is left.
+--
+-- While the menu is open, and until its buttons are let go afterwards, the game and the keys of the mod get nothing.
+-- Drawing happens apart from the ticks: `draw` only replays what the last tick made, and calls nothing in the game.
+local Types = require("lfr/core/types")
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Log = require("lfr/core/log")
+local Settings = require("lfr/core/settings")
+local Store = require("lfr/core/store")
+local Text = require("lfr/core/text")
+local Agencies = require("lfr/data/agencies")
+local Talk = require("lfr/stop/talk")
+local Native = require("lfr/world/native")
+local Input = require("lfr/ui/panel_input")
+local Rows = require("lfr/ui/panel_rows")
+local Kit = require("lfr/ui/kit/kit")
+local Hud = require("lfr/ui/kit/hud")
+
+local t = Text.t
+
+local Panel = { name = "panel", start = nil :: any, tick = nil :: any, stop = nil :: any }
+
+local SAVED = "hud_layout"
+local REFRESH_S = 0.1
+local UNSEEN_S = 1 -- a menu that is not drawn for this long closes: nobody can see it, and it holds the buttons
+local VISE_MENU_S = 0.25 -- since VISE last drew its own menu
+local LINE_MIN_S, LINE_CHAR_S = 2.5, 0.06 -- how long a line of speech stays
+local MAX_LINES = 6
+
+local now = State.now
+local kit: Kit.State? = nil
+local facts: Rows.Facts = { vehicle = false, lights = false, stage = nil }
+local refresh = 0.0
+local quiet = false -- the menu has the buttons in this tick
+local broken = false
+
+-- written while drawing, read in the ticks
+local screen: any = nil
+local view_w, view_h = 0, 0
+local drawn_at = -math.huge
+local vise_menu_at = -math.huge
+local draw_error: string? = nil
+
+local lines: { { speaker: string, text: string } } = {} -- what people say, the first one is on the screen
+local line_left = 0.0
+
+function Panel.vise_menu()
+    vise_menu_at = now.clock
+end
+vise.ui.on_menu(Panel.vise_menu)
+
+-- From the drawing handler in lfr.luau.
+function Panel.draw(ui: any)
+    local k = kit
+    if k == nil or broken then
+        return
+    end
+    local ok, err = pcall(function()
+        screen = ui
+        view_w, view_h = ui.viewport_size()
+        if Kit.draw(k, ui) then
+            drawn_at = now.clock
+        end
+    end)
+    if not ok then
+        broken, draw_error = true, tostring(err)
+    end
+end
+
+-- True while the keys of the mod have to keep still.
+function Panel.has_buttons(): boolean
+    return quiet
+end
+
+local function is_open(): boolean
+    return kit ~= nil and kit.menu.opened
+end
+
+local function save_layout(k: Kit.State)
+    local out = {}
+    for id, p in k.hud do
+        out[id] = { x = p.x, y = p.y, scale = p.scale, visible = p.visible }
+    end
+    Store.set(SAVED, out)
+end
+
+local function load_layout(k: Kit.State)
+    local saved = Store.get(SAVED)
+    if type(saved) ~= "table" then
+        return
+    end
+    for id, p in saved do
+        if type(id) == "string" and type(p) == "table" then
+            for _, field in { "x", "y", "scale", "visible" } do
+                Kit.setWidget(k, id, field, p[field]) -- refuses what does not fit
+            end
+        end
+    end
+end
+
+local function reset_layout()
+    local k = kit
+    if k ~= nil then
+        for id, p in Hud.defaults() do
+            for field, value in p :: any do
+                Kit.setWidget(k, id, field, value)
+            end
+        end
+        Store.set(SAVED, nil)
+    end
+end
+
+local function look()
+    local me = now.player.ped
+    local vehicle = if me ~= nil then Native.vehicle(me) else nil
+    facts.vehicle = vehicle ~= nil
+    facts.lights = now.duty.on and vehicle ~= nil and vehicle == now.lights.car
+end
+
+local SIDES: { [number]: string } = { [0] = "off", "left", "right", "out" }
+
+local function snapshot(): Hud.Snapshot?
+    if not (Settings.get("hud") and now.duty.on and now.player.visible and now.player.ped ~= nil) then
+        return nil
+    end
+    local agency = Agencies.get(now.duty.agency)
+    local stage = facts.stage
+    return {
+        visible = true,
+        vehicle = facts.lights,
+        unit = if agency ~= nil then agency.short else "LFR",
+        status = t(if stage ~= nil then "panel.busy" else "panel.on_duty"),
+        lights = if now.lights.red_blue then "on" else "off",
+        siren = if now.lights.siren then "on" else "off",
+        direction = SIDES[now.lights.yellow],
+        stopActive = stage ~= nil,
+        stopStage = if stage == nil then nil elseif Talk.is_on() then t("panel.stage.talking")
+            elseif stage == "parked" then t("panel.stage.parked") else t("panel.stage.pulling_over"),
+        subtitle = lines[1],
+    }
+end
+
+local function page_values(k: Kit.State): any
+    return Rows.values(k.menu.pages[k.menu.stack[#k.menu.stack].page], facts)
+end
+
+local function open()
+    local k = kit
+    if k == nil then
+        return
+    elseif is_open() then
+        Kit.close(k)
+        return
+    elseif not now.player.visible or now.player.ped == nil or Native.is_dead(now.player.ped) or Talk.is_on()
+        or now.clock - vise_menu_at < VISE_MENU_S then
+        return -- another menu has the buttons, or there is nobody to play
+    end
+    if broken or now.clock - drawn_at > UNSEEN_S or not Kit.open(k, screen, Input.block()) then
+        Events.emit("notice", { topic = "panel", id = "panel.failed" })
+        Log.info(string.format("panel: did not open, screen %d x %d, %s", view_w, view_h, draw_error or "no error"))
+        return
+    end
+    drawn_at, refresh, quiet = now.clock, 0, true
+    Input.settle()
+end
+
+local function must_close(): string?
+    local me = now.player.ped
+    if me == nil or not now.player.visible then
+        return "no player"
+    elseif Native.is_dead(me) then
+        return "dead"
+    elseif now.clock - vise_menu_at < VISE_MENU_S then
+        return "VISE's menu is open"
+    elseif Talk.is_on() then
+        return "the talk at the window is open"
+    elseif now.clock - drawn_at > UNSEEN_S then
+        return "it is not drawn"
+    end
+    return nil
+end
+
+local function run_menu(k: Kit.State, dt: number)
+    Input.block()
+    local pressed = Input.poll(dt)
+    if is_open() then
+        local why = must_close()
+        if why ~= nil then
+            Log.info("panel: closed, " .. why)
+            Kit.close(k)
+        end
+        for _, action in pressed do
+            if not is_open() then
+                break
+            end
+            local intent = Kit.input(k, action, page_values(k))
+            refresh = 0
+            if intent ~= nil and intent.kind == "hud_layout" then
+                save_layout(k)
+            elseif intent ~= nil then
+                if Rows.closes(intent.id) then
+                    Kit.close(k)
+                end
+                Rows.act(intent.id, intent.value)
+            end
+        end
+    end
+    quiet = Kit.blockInputTick(k, Input.any_held())
+end
+
+local function run_lines(dt: number)
+    local line = lines[1]
+    if line == nil then
+        return
+    end
+    line_left -= dt
+    if line_left <= 0 then
+        table.remove(lines, 1)
+        refresh = 0
+        local following = lines[1]
+        line_left = if following ~= nil then math.max(LINE_MIN_S, #following.text * LINE_CHAR_S) else 0
+    end
+end
+
+function Panel.start()
+    local k = Kit.new(Rows.pages(reset_layout), "root")
+    load_layout(k)
+    kit = k
+    Events.on("key.menu", open)
+    Events.on("key.hud", function()
+        Settings.set("hud", not Settings.get("hud"))
+    end)
+    Events.on("stop.stage", function(stage: any)
+        facts.stage, refresh = stage, 0
+    end)
+    Events.on("speech", function(e: any)
+        if not now.subtitles then
+            return
+        end
+        for _, part in string.split(e.body, "\n") do
+            if #lines < MAX_LINES then
+                local who, said = string.match(part, "^([^:]+): (.+)$")
+                local text = said or part
+                -- the driver goes by the name on the licence once you have seen it, which is the title
+                local driver = who == nil or who .. ": " == t("talk.driver", { line = "" })
+                table.insert(lines, { speaker = if driver then e.title else who :: string, text = text })
+                if #lines == 1 then
+                    line_left = math.max(LINE_MIN_S, #text * LINE_CHAR_S)
+                end
+            end
+        end
+        refresh = 0
+    end)
+    Events.on("module.failed", function(name: any)
+        if name == Panel.name then -- no more ticks: give the buttons back
+            quiet, broken, now.subtitles = false, true, false
+            Kit.close(k)
+        end
+    end)
+end
+
+function Panel.tick(dt: number)
+    local k = kit
+    if k == nil then
+        return
+    end
+    if broken then
+        if draw_error ~= nil then
+            Log.once("panel.draw", "panel: drawing failed, the menu and the HUD are off: " .. draw_error)
+        end
+        Kit.close(k)
+    end
+    if view_w ~= k.width or view_h ~= k.height then
+        Kit.resize(k, view_w, view_h)
+        refresh = 0
+    end
+    quiet = false
+    if Kit.inputBusy(k) then
+        run_menu(k, dt)
+    end
+    run_lines(dt)
+    refresh -= dt
+    if refresh <= 0 then
+        refresh = REFRESH_S
+        look()
+        local shown = snapshot()
+        if shown == nil then
+            table.clear(lines)
+        end
+        now.subtitles = shown ~= nil and not broken and k.hud.subtitle.visible and now.clock - drawn_at < UNSEEN_S
+        Kit.prepareHud(k, shown)
+        if is_open() then
+            Kit.prepareMenu(k, page_values(k))
+        end
+    end
+end
+
+return Panel :: typeof(Panel) & Types.Module

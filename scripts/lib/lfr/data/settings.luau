@@ -11,6 +11,7 @@ local list: { Types.Setting } = {
     { id = "glow", default = true },
     { id = "gates", default = true },
     { id = "bystanders", default = true },
+    { id = "hud", default = true },
     { id = "yield", default = true },
     { id = "station_icons", default = true },
     { id = "pause_story", default = true },

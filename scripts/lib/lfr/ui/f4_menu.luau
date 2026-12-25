@@ -205,6 +205,13 @@ function F4Menu.start()
     action(lights, "arrow", arrow_label, t("menu.arrow.help"), "arrow.next")
     action(lights, "bar_swap", text("menu.bar_swap"), t("menu.bar_swap.help"), "bar.swap")
 
+    table.insert(options.rows, { id = "menu_key", help = t("menu.menu_key.help"), state = nil, label = function()
+        return t("menu.menu_key", { key = Keybinds.label("menu", false) })
+    end })
+    on_click(options, "menu_key", function()
+        Keybinds.next_key("menu")
+    end)
+
     -- Which page a setting is on. The others are on the settings page.
     local page_of: { [string]: Page } = { any_car = car, patrol_car = car, glow = lights }
     for _, s in List do
@@ -225,7 +232,7 @@ function F4Menu.start()
         end)
     end
     publish()
-    for _, event in { "duty.changed", "car.chosen", "arrow.changed", "siren.changed", "setting.changed" } do
+    for _, event in { "duty.changed", "car.chosen", "arrow.changed", "siren.changed", "setting.changed", "keys.changed" } do
         Events.on(event, changed)
     end
 end

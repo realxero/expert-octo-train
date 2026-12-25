@@ -4,7 +4,7 @@ local T = require("vise_test")
 local said = {}
 vise.events.on("lfr:lamps", function(text) table.insert(said, text) end)
 
-T.test("whole mod: ON is saved, Alt+P starts the shift, nobody is made or changed", function()
+T.test("whole mod: ON is saved, F3 starts the shift, nobody is made or changed", function()
     T.fake("PLAYER::PLAYER_PED_ID", "h", 1)
     T.fake("CAMERA::IS_SCREEN_FADED_IN", "b", true)
     T.fake("ENTITY::DOES_ENTITY_EXIST", "b", true)
@@ -13,7 +13,7 @@ T.test("whole mod: ON is saved, Alt+P starts the shift, nobody is made or change
     T.storage_seed("lfr", { settings = { officer_body = true, uniform = false, loadout = false, patrol_car = false, glow = false } })
     T.reload("lfr")
     T.wait(3000)
-    T.hold("ALT") T.press("P") T.release("ALT")
+    T.press("F3")
     T.wait(12000)
     T.logged("duty: on, Vice City Police Department")
     T.logged("body: locked in this version")

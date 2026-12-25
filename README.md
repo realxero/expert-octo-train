@@ -28,7 +28,7 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 
 | | Keyboard | Controller |
 | --- | --- | --- |
-| Go on or off duty | Alt+P | LB + D-pad Down |
+| Go on or off duty | F3 | LB + D-pad Down |
 | Pull over the car ahead, or let it go | Alt+R | LB + D-pad Up |
 | Light bar on or off (no siren) | Q | tap L3 |
 | Light bar and siren together, on or off | F4 page | hold L3 |
@@ -38,7 +38,9 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 | Turn signal left or right | the game's own | D-pad Left or Right, the game's own |
 | Hazard lights, the light bar runs outwards | | tap D-pad Down twice |
 | Next light bar pattern | Shift+Q | F4 page |
-| Duty and settings | F4 → Extensions & Custom Menus → LFR 1 to 4 | the same menu |
+| LFR menu: all of this and the settings | Alt+O | RB + D-pad Down |
+| Show or hide the HUD | Alt+U | LFR menu |
+| The same rows in VISE's menu, as a backup | F4 → Extensions & Custom Menus → LFR 1 to 4 | the same menu |
 
 ## Traffic stop
 
@@ -60,9 +62,10 @@ Police cars, ambulances and fire trucks are never picked. Every other driver sto
 - **Gates.** The gates in the yard of a police station open for you on duty and close behind you. Needs the plugin.
 - **Respect.** On duty nobody pulls you out of your car, and after a shot people run instead of fighting you.
 - **Lights.** On duty L3 works the light bar of a police car instead of the horn, and the bar works without the siren. It colours the road and the houses around (*Glow around the car*, on the lights page). The Coast Guard's Granger has no lights in the game at all.
-- **LFR CMD HUD.** In a duty vehicle, the lower-right display shows the selected R/B command and LFR's published yellow direction. `SWEEP ~` is a clock-driven sketch of direction, not a lamp readback or synchronized phase. The HUD may overlap pause or map controls.
+- **HUD.** On duty it shows your unit, the traffic stop and what people say; in your patrol car also the lights, the siren and the yellow direction LFR asked for, which is not read back from the lamps. Move, resize or hide each part in the LFR menu under *Settings*, *Patrol HUD*.
+- **LFR menu.** Arrows, Enter and Backspace, or the D-pad, A and B. While it is open the game does not get those buttons; gas, brake and steering stay yours.
 
-**Turn signals on the light bar.** With the emergency lights off the whole bar, front and back, fills up in yellow towards the side of the blinker, and outwards with the hazard lights. With the emergency lights on there is no yellow while you drive; below 5 mph the blinker makes an arrow at the back and the front flashes red and blue, to direct traffic. *Turn signal by hand* in the F4 menu does it without a blinker. If it runs the wrong way on a car, *Swap left and right on this light bar* in the same menu turns it round for every car of that model. This needs the plugin `lfr_lamps.asi`.
+**Turn signals on the light bar.** With the emergency lights off the whole bar, front and back, fills up in yellow towards the side of the blinker, and outwards with the hazard lights. With the emergency lights on there is no yellow while you drive; below 5 mph the blinker makes an arrow at the back and the front flashes red and blue, to direct traffic. *Turn signal by hand* in the F4 menu does it without a blinker. If it runs the wrong way on a car, *Swap left and right on this light bar* in the F4 menu or the LFR menu turns it round for every car of that model. This needs the plugin `lfr_lamps.asi`.
 - **Siren sounds.** Four other sirens instead of the game's, from *Siren sound* on the lights page, once the sound files are in `scripts/lfr/sirens` (see the note there). Heard from where the car is.
 
 Uniform, weapons, the car at the station and the map badges can be switched off in the F4 page. `[*]` in front of a row means on, `[ ]` means off, `[-]` locked in this version. The row changes up to about a second after your click; clicking again in that second changes nothing.

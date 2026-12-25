@@ -97,6 +97,7 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
         return
     end
     now = nil -- first, so that nothing below can end it twice
+    Events.emit("stop.stage", nil)
     Log.info("stop: over, " .. why)
     Driving.release(s.taken, at_once)
     Yield.resume()
@@ -146,6 +147,7 @@ local function begin(me: string)
     Yield.pause(taken.car)
     now = { taken = taken, case = Talk.new_case(person_of(taken), if mph >= SPEEDING_MPH then { SPEEDING } else {}),
         parked = false, marker = nil, prompt = nil, check = CHECK_S, mark = 0, prompt_wait = 0, away = 0 }
+    Events.emit("stop.stage", "pulling_over")
     tell("stop.pulling_over", { mph = mph, key = Keybinds.label("stop", State.now.pad) })
 end
 
@@ -265,6 +267,7 @@ function Stop.tick(dt: number)
     local result = Driving.pull_over(s.taken, dt)
     if result == "parked" then
         s.parked = true
+        Events.emit("stop.stage", "parked")
         tell("stop.parked")
     elseif result == "failed" then
         finish("stop.failed")

@@ -51,7 +51,9 @@ function Notices.start()
         show(e.topic, t("mod.name"), t(e.id, e.values), if e.slow then SLOW_GAP_S else nil)
     end)
     Events.on("speech", function(e: any)
-        show("speech", e.title, e.body, SLOW_GAP_S)
+        if not State.now.subtitles then
+            show("speech", e.title, e.body, SLOW_GAP_S)
+        end
     end)
     Events.on("module.failed", function(name: any)
         show("module." .. tostring(name), t("module.failed.title"), t("module.failed.body", { name = name }))

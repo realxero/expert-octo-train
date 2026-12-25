@@ -26,6 +26,8 @@ export type State = {
     },
     -- owner: duty/lights. What the light bar shows, for the glow and the siren sounds.
     lights: { car: string?, flashing: boolean, red_blue: boolean, yellow: number, siren: boolean },
+    -- owner: ui/panel. The HUD shows what people say, so the tip box need not.
+    subtitles: boolean,
     -- What you were handed for the shift and give back afterwards.
     kit: {
         -- owner: duty/body

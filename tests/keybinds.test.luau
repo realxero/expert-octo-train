@@ -12,11 +12,11 @@ T.test("no two bindings share a key or a controller combination, VISE's menu and
 end)
 
 T.test("the keys for the menu and the HUD are letters the game does nothing with", function()
-    local before = { duty = "Alt+P" } -- P pauses the game too, but it is the key players of the old mod know
+    local before = { duty = "Alt+P" } -- P pauses the game, but players of the old mod may still want it back
     for _, choice in Keys.choices do
         for i, key in choice.keys do
             local letter = Keybinds.parse_key(key).key
-            if key ~= before[choice.id] then
+            if key ~= before[choice.id] and #letter == 1 then
                 T.equal(string.find(Keys.game_letters, letter, 1, true), nil)
             end
             if i == 1 then
@@ -103,10 +103,10 @@ T.test("changing a key: conflicts are refused, a good one is kept", function()
     T.equal(Keybinds.set("duty", "F4", nil), false)
     T.equal(Keybinds.set("duty", nil, "RB+DPAD_LEFT"), false)
     T.equal(Keybinds.set("duty", nil, "hold DPAD_RIGHT"), false) -- the game's partner menu
-    T.equal(Keybinds.label("duty", false), "Alt + P")
+    T.equal(Keybinds.label("duty", false), "F3")
     T.equal(Keybinds.set("duty", "F9", nil), true)
     T.equal(Keybinds.label("duty", false), "F9")
     T.equal(Keybinds.label("duty", true), "LB + D-pad Down")
     Keybinds.reset()
-    T.equal(Keybinds.label("duty", false), "Alt + P")
+    T.equal(Keybinds.label("duty", false), "F3")
 end)

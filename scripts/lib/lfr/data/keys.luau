@@ -15,8 +15,9 @@ local Types = require("lfr/core/types")
 
 local list: { Types.Binding } = {
     -- step 1
-    -- Step 2 gives LB+DPAD_DOWN to the computer, with duty inside; Alt+P stays.
-    { id = "duty", key = "Alt+P", pad = "LB+DPAD_DOWN", ready = true },
+    -- Step 2 gives LB+DPAD_DOWN to the computer, with duty inside.
+    -- No Alt+P: the game sees the P and pauses. Not F5 either: larp-more-better switches its mouse mode with it.
+    { id = "duty", key = "F3", pad = "LB+DPAD_DOWN", ready = true },
     -- step 2: traffic stop
     { id = "stop", key = "Alt+R", pad = "LB+DPAD_UP", ready = true },
     { id = "computer", key = "Alt+C", pad = nil, ready = false },
@@ -51,7 +52,7 @@ return {
     choices = {
         { id = "menu", keys = { "Alt+O", "Alt+L", "Alt+I" } },
         { id = "hud", keys = { "Alt+U", "Alt+K" } },
-        { id = "duty", keys = { "Alt+P", "Alt+J" } },
+        { id = "duty", keys = { "F3", "Alt+J", "Alt+P" } },
     },
     -- The letters the game itself uses, in every control scheme of larp-more-better 0.8.1 (bin/presets).
     game_letters = "ACDEFGHMPQRSVWX",

@@ -28,7 +28,7 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 
 | | Keyboard | Controller |
 | --- | --- | --- |
-| Go on or off duty | Alt+P | LB + D-pad Down |
+| Go on or off duty | F3 | LB + D-pad Down |
 | Pull over the car ahead, or let it go | Alt+R | LB + D-pad Up |
 | Light bar on or off (no siren) | Q | tap L3 |
 | Light bar and siren together, on or off | F4 page | hold L3 |

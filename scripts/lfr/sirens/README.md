@@ -12,4 +12,7 @@ It finds where each recording can run into its own start without a click, repeat
 siren outside the car, as the game's own does, and makes all four equally loud. It prints the length of a round for
 `scripts/lib/lfr/data/sirens.luau`: after that time the next round starts while the last one fades out.
 
+`python3 tools/siren-loops.py --measure scripts/lfr/sirens` says how loud the files are that you have. Files from before this
+change of the tool have to be made again to get the clearer sound; the lengths of the rounds stay the same.
+
 Without them the game's own siren sounds.

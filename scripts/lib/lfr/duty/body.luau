@@ -87,7 +87,12 @@ local function give_up(why: string)
     say("body.failed")
 end
 
+-- The only way into another body. Who is in one already (a hot reload in the middle of a shift) still comes back.
 local function begin()
+    if Settings.locked("officer_body") then
+        Log.once("body.locked", "body: locked in this version, you keep your own body although the setting is on")
+        return
+    end
     local me, uniform = State.now.player.ped, Uniforms[duty.agency or ""]
     if me == nil or uniform == nil or job ~= nil or kit.body ~= nil then
         return

@@ -17,6 +17,16 @@ function Settings.get(id: string): boolean
     return v
 end
 
+-- True when this version must not start what the setting is for, also when ON is saved. Unknown counts as locked.
+function Settings.locked(id: string): boolean
+    for _, s in List do
+        if s.id == id then
+            return s.locked == true
+        end
+    end
+    return true
+end
+
 function Settings.set(id: string, value: boolean)
     if values[id] == nil or values[id] == value then
         return

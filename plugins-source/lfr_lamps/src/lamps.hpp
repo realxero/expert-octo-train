@@ -58,6 +58,7 @@ constexpr uint32_t HIGHEST_COLOR = 0x20; // the ones seen go to 0x15
 
 constexpr uint32_t MAX_GROUPS = 128, MAX_ROWS = 64, MAX_WORDS = 96, MAX_PER_ROW = 8;
 constexpr uint32_t STEP_MS = 75, DARK_MS = 30, DARK_TICKS = 2, WAIT_MS = 1500, SILENCE_MS = 2500;
+constexpr uint32_t REFUSE_MS = 10000; // revalidate a changed vehicle after a bounded cooldown
 constexpr uint32_t HOLD = 3, GAP = 4;  // steps with everything lit, and with everything dark
 constexpr uint32_t SWAP_STEPS = 3;     // steps until red and blue change places
 
@@ -98,7 +99,7 @@ public:
         side_ = side;
         alone_ = alone;
         if (state_ == State::idle) {
-            if (car == refused_ && refused_for_good_)
+            if (car == refused_ && now < refused_until_)
                 return env_.answer("no");
             car_ = car;
             state_ = State::waiting;
@@ -160,6 +161,7 @@ public:
     }
 
     bool active() const { return state_ == State::on; }
+    bool engaged() const { return state_ != State::idle; }
 
 private:
     enum class State { idle, waiting, on };
@@ -271,13 +273,13 @@ private:
         pattern_ = pattern();
         if (!alone_ && (pattern_ != 1 || !env_.group_on(car_, ROOF_GROUP))) {
             if (now - since_ > WAIT_MS)
-                refuse("the pattern does not come on", false);
+                refuse("the pattern does not come on", false, now);
             return;
         }
         count_ = 0;
         if (const char *why = find(ROOF_GROUP, tables_[0], true, 0)) {
             describe();
-            return refuse(why, true);
+            return refuse(why, true, now);
         }
         count_ = 1;
         for (const uint32_t group : OTHER_GROUPS)
@@ -290,7 +292,7 @@ private:
                 if (i != 0)
                     notes_of_[0]->used = false;
                 count_ = 0;
-                return refuse("too many cars with our numbers", false);
+                return refuse("too many cars with our numbers", false, now);
             }
         }
         state_ = State::on;
@@ -406,12 +408,12 @@ private:
         env_.answer("lost");
     }
 
-    void refuse(const char *why, bool for_good)
+    void refuse(const char *why, bool hard, uint64_t now)
     {
         env_.say(why);
         state_ = State::idle;
         refused_ = car_;
-        refused_for_good_ = for_good;
+        refused_until_ = hard ? now + REFUSE_MS : now;
         env_.answer("no");
     }
 
@@ -446,7 +448,7 @@ private:
     Env &env_;
     State state_ = State::idle;
     Car car_{}, refused_{};
-    bool refused_for_good_ = false;
+    uint64_t refused_until_ = 0;
     Side side_ = Side::none;
     bool alone_ = false;
     uint32_t step_ = 0, steps_ = 0, ticks_ = 0, pattern_ = 0;

@@ -4,12 +4,13 @@
 //   a guard for one crash of the game, see guard() below
 //
 // The script asks with the VISE event "lfr:lamps":  "hello"  or  "<side 0-3> <alone 0/1> <the car's handle, 32 hex digits>"
-// The answer is the event "lfr:lamps.answer":       "ready", "yes", "no" or "lost"
+// Legacy answers are bare words. Version 2 adds a session, generation and car; see lamp_wire.hpp.
 // "lfr:doors" (any payload) is answered by "lfr:doors.answer" with the text of doors().
 //
 // Finding a car's light component follows VIbrant 0.15.5 by Proper (GPL-3.0): two functions of the game, checked byte by
 // byte first. On another version of the game nothing matches and the plugin says "off".
 #include "doors.hpp"
+#include "lamp_wire.hpp"
 
 #include <vise.h>
 
@@ -65,11 +66,17 @@ void log_line(vise_log_level_t level, const char *text)
     g_host->log(g_host->ctx, level, view(line));
 }
 
+lfr::LampWire g_wire;
 void answer(const char *word)
 {
-    char json[32];
-    std::snprintf(json, sizeof(json), "\"%s\"", word);
-    g_host->emit_event(g_host->ctx, view("lfr:lamps.answer"), view(json), VISE_EVENT_EMIT_DEFERRED | VISE_EVENT_EMIT_EXCLUDE_SELF);
+    const std::string json = std::string("\"") + word + "\"";
+    g_host->emit_event(g_host->ctx, view("lfr:lamps.answer"), {json.data(), json.size()}, VISE_EVENT_EMIT_DEFERRED | VISE_EVENT_EMIT_EXCLUDE_SELF);
+}
+void lamp_answer(const char *word)
+{
+    const auto reply = g_wire.reply(word);
+    if (!reply.empty())
+        answer(reply.c_str());
 }
 
 bool region(uint64_t address, uint32_t bytes, MEMORY_BASIC_INFORMATION &m)
@@ -148,7 +155,7 @@ struct Game {
     bool group_on(Car car, uint32_t group) { return static_cast<uint32_t>(native(GET_LIGHTS_STATE, car, group, 0, 3)) != 0; }
     void set_group(Car car, uint32_t group, bool on) { native(SET_LIGHTS_STATE, car, group, on ? 1 : 0, 6); }
     void say(const char *text) { log_line(VISE_LOG_INFO, text); }
-    void answer(const char *word) { ::answer(word); }
+    void answer(const char *word) { lamp_answer(word); }
 };
 
 Game g_game;
@@ -184,11 +191,6 @@ void VISE_CALL on_doors(void *, vise_str_view_t, vise_str_view_t)
         return;
     const std::string json = "\"" + lfr::doors(g_game, g_base) + "\"";
     g_host->emit_event(g_host->ctx, view("lfr:doors.answer"), {json.data(), json.size()}, VISE_EVENT_EMIT_DEFERRED | VISE_EVENT_EMIT_EXCLUDE_SELF);
-}
-
-int digit(char c)
-{
-    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
 }
 
 bool has(const vise_host_api_v1 *host, const char *capability)
@@ -247,26 +249,36 @@ void look_at_game(uint64_t now)
 
 void VISE_CALL on_event(void *, vise_str_view_t, vise_str_view_t json)
 {
-    const auto is = [&](const char *s) { return json.len == std::strlen(s) && std::memcmp(json.data, s, json.len) == 0; };
-    if (is("\"hello\""))
+    if (json.data == nullptr)
+        return;
+    const auto r = lfr::parse_lamp({json.data, json.len});
+    if (r.kind == lfr::WireKind::hello)
         return g_base != 0 ? answer("ready") : g_off ? answer("off") : void();
-    // "S A HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH" with its quotes
-    if (g_base == 0 || json.len != 38 || json.data[0] != '"' || json.data[2] != ' ' || json.data[4] != ' ')
-        return;
-    const int side = json.data[1] - '0', alone = json.data[3] - '0';
-    uint8_t bytes[16];
-    for (int i = 0; i < 16; ++i) {
-        const int a = digit(json.data[5 + 2 * i]), b = digit(json.data[6 + 2 * i]);
-        if (a < 0 || b < 0)
+    if (r.kind == lfr::WireKind::hello2) {
+        if (g_base == 0 && !g_off)
             return;
-        bytes[i] = static_cast<uint8_t>(a << 4 | b);
+        const auto hello = g_wire.hello(r.session);
+        if (hello == lfr::LampWire::Hello::ignored)
+            return;
+        if (hello == lfr::LampWire::Hello::fresh)
+            g_lamps.clear();
+        const auto response = std::string(g_base != 0 ? "ready2 " : "off2 ") + r.session;
+        return answer(response.c_str());
     }
-    if (side < 0 || side > 3 || alone < 0 || alone > 1)
+    if (g_base == 0)
         return;
-    Car car;
-    std::memcpy(&car.lo, bytes, 8);
-    std::memcpy(&car.hi, bytes + 8, 8);
-    g_lamps.show(car, static_cast<lfr::Side>(side), alone == 1, GetTickCount64());
+    if (r.kind == lfr::WireKind::legacy) {
+        // A legacy script may use a new plugin when the tagged client is gone; never let a bare clear stop its lease.
+        if (g_wire.tagged_open() && g_lamps.engaged())
+            return;
+        g_wire.legacy();
+        g_lamps.show(r.car, r.side, r.alone, GetTickCount64());
+    } else if (g_wire.accept(r)) {
+        g_lamps.show(r.car, r.side, r.alone, GetTickCount64());
+        // wait() acknowledges initial validation; active heartbeats confirm that the lease is still running.
+        if (r.side != lfr::Side::none && g_lamps.active())
+            lamp_answer("yes");
+    }
 }
 
 void VISE_CALL on_tick(void *, double)
@@ -333,6 +345,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *host)
     if (vise_handle_valid(g_hook))
         host->unregister_hook(host->ctx, g_hook);
     g_hook = {};
+    g_wire = {};
     g_host = nullptr;
     g_base = 0;
     g_off = false;

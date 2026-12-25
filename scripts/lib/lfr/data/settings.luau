@@ -3,7 +3,7 @@
 local Types = require("lfr/core/types")
 
 local list: { Types.Setting } = {
-    { id = "officer_body", default = false },
+    { id = "officer_body", default = false, locked = true },
     { id = "uniform", default = true },
     { id = "loadout", default = true },
     { id = "patrol_car", default = true },

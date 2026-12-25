@@ -235,6 +235,22 @@ int main(int argc, char **argv)
     run(20, nullptr);
     CHECK(words[0] == 0x000C0000 && words[1] == 0x000C34CC && words[2] == 0x000C0000 && words[3] == 0x00050000 && !group);
 
+    // The new plugin still accepts the legacy transaction above. Now negotiate a tagged transaction.
+    answers.clear();
+    send("\"hello2 0123456789abcdef\"");
+    CHECK(answers == "\"ready2 0123456789abcdef\"");
+    run(1500, "\"v2 0123456789abcdef 00000001 1 1 88776655443322119900000000000000\"");
+    CHECK(answers.find("\"yes2 0123456789abcdef 00000001 88776655443322119900000000000000\"") != std::string::npos);
+    // A newer generation replaces the first. Its heartbeat remains acknowledged after a stale clear.
+    run(1000, "\"v2 0123456789abcdef 00000002 2 1 88776655443322119900000000000000\"");
+    send("\"v2 0123456789abcdef 00000001 0 0 88776655443322119900000000000000\"");
+    answers.clear();
+    run(600, "\"v2 0123456789abcdef 00000002 2 1 88776655443322119900000000000000\"");
+    CHECK(answers.find("\"yes2 0123456789abcdef 00000002 88776655443322119900000000000000\"") != std::string::npos);
+    send("\"v2 0123456789abcdef 00000002 0 0 88776655443322119900000000000000\"");
+    run(20, nullptr);
+    CHECK(words[0] == 0x000C0000 && words[1] == 0x000C34CC && words[2] == 0x000C0000 && words[3] == 0x00050000 && !group);
+
     door_event(nullptr, {"lfr:doors", 9}, {"", 0});
     CHECK(doors == "\"2E8CBCD62682752B 010010C3 500 07000000000000000800000000000000;\"");
 

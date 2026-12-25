@@ -64,6 +64,7 @@ export type Binding = {
 export type Setting = {
     id: string,
     default: boolean,
+    locked: boolean?, -- cannot be used in this version, whatever is saved. Needs the line setting.<id>.locked
 }
 
 export type Agency = {

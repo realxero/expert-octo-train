@@ -1,5 +1,6 @@
 // The rules of lamps.hpp, with a stand-in for the car: real memory laid out like the game's.
 #include "../src/lamps.hpp"
+#include "../src/lamp_wire.hpp"
 
 #include <cstdlib>
 #include <string>
@@ -346,6 +347,69 @@ int main()
         Lamps<Fake> lamps(game);
         run(lamps, game, now, 500, CAR, Side::left, false);
         CHECK(game.log.find("12345678=C3547") != std::string::npos);
+    }
+    { // A hard refusal is cached briefly, but a repaired table is revalidated.
+        Kind kind;
+        Fake game(kind);
+        Lamps<Fake> lamps(game);
+        game.locked = true;
+        lamps.show(CAR, Side::left, false, now);
+        lamps.tick(now);
+        CHECK(game.last == "no" && !lamps.engaged());
+        game.locked = false;
+        lamps.show(CAR, Side::left, false, now + 1);
+        CHECK(game.last == "no" && !lamps.engaged());
+        now += REFUSE_MS + 1;
+        lamps.show(CAR, Side::left, false, now);
+        lamps.tick(now);
+        CHECK(game.last == "yes" && lamps.active());
+        lamps.clear();
+    }
+    { // Wire parsing, scoped clears, generations, delayed commands, and backward compatibility.
+        LampWire wire;
+        const std::string a = "0123456789abcdef", b = "fedcba9876543210";
+        const std::string ah = "01000000000000000200000000000000", bh = "03000000000000000400000000000000";
+        const auto tagged = [&](const std::string &session, const char *seq, const char *side, const std::string &car) {
+            return parse_lamp("\"v2 " + session + " " + seq + " " + side + " 1 " + car + "\"");
+        };
+        const auto legacy = parse_lamp("\"1 0 01000000000000000200000000000000\"");
+        CHECK(legacy.kind == WireKind::legacy && legacy.car == CAR && legacy.side == Side::left && !legacy.alone);
+        CHECK(parse_lamp("\"hello\"").kind == WireKind::hello);
+        const auto hello = parse_lamp("\"hello2 " + a + "\"");
+        CHECK(hello.kind == WireKind::hello2 && hello.session == a);
+        CHECK(parse_lamp("\"hello2 xyz\"").kind == WireKind::invalid);
+        CHECK(parse_lamp("\"1 0 01000000000000000200000000000000").kind == WireKind::invalid);
+        CHECK(tagged(a, "00000000", "1", ah).kind == WireKind::invalid);
+        CHECK(tagged(a, "00000001", "9", ah).kind == WireKind::invalid);
+        CHECK(tagged(a, "00000001", "1", std::string(32, 'z')).kind == WireKind::invalid);
+        const auto ar = tagged(a, "00000001", "1", ah);
+        CHECK(ar.kind == WireKind::tagged && ar.car == CAR && ar.alone && ar.seq == 1);
+        CHECK(!wire.accept(ar)); // no negotiated session
+        CHECK(wire.hello(a) == LampWire::Hello::fresh);
+        CHECK(wire.accept(ar));
+        CHECK(wire.reply("yes") == "yes2 " + a + " 00000001 " + ah);
+        CHECK(wire.accept(ar)); // heartbeat
+        CHECK(wire.hello(a) == LampWire::Hello::same);
+        const auto br = tagged(a, "00000002", "2", bh);
+        CHECK(wire.accept(br));
+        CHECK(wire.reply("lost") == "lost2 " + a + " 00000002 " + bh);
+        CHECK(!wire.accept(ar));
+        CHECK(!wire.accept(tagged(a, "00000001", "0", ah))); // stale A clear
+        CHECK(!wire.accept(tagged(a, "00000002", "0", ah))); // wrong car
+        CHECK(!wire.accept(tagged(a, "00000002", "3", bh))); // mutation under same generation
+        CHECK(wire.accept(tagged(a, "00000002", "0", bh)));
+        CHECK(!wire.tagged_open() && wire.reply("yes").empty());
+        CHECK(!wire.accept(br)); // delayed heartbeat cannot resurrect a cleared lease
+        CHECK(wire.accept(tagged(a, "00000003", "0", bh))); // clear before show is a tombstone
+        CHECK(!wire.accept(tagged(a, "00000003", "2", bh)));
+        CHECK(wire.hello(b) == LampWire::Hello::fresh);
+        CHECK(wire.hello(a) == LampWire::Hello::ignored);
+        CHECK(!wire.accept(tagged(a, "00000004", "1", ah)));
+        CHECK(wire.accept(tagged(b, "00000001", "1", ah)));
+        CHECK(wire.reply("no") == "no2 " + b + " 00000001 " + ah);
+        wire.legacy();
+        CHECK(wire.reply("yes") == "yes");
+        CHECK(!wire.accept(tagged(b, "00000001", "1", ah)));
     }
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;

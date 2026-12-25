@@ -25,6 +25,7 @@ local SLOW, NOT_SLOW = 2.24, 3.6 -- m/s: 5 and 8 miles an hour
 local MUTE_S = 1
 local CHECK_S = 0.9
 local CHIRP_S = 0.8
+local ASK_S = 1
 local LONG_S = 0.3 -- between the steps of switching over
 
 local duty = State.now.duty
@@ -34,7 +35,8 @@ local pattern = 0 -- 0 = off
 local sound = false
 local favourite = 1
 local own: { number } = PATTERNS -- those this car has
-local has_yellow = true
+local has_yellow: boolean? = nil -- pattern 2, nil = the game did not say (yet)
+local ask_yellow = 0.0 -- until it is asked again
 local next_mute, check = 0.0, 0.0
 local amber = Lamps.OFF -- the side whose yellow lamps are on
 local has_first = true -- pattern 1, the one that can show a single side
@@ -58,10 +60,11 @@ local function switch(c: string, on: boolean)
     Native.call("VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS", "h,b->", c, on)
 end
 
-local function is_on(c: string): (boolean, boolean)
+-- Lit, loud, and whether the game answered about the sound at all.
+local function is_on(c: string): (boolean, boolean, boolean)
     local _, lit = Native.call("VEHICLE::IS_VEHICLE_SIREN_ON", "h->b", c)
-    local _, loud = Native.call("VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON", "h->b", c)
-    return lit == true, loud == true
+    local ok, loud = Native.call("VEHICLE::IS_VEHICLE_SIREN_AUDIO_ON", "h->b", c)
+    return lit == true, loud == true, ok and type(loud) == "boolean"
 end
 
 local function engine(c: string)
@@ -76,6 +79,13 @@ local function has_pattern(c: string, n: number): boolean
     return not ok or has ~= false
 end
 
+-- The game's own yellow is only used after a clear yes. No answer is not a no: it is asked again, see follow_arrow.
+local function read_yellow(c: string)
+    local ok, has = Native.call("VEHICLE::_HAS_NAMED_VEHICLE_CONTROL_INPUT", "h,u32->b", c, HASHES[Arrow.PATTERN])
+    has_yellow = if ok and type(has) == "boolean" then has else nil
+    ask_yellow = ASK_S
+end
+
 local function read_patterns(c: string)
     local list: { number } = {}
     for _, n in PATTERNS do
@@ -83,8 +93,10 @@ local function read_patterns(c: string)
             table.insert(list, n)
         end
     end
-    has_yellow, has_first = has_pattern(c, Arrow.PATTERN), has_pattern(c, 1)
-    Log.info(string.format("lights: this car has the patterns %s, yellow %s", table.concat(list, " "), tostring(has_yellow)))
+    read_yellow(c)
+    has_first = has_pattern(c, 1)
+    Log.info(string.format("lights: this car has the patterns %s, yellow %s", table.concat(list, " "),
+        if has_yellow == nil then "unknown" else tostring(has_yellow)))
     own = if #list > 0 then list else PATTERNS
     favourite = if table.find(own, favourite) ~= nil then favourite else own[1]
 end
@@ -264,14 +276,27 @@ local function toggle_both()
     end
 end
 
+-- can() allows a request, not a guarantee that the plugin knows this car. The plugin checks its pattern-1
+-- lamp table and can refuse it; the game's pattern 2 is independent of that request.
+local function directional(c: string): boolean
+    return has_first and Lamps.can(c)
+end
+
 -- The turn signal from the menu, one step on. It lasts until it is taken back or the lights go off.
 local function toggle_yellow()
     local c = current()
-    if c == nil or not has_yellow then
+    if c == nil then
+        return
+    end
+    local sides = directional(c)
+    if not sides and has_yellow == nil then
+        read_yellow(c)
+    end
+    if not sides and not has_yellow then
+        Arrow.by_hand = Lamps.OFF
         return
     end
     -- off, left, right, both; without the plugin only off and both
-    local sides = has_first and Lamps.can(c)
     Arrow.by_hand = if sides then (Arrow.by_hand + 1) % 4 elseif Arrow.by_hand == Lamps.OFF then Lamps.BOTH else Lamps.OFF
 end
 
@@ -313,6 +338,10 @@ function Lights.start()
     Events.on("siren.changed", function()
         if car ~= nil and sound and Native.exists(car) then
             mute(car, silent())
+            if not silent() then
+                -- The game's siren takes over, often long after the last look at the car: look again.
+                check, fixes = math.max(check, CHECK_S), 0
+            end
         end
     end)
     Events.on("duty.changed", function(e: any)
@@ -359,15 +388,22 @@ local function follow_arrow(c: string)
     if sound then
         return
     end
-    local want = if has_yellow then Arrow.wanted(c) else Lamps.OFF
+    if has_yellow == nil and ask_yellow <= 0 then
+        read_yellow(c)
+    end
+    local sides = directional(c)
+    if not sides and not has_yellow then
+        Arrow.by_hand = Lamps.OFF -- a refused plugin request cannot fall back on a missing native pattern
+    end
+    local want = if sides or has_yellow then Arrow.wanted(c) else Lamps.OFF
     local whole = pattern == 0
     if want ~= Lamps.OFF and not whole and not is_slow(c) then
         want = Lamps.OFF
     end
-    local runs = want ~= Lamps.OFF and has_first and Lamps.can(c)
+    local runs = want ~= Lamps.OFF and sides
     if want ~= Lamps.OFF and not runs then
         -- all the game has: both sides, with white to the front. Not for a mere blinker.
-        want = if whole and Arrow.by_hand == Lamps.OFF then Lamps.OFF else Lamps.BOTH
+        want = if not has_yellow or (whole and Arrow.by_hand == Lamps.OFF) then Lamps.OFF else Lamps.BOTH
     end
     whole = whole and runs
     if want == amber and runs == arrow and whole == alone then
@@ -402,7 +438,7 @@ end
 
 -- What the car really does. The game's own button can have changed it at the same time.
 local function compare(c: string)
-    local lit, loud = is_on(c)
+    local lit, loud, heard = is_on(c)
     Log.info(string.format("lights: the car says lit %s, loud %s", tostring(lit), tostring(loud)))
     if fixes >= 2 or (loud == not silent() and (lit or shown() == 0) and (shown() > 0 or not lit)) then
         return
@@ -415,6 +451,9 @@ local function compare(c: string)
         mute(c, true)
     elseif not lit then
         bar(c, shown())
+    elseif heard and not loud and not silent() then
+        -- Only the mute flag, which is apart from the lights: switching a lit bar off and on again is not needed for it.
+        mute(c, false)
     end
 end
 
@@ -443,6 +482,10 @@ function Lights.tick(dt: number)
         car, pattern, sound, Arrow.by_hand = nil, 0, false, Lamps.OFF
         table.clear(steps)
         return
+    end
+    ask_yellow = math.max(0, ask_yellow - dt)
+    if duty.on then
+        Arrow.watch(c) -- also during the steps and with the siren on, so that no change of side is missed
     end
     local step = steps[1]
     if step ~= nil then

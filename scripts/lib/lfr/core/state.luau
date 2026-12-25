@@ -8,7 +8,7 @@ local state: Types.State = {
     pad = false,
     duty = { on = false, agency = nil, saved_wanted_cap = nil, story_paused = false },
     officers = { marked = {}, groups = {} },
-    lights = { car = nil, flashing = false, yellow = 0, siren = false },
+    lights = { car = nil, flashing = false, red_blue = false, yellow = 0, siren = false },
     kit = { changing = false, body = nil, dressed = nil, own_look = nil, armed = nil, given = {}, car = nil, car_real = false, car_id = nil },
 }
 

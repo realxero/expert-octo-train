@@ -49,7 +49,9 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 - **Gates.** The gates in the yard of a police station open for you on duty and close behind you. Needs the plugin.
 - **Respect.** On duty nobody pulls you out of your car, and after a shot people run instead of fighting you.
 - **Lights.** On duty L3 works the light bar of a police car instead of the horn, and the bar works without the siren. It colours the road and the houses around (*Glow around the car*, on the lights page). The Coast Guard's Granger has no lights in the game at all.
-- **Turn signals on the light bar.** With the emergency lights off the whole bar, front and back, fills up in yellow towards the side of the blinker, and outwards with the hazard lights. With the emergency lights on there is no yellow while you drive; below 5 mph the blinker makes an arrow at the back and the front flashes red and blue, to direct traffic. *Turn signal by hand* in the F4 menu does it without a blinker. This needs the plugin `lfr_lamps.asi`.
+- **LFR CMD HUD.** In a duty vehicle, the lower-right display shows the selected R/B command and LFR's published yellow direction. `SWEEP ~` is a clock-driven sketch of direction, not a lamp readback or synchronized phase. The HUD may overlap pause or map controls.
+
+**Turn signals on the light bar.** With the emergency lights off the whole bar, front and back, fills up in yellow towards the side of the blinker, and outwards with the hazard lights. With the emergency lights on there is no yellow while you drive; below 5 mph the blinker makes an arrow at the back and the front flashes red and blue, to direct traffic. *Turn signal by hand* in the F4 menu does it without a blinker. This needs the plugin `lfr_lamps.asi`.
 - **Siren sounds.** Four other sirens instead of the game's, from *Siren sound* on the lights page, once the sound files are in `scripts/lfr/sirens` (see the note there). Heard from where the car is.
 
 Uniform, weapons, the car at the station and the map badges can be switched off in the F4 page.

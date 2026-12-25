@@ -14,6 +14,24 @@ local Keybinds = require("lfr/core/keybinds")
 local Runner = require("lfr/core/runner")
 local VERSION = require("lfr/version")
 
+local hud_loaded, Hud = pcall(require, "lfr/ui/hud")
+local Native = require("lfr/world/native")
+local hud_snapshot: any = nil
+local hud_ui = vise.ui
+local hud_ready = hud_loaded and hud_ui ~= nil and hud_ui.on_hud ~= nil
+    and hud_ui.draw_rect ~= nil and hud_ui.draw_text_px ~= nil and hud_ui.viewport_size ~= nil
+if hud_ready then
+    hud_ready = pcall(hud_ui.on_hud, function()
+        if hud_ready then
+            local ok = pcall(function() Hud.draw(hud_ui, hud_snapshot) end)
+            if not ok then
+                hud_ready = false
+                hud_snapshot = nil
+            end
+        end
+    end)
+end
+
 -- The order matters: a module may use what the ones above it prepared this tick.
 Runner.add(require("lfr/world/player"))
 Runner.add(require("lfr/core/device"))
@@ -46,6 +64,22 @@ vise.on_tick(function(dt: number)
     local step = if dt > 0 and dt < 0.5 then dt else 1 / 60
     State.now.clock += step
     Runner.tick(step)
+    if hud_ready then
+        local ok, snap = pcall(function()
+            local now = State.now
+            local player = now.player
+            local ped = player and player.ped
+            local vehicle = if ped ~= nil and now.duty and now.duty.on and player.visible then Native.vehicle(ped) else nil
+            return Hud.capture(now, vehicle)
+        end)
+        if ok then
+            hud_snapshot = snap
+        else
+            hud_snapshot = nil
+            hud_ready = false
+        end
+    end
+
     Store.tick(step)
     Log.flush()
 end)

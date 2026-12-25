@@ -427,6 +427,8 @@ local function publish()
     end
     local now = State.now.lights
     now.car, now.flashing, now.yellow, now.siren = car, shown() > 0 or amber ~= Lamps.OFF, amber, sound
+    -- Selected R/B command, not verified physical lamps.
+    now.red_blue = pattern > 0
 end
 
 function Lights.tick(dt: number)

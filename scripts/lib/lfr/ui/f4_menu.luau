@@ -203,6 +203,7 @@ function F4Menu.start()
     action(lights, "siren_tone", siren_label, t("menu.siren_tone.help", keys("siren_sound")), "siren.next")
     action(lights, "yellow", yellow_label, t("menu.yellow.help"), "lights.yellow")
     action(lights, "arrow", arrow_label, t("menu.arrow.help"), "arrow.next")
+    action(lights, "bar_swap", text("menu.bar_swap"), t("menu.bar_swap.help"), "bar.swap")
 
     -- Which page a setting is on. The others are on the settings page.
     local page_of: { [string]: Page } = { any_car = car, patrol_car = car, glow = lights }

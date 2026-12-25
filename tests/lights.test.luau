@@ -18,7 +18,7 @@ Events.on("notice", function(e) table.insert(notices, e.id) end)
 Native.exists = function() return true end
 Native.vehicle = function() return driving end
 Native.position = function() return 0, 0, 0 end
-Native.model = function() return "0xBF0A70C52349C98F" end -- vise-validate: model-hash
+Native.model = function() return "0xAB8A9425D879B1C4" end -- vise-validate: model-hash
 Parts.is_emergency = function() return police end
 local missing
 local unknown_pattern = nil

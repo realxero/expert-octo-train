@@ -310,6 +310,7 @@ end)
 
 T.test("lamps v2 review: a long signal writes one line, not one a second", function()
     setup()
+    require("lfr/duty/bar_side").turned(A) -- that has a line of its own, once a car
     local Log = require("lfr/core/log")
     local info, lines = Log.info, 0
     Log.info = function() lines += 1 end

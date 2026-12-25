@@ -329,9 +329,10 @@ function Records.new(store: Store, clock: Clock, random: Random)
             if not makePersonRoom(next,preserve) then return nil,"people_full_protected" end
             local id = allocate(next,"p")
             if not id then return nil,"id_exhausted" end
-            p = {id=id,name=candidate.name,age=candidate.age,personality=candidate.personality,
+            local created: Schema.Person = {id=id,name=candidate.name,age=candidate.age,personality=candidate.personality,
                 license=candidate.license,warrant=w,history={}}
-            table.insert(next.people,p)
+            table.insert(next.people,created)
+            p = created
         end
         -- p is always present after the branches above, but keep the boundary
         -- explicit for type narrowing and corrupted caller arguments.
@@ -366,9 +367,10 @@ function Records.new(store: Store, clock: Clock, random: Random)
                 makeVehicleRoom(next)
                 local id = allocate(next,"v")
                 if not id then return nil,"id_exhausted" end
-                v = {id=id,plate=plate,model=model,owner_id=ownerId,owner_name=ownerName,
+                local created: Schema.Vehicle = {id=id,plate=plate,model=model,owner_id=ownerId,owner_name=ownerName,
                     registration=reg,insurance=ins,stolen=stolen,last_seen=0}
-                table.insert(next.vehicles,v)
+                table.insert(next.vehicles,created)
+                v = created
             end
         end
         local stopId = allocate(next,"s")

@@ -127,7 +127,10 @@ function Schema.warrant(value: any): Warrant?
     if type(value) ~= "table" or type(value.status) ~= "string" or not WARRANT[value.status]
         or not Schema.optionalText(value.reference, 64) then return nil end
     if value.status == "none" and value.reference ~= nil then return nil end
-    return {status=value.status, reference=value.reference}
+    local status: string = value.status
+    local reference: string? = value.reference
+    local parsed: Warrant = {status=status,reference=reference}
+    return parsed
 end
 
 -- New enforcement must use existing IDs, the permitted disposition and
@@ -187,7 +190,11 @@ local function recall(v: any): Recall?
     if type(v) ~= "table" or not Schema.text(v.officer,64)
         or not Schema.finite(v.cooperation) or v.cooperation < 0 or v.cooperation > 1
         or (v.again ~= nil and v.again ~= "good" and v.again ~= "bad") then return nil end
-    return {officer=v.officer,cooperation=v.cooperation,again=v.again}
+    local officer: string = v.officer
+    local cooperation: number = v.cooperation
+    local again: string? = v.again
+    local parsed: Recall = {officer=officer,cooperation=cooperation,again=again}
+    return parsed
 end
 
 local function stop(v: any, legacy: boolean): Stop?

@@ -43,6 +43,7 @@ Native.call = function(name, _, ...)
     table.insert(calls, { name, ... })
     if refuse[name] then return false end
     local o = things[a[1]]
+    if name == "VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE" then return true, if o.bar and a[2] == 0x3DF45510 then 0xB7EC0DD7 else 0 end
     if name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, o.fx, o.fy, 0
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, o.v
     elseif name == "PED::_IS_PED_A_COP" then return true, o.cop == true
@@ -220,6 +221,19 @@ T.test("target: no officers, story people, bicycles or empty cars, and an unansw
     things[CAR].model = "0xB1"; T.equal(Target.ahead(ME, MINE), nil); things[CAR].model = "0xE"
     refuse["PED::_IS_PED_A_COP"] = true; T.equal(Target.ahead(ME, MINE), nil); refuse["PED::_IS_PED_A_COP"] = nil
     things[CAR].driver = nil; T.equal(Target.ahead(ME, MINE), nil)
+end)
+
+T.test("target: no police cars, ambulances or fire trucks, but a tow truck with its roof lights, and the car behind one", function()
+    world()
+    for _, model in { "0x3B0670BEA7102573", "0x4987C27AFC041E6D", "0x9F174535F0776A5B", "0x0BB9FDEFC4BDE3DB" } do -- vise-validate: model-hash
+        things[CAR].model = model; T.equal(Target.ahead(ME, MINE), nil, model)
+    end
+    things[CAR].model, things[CAR].bar = "0xE", true; T.equal(Target.ahead(ME, MINE), nil) -- a police car driven by anybody
+    things[CAR].model = "0x3F0D910B190DB6FC"; T.equal(Target.ahead(ME, MINE).car, CAR) -- vise-validate: model-hash
+    things[CAR].model = "0x3B0670BEA7102573"
+    things[OTHER_DRIVER] = { model = "0xD", seat = OTHER }
+    things[OTHER] = { x = 0, y = 25, fx = 0, fy = 1, v = 10, model = "0xE", driver = OTHER_DRIVER }
+    T.equal(Target.ahead(ME, MINE).car, OTHER)
 end)
 
 T.test("driving: right is right, whichever way the car faces", function()

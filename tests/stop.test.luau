@@ -48,6 +48,9 @@ Native.call = function(name, _, ...)
     elseif name == "PED::_IS_PED_A_COP" then return true, o.cop == true
     elseif name == "ENTITY::IS_ENTITY_A_MISSION_ENTITY" then return true, o.mission == true
     elseif name == "VEHICLE::IS_THIS_MODEL_A_BICYCLE" then return true, a[1] == "0xB1"
+    elseif name == "VEHICLE::IS_THIS_MODEL_A_BIKE" then return true, a[1] == "0xB2"
+    elseif name == "VEHICLE::ROLL_DOWN_WINDOW" then T.equal(a[2], 0); o.window = true
+    elseif name == "VEHICLE::ROLL_UP_WINDOW" then T.equal(a[2], 0); o.window = false
     elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.mission = true
     elseif name == "PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS" then o.blocked = a[2]
     elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then o.brake = a[2]
@@ -131,6 +134,7 @@ end
 local function clean() -- nothing of ours is left on the car, the driver, the map or the screen
     T.equal(things[CAR].mission, false); T.equal(things[DRIVER].mission, false)
     T.equal(things[DRIVER].blocked, false); T.equal(things[CAR].brake, false)
+    T.truthy(not things[CAR].window)
     T.equal(list, nil)
     T.truthy(prompt == nil or prompt.gone)
     for _, there in blips do T.equal(there, false) end
@@ -179,6 +183,22 @@ T.test("person: all they are found with is in the content, and the fine stays in
         local fine = Person.fine(o, math.random)
         T.truthy(fine >= o.fine_min and fine <= o.fine_max, o.id)
     end
+end)
+
+T.test("stop: the driver lowers the window when you walk up, once, and closes it before driving on", function()
+    world(); key(); run(12)
+    T.equal(count("VEHICLE::ROLL_DOWN_WINDOW"), 0)
+    walk_up()
+    T.equal(things[CAR].window, true)
+    prompt.press(); run(3)
+    T.equal(count("VEHICLE::ROLL_DOWN_WINDOW"), 1)
+    key(); run(12)
+    T.equal(count("VEHICLE::ROLL_UP_WINDOW"), 1)
+    clean()
+    world(); things[CAR].model = "0xB2"; key(); run(12); walk_up() -- a motorbike has none
+    T.equal(count("VEHICLE::ROLL_DOWN_WINDOW"), 0)
+    world(); key(); run(12); walk_up(); things[CAR] = nil; things[DRIVER] = nil; run(1)
+    T.equal(count("VEHICLE::ROLL_UP_WINDOW"), 0)
 end)
 
 T.test("target: ahead and near, not beside, behind, far, or on the bridge above", function()

@@ -31,6 +31,7 @@ export type Taken = {
     steered: boolean, -- the driver took the order to drive to the side
     braked: boolean,
     timer: number,
+    window: boolean, -- the driver's window is down
 }
 
 function Driving.speed(car: string): number
@@ -125,7 +126,7 @@ function Driving.take(car: string, driver: string): Taken?
         return nil
     end
     local t: Taken = { car = car, driver = driver, car_model = car_model, driver_model = driver_model, pull = nil,
-        steered = false, braked = false, timer = 0 }
+        steered = false, braked = false, timer = 0, window = false }
     Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", car, true, true)
     Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", driver, true, true)
     obey(driver, true)
@@ -175,6 +176,22 @@ function Driving.pull_over(t: Taken, dt: number): string?
     return "parked"
 end
 
+-- The driver's window, down for the talk and up again before it drives on. 0 is the front left one in the GTA games before.
+local DRIVER_WINDOW = 0
+
+function Driving.window(t: Taken, down: boolean)
+    if t.window == down or not car_ok(t) then
+        return
+    end
+    t.window = down
+    local ok, bike = Native.call("VEHICLE::IS_THIS_MODEL_A_BIKE", "u64->b", t.car_model)
+    if ok and bike == true then
+        return
+    end
+    local done = Native.call(if down then "VEHICLE::ROLL_DOWN_WINDOW" else "VEHICLE::ROLL_UP_WINDOW", "h,i32->", t.car, DRIVER_WINDOW)
+    Log.info(string.format("stop: driver's window %s: %s", if down then "down" else "up", tostring(done)))
+end
+
 -- Every tick while it stands: the driver would start the engine and leave.
 function Driving.hold(t: Taken, dt: number)
     t.timer += dt
@@ -211,6 +228,7 @@ end
 
 -- Sends the driver on. `now`: there will be no more ticks to watch it.
 function Driving.release(t: Taken, now: boolean?)
+    Driving.window(t, false)
     if Driving.lost(t) == nil then
         drive_on(t)
         if not now then

@@ -42,8 +42,8 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 
 ## Traffic stop
 
-1. On duty and at the wheel, get right behind a car, closer than 150 feet, and press Alt+R. A red marker shows which car it is. It drives to the right and stops.
-2. Get out, walk up to the driver and press TALK. In the list you ask for the papers, ask what happened, give a warning, write a citation for anything you found, and choose your tone.
+1. On duty and at the wheel, get right behind a car, closer than 150 feet, and press Alt+R. A blue marker shows which car it is. It drives to the right and stops.
+2. Get out, walk up to the driver, who lowers the window, and press TALK. In the list you ask for the papers, ask what happened, give a warning, write a citation for anything you found, and choose your tone.
 3. *Let the driver go* ends the stop. Alt+R does so at any moment, and so do the end of your shift and driving far away.
 
 Every driver stops: those who flee, searches and arrests come later. What somebody did and who they are is made up when you stop them, and forgotten when the game closes. The game does not tell the speed limit, so speeding only counts from 85 mph. The offenses, the kinds of drivers and what they say are in [content](content/README.md).

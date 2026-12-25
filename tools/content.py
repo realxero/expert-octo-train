@@ -15,6 +15,7 @@ SEVERITY = {"infraction", "misdemeanor", "felony"}
 TRAITS = ("cooperation", "honesty", "patience", "flee_chance", "resist_chance")
 MAX_LINE = 160  # what fits in the game's tip box next to a second line
 PLACEHOLDERS = {"offense"}
+RADIO_PLACEHOLDERS = {"unit", "plate", "location", "offense"}
 TOPICS = {"general", "paperwork", "payment", "presence", "property", "vehicle"}  # what a lie is about
 PLAIN = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-", "\u2026": "...", "\u00a0": " "})
 errors = []
@@ -138,10 +139,26 @@ def check_callouts(personality_ids):
                 need(set(r.get("offense_ids", [])) <= offense_ids, c, "an offense that is not there")
 
 
+def check_radio():
+    """Only looked at: the radio comes in a later step."""
+    said = {}
+    for x in load("radio-lines.json", "lines"):
+        need(x.get("speaker") in ("officer", "dispatcher"), x, f"speaker {x.get('speaker')!r}")
+        need(text(x.get("situation")), x, "no situation")
+        need(text(x.get("text_en")) and len(x["text_en"]) <= MAX_LINE, x, f"no text, or longer than {MAX_LINE}")
+        odd = set(re.findall(r"\{(.*?)\}", x.get("text_en") or "")) - RADIO_PLACEHOLDERS
+        need(not odd, x, f"unknown placeholder {odd}")
+        said.setdefault(x.get("situation"), set()).add(x.get("speaker"))
+    for situation, speakers in said.items():
+        if len(speakers) < 2:
+            errors.append(f"content/radio-lines.json: only one side speaks at {situation}")
+
+
 made = {"offenses": offenses()}
 made["personalities"], known_ids = personalities()
 made["stop_lines"] = lines(known_ids)
 check_callouts(known_ids)
+check_radio()
 if not errors:
     for name, body in made.items():
         path = pathlib.Path(f"scripts/lib/lfr/data/{name}.luau")

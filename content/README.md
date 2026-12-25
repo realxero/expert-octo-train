@@ -10,5 +10,5 @@ The offenses, the driver personalities and the lines spoken at a traffic stop. E
 - `{offense}` in a line becomes the name of the offense in question. A line with it is only used when there is one.
 - `flee_chance`, `resist_chance`, `honesty` and `memory` are carried over but not used yet: every driver stops, and nobody remembers you after the game closes.
 - A line of the stage `lying` needs a `topic`: `presence` (I was not there), `paperwork`, `payment`, `property` (not mine), `vehicle` (somebody else's car), or `general`, which fits any question. The mod only picks one that fits what was asked. No driver lies yet.
-- `requires` in a line and `situation_modifiers` are for later steps, and so are the callouts in `callouts.json`: they are checked here, but the game does not get them.
+- `requires` in a line and `situation_modifiers` are for later steps, and so are the callouts in `callouts.json` and the radio in `radio-lines.json` (`{unit}`, `{plate}`, `{location}`, `{offense}`): they are checked here, but the game does not get them.
 - The statute references are not checked against the law. They stay here and do not go into the game.

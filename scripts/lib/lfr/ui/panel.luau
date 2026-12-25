@@ -12,7 +12,6 @@ local Settings = require("lfr/core/settings")
 local Store = require("lfr/core/store")
 local Text = require("lfr/core/text")
 local Agencies = require("lfr/data/agencies")
-local Arrow = require("lfr/duty/arrow")
 local Talk = require("lfr/stop/talk")
 local Native = require("lfr/world/native")
 local Input = require("lfr/ui/panel_input")
@@ -166,7 +165,6 @@ local function open()
     end
     drawn_at, refresh, quiet = now.clock, 0, true
     Input.settle()
-    Arrow.menu_is_open()
 end
 
 local function must_close(): string?
@@ -187,7 +185,6 @@ end
 
 local function run_menu(k: Kit.State, dt: number)
     Input.block()
-    Arrow.menu_is_open() -- D-pad left and right are no blinkers now
     local pressed = Input.poll(dt)
     if is_open() then
         local why = must_close()

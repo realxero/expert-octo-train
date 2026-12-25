@@ -35,7 +35,7 @@ local screen = {
 }
 
 local got = {}
-for _, name in { "duty.toggle", "key.lights", "key.code3", "key.siren", "key.stop", "car.bring", "key.hazards", "notice", "key.duty" } do
+for _, name in { "duty.toggle", "key.lights", "key.code3", "key.siren", "key.stop", "car.bring", "key.hazards", "bar.swap", "notice", "key.duty" } do
     Events.on(name, function(e) table.insert(got, if name == "notice" then e.id else name) end)
 end
 
@@ -109,6 +109,20 @@ T.test("panel: lights off means the siren too, and needs your car", function()
     pad("A")
     T.equal(#got, 2)
     T.truthy(sees("UNAVAILABLE"))
+end)
+
+T.test("panel: the light bar can be turned round, from your car", function()
+    fresh()
+    open()
+    key("DOWN") key("DOWN") key("RETURN")
+    for _ = 1, 7 do key("DOWN") end
+    T.truthy(sees(Text.t("menu.bar_swap")))
+    key("RETURN")
+    T.equal(got, { "bar.swap" })
+    car = nil
+    run(0.2)
+    key("RETURN")
+    T.equal(#got, 1)
 end)
 
 T.test("panel: the game and our keys get nothing until the buttons are let go", function()

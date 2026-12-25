@@ -118,6 +118,7 @@ local function fill_lights(page: Menu.Page)
     row(page, "arrow", "switch", t("panel.arrow"), t("menu.arrow.help"), {
         value = function() return Arrow.with_blinker() end, act = emit("arrow.next"),
     })
+    row(page, "bar_swap", "button", t("menu.bar_swap"), t("menu.bar_swap.help"), { enabled = has_lights, act = emit("bar.swap") })
     setting(page, "glow")
 end
 

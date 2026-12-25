@@ -1,7 +1,7 @@
 --!nonstrict
--- What the bar shows for the game's own blinkers, press by press. The car is a stand-in with the two answers the game gives
--- for each light group (VISE's notes: two different bits), and each can stay behind when a side goes off. Which of them
--- really does in the game is not known; that is why every kind is tried here.
+-- What the bar shows for the game's own blinkers. The car is a stand-in with the two answers the game gives for each light
+-- group: the state is the lamp itself, dark between two flashes, and the flag stays on for good on both sides once a blinker
+-- was used (both seen in the log and the video of 2026-12-25).
 local T = require("vise_test")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
@@ -28,6 +28,7 @@ Native.call = function(name, _, _, a, b)
     elseif name == "VEHICLE::_SET_LIGHTS_STATE" then
         if SIDE[a] then table.insert(writes, { a, b }) end
         state[a] = b
+        if SIDE[a] then flag[a] = true end
     elseif name == "VEHICLE::_HAS_NAMED_VEHICLE_CONTROL_INPUT" then return true, true
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, 0
     end
@@ -43,11 +44,9 @@ vise.events.on("lfr:lamps", function(text)
     end
 end)
 
-local menu = false -- VISE's menu is open
 local function run(s)
     for _ = 1, math.ceil(s / 0.05) do
         time += 0.05
-        if menu and Arrow.menu_is_open ~= nil then Arrow.menu_is_open() end -- VISE calls it for every picture of the menu
         for _, m in { Lamps, Lights, Arrow } do m.tick(0.05) end
     end
     T.wait(1)
@@ -63,31 +62,10 @@ local function fresh(lights)
     run(2)
     table.clear(writes) table.clear(shows)
 end
+-- As the game does it: the flag of both sides stays.
 local function on(group) state[group], flag[group] = true, true end
-local function off(group) state[group], flag[group] = false, false end
+local function off(group) state[group], flag[LEFT], flag[RIGHT] = false, true, true end
 local function bar() return State.now.lights.yellow end
--- VISE's own Hazard Lights (its trainer.cpp): the same calls for both sides, said again twice a second. Which of the two
--- answers they change is not known, so every kind is tried: "both", only the "state", only the "flag".
-local KINDS = { "both", "state", "flag" }
-local function hold(group, kind, lit)
-    if kind ~= "flag" then state[group] = lit end
-    if kind ~= "state" then flag[group] = lit end
-end
-local function vise_hazards(kind, seconds)
-    for _ = 1, math.ceil(seconds / 0.5) do
-        hold(LEFT, kind, true) hold(RIGHT, kind, true)
-        run(0.5)
-    end
-end
--- The D-pad, as the script sees it, and the game's answer to it.
-local function press(button, group, lit)
-    T.pad_hold(button)
-    T.wait(60)
-    run(0.1)
-    T.pad_release(button)
-    T.wait(60)
-    if group ~= nil then (if lit then on else off)(group) end
-end
 
 State.now.player.ped, State.now.player.visible, State.now.duty.on = T.handle(1), true, true
 for _, m in { Lamps, Lights, Arrow } do m.start() end
@@ -106,25 +84,24 @@ for _, lights in { false, true } do
             T.equal(shows, { p[3], p[4] })
         end
     end)
-    for _, left_behind in { "state", "flag" } do
-        T.test("blinkers, " .. with .. ": the first side's " .. left_behind .. " stays behind: the other one, never outward", function()
-            for _, p in { { LEFT, RIGHT, 1, 2 }, { RIGHT, LEFT, 2, 1 } } do
-                fresh(lights)
-                on(p[1]) run(2)
-                off(p[1])
-                ;(if left_behind == "state" then state else flag)[p[1]] = true
-                run(0.4)
-                on(p[2]) run(3)
-                T.equal(bar(), p[4])
-                T.equal(shows, { p[3], p[4] })
-                off(p[2]) run(2)
-                T.equal(bar(), 0) -- and the old one does not come back
-                on(p[1]) run(2)
-                T.equal(bar(), p[3]) -- until it is pressed again
-            end
-        end)
-    end
 end
+
+T.test("blinkers: the light goes off with the blinker, within a second, although the flags of both sides stay", function()
+    for _, dark in { false, true } do
+        for _, p in { { LEFT, 1 }, { RIGHT, 2 } } do
+            fresh()
+            flashing = dark
+            on(p[1]) run(3)
+            T.equal(bar(), p[2])
+            off(p[1]) run(1)
+            T.equal(bar(), 0)
+            T.truthy(flag[LEFT] and flag[RIGHT])
+            run(3)
+            T.equal(bar(), 0)
+            T.equal(shows, { p[2] }) -- nothing for the other side, nothing outward
+        end
+    end
+end)
 
 T.test("blinkers: the same side again and again", function()
     fresh()
@@ -154,7 +131,7 @@ T.test("blinkers: straight over to the other side without an off", function()
     fresh()
     on(LEFT) run(1) on(RIGHT) off(LEFT) run(1)
     T.equal(bar(), 2)
-    on(LEFT) run(0.7) off(RIGHT) run(2) -- the old one goes a moment later
+    on(LEFT) run(0.2) off(RIGHT) run(2) -- the old one goes a moment later
     T.equal(bar(), 1)
     T.equal(shows, { 1, 2, 1 })
 end)
@@ -172,148 +149,33 @@ T.test("blinkers: a state that goes dark with every flash", function()
     T.equal(bar(), 0)
 end)
 
-T.test("VISE hazards: from either side to outward, and dark when they are switched off", function()
-    for _, kind in KINDS do
-        for _, side in { LEFT, RIGHT } do
-            for _, dark in { false, true } do
-                if dark and kind == "flag" then continue end
-                fresh()
+T.test("both blinkers on, as VISE's own hazard lights do it: outward, and dark when they are switched off", function()
+    for _, side in { LEFT, RIGHT } do
+        for _, dark in { false, true } do
+            for _, lights in { false, true } do
+                fresh(lights)
                 flashing = dark
-                hold(side, kind, true) run(2)
+                on(side) run(2)
                 T.equal(bar(), if side == LEFT then 1 else 2)
-                vise_hazards(kind, 2)
-                T.equal(bar(), 3, kind)
-                vise_hazards(kind, 5)
-                T.equal(bar(), 3, kind)
-                hold(LEFT, kind, false) hold(RIGHT, kind, false) run(2)
-                T.equal(bar(), 0, kind)
-                hold(side, kind, true) run(2)
-                T.equal(bar(), if side == LEFT then 1 else 2, kind)
+                on(LEFT) on(RIGHT) run(3)
+                T.equal(bar(), 3)
+                off(LEFT) off(RIGHT) run(2)
+                T.equal(bar(), 0)
+                on(side) run(2)
+                T.equal(bar(), if side == LEFT then 1 else 2)
             end
         end
     end
 end)
 
-T.test("VISE hazards: with the emergency lights on, too", function()
-    fresh(true)
-    on(LEFT) run(2)
-    vise_hazards("both", 2.5)
-    T.equal(bar(), 3)
-    off(LEFT) off(RIGHT) run(2)
-    T.equal(bar(), 0)
-end)
-
-T.test("VISE hazards: switched off, and the blinker from before goes on: that side again", function()
+T.test("both blinkers, then only one goes on: that side again", function()
     for _, side in { LEFT, RIGHT } do
         fresh()
-        on(side) run(2)
-        vise_hazards("both", 3)
+        on(LEFT) on(RIGHT) run(2)
         T.equal(bar(), 3)
         off(if side == LEFT then RIGHT else LEFT) run(2)
         T.equal(bar(), if side == LEFT then 1 else 2)
         T.equal(table.find(shows, 0), nil)
-    end
-end)
-
-T.test("VISE hazards: switched off, and only one answer stays behind: dark", function()
-    for _, left_behind in { state, flag } do
-        fresh()
-        on(LEFT) run(2)
-        vise_hazards("both", 3)
-        off(LEFT) off(RIGHT)
-        left_behind[LEFT] = true run(3)
-        T.equal(bar(), 0)
-        T.equal(shows, { 1, 2, 3 }) -- the new side for a moment, outward, and nothing after it
-        on(RIGHT) run(3)
-        T.equal(bar(), 2)
-    end
-end)
-
-T.test("D-pad: a side, off, the other one, although nothing the game says about the first one changed", function()
-    for _, p in { { "DPAD_LEFT", LEFT, 1, "DPAD_RIGHT", RIGHT, 2 }, { "DPAD_RIGHT", RIGHT, 2, "DPAD_LEFT", LEFT, 1 } } do
-        fresh()
-        press(p[1], p[2], true) run(2)
-        T.equal(bar(), p[3])
-        press(p[1]) run(2) -- off, and both answers stay
-        press(p[4], p[5], true) run(4)
-        T.equal(bar(), p[6])
-        T.equal(shows, { p[3], p[6] })
-    end
-end)
-
-T.test("D-pad: the same, both of them flashing dark together, pressed at any moment of a flash", function()
-    for _, p in { { "DPAD_LEFT", LEFT, 1, "DPAD_RIGHT", RIGHT, 2 }, { "DPAD_RIGHT", RIGHT, 2, "DPAD_LEFT", LEFT, 1 } } do
-        for moment = 0, 7 do
-            fresh()
-            flashing = true
-            T.pad_hold(p[1]) T.wait(60) run(0.1) T.pad_release(p[1]) T.wait(60)
-            state[p[2]] = true run(2)
-            T.equal(bar(), p[3])
-            press(p[1]) run(2 + moment / 10) -- off, and it goes on flashing for the game
-            press(p[4])
-            state[p[5]] = true run(4)
-            T.equal(bar(), p[6], tostring(moment))
-            T.equal(shows, { p[3], p[6] }, tostring(moment))
-        end
-    end
-end)
-
-T.test("D-pad: a side, off, the other one while the siren is on, and nothing about the first one changed", function()
-    fresh(true)
-    Events.emit("key.siren") run(3)
-    press("DPAD_LEFT", LEFT, true) run(2)
-    press("DPAD_LEFT") run(2)
-    press("DPAD_RIGHT", RIGHT, true) run(2)
-    Events.emit("key.siren") run(4)
-    T.equal(bar(), 2)
-    T.equal(shows, { 2 })
-end)
-
-T.test("D-pad: the other side brings the first one back for the game: the one pressed counts", function()
-    fresh()
-    press("DPAD_LEFT", LEFT, true) run(2)
-    press("DPAD_LEFT", LEFT, false) run(2)
-    T.equal(bar(), 0)
-    press("DPAD_RIGHT")
-    on(LEFT) on(RIGHT) run(4) -- at one moment, and the same answers
-    T.equal(bar(), 2)
-    T.equal(shows, { 1, 2 })
-end)
-
-T.test("D-pad, then VISE hazards: a button pressed for the first side does not keep outward away", function()
-    fresh()
-    press("DPAD_LEFT", LEFT, true) run(2)
-    vise_hazards("both", 2.5)
-    T.equal(bar(), 3)
-end)
-
-T.test("VISE hazards switched on with the D-pad in VISE's menu: outward, from dark and from either side", function()
-    for _, first in { false, LEFT, RIGHT } do
-        for _, button in { "DPAD_LEFT", "DPAD_RIGHT" } do
-            fresh()
-            if first then on(first) run(2) end
-            menu = true run(0.5)
-            press(button)
-            vise_hazards("both", 2.5)
-            T.equal(bar(), 3, button)
-            menu = false run(2)
-            T.equal(bar(), 3, button)
-        end
-    end
-    fresh() -- and afterwards the buttons count again
-    press("DPAD_LEFT", LEFT, true) run(2)
-    press("DPAD_RIGHT") on(RIGHT) run(3)
-    T.equal(bar(), 2)
-end)
-
-T.test("no D-pad: one answer of the first side comes back with the other side: the one with both counts", function()
-    for _, back in { state, flag } do
-        fresh()
-        on(LEFT) run(2) off(LEFT) run(2)
-        back[LEFT] = true
-        on(RIGHT) run(4)
-        T.equal(bar(), 2)
-        T.equal(shows, { 1, 2 })
     end
 end)
 
@@ -322,11 +184,15 @@ T.test("outward on purpose: our own hazard lights, from dark and from a side, an
         fresh()
         if first then on(first) run(1.5) end
         Events.emit("key.hazards")
-        flag[LEFT], flag[RIGHT] = false, false -- the game's own part of it
         run(2)
         T.equal(bar(), 3)
         Events.emit("key.hazards")
         run(2)
+        T.equal(bar(), 0)
+        T.truthy(flag[HAZARDS])
+        Events.emit("key.hazards") run(2) -- the flag that stayed does not make it an "off" again
+        T.equal(bar(), 3)
+        Events.emit("key.hazards") run(2)
         T.equal(bar(), 0)
         on(RIGHT) run(2)
         T.equal(bar(), 2)
@@ -349,7 +215,7 @@ T.test("blinkers: changed while the siren is on: the right side afterwards", fun
     T.equal(bar(), 1)
     Events.emit("key.siren") run(3)
     T.equal(bar(), 0)
-    off(LEFT) flag[LEFT] = true run(1)
+    off(LEFT) run(1)
     on(RIGHT) run(2)
     Events.emit("key.siren") run(4)
     T.equal(bar(), 2)
@@ -358,7 +224,7 @@ end)
 T.test("blinkers: a side, off and the other one, all of it while the siren is on", function()
     fresh(true)
     Events.emit("key.siren") run(3)
-    on(LEFT) run(1.5) off(LEFT) flag[LEFT] = true run(1)
+    on(LEFT) run(1.5) off(LEFT) run(1)
     on(RIGHT) run(2)
     Events.emit("key.siren") run(4)
     T.equal(bar(), 2)

@@ -4,6 +4,7 @@
 local Types = require("lfr/core/types")
 local Log = require("lfr/core/log")
 local Native = require("lfr/world/native")
+local BarSide = require("lfr/duty/bar_side")
 
 local Lamps = { name = "lamps", start = nil :: any, tick = nil :: any, stop = nil :: any }
 
@@ -21,6 +22,7 @@ local clock, hello_at = 0.0, 0.0
 local refused: { [string]: { till: number, wait: number } } = {} -- also after the wait, until the car works
 local car: string? = nil -- desired car, including while retrying a lost lease
 local side, alone, losses = 0, false, 0
+local turned = false -- as the plugin was told for this lease
 local lease: string? = nil
 local next_send, deadline, retry_at = 0.0, 0.0, 0.0
 local healthy_since: number? = nil
@@ -33,7 +35,9 @@ local function hex(c: string): string
 end
 
 local function send(c: string, id: string, s: number, only: boolean)
-    vise.events.emit(ASK, string.format("v2 %s %s %d %d %s", session, id, s, if only then 1 else 0, hex(c)))
+    -- 1 = the whole bar, 2 = left and right are the other way round on this car
+    local how = (if only then 1 else 0) + (if turned then 2 else 0)
+    vise.events.emit(ASK, string.format("v2 %s %s %d %d %s", session, id, s, how, hex(c)))
 end
 
 local function close()
@@ -73,6 +77,7 @@ local function open(c: string)
     end
     serial += 1
     local id = string.format("%08x", serial)
+    turned = BarSide.turned(c)
     lease, next_send, deadline, awaiting_ack = id, clock + AGAIN_S, clock + ACK_S, true
     send(c, id, side, alone)
 end

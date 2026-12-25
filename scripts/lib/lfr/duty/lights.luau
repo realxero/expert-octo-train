@@ -11,6 +11,7 @@ local Log = require("lfr/core/log")
 local Native = require("lfr/world/native")
 local Parts = require("lfr/world/car_parts")
 local Arrow = require("lfr/duty/arrow")
+local BarSide = require("lfr/duty/bar_side")
 local Lamps = require("lfr/duty/lamps")
 local Siren = require("lfr/duty/siren")
 
@@ -49,7 +50,41 @@ local function say(id: string)
     Events.emit("notice", { topic = "lights", id = id })
 end
 
+-- The game's lamp groups of the bar: pattern 1's, and those of the others (from VIbrant). Switched on by hand, as the
+-- plugin has to, a group stays lit whatever the pattern says (seen in game, 2026-12-24). And switched off by hand it stays
+-- dark whatever the pattern says: after a turn signal the car said "lit" and red and blue were gone (seen, 2026-12-25). So the
+-- game gets each of them back.
+local GROUPS = { 0xC84B7B84, 0xAF0295EA, 0x3DDD5275, 0x1B56E8B8 }
+local touched: string? = nil -- the car whose groups the plugin has switched
+
+local function by_hand(c: string, group: number): boolean
+    local ok, flag = Native.call("VEHICLE::_GET_LIGHTS_FLAG", "h,u32->b", c, group)
+    return ok and flag == true
+end
+
+local function release(c: string)
+    if touched == c then
+        touched = nil
+    end
+    for _, group in GROUPS do
+        if by_hand(c, group) then
+            -- What the on/off means here is not known: the second one only when the first did not help.
+            for _, on in { false, true } do
+                Native.call("VEHICLE::_SET_LIGHTS_TO_CONTROL_INPUT_STATE", "h,u32,b,i32,i32->", c, group, on, 0, 0)
+                if not by_hand(c, group) then
+                    break
+                end
+            end
+            Log.info(string.format("lights: group %08X %s", group,
+                if by_hand(c, group) then "could not be given back to the game" else "given back to the game"))
+        end
+    end
+end
+
 local function bar(c: string, n: number)
+    if n > 0 and touched == c then
+        release(c)
+    end
     Native.call("VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE", "h,i32,i32,i32->", c, n, 0, 0)
 end
 
@@ -122,10 +157,7 @@ local function settled()
     Log.info(string.format("lights: pattern %d, siren %s", pattern, tostring(sound)))
 end
 
--- The game's lamp groups of the bar: pattern 1's, and those of the others (from VIbrant). Switched on by hand, as the
--- plugin has to, a group stays lit whatever the pattern says (seen in game, 2026-12-24).
-local GROUPS = { 0xC84B7B84, 0xAF0295EA, 0x3DDD5275, 0x1B56E8B8 }
-
+-- Only while the bar is off.
 local function leftovers(c: string)
     for _, group in GROUPS do
         local ok, lit = Native.call("VEHICLE::_GET_LIGHTS_STATE", "h,u32->b", c, group)
@@ -134,6 +166,7 @@ local function leftovers(c: string)
             Log.info(string.format("lights: group %08X was still lit, switched off", group))
         end
     end
+    release(c)
 end
 
 -- The flash pattern the bar has now. The turn signal on the whole bar needs none.
@@ -165,10 +198,14 @@ local function adopt(c: string)
     car, slow = c, true
     Arrow.by_hand = Lamps.OFF
     Arrow.forget()
+    BarSide.forget()
     read_patterns(c)
     -- switched on with the game's own button before?
     local lit, loud = is_on(c)
     pattern, sound = if lit then favourite else 0, lit and loud
+    if not lit then
+        release(c) -- from a version of this script before
+    end
 end
 
 -- The car you sit in, when it is one with lights. Says why not otherwise.
@@ -343,6 +380,16 @@ function Lights.start()
     Events.on("key.hazards", hazards)
     Events.on("key.siren_sound", next_siren)
     Events.on("lights.yellow", toggle_yellow)
+    Events.on("bar.swap", function()
+        local c = current()
+        if c ~= nil then
+            BarSide.swap(c)
+            if arrow then
+                table.clear(steps)
+                yellow_off() -- follow_arrow starts it again, the other way round
+            end
+        end
+    end)
     Events.on("siren.changed", function()
         if car ~= nil and sound and Native.exists(car) then
             mute(car, silent())
@@ -438,6 +485,7 @@ local function follow_arrow(c: string)
             mute(now, true)
         end
         if arrow then
+            touched = now
             Lamps.show(now, amber, alone)
         end
         Log.info(string.format("lights: turn signal %d, %s", amber, if not arrow then "the game's" elseif alone then "whole bar" else "back"))

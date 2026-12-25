@@ -57,7 +57,12 @@ not written.
 - The lamps are called `roof_siren1` to `roof_siren12`, and the numbers run round the bar: 1 to 4 front from the car's right to
   its left, 5 and 6 left end, 7 to 10 back from left to right, 11 and 12 right end. Read from before the car 1 to 4 go from left to
   right, which is how we had both sides wrong first. Their numbers in the table are the usual name hash. (seen on the
-  Montagne from behind and from the front, 2026-12-25; other cars not checked)
+  Montagne from behind and from the front, 2026-12-25)
+- **On the Buffalo the same names are the other way round**, left and right, although both cars wear the same bar (part
+  `B7EC0DD7`). (seen in a video, 2026-12-25) So it goes by the car and not by the bar. `duty/bar_side` has the rule: the
+  Montagne one way, all others the other way, as VIbrant's tables for the Buffalo, Coquette, Stanier and Lowline say. The
+  Stanier, Lowline, Landstalker, Bison, Gauntlet and Coquette were not looked at again. Whether the lamps are bones too, so that
+  their places can be measured, is not known; the log says so (`bar: roof_siren6 ... right`).
 - Between 8 and 9 at the back, and 2 and 3 at the front, there are two more lamps each: `C4F8D32C` left and `9FC888CC` right at the
   back, `0D756428` left and `3DCFBEAD` right at the front. (sides seen on the Montagne; that they are the inner ones is worked out)
 - Some bars, the Gauntlet's for one, have no extra yellow lamps: any lamp takes any colour. (seen, 2026-12-24)
@@ -65,6 +70,11 @@ not written.
   is off and swap the two. (read in the game's code; ours not yet seen)
 - The blinkers are light groups too, left `E91D4563`, right `F9C8D7FC`, and the hazard lights `45497C0D`. In the game's code
   the hazards and the blinkers switch each other off. (read)
+- `_GET_LIGHTS_STATE` says whether a group is on. `_GET_LIGHTS_FLAG` only says that somebody switched it by hand, and stays on
+  for both blinkers after the first use, long after they went off. The blinker flashes 0.4 s on, 0.4 s off. (seen, log and
+  video of 2026-12-25)
+- A group switched by hand no longer follows the flash patterns: after a turn signal the car said "lit" and the bar stayed dark.
+  (seen, 2026-12-25) `_SET_LIGHTS_TO_CONTROL_INPUT_STATE` gives it back. (read in VISE's notes; ours not yet seen in game)
 - A lamp group switched on with `_SET_LIGHTS_STATE` stays lit when the pattern changes or ends. Switch it off yourself.
   Off and on again within one tick is not noticed. (seen, 2026-12-24)
 - Light on the road: `DRAW_LIGHT_WITH_RANGE`, every tick. (seen, VIbrant)

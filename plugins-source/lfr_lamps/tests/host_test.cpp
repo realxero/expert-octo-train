@@ -14,7 +14,7 @@ static uint8_t *game;
 static vise_tick_fn tick;
 static vise_event_fn event;
 static std::string answers, logs, doors;
-static bool ready = false, group = true;
+static bool ready = false, group = true, held = false;
 static int left = 0, right = 0;
 static vise_event_fn door_event;
 static bool (*hooked)(const uint8_t *, const uint8_t *);
@@ -81,7 +81,13 @@ static vise_status_t VISE_CALL host_native(void *, uint64_t hash, vise_native_ct
             right += words[2] == lfr::STEADY_YELLOW;
         }
         group = c->args[3] != 0;
-    } else
+        held = true;
+    } else if (hash == 0xE4DD7ADCA161102BULL) {
+        CHECK(c->arg_count == 6 && c->args[2] == lfr::ROOF_GROUP);
+        held = held && c->args[3] == 0; // the harder case: only "on" releases it
+    } else if (hash == 0x4D649D5A69C1BD17ULL)
+        c->returns[0] = c->args[2] == lfr::ROOF_GROUP && held;
+    else
         CHECK(false);
     return VISE_OK;
 }
@@ -233,7 +239,7 @@ int main(int argc, char **argv)
     run(1500, "\"2 0 88776655443322119900000000000000\"");
     send("\"0 0 88776655443322119900000000000000\"");
     run(20, nullptr);
-    CHECK(words[0] == 0x000C0000 && words[1] == 0x000C34CC && words[2] == 0x000C0000 && words[3] == 0x00050000 && !group);
+    CHECK(words[0] == 0x000C0000 && words[1] == 0x000C34CC && words[2] == 0x000C0000 && words[3] == 0x00050000 && !group && !held);
 
     // The new plugin still accepts the legacy transaction above. Now negotiate a tagged transaction.
     answers.clear();

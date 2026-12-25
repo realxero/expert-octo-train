@@ -44,7 +44,7 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 - **Stations.** Every department is on the map, and the closest one shows a badge over its door. Use the prompt there to go on or off duty. *Go to the station at my waypoint* takes you to the door. A marker that is off can be moved with *Put the station marker here*.
 - **Uniform.** You wear the clothes of that department's officers and keep your own head and hair. Your own clothes come back after the shift. End your shift before you save and quit.
 - **Weapons.** Baton and pistol, only into free places; with a handgun of your own you get no second one. Only what you were handed is taken back. The game gives a taser to officers but not to Jason and Lucia.
-- **Play as an officer** (off by default). For the shift you get the body of one of the department's officers, and with it the taser. Your own character waits unseen and you are back in it at the end. Never save the game during such a shift.
+- **Play as an officer** (locked in this version: the row in the menu says so, and you keep your own body also when it was switched on before). For the shift you get the body of one of the department's officers, and with it the taser. Your own character waits unseen and you are back in it at the end. Never save the game during such a shift.
 - **Patrol car.** When you start at a station, one of the cars parked there becomes yours. *Bring my patrol car* brings it to you wherever you are. Where none like it is parked, a copy is made: on the nearest street, or on open ground where there is only a motorway or nothing. It is open and the key is in it. Departments only drive certain models, so you choose among the cars known to be theirs; the same livery on white and on black counts as two. A new choice comes by itself while you are on duty. *Choose from every police car* opens the whole list. The mod learns more from officers at the wheel and from cars parked at the stations; *Copy the police car next to me* does it by hand. A police car that has no light bar in the game gets one.
 - **Gates.** The gates in the yard of a police station open for you on duty and close behind you. Needs the plugin.
 - **Respect.** On duty nobody pulls you out of your car, and after a shot people run instead of fighting you.
@@ -54,7 +54,7 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 **Turn signals on the light bar.** With the emergency lights off the whole bar, front and back, fills up in yellow towards the side of the blinker, and outwards with the hazard lights. With the emergency lights on there is no yellow while you drive; below 5 mph the blinker makes an arrow at the back and the front flashes red and blue, to direct traffic. *Turn signal by hand* in the F4 menu does it without a blinker. This needs the plugin `lfr_lamps.asi`.
 - **Siren sounds.** Four other sirens instead of the game's, from *Siren sound* on the lights page, once the sound files are in `scripts/lfr/sirens` (see the note there). Heard from where the car is.
 
-Uniform, weapons, the car at the station and the map badges can be switched off in the F4 page.
+Uniform, weapons, the car at the station and the map badges can be switched off in the F4 page. `[*]` in front of a row means on, `[ ]` means off, `[-]` locked in this version. The row changes up to about a second after your click; clicking again in that second changes nothing.
 
 ## Working on it
 

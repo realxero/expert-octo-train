@@ -21,10 +21,15 @@ Native.position = function() return 0, 0, 0 end
 Native.model = function() return "0xBF0A70C52349C98F" end -- vise-validate: model-hash
 Parts.is_emergency = function() return police end
 local missing
+local unknown_pattern = nil
+local has_nil, reads = nil, 0 -- a pattern the game answers nothing about, and how often it was asked for yellow
+local bar_writes = {}
 local stuck = {} -- lamp groups somebody switched on by hand
 Native.call = function(name, _, _, a, b, c)
     if name == "AUDIO::BLIP_SIREN" then chirps += 1
-    elseif name == "VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE" then car.bar = a
+    elseif name == "VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE" then
+        car.bar = a
+        table.insert(bar_writes, a)
     elseif name == "VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS" then car.siren = a
     elseif name == "VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS" then car.muted = a
     elseif name == "VEHICLE::IS_VEHICLE_SIREN_ON" then return true, car.siren or car.bar > 0
@@ -33,7 +38,11 @@ Native.call = function(name, _, _, a, b, c)
     elseif name == "VEHICLE::_SET_LIGHTS_STATE" then
         if a == 0x45497C0D then car.hazards = b elseif a == 0xE91D4563 then car.left = b elseif a == 0xF9C8D7FC then car.right = b else stuck[a] = b end
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, car.speed
-    elseif name == "VEHICLE::_HAS_NAMED_VEHICLE_CONTROL_INPUT" then return true, not missing[a]
+    elseif name == "VEHICLE::_HAS_NAMED_VEHICLE_CONTROL_INPUT" then
+        if a == 0xD3E033B7 then reads += 1 end
+        if a == has_nil then return true, nil end
+        if a == unknown_pattern then return false, nil end
+        return true, not missing[a]
     elseif name == "PAD::DISABLE_CONTROL_ACTION" then blocked += 1
     end
     return true, nil
@@ -318,13 +327,19 @@ end)
 
 -- the plugin, as far as the script sees it
 local Lamps = require("lfr/duty/lamps")
-local asked, says = {}, "yes"
+local asked, says, there = {}, "yes", true -- there = the plugin knows this version of the game
 vise.events.on("lfr:lamps", function(text)
-    table.insert(asked, text)
-    if text == "hello" then
-        vise.events.emit("lfr:lamps.answer", "ready")
-    elseif string.sub(text, 1, 1) ~= "0" then
-        vise.events.emit("lfr:lamps.answer", says)
+    local session = string.match(text, "^hello2 (%x+)$")
+    if session ~= nil then
+        vise.events.emit("lfr:lamps.answer", (if there then "ready2 " else "off2 ") .. session)
+        return
+    end
+    local token, seq, side, mode, hex = string.match(text, "^v2 (%x+) (%x+) (%d) (%d) (%x+)$")
+    T.truthy(token ~= nil)
+    -- Keep the pre-existing assertions about side, mode and car, independent of the wire envelope.
+    table.insert(asked, side .. " " .. mode .. " " .. hex)
+    if side ~= "0" then
+        vise.events.emit("lfr:lamps.answer", says .. "2 " .. token .. " " .. seq .. " " .. hex)
     end
 end)
 local function all(seconds)
@@ -462,4 +477,390 @@ T.test("another siren sound with both sticks, only while you hear one", function
     T.equal(nexts, 1)
     Events.emit("key.code3")
     all(1)
+end)
+
+-- SIG-01: native pattern 2 and the plugin's pattern-1 lamp tables are independent.
+-- The event mock below represents a plugin candidate and its reply, not a real car's lamp layout.
+local FIRST_HASH, YELLOW_HASH = 0x4033CB99, 0xD3E033B7
+-- The plugin only answers a question, so another answer needs a new conversation.
+local function plugin(known)
+    there = known
+    Lamps.stop()
+    Lamps.start()
+    all(0.1)
+end
+local function signal_car(id, yellow, first, ready, reply, unknown)
+    T.wait(1) -- VISE counts the steps of all tests that run in one go, and stops them at 120000
+    has_nil = nil
+    State.now.duty.on = false
+    Events.emit("duty.changed", { on = false })
+    all(1)
+    car.bar, car.siren, car.muted = 0, false, false
+    car.left, car.right, car.hazards, car.speed = false, false, false, 0
+    missing = { [YELLOW_HASH] = not yellow, [FIRST_HASH] = not first }
+    unknown_pattern = if unknown then YELLOW_HASH else nil
+    says = reply or "yes"
+    plugin(ready)
+    driving, police, State.now.duty.on = T.handle(id), true, true
+    all(0.3) -- adopt a fresh car and read its capabilities
+    table.clear(asked)
+    table.clear(bar_writes)
+end
+local function no_native_yellow()
+    for _, n in bar_writes do T.truthy(n ~= Arrow.PATTERN) end
+end
+
+T.test("SIG-01: candidate plugin follows blinkers and hazards without native yellow", function()
+    signal_car(51, false, true, true)
+    car.left = true
+    all(2)
+    T.equal(last(), "1 1")
+    T.equal(car.bar, 0)
+    T.equal(State.now.lights.yellow, Lamps.LEFT)
+    car.left, car.right = false, true
+    all(2)
+    T.equal(last(), "2 1")
+    Events.emit("key.hazards")
+    all(2)
+    T.equal(last(), "3 1")
+    Events.emit("key.hazards")
+    all(2)
+    T.equal(last(), "0 0")
+    T.equal(State.now.lights.yellow, Lamps.OFF)
+    T.equal(State.now.lights.flashing, false)
+    no_native_yellow()
+end)
+
+T.test("SIG-01: native-only fallback retains manual and slow emergency behavior", function()
+    signal_car(52, true, true, false)
+    car.left = true
+    all(2)
+    T.equal(car.bar, 0) -- no white front flashes from a mere blinker
+    car.left = false
+    all(2)
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(Arrow.by_hand, Lamps.BOTH)
+    T.equal(car.bar, Arrow.PATTERN)
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(Arrow.by_hand, Lamps.OFF)
+    T.equal(car.bar, 0)
+    Events.emit("key.lights")
+    all(2)
+    local before = car.bar
+    T.truthy(before > 0 and before ~= Arrow.PATTERN)
+    car.right = true
+    all(2)
+    T.equal(car.bar, Arrow.PATTERN)
+    car.speed = 10
+    all(2)
+    T.equal(car.bar, before)
+    car.right, car.speed = false, 0
+    all(2)
+    T.equal(#asked, 0)
+end)
+
+T.test("SIG-01: neither capability leaves blinkers and emergency patterns alone", function()
+    signal_car(53, false, true, false)
+    car.left = true
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(Arrow.by_hand, Lamps.OFF)
+    T.equal(car.bar, 0)
+    T.equal(car.left, true)
+    T.equal(#asked, 0)
+    T.equal(#bar_writes, 0)
+    Events.emit("key.lights")
+    all(2)
+    local before = car.bar
+    T.truthy(before > 0)
+    table.clear(bar_writes)
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(car.bar, before)
+    T.equal(State.now.lights.yellow, Lamps.OFF)
+    T.equal(Arrow.by_hand, Lamps.OFF)
+    T.equal(#bar_writes, 0)
+    T.equal(#asked, 0)
+end)
+
+T.test("SIG-01: no native pattern 1 retains the existing plugin guard", function()
+    signal_car(54, false, false, true)
+    car.right = true
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(#asked, 0)
+    T.equal(Arrow.by_hand, Lamps.OFF)
+    T.equal(car.bar, 0)
+    T.equal(#bar_writes, 0)
+end)
+
+T.test("SIG-01: an unknown native yellow capability is not a fallback", function()
+    signal_car(55, true, true, false, nil, true)
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(Arrow.by_hand, Lamps.OFF)
+    T.equal(car.bar, 0)
+    T.equal(#asked, 0)
+    T.equal(#bar_writes, 0)
+end)
+
+T.test("SIG-01: manual directional cycle is available without native yellow", function()
+    signal_car(56, false, true, true)
+    for _, side in { Lamps.LEFT, Lamps.RIGHT, Lamps.BOTH, Lamps.OFF } do
+        Events.emit("lights.yellow")
+        all(2)
+        T.equal(Arrow.by_hand, side)
+        T.equal(last(), if side == Lamps.OFF then "0 0" else tostring(side) .. " 1")
+        T.equal(State.now.lights.yellow, side)
+        T.equal(car.bar, 0)
+    end
+    no_native_yellow()
+end)
+
+T.test("SIG-01: no native yellow, emergency transitions keep directional intent and speed rules", function()
+    signal_car(57, false, true, true)
+    car.right = true
+    all(2)
+    T.equal(last(), "2 1")
+    Events.emit("key.lights")
+    all(3)
+    T.equal(car.bar, 1)
+    T.equal(last(), "2 0")
+    car.speed = 10
+    all(2)
+    T.equal(last(), "0 0")
+    T.equal(State.now.lights.yellow, Lamps.OFF)
+    T.truthy(car.bar > 0)
+    car.speed = 0
+    all(2)
+    T.equal(last(), "2 0")
+    Events.emit("key.siren")
+    all(3)
+    T.equal(loud(), true)
+    T.equal(last(), "0 0")
+    T.equal(State.now.lights.yellow, Lamps.OFF)
+    Events.emit("key.siren")
+    all(3)
+    T.equal(loud(), false)
+    T.equal(last(), "2 0")
+    Events.emit("key.lights")
+    all(3)
+    T.equal(car.bar, 0)
+    T.equal(last(), "2 1") -- blinker still on, whole bar again
+    car.right = false
+    all(2)
+    T.equal(last(), "0 0")
+    no_native_yellow()
+end)
+
+T.test("SIG-01: plugin refusal without native yellow clears manual intent and restores emergency pattern", function()
+    signal_car(58, false, true, true, "no")
+    Events.emit("key.lights")
+    all(2)
+    local before = car.bar
+    T.truthy(before > 0 and before ~= Arrow.PATTERN)
+    Events.emit("lights.yellow")
+    all(3)
+    local attempted = false
+    for _, request in asked do
+        if string.sub(request, 1, 3) == "1 0" then attempted = true end
+    end
+    T.truthy(attempted) -- the refusal must follow an actual request, not a bypass
+    T.equal(Lamps.can(driving), false)
+    T.equal(Arrow.by_hand, Lamps.OFF)
+    T.equal(State.now.lights.yellow, Lamps.OFF)
+    T.equal(car.bar, before)
+    table.clear(bar_writes)
+    local sent = #asked
+    car.left = true
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(#asked, sent)
+    T.equal(#bar_writes, 0)
+    T.equal(car.bar, before)
+    no_native_yellow()
+    State.now.duty.on = false
+    Events.emit("duty.changed", { on = false })
+    all(1)
+    T.equal(car.bar, 0)
+    missing, unknown_pattern, says = {}, nil, "yes"
+end)
+
+T.test("SIG-01: plugin refusal with native yellow falls back to both sides, not darkness", function()
+    signal_car(59, true, true, true, "no")
+    Events.emit("lights.yellow")
+    all(3)
+    T.equal(Lamps.can(driving), false)
+    T.equal(car.bar, Arrow.PATTERN)
+    T.equal(State.now.lights.yellow, Lamps.BOTH)
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(Arrow.by_hand, Lamps.OFF)
+    T.equal(car.bar, 0)
+    State.now.duty.on = false
+    Events.emit("duty.changed", { on = false })
+    all(1)
+    missing, unknown_pattern, says = {}, nil, "yes"
+end)
+
+-- From the review: reads that fail, plugin losses and cleanup.
+
+T.test("SIG-01 review: a yellow read that fails once at the door is asked again", function()
+    signal_car(101, true, true, false, nil, true)
+    unknown_pattern = nil
+    all(2)
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(car.bar, Arrow.PATTERN)
+end)
+
+T.test("SIG-01 review: the same with the emergency lights on, for a mere blinker", function()
+    signal_car(102, true, true, false, nil, true)
+    unknown_pattern = nil
+    Events.emit("key.lights")
+    all(3)
+    car.right = true
+    all(2)
+    T.equal(car.bar, Arrow.PATTERN)
+end)
+
+T.test("SIG-01 review: the same after getting out and in", function()
+    signal_car(103, true, true, false, nil, true)
+    unknown_pattern = nil
+    driving = nil
+    all(0.5)
+    driving = T.handle(103)
+    all(0.5)
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(car.bar, Arrow.PATTERN)
+end)
+
+T.test("SIG-01 review: an answer without a yes or no is no fallback", function()
+    signal_car(104, true, true, false)
+    has_nil = YELLOW_HASH
+    driving = T.handle(105)
+    all(0.3)
+    table.clear(bar_writes)
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(Arrow.by_hand, 0)
+    T.equal(#bar_writes, 0)
+end)
+
+T.test("SIG-01 review: a read that never works is not asked every tick", function()
+    signal_car(106, true, true, false, nil, true)
+    reads = 0
+    all(10)
+    T.truthy(reads <= 12)
+end)
+
+T.test("SIG-01 review: the plugin loses the lamps three times: the old pattern, nothing yellow", function()
+    signal_car(110, false, true, true)
+    Events.emit("key.light_pattern")
+    all(2)
+    Events.emit("key.light_pattern")
+    all(2)
+    local before = car.bar
+    T.truthy(before > 1)
+    car.left = true
+    all(2)
+    T.equal(car.bar, 1)
+    says = "lost"
+    all(4)
+    T.equal(Lamps.can(driving), false)
+    T.equal(car.bar, before)
+    T.equal(State.now.lights.yellow, 0)
+    no_native_yellow()
+    car.left = false
+    all(1)
+end)
+
+T.test("SIG-01 review: lost once is not the end", function()
+    signal_car(111, false, true, true)
+    car.left = true
+    all(1)
+    says = "lost"
+    all(1.1) -- the next heartbeat is answered with it
+    says = "yes"
+    all(3)
+    T.equal(Lamps.can(driving), true)
+    T.equal(last(), "1 1")
+    T.equal(State.now.lights.yellow, 1)
+end)
+
+T.test("SIG-01 review: refused by one car, the next one works", function()
+    signal_car(112, false, true, true, "no")
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(Arrow.by_hand, 0)
+    says = "yes"
+    driving = T.handle(113)
+    all(0.3)
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(last(), "1 1")
+end)
+
+T.test("SIG-01 review: the end of the shift with the signal on", function()
+    signal_car(114, false, true, true)
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(last(), "1 1")
+    State.now.duty.on = false
+    Events.emit("duty.changed", { on = false })
+    all(1)
+    T.equal(last(), "0 0")
+    T.equal(car.bar, 0)
+    T.equal(Arrow.by_hand, 0)
+    T.equal(State.now.lights.flashing, false)
+    local n = #asked
+    all(3)
+    T.equal(#asked, n)
+end)
+
+T.test("SIG-01 review: the mod stops or reloads with the signal on", function()
+    for i, why in { "removed", "reload" } do
+        signal_car(115 + i, false, true, true)
+        car.right = true
+        all(2)
+        T.equal(last(), "2 1")
+        Lights.stop(why)
+        Lamps.stop()
+        T.equal(last(), "0 0")
+        T.equal(car.bar, 0)
+        car.right = false
+        plugin(true)
+        all(1)
+    end
+end)
+
+T.test("SIG-01 review: the car vanishes with the signal on", function()
+    signal_car(118, false, true, true)
+    Events.emit("lights.yellow")
+    all(2)
+    local real = Native.exists
+    Native.exists = function(h) return h ~= T.handle(118) end
+    driving = nil
+    all(1)
+    T.equal(last(), "0 0")
+    T.equal(Arrow.by_hand, 0)
+    T.equal(State.now.lights.yellow, 0)
+    Native.exists = real
+end)
+
+T.test("SIG-01 review: the plugin switches off in the middle", function()
+    signal_car(120, false, true, true)
+    Events.emit("lights.yellow")
+    all(2)
+    T.equal(State.now.lights.yellow, 1)
+    plugin(false)
+    all(2)
+    T.equal(last(), "0 0")
+    T.equal(Arrow.by_hand, 0)
+    T.equal(State.now.lights.flashing, false)
+    no_native_yellow()
+    plugin(true)
 end)

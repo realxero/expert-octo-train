@@ -27,6 +27,7 @@ local lines: { [string]: string } = {
 
     ["body.on"] = "You are an officer now. Do not save the game before your shift is over.",
     ["body.on_foot"] = "Get out of the car first. You keep your own body for this shift.",
+    ["body.locked"] = "Playing as an officer is locked in this version. You keep your own body.",
     ["body.failed"] = "The officer did not come. You keep your own body for this shift.",
     ["body.lost"] = "Your own character is gone. Do not save. Load your last save.",
 
@@ -59,6 +60,12 @@ local lines: { [string]: string } = {
     ["page.lights.help"] = "Light bar, siren, chirp, turn signals",
     ["page.settings"] = "LFR 4: Settings",
     ["page.settings.help"] = "What happens at the start of a shift",
+    -- ON/OFF rows: the state only in signs, see document() in ui/f4_menu
+    ["menu.is_on"] = "[*] {name}",
+    ["menu.is_off"] = "[ ] {name}",
+    ["menu.is_locked"] = "[-] {name} (locked in this version)",
+    ["menu.is_on.help"] = "Now ON. {help}",
+    ["menu.is_off.help"] = "Now OFF. {help}",
     ["menu.duty.help"] = "Start or end your shift",
 
     ["menu.car_bring"] = "Bring my patrol car",
@@ -99,6 +106,7 @@ local lines: { [string]: string } = {
     ["menu.station_here.help"] = "Moves the nearest station's marker to where you stand",
 
     ["setting.officer_body"] = "Play as an officer",
+    ["setting.officer_body.locked"] = "Locked in this version: you keep your own body, whatever was saved. This does not protect your saves: end your shift before you save",
     ["setting.officer_body.help"] = "An officer's body and face for the shift, and the taser. Never save during such a shift",
     ["setting.uniform"] = "Wear the uniform on duty",
     ["setting.uniform.help"] = "Your department's uniform. Off duty you get your own clothes back",

@@ -145,13 +145,14 @@ T.test("store: a failed read preserves the pending value without attempting a wr
     T.equal(store.pending_count(), 0)
 end)
 
+-- Three tries for each at the end: it is the last chance, and nothing waits in between.
 T.test("store: a permanent failure cannot trap flush, and a later flush can retry", function()
     local store, disk, calls, failures, logs = faulty_store()
     failures.bad = "throw"
     store.set("bad", 1)
     store.set("good", 2)
     T.equal(store.flush(), false)
-    T.equal(#calls, 2)
+    T.equal(#calls, 4) -- bad three times, good once
     T.equal(disk.good, 2)
     T.equal(store.get("bad"), 1)
     T.equal(store.pending_count(), 1)
@@ -178,6 +179,22 @@ T.test("store: repeated failures increase the retry delay up to a bounded maximu
     store.tick(5)
     T.equal(#calls, before + 1)
     T.equal(disk.bad, 1)
+end)
+
+T.test("store: a failed read at a reload keeps what is in the file", function()
+    local store, disk, _, failures = faulty_store()
+    disk.name = "saved"
+    failures.name = "read"
+    store.set("name", "made from defaults")
+    local kept = store.keep()
+    T.equal(kept, { { key = "name", value = "made from defaults", seen = false } })
+    local after, disk2, _, failures2 = faulty_store()
+    disk2.name = "saved"
+    after.restore(kept)
+    T.equal(after.pending_count(), 0)
+    failures2.name = "read" -- still not readable: also then not replaced
+    after.restore(kept)
+    T.equal(after.pending_count(), 0)
 end)
 
 T.test("events: one listener that fails does not stop the next", function()

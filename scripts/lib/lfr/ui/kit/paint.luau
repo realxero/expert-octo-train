@@ -17,32 +17,56 @@ function Paint.scale(w: number, h: number): number
     return math.min(Theme.maxScale, h / 1080, w / 960)
 end
 
+-- VISE v0.9.0 does not expose a Unicode library. Scan bounded bytes using
+-- string.byte only; invalid sequences cannot leak partial code points.
+local function splitPrefix(body: string, budget: number): (string, string)
+    if budget <= 0 then return "", body end
+    local i, count, length = 1, 0, #body
+    while i <= length and count < budget do
+        local lead = string.byte(body, i)
+        local width = 1
+        if lead >= 194 and lead <= 223 then width = 2
+        elseif lead >= 224 and lead <= 239 then width = 3
+        elseif lead >= 240 and lead <= 244 then width = 4
+        elseif lead >= 128 then return "?", "" end
+        if i+width-1 > length then return "?", "" end
+        for j = 1, width-1 do
+            local byte = string.byte(body, i+j)
+            if byte < 128 or byte > 191 then return "?", "" end
+            if j == 1 and ((lead == 224 and byte < 160) or (lead == 237 and byte > 159)
+                or (lead == 240 and byte < 144) or (lead == 244 and byte > 143)) then
+                return "?", ""
+            end
+        end
+        count = count+1
+        i = i+width
+    end
+    return string.sub(body, 1, i-1), string.sub(body, i)
+end
+
 -- Conservative character budget without a text-measurement native.
--- Preserve complete UTF-8 code points and bound work on untrusted strings.
 function Paint.fit(value: any, budget: number): string
     if type(value) ~= "string" then return "UNKNOWN" end
     if budget <= 0 then return "" end
-    local s = string.sub(value, 1, 1024):gsub("[%c]", " ")
-    local count = utf8.len(s)
-    if count == nil then return "?" end
-    if count <= budget then return s end
+    local body = string.sub(value, 1, 1024):gsub("[%c]", " ")
+    local lead, remaining = splitPrefix(body, budget)
+    if remaining == "" then return lead end
     if budget < 4 then return string.rep(".", budget) end
-    local at = utf8.offset(s, budget - 2)
-    if not at then return "?" end
-    return string.sub(s, 1, at - 1) .. "..."
+    local clipped = splitPrefix(body, budget-3)
+    return clipped .. "..."
 end
 
 function Paint.wrap(value: string, budget: number): (string, string)
     local body = string.sub(value, 1, 1024):gsub("[%c]", " ")
-    local len = utf8.len(body)
-    if len == nil then return "?", "" end
     if budget < 1 then return "", "" end
-    if len <= budget then return body, "" end
-    local at = utf8.offset(body, budget+1) or #body+1
-    local lead = string.sub(body, 1, at-1)
+    local lead, remaining = splitPrefix(body, budget)
+    if remaining == "" then return lead, "" end
     local split = string.match(lead, "^.*() ")
-    if split and split > 1 then at = split+1; lead = string.sub(lead, 1, split-1) end
-    return lead, Paint.fit(string.sub(body, at), budget)
+    if split and split > 1 then
+        remaining = string.sub(lead, split+1) .. remaining
+        lead = string.sub(lead, 1, split-1)
+    end
+    return lead, Paint.fit(remaining, budget)
 end
 
 function Paint.rect(out: {Command}, b: Box, color: {number}, radius: number?)

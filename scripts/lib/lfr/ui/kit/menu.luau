@@ -80,40 +80,45 @@ local function enabled(row: Row, values: Values): boolean
     return true
 end
 
+local function request(id: string, kind: string, value: any): Intent
+    return {id = id, kind = kind, value = value}
+end
+
 -- Returns requests only. External values remain owned by the integrating feature.
 function Menu.input(state: State, action: string, capacity: number, values: Values): Intent?
     if not state.opened or not Paint.finite(capacity) or capacity < 1 then return nil end
     local frame = current(state)
+    local selectAction, leftAction, rightAction = action == "select", action == "left", action == "right"
     Menu.reveal(state, capacity)
     if action == "back" then back(state)
     elseif action == "up" then frame.selected = math.max(1, frame.selected - 1)
     elseif action == "down" then frame.selected = math.min(count(state), frame.selected + 1)
-    elseif action == "select" or action == "left" or action == "right" then
+    elseif selectAction or leftAction or rightAction then
         local row = rowAt(state, frame.selected)
         if not enabled(row, values) then return nil end
         local n = values[row.id]
-        if row.kind == "back" and action == "select" then back(state)
-        elseif row.kind == "folder" and action == "select" then
+        if row.kind == "back" and selectAction then back(state)
+        elseif row.kind == "folder" and selectAction then
             local target = row.page
             if target and state.pages[target] and #state.stack < 16 then
                 for _, f in ipairs(state.stack) do if f.page == target then return nil end end
                 table.insert(state.stack, {page = target, selected = 1, first = 1})
             end
-        elseif row.kind == "button" and action == "select" then return {id = row.id, kind = row.kind}
+        elseif row.kind == "button" and selectAction then return request(row.id, row.kind, nil)
         elseif row.kind == "switch" then
             local nextValue = not n
-            if action == "left" then nextValue = false elseif action == "right" then nextValue = true end
-            if n ~= nextValue then return {id = row.id, kind = row.kind, value = nextValue} end
+            if leftAction then nextValue = false elseif rightAction then nextValue = true end
+            if n ~= nextValue then return request(row.id, row.kind, nextValue) end
         elseif row.kind == "choice" and row.options then
             local delta = 1
-            if action == "left" then delta = -1 end
+            if leftAction then delta = -1 end
             local nextValue = (n - 1 + delta) % #row.options + 1
-            if n ~= nextValue then return {id = row.id, kind = row.kind, value = nextValue} end
-        elseif row.kind == "slider" and action ~= "select" and row.min and row.max and row.step then
+            if n ~= nextValue then return request(row.id, row.kind, nextValue) end
+        elseif row.kind == "slider" and not selectAction and row.min and row.max and row.step then
             local delta = row.step
-            if action == "left" then delta = -delta end
+            if leftAction then delta = -delta end
             local nextValue = Paint.clamp(n + delta, row.min, row.max)
-            if n ~= nextValue then return {id = row.id, kind = row.kind, value = nextValue} end
+            if n ~= nextValue then return request(row.id, row.kind, nextValue) end
         end
     end
     Menu.reveal(state, capacity)

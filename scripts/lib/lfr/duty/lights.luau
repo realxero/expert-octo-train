@@ -43,6 +43,7 @@ local has_first = true -- pattern 1, the one that can show a single side
 local slow = true
 local fixes = 0
 local steps: { { wait: number, go: (string) -> () } } = {}
+local left_behind: { { car: string, wait: number } } = {} -- cars you changed from, their last lamps still have to go off
 
 local function say(id: string)
     Events.emit("notice", { topic = "lights", id = id })
@@ -116,38 +117,6 @@ local function yellow_off()
     amber, arrow, alone = Lamps.OFF, false, false
 end
 
--- A car whose lights are yours from now on.
-local function adopt(c: string)
-    yellow_off()
-    table.clear(steps)
-    car, slow = c, true
-    Arrow.by_hand = Lamps.OFF
-    Arrow.forget()
-    read_patterns(c)
-    -- switched on with the game's own button before?
-    local lit, loud = is_on(c)
-    pattern, sound = if lit then favourite else 0, lit and loud
-end
-
--- The car you sit in, when it is one with lights. Says why not otherwise.
-local function current(): string?
-    local me = State.now.player.ped
-    if not duty.on or me == nil then
-        return nil
-    end
-    local c = Native.vehicle(me)
-    if c == nil then
-        return nil -- on foot these buttons are the game's
-    elseif c ~= car then
-        if not Parts.is_emergency(c) then
-            say("lights.none")
-            return nil
-        end
-        adopt(c)
-    end
-    return c
-end
-
 local function settled()
     check, fixes = CHECK_S, 0
     Log.info(string.format("lights: pattern %d, siren %s", pattern, tostring(sound)))
@@ -180,6 +149,45 @@ local function off(c: string)
     Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", c, false)
     table.insert(steps, { wait = LONG_S, go = leftovers })
     pattern, sound, Arrow.by_hand = 0, false, Lamps.OFF
+end
+
+-- A car whose lights are yours from now on.
+local function adopt(c: string)
+    local before = car
+    if before ~= nil and before ~= c and (shown() > 0 or amber ~= Lamps.OFF or #steps > 0) and Native.exists(before) then
+        -- nothing looks after that one any more: its siren would come back, and the end of the shift would not reach it
+        off(before)
+        table.insert(left_behind, { car = before, wait = LONG_S })
+        Log.info("lights: another car, those of the one before are off")
+    end
+    yellow_off()
+    table.clear(steps)
+    car, slow = c, true
+    Arrow.by_hand = Lamps.OFF
+    Arrow.forget()
+    read_patterns(c)
+    -- switched on with the game's own button before?
+    local lit, loud = is_on(c)
+    pattern, sound = if lit then favourite else 0, lit and loud
+end
+
+-- The car you sit in, when it is one with lights. Says why not otherwise.
+local function current(): string?
+    local me = State.now.player.ped
+    if not duty.on or me == nil then
+        return nil
+    end
+    local c = Native.vehicle(me)
+    if c == nil then
+        return nil -- on foot these buttons are the game's
+    elseif c ~= car then
+        if not Parts.is_emergency(c) then
+            say("lights.none")
+            return nil
+        end
+        adopt(c)
+    end
+    return c
 end
 
 local function flash(c: string, n: number)
@@ -470,7 +478,23 @@ local function publish()
     now.red_blue = pattern > 0
 end
 
+local function finish_left_behind(dt: number)
+    for i = #left_behind, 1, -1 do
+        local old = left_behind[i]
+        old.wait -= dt
+        if old.wait <= 0 or old.car == car then
+            table.remove(left_behind, i)
+            if old.car ~= car and Native.exists(old.car) then
+                leftovers(old.car)
+            end
+        end
+    end
+end
+
 function Lights.tick(dt: number)
+    if #left_behind > 0 then
+        finish_left_behind(dt)
+    end
     publish()
     local me = State.now.player.ped
     if me ~= nil and duty.on then
@@ -516,8 +540,16 @@ function Lights.tick(dt: number)
 end
 
 function Lights.stop(reason: string)
-    if reason ~= "shutdown" and car ~= nil and (shown() > 0 or amber ~= Lamps.OFF) and Native.exists(car) then
-        off(car)
+    if reason == "shutdown" then
+        return
+    end
+    -- No tick comes after this one, so the last lamps cannot wait for their moment.
+    finish_left_behind(math.huge)
+    local c = car
+    if c ~= nil and (shown() > 0 or amber ~= Lamps.OFF or #steps > 0) and Native.exists(c) then
+        off(c)
+        leftovers(c)
+        table.clear(steps)
     end
 end
 

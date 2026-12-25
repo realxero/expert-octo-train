@@ -204,7 +204,10 @@ T.test("another car before the look: neither the old one nor the new one is unmu
     T.equal(State.now.lights.car, B)
     T.equal(State.now.lights.siren, false)
     T.equal(count(MUTE, false), 0)
-    T.equal(#writes, count(MUTE, true, B)) -- only the new one kept silent, as always
+    -- the old one is switched off, two writes, and never touched again; the new one kept silent, as always
+    T.equal(#writes, count(MUTE, true, B) + 2)
+    T.equal(cars[A].state, 0)
+    T.equal(loud(A), false)
     T.equal(loud(B), false)
 end)
 

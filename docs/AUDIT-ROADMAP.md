@@ -4,19 +4,37 @@
 Targeted review of rewrite commit [e0a38c3](https://github.com/realxero/expert-octo-train/commit/e0a38c3909ca7e3b0b6699eee639545490a97b3c) (manifest 0.6.0) and original project commit [dad29bc](https://github.com/realxero/Leonida-First-Responder/commit/dad29bc13829fc86df540b3fc608e1cd6af47830). The GitHub [build run](https://github.com/realxero/expert-octo-train/actions/runs/51684529805) reported 139 Luau tests passing, zero failing, across 14 files; 2 CTest tests passing; strict checking, exact packaged plugin host loading, and ZIP packaging successful. CI pins VISE 0.9.0; modding notes describe VISE 0.9.9. No independent live-game run or complete code coverage claim.
 
 ### Codemap supplement
-The owner supplied a Graphify HTML snapshot titled *Leonida First Responder 0.6.0 - code map*. Its embedded graph contains 522 nodes (488 code, 34 concept), 1,536 relationships (1,128 marked extracted, 408 inferred), 21 numeric communities with 15 distinct display labels and 54 nonempty source-path labels. The version title matches the audited manifest, but the graph does not establish an exact commit or game behavior. Plugin paths are abbreviated as `plugin/*` rather than the repository's `plugins-source/lfr_lamps/src/*`. The source graph itself is not committed here.
+Map of main at commit [240abfa](https://github.com/realxero/expert-octo-train/commit/240abfa20bdb5f4d1c219a4f7ab84f4c35ea6b28) (manifest 0.6.0), made on 2026-12-25 with Graphify 0.9.133 (PyPI package `graphifyy`) and darklua 0.19.0. It covers 75 files: every Luau file in `scripts` and the C++ sources in `plugins-source/lfr_lamps/src`, shown as `plugin/*`. Tests, tools and docs are left out. The map files are not committed here.
 
-| Hub | Graph degree | Review implications |
-| --- | ---: | --- |
-| Native.call() | 106 | Wide game interaction impact; test error handling and native call budgets |
-| Log.info() | 57 | Logging changes may affect many modules; preserve bounds |
-| car.luau | 45 | Vehicle ownership, duty transitions and restoration |
-| lights.luau | 44 | Lighting, glow, siren, arrow and plugin integration |
-| Lamps (C++) | 43 | Native lamp table and fallback behavior |
-| Native.exists() | 33 | Entity lifecycle and stale references |
-| Events.emit() | 28 | Event subscriptions and dependent features |
+The earlier map was an HTML snapshot supplied by the owner, titled *Leonida First Responder 0.6.0 - code map*, with no commit recorded. The steps below, run on e0a38c3, give the same counts and hub degrees as that snapshot, so the two columns can be compared.
 
-Graph degree measures graph connectivity, not runtime frequency, performance or code quality. Verify inferred edges in source. Regenerate after material changes and record the commit and extraction tool/version; use the map to select impacted tests, not as evidence they pass.
+| Count | Earlier map (matches e0a38c3) | 240abfa |
+| --- | ---: | ---: |
+| Files | 54 | 75 |
+| Nodes (code / concept) | 522 (488 / 34) | 763 (725 / 38) |
+| Relationships (extracted / inferred) | 1,536 (1,128 / 408) | 2,228 (1,647 / 581) |
+| Communities | 21 | 24 |
+
+| Hub | Degree before | Degree at 240abfa | Review implications |
+| --- | ---: | ---: | --- |
+| Native.call() | 106 | 124 | Wide game interaction impact; test error handling and native call budgets |
+| Log.info() | 57 | 73 | Logging changes may affect many modules; preserve bounds |
+| lights.luau | 44 | 50 | Lighting, glow, siren, arrow and plugin integration |
+| Lamps (C++) | 43 | 50 | Native lamp table and fallback behavior |
+| car.luau | 45 | 45 | Vehicle ownership, duty transitions and restoration |
+| Events.emit() | 28 | 40 | Event subscriptions and dependent features |
+| Native.exists() | 33 | 37 | Entity lifecycle and stale references |
+| panel.luau | new | 30 | Own menu: input, pages and HUD |
+| stop.luau | new | 26 | Traffic stop states, cancel and cleanup |
+
+Graph degree measures graph connectivity, not runtime frequency, performance or code quality. Verify inferred edges in source. The map links `scripts/lfr.luau` only to `version.luau`, not to the other modules it loads, and it does not show the messages between the scripts and the light plugin. Use the map to select impacted tests, not as evidence they pass.
+
+Regenerate after material changes and record the commit and tool versions here:
+1. In an empty folder outside the repository, copy the Luau files from `scripts` to `scripts` and the files from `plugins-source/lfr_lamps/src` to `plugin`.
+2. Graphify reads Luau with a Lua parser, so rewrite the copied scripts as plain Lua first. Run `darklua process --config darklua.json5 scripts scripts` with this `darklua.json5`, which also keeps line numbers:
+   `{ generator: "retain_lines", rules: ["remove_types", "remove_compound_assignment", "remove_if_expression", "remove_continue", "remove_interpolated_string", "remove_floor_division"] }`
+3. Run `graphify update .` in that folder. It works locally, without an AI model or a network service, and writes `graph.html`, `graph.json` and `GRAPH_REPORT.md` to `graphify-out`.
+4. Optional: name the communities in `graphify-out/.graphify_labels.json`, then run `graphify cluster-only . --no-label`.
 
 ## Foundation hardening backlog
 Priorities below are initial recommendations. Findings are static-review hypotheses until reproduced.

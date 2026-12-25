@@ -73,13 +73,18 @@ local function draw(rows: { Row }, fine: string, into: { string }, random: Rando
     return fine
 end
 
-function Person.make(random: Random): Types.Person
-    local visible: { string }, papers: { string } = {}, {}
+local function look(random: Random): { string }
+    local visible: { string } = {}
     for _, row in VISIBLE do
         if random() < row.chance and offenses[row.offense] ~= nil then
             table.insert(visible, row.offense)
         end
     end
+    return visible
+end
+
+function Person.make(random: Random): Types.Person
+    local visible, papers = look(random), {} :: { string }
     return {
         name = pick(Names.first, random) .. " " .. pick(Names.last, random),
         age = 18 + math.floor(random() * 57),
@@ -88,6 +93,39 @@ function Person.make(random: Random): Types.Person
         registration = draw(REGISTRATION, "registration.valid", papers, random),
         insurance = draw(INSURANCE, "insurance.valid", papers, random),
         visible = visible,
+        papers = papers,
+    }
+end
+
+-- What a paper from the records shows. nil or something these rows do not know: it is drawn as for somebody new.
+local function shown(rows: { Row }, says: string?, fine: string, into: { string }, random: Random): string
+    if says == fine then
+        return fine
+    end
+    for _, row in rows do
+        if row.says == says then
+            if offenses[row.offense] ~= nil then
+                table.insert(into, row.offense)
+            end
+            return row.says
+        end
+    end
+    return draw(rows, fine, into, random)
+end
+
+-- Somebody from the records at the wheel again. registration and insurance belong to the car, nil for another car than last
+-- time. What you see at the window is new each time.
+function Person.again(who: { name: string, age: number, personality: string, license: string }, registration: string?,
+    insurance: string?, random: Random): Types.Person
+    local papers: { string } = {}
+    return {
+        name = who.name,
+        age = who.age,
+        personality = who.personality,
+        license = shown(LICENSE, who.license, "license.valid", papers, random),
+        registration = shown(REGISTRATION, registration, "registration.valid", papers, random),
+        insurance = shown(INSURANCE, insurance, "insurance.valid", papers, random),
+        visible = look(random),
         papers = papers,
     }
 end

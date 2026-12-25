@@ -24,7 +24,14 @@ export type Case = {
     met: boolean, -- you have talked
     papers: boolean, -- you have seen them
     warned: boolean,
+    warned_for: string?, -- the offense the warning was about, nil for a general one
     cited: { { id: string, fine: number } },
+    said: number, -- how often you spoke, and how often of these in the friendly tone
+    friendly: number,
+    again: string?, -- "good" or "bad": they remember you
+    before: { stops: number, warnings: number, citations: number }?, -- what the records have on them
+    on_meet: (() -> ())?, -- before the first word
+    on_act: (() -> ())?, -- after a warning or a citation
 }
 
 local tone = 1
@@ -36,7 +43,8 @@ local page = "main"
 local at = 1 -- the row to stand on
 
 function Talk.new_case(person: Types.Person, seen: { string }): Case
-    return { person = person, reason = seen[1], found = table.clone(seen), met = false, papers = false, warned = false, cited = {} }
+    return { person = person, reason = seen[1], found = table.clone(seen), met = false, papers = false, warned = false,
+        warned_for = nil, cited = {}, said = 0, friendly = 0, again = nil, before = nil, on_meet = nil, on_act = nil }
 end
 
 local function learn(c: Case, ids: { string })
@@ -52,8 +60,11 @@ end
 local function say(c: Case, stage: string, about: string?)
     local first = Person.offense((if stage == "approach" then c.reason else c.found[1]) or "")
     local offense = about or (if first ~= nil then first.name else nil)
-    local officer = Lines.pick("officer", stage, { tone = TONES[tone], offense = offense }, math.random)
-    local driver = Lines.pick("driver", stage, { personality = c.person.personality, offense = offense }, math.random)
+    local again = if stage == "repeat_encounter" then c.again else nil
+    local officer = Lines.pick("officer", stage, { tone = TONES[tone], offense = offense, again = again }, math.random)
+    local driver = Lines.pick("driver", stage, { personality = c.person.personality, offense = offense, again = again }, math.random)
+    c.said += 1
+    c.friendly += if TONES[tone] == "friendly" then 1 else 0
     local parts = {}
     if officer ~= nil then
         table.insert(parts, t("talk.you", { line = officer }))
@@ -91,6 +102,9 @@ local function ask_papers(c: Case)
     local p = c.person
     notice("talk.papers", { name = p.name, age = p.age, license = t(p.license), registration = t(p.registration),
         insurance = t(p.insurance) })
+    if c.before ~= nil then
+        notice("talk.before", c.before)
+    end
     learn(c, p.papers)
     for _, id in p.papers do
         local offense = Person.offense(id)
@@ -106,6 +120,9 @@ local function cite(c: Case, offense: Types.Offense)
     table.insert(c.cited, { id = offense.id, fine = fine })
     Log.info(string.format("stop: citation %s, %d", offense.id, fine))
     say(c, "citation", offense.name)
+    if c.on_act ~= nil then
+        c.on_act()
+    end
     notice("talk.cited", { offense = offense.name, fine = fine })
 end
 
@@ -116,8 +133,13 @@ local function main_rows(c: Case): { Row }
         { text = t("talk.row.papers"), enabled = not c.papers, act = ask_papers },
         { text = t("talk.row.question"), enabled = true, act = function(x: Case) say(x, "questioning") end },
         { text = t("talk.row.warning"), enabled = not c.warned, act = function(x: Case)
+            local about = Person.offense(x.found[1] or "")
             x.warned = true
+            x.warned_for = if about ~= nil and about.warning then about.id else nil
             say(x, "warning")
+            if x.on_act ~= nil then
+                x.on_act()
+            end
         end },
         { text = t("talk.row.citation"), enabled = #citable(c) > 0, act = function() page, at = "citation", 1 end },
         { text = t(TONE_ROWS[tone]), enabled = true, act = function() tone = tone % #TONES + 1 end },
@@ -188,7 +210,10 @@ function Talk.start(c: Case, done: () -> ()): boolean
     end
     if not c.met then
         c.met = true
-        say(c, "approach")
+        if c.on_meet ~= nil then
+            c.on_meet()
+        end
+        say(c, if c.again ~= nil then "repeat_encounter" else "approach")
         local names = {}
         for _, id in c.person.visible do
             local offense = Person.offense(id)

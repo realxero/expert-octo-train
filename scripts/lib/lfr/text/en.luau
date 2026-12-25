@@ -194,6 +194,7 @@ local lines: { [string]: string } = {
     ["talk.driver"] = "Driver: {line}",
     ["talk.seen"] = "You notice: {offenses}.",
     ["talk.papers"] = "{name}, {age}. License: {license}. Registration: {registration}. Insurance: {insurance}.",
+    ["talk.before"] = "On record: stopped {stops} times before, {warnings} warnings, {citations} citations.",
     ["talk.arrest_later"] = "{offense}: you could arrest for this. Arrests come in a later version, so write a citation.",
     ["talk.cited"] = "Citation written: {offense}, ${fine}.",
     ["talk.row.papers"] = "Ask for license and registration",

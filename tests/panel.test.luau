@@ -1,0 +1,260 @@
+--!nonstrict
+-- Our own menu and HUD with the real rows, settings and keys. The car, the plugin and the screen are stand-ins.
+local T = require("vise_test")
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Settings = require("lfr/core/settings")
+local Store = require("lfr/core/store")
+local Keybinds = require("lfr/core/keybinds")
+local Native = require("lfr/world/native")
+local Text = require("lfr/core/text")
+local Talk = require("lfr/stop/talk")
+local Notices = require("lfr/ui/notices")
+local Panel = require("lfr/ui/panel")
+
+local DISABLE = "PAD::DISABLE_CONTROL_ACTION"
+local CAR = T.handle(2)
+local now = State.now
+local car, dead, takes, blocked = nil, false, true, 0
+Native.vehicle = function() return car end
+Native.is_dead = function() return dead end
+Native.call = function(name)
+    if name == DISABLE then
+        blocked += 1
+        return takes
+    end
+    return true, nil
+end
+
+local shown = {} -- the texts of the last picture
+local w, h, draws = 1920, 1080, true
+local screen = {
+    viewport_size = function() return w, h end,
+    draw_rect = function() end,
+    draw_text_px = function(_, _, text) table.insert(shown, text) return true end,
+}
+
+local got = {}
+for _, name in { "duty.toggle", "key.lights", "key.code3", "key.siren", "key.stop", "car.bring", "key.hazards", "notice", "key.duty" } do
+    Events.on(name, function(e) table.insert(got, if name == "notice" then e.id else name) end)
+end
+
+-- as in lfr.luau
+local function run(s)
+    for _ = 1, math.ceil(s / 0.05) do
+        now.clock += 0.05
+        Panel.tick(0.05)
+        if Panel.has_buttons() then Keybinds.tick_quiet("menu") else Keybinds.tick(0.05) end
+        if draws then
+            table.clear(shown)
+            Panel.draw(screen)
+        end
+    end
+end
+local function key(name)
+    T.hold(name) run(0.05) T.wait(1) run(0.05) T.release(name) T.wait(1) run(0.1)
+end
+local function pad(name) T.pad_hold(name) run(0.1) T.pad_release(name) run(0.1) end
+local function open() T.hold("ALT") key("M") T.release("ALT") T.wait(1) run(0.2) end
+local function sees(text) return table.find(shown, text) ~= nil end
+local function menu_is_open() return sees("LFR  /  PATROL CONTROL") end
+local function fresh()
+    table.clear(got)
+    if menu_is_open() then open() end
+    now.player.ped, now.player.visible, now.duty.on, now.duty.agency = T.handle(1), true, true, nil
+    now.lights.car, now.lights.red_blue, now.lights.siren, now.lights.yellow = CAR, false, false, 0
+    car, dead, takes, draws, w, h = CAR, false, true, true, 1920, 1080
+    run(0.3)
+end
+
+Notices.start()
+Panel.start()
+
+T.test("panel: the key opens the menu and closes it again", function()
+    fresh()
+    T.equal(menu_is_open(), false)
+    open()
+    T.truthy(menu_is_open() and sees(Text.t("panel.duty")) and sees(Text.t("panel.settings")))
+    open()
+    T.equal(menu_is_open(), false)
+    T.equal(Panel.has_buttons(), false)
+end)
+
+T.test("panel: a row does its work, and shows what is true", function()
+    fresh()
+    open()
+    key("RETURN")
+    T.truthy(sees(Text.t("key.duty")) and sees("ON"))
+    key("RETURN")
+    T.equal(got, { "duty.toggle" })
+    now.duty.on = false
+    run(0.2)
+    T.truthy(sees("OFF"))
+end)
+
+T.test("panel: lights off means the siren too, and needs your car", function()
+    fresh()
+    now.lights.red_blue, now.lights.siren = true, true
+    open()
+    pad("DPAD_DOWN") pad("DPAD_DOWN") pad("A")
+    T.truthy(sees(Text.t("panel.lights_on")))
+    pad("A")
+    T.equal(got, { "key.code3" })
+    now.lights.siren = false
+    run(0.2)
+    pad("A")
+    T.equal(got, { "key.code3", "key.lights" })
+    car = nil -- got out
+    run(0.2)
+    pad("A")
+    T.equal(#got, 2)
+    T.truthy(sees("UNAVAILABLE"))
+end)
+
+T.test("panel: the game and our keys get nothing until the buttons are let go", function()
+    fresh()
+    open()
+    blocked = 0
+    T.pad_hold("LB") run(0.1) pad("DPAD_DOWN") T.pad_release("LB") -- that is the duty button
+    pad("DPAD_DOWN") pad("DPAD_DOWN") pad("DPAD_UP")
+    T.truthy(blocked > 0)
+    T.equal(got, {})
+    pad("B") -- closes
+    T.equal(menu_is_open(), false)
+    fresh()
+    open()
+    T.pad_hold("B") run(0.5)
+    T.equal(menu_is_open(), false)
+    T.truthy(Panel.has_buttons())
+    blocked = 0
+    run(0.2)
+    T.truthy(blocked > 0)
+    T.pad_release("B") run(0.2)
+    T.equal(Panel.has_buttons(), false)
+    blocked = 0
+    run(0.2)
+    T.equal(blocked, 0)
+end)
+
+T.test("panel: the button that opened it does not move the marker, and works no key when it closes", function()
+    fresh()
+    T.pad_hold("RB") run(0.1) T.pad_hold("DPAD_DOWN") run(1)
+    T.truthy(menu_is_open() and sees("1 / 8"))
+    open() -- closed by key, while the pad button is still down
+    T.truthy(Panel.has_buttons())
+    T.pad_release("DPAD_DOWN") T.pad_release("RB") run(0.5)
+    T.equal(got, {})
+end)
+
+T.test("panel: it does not open, and says so, when the game keeps its controls", function()
+    fresh()
+    takes = false
+    open()
+    T.equal(menu_is_open(), false)
+    T.equal(Panel.has_buttons(), false)
+    T.equal(got, { "panel.failed" })
+end)
+
+T.test("panel: it closes by itself and gives the buttons back", function()
+    for _, why in { function() dead = true end, function() now.player.visible = false end, function() now.player.ped = nil end,
+        function() draws = false end } do
+        fresh()
+        open()
+        T.truthy(Panel.has_buttons())
+        why()
+        run(1.5)
+        T.equal(Panel.has_buttons(), false)
+    end
+    fresh()
+    open()
+    for _ = 1, 4 do Panel.vise_menu() run(0.05) end
+    T.equal(Panel.has_buttons(), false)
+    open() -- not over VISE's menu either
+    Panel.vise_menu()
+    fresh()
+end)
+
+T.test("panel: pulling over a car closes the menu first", function()
+    fresh()
+    open()
+    for _ = 1, 3 do key("DOWN") end
+    key("RETURN") key("RETURN")
+    T.equal(got, { "key.stop" })
+    T.equal(menu_is_open(), false)
+    Events.emit("stop.stage", "pulling_over")
+    run(0.2)
+    T.truthy(sees(Text.t("panel.stage.pulling_over")))
+    Events.emit("stop.stage", nil)
+    run(0.2)
+    T.equal(sees("TRAFFIC STOP"), false)
+end)
+
+T.test("panel: the HUD is there on duty only, and its lights in your car only", function()
+    fresh()
+    now.lights.yellow = 1
+    run(0.2)
+    T.truthy(sees("UNIT STATUS") and sees("< LEFT"))
+    car = nil
+    run(0.2)
+    T.truthy(sees("UNIT STATUS"))
+    T.equal(sees("TURN SIGNAL"), false)
+    Settings.set("hud", false)
+    run(0.2)
+    T.equal(shown, {})
+    Settings.set("hud", true)
+    now.duty.on = false
+    run(0.2)
+    T.equal(shown, {})
+end)
+
+T.test("panel: speech goes to the HUD, one line after the other, and to the tip box without it", function()
+    fresh()
+    local tips = 0
+    local GameUI = require("game_ui")
+    GameUI.notice = function(_, title) if title == "Driver" then tips += 1 end return 1 end
+    Events.emit("speech", { title = "Driver", body = "You: Good evening.\nDriver: Evening." })
+    run(0.2) Notices.tick(5)
+    T.truthy(sees("You") and sees("Good evening."))
+    run(3)
+    T.truthy(sees("Driver") and sees("Evening."))
+    run(3)
+    T.equal(sees("COMMUNICATIONS"), false)
+    T.equal(tips, 0)
+    Settings.set("hud", false)
+    run(0.2)
+    Events.emit("speech", { title = "Driver", body = "Driver: Hello." })
+    for _ = 1, 20 do Notices.tick(5) end
+    T.equal(tips, 1)
+    Settings.set("hud", true)
+end)
+
+T.test("panel: a part of the HUD that was moved is saved, and can be put back", function()
+    fresh()
+    open()
+    for _ = 1, 6 do key("DOWN") end
+    key("RETURN") key("RETURN") key("RETURN") -- settings, HUD, unit status
+    T.truthy(sees("HUD PREVIEW  /  SAMPLE DATA"))
+    key("DOWN") key("LEFT")
+    T.near(Store.get("hud_layout").unit.x, 0.975, 0.001)
+    key("BACK")
+    for _ = 1, 5 do key("DOWN") end
+    key("RETURN")
+    T.equal(Store.get("hud_layout"), nil)
+end)
+
+T.test("panel: another screen size", function()
+    fresh()
+    open()
+    w, h = 3440, 1440
+    run(0.2)
+    T.truthy(menu_is_open())
+end)
+
+T.test("panel: talk and menu are never open together", function()
+    fresh()
+    local is_on = Talk.is_on
+    Talk.is_on = function() return true end
+    open()
+    T.equal(menu_is_open(), false)
+    Talk.is_on = is_on
+end)

@@ -1,4 +1,12 @@
-# LFR standalone UI kit
+# LFR UI kit
+
+**Connected:** `ui/panel.luau` is the host described below, `ui/panel_rows.luau` the rows, `ui/panel_input.luau` the buttons and the blocker. It replaces the approximate HUD of PR #3; the F4 menu stays. Not tried in the game.
+
+- Text: the kit measures by the em, from the top of a capital. VISE's `draw_text_px` takes the height of a whole line of Segoe UI and the top of that line. `Paint.draw` converts, and `tests/ui-kit-preview.py` undoes it for the pictures.
+- A button shows `values[id..".text"]` in place of SELECT. `vehicle=false` in a snapshot hides the lights and the turn signal.
+- The blocker calls `DISABLE_CONTROL_ACTION` with group 0 and `false`, as VISE's own Luau kit does. The menu does not open when that call fails, and closes when it is not drawn for a second, when the player is gone or dead, or when VISE's menu opens.
+
+The rest of this page was written for the kit before it was connected.
 
 Development slice for LFR-07, LFR-11 and LFR-14. Original base: `d371873ed10d8256065b873e2a52e108a576d357` (feature/traffic-stop). PR #4 remains a standalone draft, disconnected from game code. No edits to the existing HUD, F4 menu, traffic stop, content, inputs, packaging or persistence.
 

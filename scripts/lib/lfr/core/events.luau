@@ -18,6 +18,7 @@
 --   station.move_here   put the nearest station's marker where the player stands
 --   notice              { topic: string, id: string, values: table?, slow: boolean? }: show this line of text, slow = give time to read
 --   speech              { title: string, body: string }: what somebody says, as it is
+--   stop.stage          "pulling_over", "parked" or nil: how far the traffic stop is
 --   stop.ended          { warned: boolean, citations: { { id: string, fine: number } } }: you let a driver go
 --   setting.changed     { id: string, value: boolean }
 --   module.failed       the name of a module that was switched off after repeated errors

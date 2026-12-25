@@ -4,7 +4,7 @@ local Paint = require("lfr/ui/kit/paint")
 local Hud = {}
 export type Placement = {x: number, y: number, scale: number, visible: boolean}
 export type Config = {[string]: Placement}
-export type Snapshot = {visible: boolean, unit: string?, status: string?, lights: string?, siren: string?, direction: string?, stopActive: boolean?, stopStage: string?, subtitle: {speaker: string, text: string}?}
+export type Snapshot = {visible: boolean, vehicle: boolean?, unit: string?, status: string?, lights: string?, siren: string?, direction: string?, stopActive: boolean?, stopStage: string?, subtitle: {speaker: string, text: string}?}
 
 function Hud.defaults(): Config
     local config: Config = {}
@@ -58,7 +58,8 @@ function Hud.prepare(config: Config, w: number, h: number, snap: Snapshot?, out:
     for _, def in ipairs(Theme.widgets) do
         local b, p = bds[def.id], config[def.id]
         if not b or not p or not p.visible or (def.id == "subtitle" and not snap.subtitle)
-            or (def.id == "stop" and not hasStop) then
+            or (def.id == "stop" and not hasStop)
+            or (snap.vehicle == false and (def.id == "lights" or def.id == "direction")) then
             -- Hidden parts generate no commands.
         else
             local s = b.w / def.w

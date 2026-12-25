@@ -23,11 +23,14 @@ for name in ("main", "submenu", "hud", "edit"):
             extent = max(extent, y+h)
         else:
             x, y, size, r, g, b, a, weight, align = map(float, args[:-1])
-            font = ImageFont.truetype(str(bold if weight >= 2 else regular), max(1, round(size)))
+            # VISE's size is the height of a line of Segoe UI, and y its top: see Paint.draw.
+            em = size * 2048 / 2724
+            y += size * 2210 / 2724
+            font = ImageFont.truetype(str(bold if weight >= 2 else regular), max(1, round(em)))
             ImageDraw.Draw(im).text(
                 (x, y), args[-1], font=font,
                 fill=tuple(round(c*255) for c in (r, g, b)),
-                anchor={0: "lt", 1: "mt", 2: "rt"}[int(align)],
+                anchor={0: "ls", 1: "ms", 2: "rs"}[int(align)],
             )
     if name in ("main", "submenu"):
         im = im.crop((0, 0, 648, round(extent)+32))

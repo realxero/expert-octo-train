@@ -200,9 +200,10 @@ end
 -- Button press in progress: since when, and whether it already did something.
 local down: { [string]: { t: number, spent: boolean } } = {}
 
-local function read_keys()
+-- only: the one binding that counts, nil = all
+local function read_keys(only: string?)
     for id, c in key_chords do
-        if vise.input.just_pressed(c.key) and c.alt == vise.input.is_down("ALT") and c.ctrl == vise.input.is_down("CTRL")
+        if (only == nil or id == only) and vise.input.just_pressed(c.key) and c.alt == vise.input.is_down("ALT") and c.ctrl == vise.input.is_down("CTRL")
             and c.shift == vise.input.is_down("SHIFT") then
             Events.emit("key." .. id)
         end
@@ -302,6 +303,22 @@ function Keybinds.tick(dt: number)
     else
         table.clear(down)
         table.clear(tapped)
+    end
+end
+
+-- Instead of tick while our own menu has the buttons. Only the key `only` still works. A button that is down now does
+-- nothing afterwards either, until it is pressed again.
+function Keybinds.tick_quiet(only: string)
+    read_keys(only)
+    table.clear(down)
+    table.clear(tapped)
+    if vise.input.pad_connected() then
+        for button in BUTTONS do
+            if vise.input.pad_is_down(button) then
+                down[button] = { t = 0, spent = true }
+            end
+        end
+        sticks = down.L3 ~= nil and down.R3 ~= nil
     end
 end
 

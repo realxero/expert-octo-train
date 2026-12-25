@@ -136,6 +136,9 @@ local function valueText(row: Row, values: Values): string
     end
     if row.kind == "choice" and row.options then return "< " .. row.options[values[row.id]] .. " >" end
     if row.kind == "slider" then return string.format("< %.2f >", values[row.id]) end
+    -- a button can show what it is set to
+    local shown = values[row.id .. ".text"]
+    if type(shown) == "string" then return shown end
     return "SELECT"
 end
 
@@ -174,21 +177,21 @@ function Menu.prepare(state: State, g: Layout, values: Values, out: {Paint.Comma
         if active then rect(10, y+3, Theme.bar, Theme.rowHeight-6, c.cyan, 2) end
         local foreground = c.ink
         if not enabled(row, values) then foreground = c.muted end
-        text(24, y+13, row.label, Theme.body, width*0.66-24, foreground)
+        text(24, y+17.5, row.label, Theme.body, width*0.66-24, foreground)
         local valueColor = c.muted
         if active then valueColor = c.cyan end
-        text(width-32, y+15, valueText(row, values), Theme.small, width*0.31-16, valueColor, 1, 2)
+        text(width-32, y+19, valueText(row, values), Theme.small, width*0.31-16, valueColor, 1, 2)
         if enabled(row, values) and row.kind == "slider" and row.min and row.max then
             local ratio = Paint.clamp((values[row.id]-row.min)/(row.max-row.min), 0, 1)
-            rect(width-150, y+36, 118, 4, c.border, 2)
-            if ratio > 0 then rect(width-150, y+36, 118*ratio, 4, c.cyan, 2) end
+            rect(width-150, y+37, 118, 4, c.border, 2)
+            if ratio > 0 then rect(width-150, y+37, 118*ratio, 4, c.cyan, 2) end
         elseif enabled(row, values) and row.kind == "switch" then
             local color = c.border
             if values[row.id] then color = c.green end
-            rect(width-112, y+15, 24, 14, color, 5)
+            rect(width-112, y+17, 24, 14, color, 5)
             local knob = width-110
             if values[row.id] then knob = width-100 end
-            rect(knob, y+17, 10, 10, c.ink, 4)
+            rect(knob, y+19, 10, 10, c.ink, 4)
         end
     end
     if total > g.capacity then
@@ -206,8 +209,8 @@ function Menu.prepare(state: State, g: Layout, values: Values, out: {Paint.Comma
     for i, line in ipairs(lines) do
         text(18, foot+32+(i-1)*19, line, Theme.small, width-36, c.ink)
     end
-    text(18, foot+77, "UP/DOWN Move     LEFT/RIGHT Adjust", Theme.small, width-36, c.muted)
-    text(18, foot+99, "SELECT Confirm     BACK Return", Theme.small, width-36, c.muted)
+    text(18, foot+77, "Arrows or D-pad: move and adjust", Theme.small, width-36, c.muted)
+    text(18, foot+99, "Enter or A: select     Backspace or B: back", Theme.small, width-36, c.muted)
 end
 
 return Menu

@@ -30,6 +30,7 @@ Added in 0.4.0:
 
 Added in 0.5.0 and 0.6.0:
 
+- which of the game's controls are switched off while the LFR menu is open (`ui/panel_input.luau`) is the list in VISE's UI kit by letilav0 (MIT)
 - how the game's doors are listed, unlocked and opened (`plugins-source/lfr_lamps/src/doors.hpp`, `duty/gates.luau`) is from [VISE](https://github.com/letilav0/VISE)'s notes on world doors, Copyright (c) letilav0 and contributors (MIT)
 
 Added with the traffic stop:

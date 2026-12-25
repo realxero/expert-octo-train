@@ -40,7 +40,8 @@ local list: { Types.Binding } = {
     { id = "radio", key = "F6", pad = nil, ready = false },
     { id = "backup", key = "Alt+B", pad = nil, ready = false },
     -- step 8: HUD
-    { id = "hud", key = "Alt+H", pad = nil, ready = false },
+    { id = "hud", key = "Alt+H", pad = nil, ready = true },
+    { id = "menu", key = "Alt+M", pad = "RB+DPAD_DOWN", ready = true },
 }
 
 return {

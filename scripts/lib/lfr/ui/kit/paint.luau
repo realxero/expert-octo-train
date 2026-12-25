@@ -139,6 +139,11 @@ function Paint.supported(ui: any): boolean
     return ui ~= nil and type(ui.viewport_size) == "function" and type(ui.draw_rect) == "function" and type(ui.draw_text_px) == "function"
 end
 
+-- The kit measures text by the em, from the top of a capital letter. VISE measures it by the height of a whole line of
+-- Segoe UI (ascent 2210, descent 514, capitals 1434, of 2048) and from the top of that line.
+local LINE = (2210 + 514) / 2048
+local ABOVE_CAPS = (2210 - 1434) / 2048
+
 -- Only drawing calls. No layout, state reads, input, registration or game calls.
 function Paint.draw(ui: any, commands: {Command}): boolean
     if not Paint.supported(ui) then return false end
@@ -147,7 +152,8 @@ function Paint.draw(ui: any, commands: {Command}): boolean
         if c.kind == "rect" then
             ui.draw_rect(c.x, c.y, c.w, c.h, k[1], k[2], k[3], k[4], c.radius)
         else
-            if ui.draw_text_px(c.x, c.y, c.text, c.size, k[1], k[2], k[3], k[4], c.weight, c.align) == false then
+            local size = c.size or 0
+            if ui.draw_text_px(c.x, c.y - size * ABOVE_CAPS, c.text, size * LINE, k[1], k[2], k[3], k[4], c.weight, c.align) == false then
                 return false
             end
         end

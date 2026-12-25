@@ -18,8 +18,9 @@ local hud_loaded, Hud = pcall(require, "lfr/ui/hud")
 local Native = require("lfr/world/native")
 local hud_snapshot: any = nil
 local hud_ui = vise.ui
+-- The optional pixel text API is not in the pinned VISE declarations.
 local hud_ready = hud_loaded and hud_ui ~= nil and hud_ui.on_hud ~= nil
-    and hud_ui.draw_rect ~= nil and hud_ui.draw_text_px ~= nil and hud_ui.viewport_size ~= nil
+    and hud_ui.draw_rect ~= nil and (hud_ui :: any).draw_text_px ~= nil and hud_ui.viewport_size ~= nil
 if hud_ready then
     hud_ready = pcall(hud_ui.on_hud, function()
         if hud_ready then

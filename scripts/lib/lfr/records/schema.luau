@@ -315,6 +315,7 @@ function Schema.encodedSize(packed: any, cache: RowSizes?): number?
                 if not n then return nil end
                 if cache then cache[row] = n end
             end
+            if n == nil then return nil end
             size = size + n
             if i > 1 then size = size + 1 end
         end

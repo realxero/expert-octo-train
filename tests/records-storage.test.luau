@@ -109,6 +109,7 @@ T.test("records: real VISE storage accepts 15998-byte peak, long names and eight
             T.equal(string.find(row,"lfr.personality.",1,true),nil)
         end
     end
+    T.wait(0)
     local restarted=open(adapter())
     T.equal(restarted.status(),"ready")
     local originals=r.recent(Schema.MAX_PEOPLE)

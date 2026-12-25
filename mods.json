@@ -41,6 +41,7 @@
     "scripts/lib/lfr/data/stop_lines.luau",
     "scripts/lib/lfr/data/uniforms.luau",
     "scripts/lib/lfr/duty/arrow.luau",
+    "scripts/lib/lfr/duty/bar_side.luau",
     "scripts/lib/lfr/duty/body.luau",
     "scripts/lib/lfr/duty/bystanders.luau",
     "scripts/lib/lfr/duty/car.luau",

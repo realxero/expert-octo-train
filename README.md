@@ -44,8 +44,8 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 
 ## Traffic stop
 
-1. On duty and at the wheel, get right behind a car, closer than 150 feet, and press Alt+R. A red marker shows which car it is. It drives to the right and stops.
-2. Get out, walk up to the driver and press TALK. In the list you ask for the papers, ask what happened, give a warning, write a citation for anything you found, and choose your tone.
+1. On duty and at the wheel, get right behind a car, closer than 150 feet, and press Alt+R. A blue marker shows which car it is. It drives to the right and stops.
+2. Get out, walk up to the driver, who lowers the window, and press TALK. In the list you ask for the papers, ask what happened, give a warning, write a citation for anything you found, and choose your tone.
 3. *Let the driver go* ends the stop. Alt+R does so at any moment, and so do the end of your shift and driving far away.
 
 Every driver stops: those who flee, searches and arrests come later. What somebody did and who they are is made up when you stop them, and forgotten when the game closes. The game does not tell the speed limit, so speeding only counts from 85 mph. The offenses, the kinds of drivers and what they say are in [content](content/README.md).
@@ -63,7 +63,7 @@ Every driver stops: those who flee, searches and arrests come later. What somebo
 - **HUD.** On duty it shows your unit, the traffic stop and what people say; in your patrol car also the lights, the siren and the yellow direction LFR asked for, which is not read back from the lamps. Move, resize or hide each part in the LFR menu under *Settings*, *Patrol HUD*.
 - **LFR menu.** Arrows, Enter and Backspace, or the D-pad, A and B. While it is open the game does not get those buttons; gas, brake and steering stay yours. Not tried in the game yet.
 
-**Turn signals on the light bar.** With the emergency lights off the whole bar, front and back, fills up in yellow towards the side of the blinker, and outwards with the hazard lights. With the emergency lights on there is no yellow while you drive; below 5 mph the blinker makes an arrow at the back and the front flashes red and blue, to direct traffic. *Turn signal by hand* in the F4 menu does it without a blinker. This needs the plugin `lfr_lamps.asi`.
+**Turn signals on the light bar.** With the emergency lights off the whole bar, front and back, fills up in yellow towards the side of the blinker, and outwards with the hazard lights. With the emergency lights on there is no yellow while you drive; below 5 mph the blinker makes an arrow at the back and the front flashes red and blue, to direct traffic. *Turn signal by hand* in the F4 menu does it without a blinker. If it runs the wrong way on a car, *Swap left and right on this light bar* in the same menu turns it round for every car of that model. This needs the plugin `lfr_lamps.asi`.
 - **Siren sounds.** Four other sirens instead of the game's, from *Siren sound* on the lights page, once the sound files are in `scripts/lfr/sirens` (see the note there). Heard from where the car is.
 
 Uniform, weapons, the car at the station and the map badges can be switched off in the F4 page. `[*]` in front of a row means on, `[ ]` means off, `[-]` locked in this version. The row changes up to about a second after your click; clicking again in that second changes nothing.

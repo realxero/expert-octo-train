@@ -203,6 +203,7 @@ function F4Menu.start()
     action(lights, "siren_tone", siren_label, t("menu.siren_tone.help", keys("siren_sound")), "siren.next")
     action(lights, "yellow", yellow_label, t("menu.yellow.help"), "lights.yellow")
     action(lights, "arrow", arrow_label, t("menu.arrow.help"), "arrow.next")
+    action(lights, "bar_swap", text("menu.bar_swap"), t("menu.bar_swap.help"), "bar.swap")
 
     table.insert(options.rows, { id = "menu_key", help = t("menu.menu_key.help"), state = nil, label = function()
         return t("menu.menu_key", { key = Keybinds.label("menu", false) })

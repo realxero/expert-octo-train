@@ -31,7 +31,7 @@ local LEFT_M, LEFT_S = 150, 8 -- you drove off without letting them go
 local CHECK_S = 0.25
 local MARK_S = 0.5
 local PROMPT_AGAIN_S = 1.5 -- after the game refused one
-local RED, WAYPOINT = 0x333FC632, 0x85C4987B -- the colour and the kind of marker, as Leonida Dispatch has them
+local COLOR, WAYPOINT = 0x333FC632, 0x85C4987B -- the colour and the kind of marker, as Leonida Dispatch has them: it is blue (seen)
 local MAX_KNOWN = 40
 
 type Current = {
@@ -171,9 +171,9 @@ local function mark(s: Current, dt: number)
         return
     end
     if s.marker == nil then
-        local id, err = GameUI.blip({ coords = { x = x, y = y, z = z }, style = WAYPOINT, color = RED, text = t("stop.marker") })
+        local id, err = GameUI.blip({ coords = { x = x, y = y, z = z }, style = WAYPOINT, color = COLOR, text = t("stop.marker") })
         if id == nil then
-            id, err = GameUI.blip({ coords = { x = x, y = y, z = z }, style = WAYPOINT, color = RED }) -- no text hook
+            id, err = GameUI.blip({ coords = { x = x, y = y, z = z }, style = WAYPOINT, color = COLOR }) -- no text hook
         end
         if id == nil then
             Log.once("stop.marker", "stop: no marker: " .. tostring(err))
@@ -184,7 +184,7 @@ local function mark(s: Current, dt: number)
     end
 end
 
--- TALK over the driver, while you stand next to them on foot.
+-- TALK over the driver, while you stand next to them on foot. They open the window when you come up.
 local function offer_talk(s: Current, me: string, far: number?, dt: number)
     s.prompt_wait = math.max(0, s.prompt_wait - dt)
     if Talk.is_on() or far == nil or far > TALK_M or Native.vehicle(me) ~= nil then
@@ -195,6 +195,7 @@ local function offer_talk(s: Current, me: string, far: number?, dt: number)
         return
     end
     drop_prompt(s)
+    Driving.window(s.taken, true)
     local handle, err = GameUI.prompt_on(s.taken.driver, t("stop.talk"), { x = 0, y = 0, z = 1 }, function()
         if now == s and not Talk.is_on() then
             Talk.start(s.case, let_go)

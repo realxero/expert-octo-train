@@ -3,7 +3,7 @@
 //   the list of doors and gates around you (doors.hpp)
 //   a guard for one crash of the game, see guard() below
 //
-// The script asks with the VISE event "lfr:lamps":  "hello"  or  "<side 0-3> <alone 0/1> <the car's handle, 32 hex digits>"
+// The script asks with the VISE event "lfr:lamps":  "hello"  or  "<side 0-3> <0-3: 1 the whole bar, 2 the other way round> <the car's handle, 32 hex digits>"
 // Legacy answers are bare words. Version 2 adds a session, generation and car; see lamp_wire.hpp.
 // "lfr:doors" (any payload) is answered by "lfr:doors.answer" with the text of doors().
 //
@@ -21,6 +21,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <initializer_list>
 
 namespace {
 
@@ -30,6 +31,8 @@ constexpr uint32_t GAME_STAMP = 0x6AF783D4; // 1.0.2.1
 constexpr uint64_t DOES_ENTITY_EXIST = 0xD1F0E9882BD42914ULL;
 constexpr uint64_t GET_LIGHTS_STATE = 0x67AB7A0838693A63ULL;
 constexpr uint64_t SET_LIGHTS_STATE = 0x322DBCF7D628E999ULL;
+constexpr uint64_t GET_LIGHTS_FLAG = 0x4D649D5A69C1BD17ULL;  // switched by hand, not by the pattern
+constexpr uint64_t RELEASE_LIGHTS = 0xE4DD7ADCA161102BULL;   // _SET_LIGHTS_TO_CONTROL_INPUT_STATE, takes the same as SET_LIGHTS_STATE
 
 constexpr uint32_t ENTITY_OF_HANDLE = 0x00C51680, LIGHTS_OF_ENTITY = 0x04E9DBE0;
 constexpr uint8_t ENTITY_CODE[] = {0x56, 0x48, 0x83, 0xec, 0x20, 0xe8, 0x46, 0x5c, 0x7e, 0xff, 0x48, 0x85, 0xc0, 0x74, 0x1e, 0x48, 0x89,
@@ -154,6 +157,16 @@ struct Game {
     }
     bool group_on(Car car, uint32_t group) { return static_cast<uint32_t>(native(GET_LIGHTS_STATE, car, group, 0, 3)) != 0; }
     void set_group(Car car, uint32_t group, bool on) { native(SET_LIGHTS_STATE, car, group, on ? 1 : 0, 6); }
+    void release_group(Car car, uint32_t group)
+    {
+        // What its on/off means is not known. Off was enough if the mark is gone after it.
+        for (const uint64_t on : {uint64_t{0}, uint64_t{1}}) {
+            native(RELEASE_LIGHTS, car, group, on, 6);
+            if (static_cast<uint32_t>(native(GET_LIGHTS_FLAG, car, group, 0, 3)) == 0)
+                return;
+        }
+        say("a lamp group could not be released");
+    }
     void say(const char *text) { log_line(VISE_LOG_INFO, text); }
     void answer(const char *word) { lamp_answer(word); }
 };
@@ -272,9 +285,9 @@ void VISE_CALL on_event(void *, vise_str_view_t, vise_str_view_t json)
         if (g_wire.tagged_open() && g_lamps.engaged())
             return;
         g_wire.legacy();
-        g_lamps.show(r.car, r.side, r.alone, GetTickCount64());
+        g_lamps.show(r.car, r.side, r.alone, r.turned, GetTickCount64());
     } else if (g_wire.accept(r)) {
-        g_lamps.show(r.car, r.side, r.alone, GetTickCount64());
+        g_lamps.show(r.car, r.side, r.alone, r.turned, GetTickCount64());
         // wait() acknowledges initial validation; active heartbeats confirm that the lease is still running.
         if (r.side != lfr::Side::none && g_lamps.active())
             lamp_answer("yes");

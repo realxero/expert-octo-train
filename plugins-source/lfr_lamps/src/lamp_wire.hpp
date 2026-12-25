@@ -13,7 +13,7 @@ struct LampRequest {
     uint32_t seq = 0;
     Car car{};
     Side side = Side::none;
-    bool alone = false;
+    bool alone = false, turned = false;
 };
 
 inline int hex_digit(char c)
@@ -60,11 +60,12 @@ inline LampRequest parse_lamp(std::string_view json)
         return {};
     }
     if (text[pos] < '0' || text[pos] > '3' || text[pos + 1] != ' ' ||
-        (text[pos + 2] != '0' && text[pos + 2] != '1') || text[pos + 3] != ' ' ||
+        text[pos + 2] < '0' || text[pos + 2] > '3' || text[pos + 3] != ' ' ||
         !is_hex(text.substr(pos + 4, 32)))
         return {};
     r.side = static_cast<Side>(text[pos] - '0');
-    r.alone = text[pos + 2] == '1';
+    r.alone = ((text[pos + 2] - '0') & 1) != 0;  // 1 = the whole bar
+    r.turned = ((text[pos + 2] - '0') & 2) != 0; // 2 = left and right change places on this car
     r.hex = text.substr(pos + 4, 32);
     uint8_t bytes[16];
     for (size_t i = 0; i < 16; ++i)
@@ -102,13 +103,14 @@ public:
             return false;
         if (r.seq == seq_) {
             if (closed_ || r.hex != hex_ ||
-                (r.side != Side::none && (r.side != side_ || r.alone != alone_)))
+                (r.side != Side::none && (r.side != side_ || r.alone != alone_ || r.turned != turned_)))
                 return false;
         }
         seq_ = r.seq;
         hex_ = r.hex;
         side_ = r.side;
         alone_ = r.alone;
+        turned_ = r.turned;
         closed_ = r.side == Side::none;
         tagged_ = true;
         return true;
@@ -133,6 +135,6 @@ private:
     size_t retired_pos_ = 0;
     uint32_t seq_ = 0;
     Side side_ = Side::none;
-    bool alone_ = false, closed_ = true, tagged_ = false;
+    bool alone_ = false, turned_ = false, closed_ = true, tagged_ = false;
 };
 } // namespace lfr

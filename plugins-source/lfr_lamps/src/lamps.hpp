@@ -20,6 +20,7 @@
 //   bool exists(Car)
 //   uint64_t lights(Car)                                    the car's light component, 0 = none
 //   bool group_on(Car, uint32_t), void set_group(Car, uint32_t, bool)
+//   void release_group(Car, uint32_t)                       the game decides about these lamps again
 //   void say(const char *), void answer(const char *)       the log, and the script
 #pragma once
 
@@ -45,6 +46,8 @@ constexpr uint32_t OTHER_GROUPS[] = {0xAF0295EA, 0x3DDD5275, 0x1B56E8B8};
 // somebody who stands before the car: 1 is at the car's right, 4 at its left, 5 and 6 are the left end, 7 to 10 the back from
 // left to right, 11 and 12 the right end. (seen on the Montagne from behind and from the front, 2026-12-25)
 // The two in the middle, front and back, have other names, and not every bar has them.
+// On other cars left and right are the other way round, with the very same bar: the Buffalo (seen, 2026-12-25). The script knows
+// which (duty/bar_side) and says so with `turned`.
 constexpr uint32_t COLUMNS = 8;
 struct Lamp {
     uint32_t name;
@@ -89,19 +92,20 @@ public:
     explicit Lamps(Env &env) : env_(env) {}
 
     // Wanted: yellow on this side. alone = the red and blue lamps stay dark. Said again every second while it is wanted.
-    void show(Car car, Side side, bool alone, uint64_t now)
+    void show(Car car, Side side, bool alone, bool turned, uint64_t now)
     {
         if (side == Side::none) {
             clear();
             return;
         }
-        if (state_ != State::idle && (!(car == car_) || alone != alone_))
+        if (state_ != State::idle && (!(car == car_) || alone != alone_ || turned != turned_))
             clear();
         heard_ = now;
         if (side != side_)
             step_ = 0;
         side_ = side;
         alone_ = alone;
+        turned_ = turned;
         if (state_ == State::idle) {
             if (car == refused_ && now < refused_until_)
                 return env_.answer("no");
@@ -251,8 +255,9 @@ private:
                     return "a colour looks different";
                 for (const Lamp &l : LAMPS)
                     if (l.name == name) {
-                        t.column[t.words] = static_cast<int8_t>(l.back ? l.column + 1 : -l.column - 1);
-                        (l.back ? t.back : t.front) |= 1u << l.column;
+                        const int column = turned_ ? static_cast<int>(COLUMNS) - 1 - l.column : l.column;
+                        t.column[t.words] = static_cast<int8_t>(l.back ? column + 1 : -column - 1);
+                        (l.back ? t.back : t.front) |= 1u << column;
                     }
                 t.at[t.words] = words + 4ULL * k;
                 t.value[t.words++] = v[k];
@@ -342,8 +347,8 @@ private:
         ticks_ = DARK_TICKS;
         next_ = now;
         char line[96];
-        std::snprintf(line, sizeof(line), "turn signal: columns %02X, %u table(s), %s", columns_, count_,
-            alone_ ? "whole bar" : "back only");
+        std::snprintf(line, sizeof(line), "turn signal: columns %02X, %u table(s), %s%s", columns_, count_,
+            alone_ ? "whole bar" : "back only", turned_ ? ", the other way round" : "");
         env_.say(line);
         env_.answer("yes");
     }
@@ -433,9 +438,12 @@ private:
                 notes_of_[i]->used = false;
                 env_.say("lamps put back");
             }
-            // Off, or they would stay lit whatever the game or the script does. The next pattern brings its own.
-            if (there)
+            // Off, or they would stay lit whatever the game or the script does. And then released: a group that was switched by
+            // hand no longer listens to the patterns, red and blue stayed dark after a turn signal (seen, 2026-12-25).
+            if (there) {
                 env_.set_group(car_, tables_[i].group, false);
+                env_.release_group(car_, tables_[i].group);
+            }
             notes_of_[i] = nullptr;
         }
         count_ = 0;
@@ -491,7 +499,7 @@ private:
     Car car_{}, refused_{};
     uint64_t refused_until_ = 0;
     Side side_ = Side::none;
-    bool alone_ = false;
+    bool alone_ = false, turned_ = false;
     uint32_t step_ = 0, steps_ = 0, ticks_ = 0, pattern_ = 0;
     uint64_t heard_ = 0, since_ = 0, next_ = 0;
     uint8_t list_[40 * MAX_GROUPS]{};

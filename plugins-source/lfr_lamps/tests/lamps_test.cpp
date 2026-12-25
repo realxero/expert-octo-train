@@ -48,7 +48,7 @@ struct Kind {
 struct Fake {
     struct Group {
         Kind *kind;
-        bool on = false;
+        bool on = false, held = false; // held: switched by hand, so the patterns no longer reach it
         int ticks_off = 9;
         std::vector<uint32_t> shown{}; // what the game read when it last came on
     };
@@ -96,6 +96,12 @@ struct Fake {
         if (!on)
             x->ticks_off = 0;
         x->on = on;
+        x->held = true;
+    }
+    void release_group(Car, uint32_t g)
+    {
+        CHECK(of(g) != nullptr && !of(g)->on);
+        of(g)->held = false;
     }
     // What is lit now, from the left: the back, or the two at the front. The places are written down here once more, as they
     // were seen in the game, so that the plugin's own list cannot be wrong without a test failing.
@@ -127,14 +133,14 @@ constexpr Car CAR{1, 2}, OTHER{3, 4};
 // Runs with a tick each 33 ms (30 pictures a second) and the script asking again, and notes each step as seen from behind.
 // dark = pictures without any lamp of ours on although the step before had one.
 static int dark = 0;
-static std::vector<std::string> run(Lamps<Fake> &lamps, Fake &game, uint64_t &now, int ms, Car car, Side side, bool alone)
+static std::vector<std::string> run(Lamps<Fake> &lamps, Fake &game, uint64_t &now, int ms, Car car, Side side, bool alone, bool turned = false)
 {
     std::vector<std::string> steps;
     dark = 0;
     for (int t = 0; t < ms; t += 33) {
         now += 33;
         if (t % 990 == 0)
-            lamps.show(car, side, alone, now);
+            lamps.show(car, side, alone, turned, now);
         const int before = game.refreshes;
         lamps.tick(now);
         bool any = false;
@@ -185,6 +191,7 @@ int main()
         lamps.clear();
         CHECK(kind.words == stock);
         CHECK(!game.groups[0].on); // or it would stay lit whatever comes next
+        CHECK(!game.groups[0].held); // or red and blue would stay dark
     }
     for (const bool alone : {false, true}) { // two tables take turns: never a dark moment between two steps
         Kind kind, second(SECOND);
@@ -201,6 +208,7 @@ int main()
         CHECK(dark == 0);
         lamps.clear();
         CHECK(kind.words == stock && second.words == stock && !game.groups[0].on && !game.groups[1].on);
+        CHECK(!game.groups[0].held && !game.groups[1].held);
     }
     { // a second table without all of the lamps, or one that is in use, is left alone
         for (const bool in_use : {false, true}) {
@@ -240,7 +248,7 @@ int main()
         }
         CHECK(fronts.find(".Y") != std::string::npos && fronts.find("YY") != std::string::npos && fronts.find('R') == std::string::npos);
         CHECK(kind.words[3] == 0); // the headlight in the table is not ours
-        lamps.show(CAR, Side::none, true, now);
+        lamps.show(CAR, Side::none, true, false, now);
         CHECK(kind.words == stock && !game.groups[0].on);
         // the emergency lights come on: from the whole bar to the back only
         run(lamps, game, now, 300, CAR, Side::left, true);
@@ -292,6 +300,29 @@ int main()
             CHECK(kind.words == stock && poor.words == stock && rich.words == stock);
         }
     }
+    { // a car like the Buffalo: the same names, left and right the other way round, front and back
+        Kind kind;
+        const auto stock = kind.words;
+        Fake game(kind);
+        Lamps<Fake> lamps(game);
+        // bar() reads from the Montagne's left, which is this car's right
+        CHECK(join(run(lamps, game, now, 1500, CAR, Side::right, false, true), 4) == ".......Y ......YY .....YYY ....YYYY ");
+        CHECK(game.log.find("the other way round") != std::string::npos);
+        CHECK(join(run(lamps, game, now, 1500, CAR, Side::left, false, true), 4) == "Y....... YY...... YYY..... YYYY.... ");
+        CHECK(join(run(lamps, game, now, 1500, CAR, Side::both, false, true), 3) == "...YY... ...YY... ..YYYY.. ");
+        bool red = false, blue = false; // red stays on the car's left: siren3 is right here, siren1 left
+        for (int i = 0; i < 80; ++i) {
+            run(lamps, game, now, 33, CAR, Side::both, false, true);
+            red |= game.front() == ".R";
+            blue |= game.front() == "B.";
+        }
+        CHECK(red && blue);
+        // changed while it runs: put back and started again
+        run(lamps, game, now, 300, CAR, Side::right, true, false);
+        CHECK(lamps.engaged());
+        lamps.clear();
+        CHECK(kind.words == stock && !game.groups[0].held);
+    }
     { // the script goes quiet
         Kind kind;
         const auto stock = kind.words;
@@ -334,7 +365,7 @@ int main()
         Fake game(kind);
         Lamps<Fake> lamps(game);
         run(lamps, game, now, 1000, CAR, Side::left, false);
-        lamps.show(OTHER, Side::left, false, now);
+        lamps.show(OTHER, Side::left, false, false, now);
         CHECK(kind.words == stock);
     }
     { // somebody else wrote into it: hands off
@@ -380,14 +411,14 @@ int main()
         Fake game(kind);
         Lamps<Fake> lamps(game);
         game.locked = true;
-        lamps.show(CAR, Side::left, false, now);
+        lamps.show(CAR, Side::left, false, false, now);
         lamps.tick(now);
         CHECK(game.last == "no" && !lamps.engaged());
         game.locked = false;
-        lamps.show(CAR, Side::left, false, now + 1);
+        lamps.show(CAR, Side::left, false, false, now + 1);
         CHECK(game.last == "no" && !lamps.engaged());
         now += REFUSE_MS + 1;
-        lamps.show(CAR, Side::left, false, now);
+        lamps.show(CAR, Side::left, false, false, now);
         lamps.tick(now);
         CHECK(game.last == "yes" && lamps.active());
         lamps.clear();
@@ -411,11 +442,16 @@ int main()
         CHECK(tagged(a, "00000001", "1", std::string(32, 'z')).kind == WireKind::invalid);
         const auto ar = tagged(a, "00000001", "1", ah);
         CHECK(ar.kind == WireKind::tagged && ar.car == CAR && ar.alone && ar.seq == 1);
+        const auto digit = [&](char d) { return parse_lamp("\"v2 " + a + " 00000001 1 " + d + " " + ah + "\""); };
+        CHECK(!digit('0').alone && !digit('0').turned && ar.alone && !ar.turned);
+        CHECK(!digit('2').alone && digit('2').turned && digit('3').alone && digit('3').turned);
+        CHECK(digit('4').kind == WireKind::invalid);
         CHECK(!wire.accept(ar)); // no negotiated session
         CHECK(wire.hello(a) == LampWire::Hello::fresh);
         CHECK(wire.accept(ar));
         CHECK(wire.reply("yes") == "yes2 " + a + " 00000001 " + ah);
         CHECK(wire.accept(ar)); // heartbeat
+        CHECK(!wire.accept(digit('3'))); // the way round cannot change under the same generation
         CHECK(wire.hello(a) == LampWire::Hello::same);
         const auto br = tagged(a, "00000002", "2", bh);
         CHECK(wire.accept(br));

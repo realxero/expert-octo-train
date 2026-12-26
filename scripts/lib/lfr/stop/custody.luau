@@ -1,0 +1,296 @@
+--!strict
+-- The arrest: the driver gets out, is cuffed, walks after you, rides in the back of your car and is booked at a station.
+--
+--   out -> stands -> follows <-> boards -> aboard -> booking
+--
+-- The traffic stop (stop/stop) owns the one arrest there is and ends it; `release` gives everything back from any step.
+-- How the prisoner walks, gets in and is seated when that fails, and the numbers for it, are from Leonida First Responder,
+-- after Leonida Dispatch by Fritix. What the game does with each call is written to the log.
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Log = require("lfr/core/log")
+local Text = require("lfr/core/text")
+local Places = require("lfr/duty/places")
+local Native = require("lfr/world/native")
+local Driving = require("lfr/stop/driving")
+local Prompt = require("lfr/stop/prompt")
+
+local t = Text.t
+
+local Custody = {}
+
+local CHECK_S = 0.2
+local WARP_OUT_S, STUCK_S = 8, 12 -- who does not get out is put out, and if that fails too there is no arrest
+local CUFF_M, BOOK_M = 3, 5
+local FOLLOW_S, FOLLOW_M, HURRY_M = 2.5, 2.5, 8
+local BOARD_M, BOARD_S, SEATED_S = 30, 15, 2
+local SEATS = { 1, 2, 0 } -- behind the driver's side first, next to you last
+local STILL_MPS = 1
+local STATION_M = 40 -- as far as the prompt for the shift reaches
+local BOOKING_S, BOOKING_MAX_S = 0.5, 3
+local BACK_M = 40 -- somebody set free walks back to their car from this far
+
+export type Custody = {
+    taken: Driving.Taken,
+    name: string,
+    charges: { string }, -- offenses
+    step: string,
+    time: number, -- in this step
+    check: number,
+    warped: boolean,
+    cuffed: boolean,
+    task: number, -- until they are told to follow again
+    car: string?, -- yours
+    seat: number, -- the place in SEATS
+    full: string?, -- the car they found no seat in
+    at_station: boolean,
+    prompt: Prompt.Prompt,
+}
+
+local shared = State.now.custody
+
+local function tell(c: Custody, id: string)
+    Events.emit("notice", { topic = "stop", id = id, values = { name = c.name }, slow = true })
+end
+
+local function go(c: Custody, step: string)
+    c.step, c.time, c.warped, c.task = step, 0, false, 0
+    Prompt.drop(c.prompt)
+    shared.car = if step == "boards" or step == "aboard" then c.car else nil
+end
+
+local function put_out(ped: string)
+    Native.call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", ped)
+end
+
+function Custody.begin(taken: Driving.Taken, name: string, charges: { string }): Custody
+    local c: Custody = { taken = taken, name = name, charges = charges, step = "out", time = 0, check = 0, warped = false,
+        cuffed = false, task = 0, car = nil, seat = 1, full = nil, at_station = false, prompt = Prompt.new() }
+    shared.on = true
+    local ok = Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", taken.driver, 0, 0)
+    Log.info("arrest: told to get out: " .. tostring(ok))
+    return c
+end
+
+-- Every tick, before anything else asks about the prisoner.
+function Custody.lost(c: Custody): boolean
+    return not Driving.driver_here(c.taken) or Native.is_dead(c.taken.driver)
+end
+
+local function cuff(c: Custody)
+    local ped = c.taken.driver
+    if c.step ~= "stands" or Custody.lost(c) then
+        return
+    end
+    local ok = Native.call("PED::SET_ENABLE_HANDCUFFS", "h,b,b->", ped, true, false)
+    Log.info("arrest: cuffs on: " .. tostring(ok))
+    c.cuffed = true
+    go(c, "follows")
+    tell(c, "arrest.cuffed")
+end
+
+local function book(c: Custody)
+    if (c.step ~= "aboard" and c.step ~= "follows") or Custody.lost(c) then
+        return
+    end
+    if Native.vehicle(c.taken.driver) ~= nil then
+        put_out(c.taken.driver)
+    end
+    go(c, "booking")
+end
+
+-- The car you sit in at the wheel, if a prisoner may ride in it.
+local function my_car(c: Custody, me: string): string?
+    local car = Native.vehicle(me)
+    return if car ~= nil and car ~= c.taken.car and Native.driver(car) == me then car else nil
+end
+
+-- The next free seat from c.seat on. False when there is none.
+local function find_seat(c: Custody, car: string): boolean
+    while SEATS[c.seat] ~= nil do
+        local ok, free = Native.call("VEHICLE::IS_VEHICLE_SEAT_FREE", "h,i32->b", car, SEATS[c.seat])
+        if ok and free == true then
+            return true
+        end
+        c.seat += 1
+    end
+    c.full, c.car = car, nil
+    tell(c, "arrest.no_seat")
+    return false
+end
+
+local function board(c: Custody, car: string)
+    if not find_seat(c, car) then
+        go(c, "follows")
+        return
+    end
+    c.car = car
+    go(c, "boards")
+    Native.call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", c.taken.driver, car, BOARD_S * 1000, SEATS[c.seat], 2.0, 1)
+end
+
+local function follow(c: Custody, me: string, far: number, dt: number)
+    local mine = my_car(c, me)
+    if mine == nil then
+        c.full = nil
+        c.task -= dt
+        if c.task <= 0 and Native.vehicle(me) == nil and far > FOLLOW_M then
+            c.task = FOLLOW_S
+            Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", c.taken.driver, me, -1, 2.0, if far > HURRY_M then 2.0 else 1.0)
+        end
+    elseif mine ~= c.full and far <= BOARD_M and Driving.speed(mine) < STILL_MPS then
+        c.seat = 1
+        board(c, mine)
+    end
+end
+
+-- True once they sit in your car.
+local function boards(c: Custody, me: string): boolean
+    local car, ped = c.car, c.taken.driver
+    if car == nil or not Native.exists(car) or my_car(c, me) ~= car then
+        go(c, "follows") -- you got out again
+        return false
+    end
+    if Native.in_seat(car, SEATS[c.seat]) == ped then
+        Log.info(string.format("arrest: in seat %d after %.0f s%s", SEATS[c.seat], c.time, if c.warped then ", put there" else ""))
+        go(c, "aboard")
+        return true
+    end
+    if not c.warped and c.time >= BOARD_S then
+        c.warped = true
+        Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", ped, car, SEATS[c.seat])
+    elseif c.warped and c.time >= BOARD_S + SEATED_S then
+        Log.info(string.format("arrest: seat %d did not work", SEATS[c.seat]))
+        c.seat += 1
+        board(c, car)
+    end
+    return false
+end
+
+local function station_here(c: Custody): boolean
+    local x, y = Native.position(c.taken.driver)
+    if x == nil or y == nil then
+        return false
+    end
+    local _, far = Places.nearest(x, y)
+    return far <= STATION_M
+end
+
+-- With cuffs on, at a station: BOOK, once your car stands.
+local function offer_booking(c: Custody, me: string, far: number, dt: number)
+    local here = station_here(c)
+    if here and not c.at_station then
+        tell(c, "arrest.at_station")
+    end
+    c.at_station = here
+    local car = if c.step == "aboard" then c.car else nil
+    if here and far <= BOOK_M and Native.vehicle(me) == nil and (car == nil or Driving.speed(car) < STILL_MPS) then
+        Prompt.offer(c.prompt, c.taken.driver, t("arrest.book"), dt, function() book(c) end)
+    else
+        Prompt.drop(c.prompt)
+    end
+end
+
+-- Every tick, while the prisoner is not lost. far: from you to them. The answer: "aboard" once they sit in your car,
+-- "booked" at the end, "stuck" when they cannot be got out of their own.
+function Custody.tick(c: Custody, me: string, far: number, dt: number): string?
+    c.time += dt
+    c.check += dt
+    if c.check < CHECK_S then
+        return nil
+    end
+    dt, c.check = c.check, 0
+    local ped = c.taken.driver
+    if c.step == "out" then
+        if Native.vehicle(ped) == nil then
+            go(c, "stands")
+            Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, -1)
+            tell(c, "arrest.out")
+        elseif c.time >= STUCK_S then
+            return "stuck"
+        elseif c.time >= WARP_OUT_S and not c.warped then
+            c.warped = true
+            Log.info("arrest: did not get out, putting them out")
+            put_out(ped)
+        end
+    elseif c.step == "stands" then
+        if far <= CUFF_M and Native.vehicle(me) == nil then
+            Prompt.offer(c.prompt, ped, t("arrest.cuff"), dt, function() cuff(c) end)
+        else
+            Prompt.drop(c.prompt)
+        end
+    elseif c.step == "follows" then
+        follow(c, me, far, dt)
+        if c.step == "follows" then
+            offer_booking(c, me, far, dt)
+        end
+    elseif c.step == "boards" then
+        if boards(c, me) then
+            tell(c, "arrest.aboard")
+            return "aboard"
+        end
+    elseif c.step == "aboard" then
+        local car = c.car
+        if car == nil or not Native.exists(car) or Native.in_seat(car, SEATS[c.seat]) ~= ped then
+            Log.info("arrest: no longer in the car")
+            go(c, "follows")
+        else
+            offer_booking(c, me, far, dt)
+        end
+    elseif c.step == "booking" and c.time >= BOOKING_S then
+        if Native.vehicle(ped) == nil then
+            Native.delete(ped) -- into the station. Ours since the stop began
+            return "booked"
+        elseif c.time >= BOOKING_MAX_S then
+            return "booked" -- the game takes them back, see release
+        end
+    end
+    return nil
+end
+
+-- Do they ride in a car that moves? Then this is no moment to let them go.
+function Custody.moving(c: Custody): boolean
+    local car = c.car
+    return c.step == "aboard" and car ~= nil and Native.exists(car) and Driving.speed(car) >= STILL_MPS
+end
+
+-- Still in their own car: the stop can go on as if nothing had been said.
+function Custody.cancel(c: Custody)
+    shared.on, shared.car = false, nil
+    Prompt.drop(c.prompt)
+end
+
+-- Free again, from whatever step it was. at_once: no more ticks will come.
+function Custody.release(c: Custody, at_once: boolean?)
+    local taken, moving = c.taken, Custody.moving(c)
+    Custody.cancel(c)
+    if Custody.lost(c) then
+        Driving.give_back(taken) -- what is still there
+        return
+    end
+    local ped = taken.driver
+    if c.cuffed then
+        c.cuffed = false
+        Native.call("PED::SET_ENABLE_HANDCUFFS", "h,b,b->", ped, false, false)
+    end
+    local inside = Native.vehicle(ped)
+    if inside == taken.car then
+        Driving.release(taken, at_once)
+        return
+    elseif inside ~= nil then
+        if at_once or moving then
+            put_out(ped)
+        else
+            Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", ped, 0, 0)
+        end
+    elseif not at_once and Driving.near_car(taken, BACK_M) then
+        Driving.walk_back(taken)
+        return
+    else
+        Native.call("TASK::CLEAR_PED_TASKS", "h,b->", ped, true) -- or they go on following you
+    end
+    Native.call("PED::SET_PED_KEEP_TASK", "h,b->", ped, false)
+    Driving.give_back(taken)
+end
+
+return Custody

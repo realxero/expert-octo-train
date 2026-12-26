@@ -4,6 +4,7 @@ local Types = require("lfr/core/types")
 local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Text = require("lfr/core/text")
+local Schema = require("lfr/records/schema")
 local Lines = require("lfr/stop/lines")
 local Person = require("lfr/stop/person")
 local GameUI = require("game_ui")
@@ -33,12 +34,14 @@ export type Case = {
     warned: boolean,
     warned_for: string?, -- the offense the warning was about, nil for a general one
     cited: { { id: string, fine: number } },
+    charges: { string }, -- the offenses they were booked for
     said: number, -- how often you spoke, and how often of these in the friendly tone
     friendly: number,
     again: string?, -- "good" or "bad": they remember you
-    before: { stops: number, warnings: number, citations: number }?, -- what the records have on them
+    before: { stops: number, warnings: number, citations: number, arrests: number }?, -- what the records have on them
     on_meet: (() -> ())?, -- before the first word
     on_act: (() -> ())?, -- after a warning or a citation
+    on_arrest: (({ string }) -> ())?, -- you arrest them for these offenses. The talk is over by then
 }
 
 local tone = 1
@@ -51,7 +54,8 @@ local at = 1 -- the row to stand on
 
 function Talk.new_case(person: Types.Person, seen: { string }): Case
     return { person = person, reason = seen[1], chosen = nil, found = table.clone(seen), met = false, papers = false, warned = false,
-        warned_for = nil, cited = {}, said = 0, friendly = 0, again = nil, before = nil, on_meet = nil, on_act = nil }
+        warned_for = nil, cited = {}, charges = {}, said = 0, friendly = 0, again = nil, before = nil, on_meet = nil, on_act = nil,
+        on_arrest = nil }
 end
 
 local function learn(c: Case, ids: { string })
@@ -125,6 +129,31 @@ local function citable(c: Case): { Types.Offense }
     return list
 end
 
+-- What you can arrest them for. The records keep only so many things for one stop.
+local function chargeable(c: Case): { Types.Offense }
+    local room = Schema.MAX_ACTIONS - #c.cited - (if c.warned_for ~= nil then 1 else 0)
+    local list = {}
+    for _, id in c.found do
+        local offense = Person.offense(id)
+        if offense ~= nil and offense.arrest and not is_cited(c, id) and #list < room then
+            table.insert(list, offense)
+        end
+    end
+    return list
+end
+
+local function arrest(c: Case, offenses: { Types.Offense })
+    local ids = {}
+    for _, offense in offenses do
+        table.insert(ids, offense.id)
+    end
+    say(c, "arrest", offenses[1].name)
+    Talk.close()
+    if c.on_arrest ~= nil then
+        c.on_arrest(ids)
+    end
+end
+
 local function ask_papers(c: Case)
     say(c, "id_request")
     c.papers = true
@@ -138,7 +167,7 @@ local function ask_papers(c: Case)
     for _, id in p.papers do
         local offense = Person.offense(id)
         if offense ~= nil and offense.arrest then
-            notice("talk.arrest_later", { offense = offense.name })
+            notice("talk.can_arrest", { offense = offense.name })
             break
         end
     end
@@ -174,6 +203,8 @@ local function main_rows(c: Case): { Row }
             end
         end },
         { text = t("talk.row.citation"), enabled = #citable(c) > 0, act = function() page, at = "citation", 1 end },
+        { text = t("talk.row.arrest"), enabled = c.on_arrest ~= nil and #chargeable(c) > 0,
+            act = function() page, at = "arrest", 1 end },
         { text = t(TONE_ROWS[tone]), enabled = true, act = function() tone = tone % #TONES + 1 end },
         { text = t("talk.row.release"), enabled = true, act = function(x: Case)
             say(x, "release")
@@ -198,6 +229,19 @@ local function citation_rows(c: Case): { Row }
     return rows
 end
 
+local function arrest_rows(c: Case): { Row }
+    local rows: { Row } = {}
+    local list = chargeable(c)
+    if #list > 1 then
+        table.insert(rows, { text = t("talk.row.arrest.all"), enabled = true, act = function(x: Case) arrest(x, list) end })
+    end
+    for _, offense in list do
+        table.insert(rows, { text = offense.name, enabled = true, act = function(x: Case) arrest(x, { offense }) end })
+    end
+    table.insert(rows, { text = t("talk.row.back"), enabled = true, act = function() page, at = "main", 1 end })
+    return rows
+end
+
 local function reason_rows(c: Case): { Row }
     local rows: { Row } = {}
     for _, id in REASONS do
@@ -214,7 +258,8 @@ local function reason_rows(c: Case): { Row }
 end
 
 local function show(c: Case): boolean
-    local rows: { Row } = if page == "citation" then citation_rows(c) elseif page == "reason" then reason_rows(c) else main_rows(c)
+    local rows: { Row } = if page == "citation" then citation_rows(c) elseif page == "arrest" then arrest_rows(c)
+        elseif page == "reason" then reason_rows(c) else main_rows(c)
     local list: { any } = {}
     for i, row in rows do
         list[i] = { text = row.text, enabled = row.enabled }

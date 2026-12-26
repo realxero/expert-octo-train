@@ -90,7 +90,8 @@ local function update_prompt(me: string)
     if x ~= nil and y ~= nil then
         place, distance = Places.nearest(x, y)
     end
-    if place == nil or x == nil or y == nil or z == nil or Native.vehicle(me) ~= nil
+    -- with a prisoner the prompt at the station is the one for the booking
+    if State.now.custody.on or place == nil or x == nil or y == nil or z == nil or Native.vehicle(me) ~= nil
         or distance > (if place.door then PROMPT_M else AREA_M)
         or (place.door and math.abs(place.z - z) > PROMPT_HEIGHT_M) then
         drop_prompt()

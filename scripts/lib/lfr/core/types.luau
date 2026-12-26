@@ -28,6 +28,8 @@ export type State = {
     lights: { car: string?, flashing: boolean, red_blue: boolean, yellow: number, siren: boolean },
     -- owner: stop/radar. on: you sit in your patrol car. limit: of the street you are on, in mph, nil = the game does not say
     radar: { on: boolean, limit: number?, front: RadarReading?, rear: RadarReading? },
+    -- owner: stop/custody. on: you have somebody under arrest. car: the one they ride in or get into, not to be removed
+    custody: { on: boolean, car: string? },
     -- owner: ui/panel. The HUD shows what people say, so the tip box need not.
     subtitles: boolean,
     -- What you were handed for the shift and give back afterwards.

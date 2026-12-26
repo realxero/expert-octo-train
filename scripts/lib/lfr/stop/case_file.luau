@@ -129,6 +129,7 @@ local function outcome(case: Talk.Case): Schema.Outcome
     for _, c in case.cited do
         table.insert(o.citations, { id = c.id, fine = c.fine })
     end
+    o.charges = table.clone(case.charges)
     -- the friendly tone for most of the talk; none of the tones is rude
     o.treatment = if case.friendly * 2 > case.said then "respectful" else "neutral"
     return o
@@ -191,12 +192,13 @@ function CaseFile.meet(case: Talk.Case, known: Known, car_model: string, plate: 
         known.car, known.car_model = e.vehicle.id, car_model
     end
     case.again = e.again
-    local before = { stops = 0, warnings = 0, citations = 0 }
+    local before = { stops = 0, warnings = 0, citations = 0, arrests = 0 }
     for _, h in e.person.history do
         if h.id ~= e.stop_id then
             before.stops += 1
             before.warnings += #h.outcome.warnings + (if h.outcome.general_warning then 1 else 0)
             before.citations += #h.outcome.citations
+            before.arrests += if #h.outcome.charges > 0 or h.outcome.warrant_arrest then 1 else 0
         end
     end
     case.before = if before.stops > 0 then before else nil
@@ -215,7 +217,7 @@ function CaseFile.acted(case: Talk.Case)
     end
 end
 
--- The stop is over. completed: you let the driver go; false when something else ended it.
+-- The stop is over. completed: you let the driver go or booked them; false when something else ended it.
 function CaseFile.close(case: Talk.Case, completed: boolean)
     local b, o = book, open
     if b == nil then

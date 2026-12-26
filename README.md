@@ -2,7 +2,7 @@
 
 A free police mod for **GTA VI on PC**, in the spirit of LSPDFR, built on [VISE](https://github.com/letilav0/VISE). This is the rewrite: English throughout, small modules, and an in-car computer at its centre.
 
-It is built step by step. **Here so far:** going on and off duty, at the station door or anywhere, with a uniform, duty weapons and a patrol car. The traffic stop is here as a first version: pull over, talk, papers, warnings and citations. **It has not been tried in the game yet.**
+It is built step by step. **Here so far:** going on and off duty, at the station door or anywhere, with a uniform, duty weapons and a patrol car. The traffic stop is here as a first version: pull over, talk, papers, warnings, citations and arrests. **It has not been tried in the game yet.**
 
 | Step | What it brings |
 | --- | --- |
@@ -48,13 +48,15 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 2. Get out, walk up to the driver, who lowers the window, and press TALK. In the list you ask for the papers, ask what happened, pick the reason for the stop, such as speeding or reckless driving, give a warning, write a citation for that reason or for anything you found, and choose your tone.
 3. *Let the driver go* ends the stop. Alt+R does so at any moment, and so do the end of your shift and driving far away.
 
-**Records.** Once you have talked to a driver, they, their car and what you did stay on record, also after the game closes: up to 32 drivers with their last 5 stops. Now and then one of them is at the wheel again. They remember how the last stop went, and with their papers you see how often they were stopped, warned and cited. *Records* in the LFR menu lists them, newest first, with their license, car and past stops, and checks the plate and license of the driver you have stopped. The plate on record is the one on the car (new, not tried in the game yet); when it cannot be read, LFR makes one up. The game decides what the driver looks like, so somebody you meet again after a restart can have another face.
+**Arrest.** *Arrest the driver* in the same list opens once you know of something they can be arrested for, such as a suspended license or reckless driving. The driver gets out. Step up to them and press CUFF. They follow you, and get in the back when you sit at the wheel of a car close by. The marker then shows the nearest station, but any will do: stop there, get out, step up to them and press BOOK. Only then is the arrest on their record. Alt+R, pressed twice, sets them free; so do the end of your shift, your death and leaving them far behind. Their own car stays where it is and goes back to the game. Not tried in the game yet.
+
+**Records.** Once you have talked to a driver, they, their car and what you did stay on record, also after the game closes: up to 32 drivers with their last 5 stops. Now and then one of them is at the wheel again. They remember how the last stop went, and with their papers you see how often they were stopped, warned, cited and arrested. *Records* in the LFR menu lists them, newest first, with their license, car and past stops, and checks the plate and license of the driver you have stopped. The plate on record is the one on the car (new, not tried in the game yet); when it cannot be read, LFR makes one up. The game decides what the driver looks like, so somebody you meet again after a restart can have another face.
 
 **Making way.** With lights and siren on, cars ahead of you slow down, pull to the right, stand there and drive on once you are past. Cars waiting at a red light, oncoming traffic and cars well to your left are left to the game. *Traffic makes way for the siren* in the settings turns this off. Not tried in the game yet.
 
 **Radar.** In your patrol car on duty the HUD shows the speed limit of the street, and how fast the car in front of you and the one behind you drive, up to 150 feet away. Whoever is 5 mph or more too fast turns red, with how much it is. In front it reads the car that Alt+R would stop. `--` means no car, or no limit known there: then nobody counts as speeding. The limit comes from the game's own road data and can differ from the sign. Not tried in the game yet.
 
-Police cars, ambulances and fire trucks are never picked. Every other driver stops: those who flee, searches and arrests come later. What somebody did and who they are is made up when you stop them. A car your radar had above the limit in the last two minutes is stopped for speeding, and you can cite it. Where the radar knows no limit, speeding counts from 85 mph. The offenses, the kinds of drivers and what they say are in [content](content/README.md).
+Police cars, ambulances and fire trucks are never picked. Every other driver stops: those who flee or resist, searches and sobriety tests come later. Until then nothing shows that somebody is drunk or has drugs. What somebody did and who they are is made up when you stop them. A car your radar had above the limit in the last two minutes is stopped for speeding, and you can cite it. Where the radar knows no limit, speeding counts from 85 mph. The offenses, the kinds of drivers and what they say are in [content](content/README.md).
 
 ## Your shift
 

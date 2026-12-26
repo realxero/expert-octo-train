@@ -56,9 +56,14 @@ function Native.vehicle(ped: string): string?
     return if ok and vise.native.handle_valid(car) then car else nil
 end
 
-function Native.driver(vehicle: string): string?
-    local ok, ped = Native.call("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", vehicle, -1)
+-- -1 is the driver's seat, 0 the one next to it, then those behind.
+function Native.in_seat(vehicle: string, seat: number): string?
+    local ok, ped = Native.call("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", vehicle, seat)
     return if ok and vise.native.handle_valid(ped) and Native.exists(ped) then ped else nil
+end
+
+function Native.driver(vehicle: string): string?
+    return Native.in_seat(vehicle, -1)
 end
 
 function Native.place(entity: string, x: number, y: number, z: number)
@@ -84,7 +89,7 @@ end
 
 local UNDER_M = 60
 
--- Deletes a person or vehicle we made, never one of the game's own. Once: what is deleted must not be touched again.
+-- Deletes a person or vehicle we made, or a prisoner who was booked, never another one of the game's own. Once: what is deleted must not be touched again.
 -- A vehicle goes out of sight first and gets the one delete that VISE's trainer uses for its own cars. The usual
 -- DELETE_VEHICLE before it left the car standing (seen in game, 2026-12-24).
 function Native.delete(entity: string)

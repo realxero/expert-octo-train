@@ -157,7 +157,9 @@ local function snapshot(): Hud.Snapshot?
         direction = SIDES[now.lights.yellow],
         stopActive = stage ~= nil,
         stopStage = if stage == nil then nil elseif Talk.is_on() then t("panel.stage.talking")
-            elseif stage == "parked" then t("panel.stage.parked") else t("panel.stage.pulling_over"),
+            elseif stage == "parked" then t("panel.stage.parked")
+            elseif stage == "arrest" then t("panel.stage.arrest")
+            elseif stage == "transport" then t("panel.stage.transport") else t("panel.stage.pulling_over"),
         radar = radar(),
         subtitle = lines[1],
     }

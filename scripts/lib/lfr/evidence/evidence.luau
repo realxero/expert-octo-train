@@ -20,6 +20,20 @@ export type Finding = { offense_id: string, evidence: string, source: string, im
 export type SearchResult = { permission: Permission, items: { ItemView }, improper: boolean, already_done: boolean }
 export type ConsentResult = { target: string, status: string, permission: Permission }
 export type Inspection = { slot: string, check: string, detail: string, offense_id: string?, improper: boolean, source: string }
+export type Case = {
+    observe: (boolean) -> (Observation?, string?),
+    permission: (string, Authority, string?) -> Permission,
+    askConsent: (string, Authority) -> (ConsentResult?, string?),
+    revokeConsent: (string) -> (boolean, string?),
+    test: (string) -> (TestResult?, string?),
+    search: (string, Authority, string?) -> (SearchResult?, string?),
+    inspect: (string, boolean) -> (Inspection?, string?),
+    findings: () -> { Finding },
+    line: (string) -> (Content.Line?, string?),
+    summary: () -> string,
+    close: () -> (string, string?),
+}
+export type Engine = { begin: (string, boolean) -> (Case?, string?) }
 type Clock = () -> number
 
 local function finite(v: any): boolean
@@ -30,7 +44,7 @@ local function permit(allowed: boolean, reason: string, scope: string): Permissi
     return { allowed = allowed, reason = reason, scope = scope }
 end
 
-local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock, started: number, drivingObserved: boolean)
+local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock, started: number, drivingObserved: boolean): Case
     local closed = false
     local observed = false
     local seenItems: { [string]: ItemView } = {}
@@ -128,7 +142,7 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
         if consent[target] == nil then
             if hidden.consent[target] then consent[target] = "granted" else consent[target] = "refused" end
         end
-        return { target = target, status = consent[target], permission = permission }, nil
+        return { target = target :: string, status = consent[target], permission = permission }, nil
     end
 
     function case.revokeConsent(target: string): (boolean, string?)
@@ -308,13 +322,13 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
     return case
 end
 
-function Evidence.new(clock: Clock, random: Facts.Random, data: any, offenses: any, personalities: any)
+function Evidence.new(clock: Clock, random: Facts.Random, data: any, offenses: any, personalities: any): (Engine?, string?)
     if type(clock) ~= "function" or type(random) ~= "function" then return nil, "clock/random required" end
     local model, err = Content.load(data, offenses, personalities)
     if model == nil then return nil, err end
     local validated: Content.Model = model
     local engine = {}
-    function engine.begin(personalityId: string, drivingObserved: boolean)
+    function engine.begin(personalityId: string, drivingObserved: boolean): (Case?, string?)
         local personality = validated.personalities[personalityId]
         if personality == nil then return nil, "unknown_personality" end
         if type(drivingObserved) ~= "boolean" then return nil, "driving_observed_required" end

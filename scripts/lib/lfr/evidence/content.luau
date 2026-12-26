@@ -120,9 +120,11 @@ local function build(data: any, offenseRows: any, personalityRows: any): Model
             and probability(r.drug_impairment_chance), r.id .. ": invalid weight/BAC/drug chance")
         if r.required_item ~= nil then
             local item = result.by_item[r.required_item]
-            assert(type(r.required_item) == "string" and item and item.chance == 0
+            assert(type(r.required_item) == "string" and item, r.id .. ": invalid required item")
+            local drugItem = item.category == "drugs"
+            assert(item.chance == 0
                 and (item.offense_id ~= nil or item.category == "stolen_goods"), r.id .. ": invalid required item")
-            assert(r.drug_impairment_chance == 0 or item.category == "drugs", r.id .. ": drug impairment requires drug item")
+            assert(r.drug_impairment_chance == 0 or drugItem, r.id .. ": drug impairment requires drug item")
             required[r.required_item] = true
         end
         assert(r.required_item ~= nil or r.drug_impairment_chance == 0, r.id .. ": drug impairment requires item")
@@ -131,7 +133,7 @@ local function build(data: any, offenseRows: any, personalityRows: any): Model
         if r.clean then result.clean_weight = result.clean_weight + r.weight end
         total = total + r.weight
         table.insert(result.profiles, {
-            id = r.id, weight = r.weight, clean = r.clean, bac_milli_min = r.bac_milli_min,
+            id = r.id, weight = r.weight, clean = r.clean :: boolean, bac_milli_min = r.bac_milli_min,
             bac_milli_max = r.bac_milli_max, drug_impairment_chance = r.drug_impairment_chance, required_item = r.required_item,
         })
     end
@@ -161,7 +163,7 @@ local function build(data: any, offenseRows: any, personalityRows: any): Model
             and type(r.personality_sensitive) == "boolean", "clues: invalid/duplicate row")
         seen[r.id] = true
         table.insert(result.clues, {
-            id = r.id, label = r.label, condition = r.condition, true_chance = r.true_chance,
+            id = r.id, label = r.label, condition = r.condition :: string, true_chance = r.true_chance,
             false_chance = r.false_chance, personality_sensitive = r.personality_sensitive,
         })
     end

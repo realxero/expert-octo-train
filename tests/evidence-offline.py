@@ -9,7 +9,7 @@ import tempfile
 
 root = Path.cwd()
 subprocess.run(["python3", "-I", "tests/evidence-content.py", "--check"], check=True)
-atom = r"(?:any|number|string|boolean|Clock|Model|Item|Profile|Personality|Clue|RoadTest|Line|Hidden|HiddenItem|Random|Permission|Authority|ItemView|ClueView|Observation|TestResult|Finding|SearchResult|ConsentResult|Inspection|(?:Content|Facts)\.\w+)\??"
+atom = r"(?:any|number|string|boolean|Clock|Model|Item|Profile|Personality|Clue|RoadTest|Line|Hidden|HiddenItem|Random|Permission|Authority|ItemView|ClueView|Observation|TestResult|Finding|SearchResult|ConsentResult|Inspection|Case|Engine|(?:Content|Facts)\.\w+)\??"
 typ = atom
 for _ in range(3):
     typ = rf"(?:{atom}|\{{\s*(?:\[\s*{atom}\s*\]\s*:\s*)?{typ}\s*\}}\??|\(\s*{typ}(?:\s*,\s*{typ})+\s*\)\??)"
@@ -23,7 +23,7 @@ def convert(src):
         else:
             out.append(line)
     assert depth == 0
-    return annotation.sub("", "\n".join(out) + "\n")
+    return annotation.sub("", "\n".join(out) + "\n").replace(" :: boolean", "").replace(" :: string", "")
 
 with tempfile.TemporaryDirectory() as tmp:
     directory = Path(tmp)

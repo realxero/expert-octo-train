@@ -549,11 +549,13 @@ T.test("callouts: 1, 2 and 3 feasible locations rotate for 60000 seconds and aft
                 counts[e.callout_id]=counts[e.callout_id]+1
                 offers=offers+1
                 T.truthy(d.decline(e.token))
-                T.wait(0)
+                -- Keep the runner under its 300-second per-file time limit.
+                -- At most two bounded offer/decline pairs between yields.
+                if offers%2==0 then T.wait(0) end
             else
                 T.truthy(why==nil or why=="repeat_cooldown",why)
             end
-            if n%8==0 then T.wait(0) end
+            if n%16==0 then T.wait(0) end
         end
         local minimum=150; if pool>1 then minimum=900 end
         T.truthy(offers>=minimum and afterReload>minimum/3,"scheduler starved")

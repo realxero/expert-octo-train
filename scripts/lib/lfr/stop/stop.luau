@@ -17,6 +17,7 @@ local CaseFile = require("lfr/stop/case_file")
 local Driving = require("lfr/stop/driving")
 local Person = require("lfr/stop/person")
 local Plates = require("lfr/stop/plates")
+local Radar = require("lfr/stop/radar")
 local Talk = require("lfr/stop/talk")
 local Target = require("lfr/stop/target")
 local Yield = require("lfr/stop/yield")
@@ -27,7 +28,7 @@ local t = Text.t
 local Stop: Types.Module = { name = "stop" }
 
 local MPH = 2.23694
-local SPEEDING_MPH = 85 -- too fast on any road there is; slower the mod cannot know the limit
+local SPEEDING_MPH = 85 -- too fast on any road there is; for a car the radar has no limit for
 local SPEEDING = "lfr.offense.speeding"
 local TALK_M = 5
 local LEFT_M, LEFT_S = 150, 8 -- you drove off without letting them go
@@ -154,6 +155,11 @@ local function begin(me: string)
         return
     end
     local mph = math.floor(Driving.speed(found.car) * MPH + 0.5)
+    local reading = Radar.of(found.car)
+    local limit = if reading ~= nil and reading.over then reading.limit else nil
+    if reading ~= nil and limit ~= nil then
+        mph = reading.mph
+    end
     local taken = Driving.take(found.car, found.driver)
     if taken == nil then
         tell("stop.nobody")
@@ -162,7 +168,7 @@ local function begin(me: string)
     Yield.pause(taken.car)
     Plates.ask(taken.car)
     local who = known_of(taken)
-    local case = Talk.new_case(who.person, if mph >= SPEEDING_MPH then { SPEEDING } else {})
+    local case = Talk.new_case(who.person, if limit ~= nil or mph >= SPEEDING_MPH then { SPEEDING } else {})
     case.on_meet = function()
         CaseFile.meet(case, who, taken.car_model, Plates.of(taken.car))
     end
@@ -172,7 +178,7 @@ local function begin(me: string)
     now = { taken = taken, case = case,
         parked = false, marker = nil, prompt = nil, check = CHECK_S, mark = 0, prompt_wait = 0, away = 0 }
     Events.emit("stop.stage", "pulling_over")
-    tell("stop.pulling_over", { mph = mph, key = Keybinds.label("stop", State.now.pad) })
+    tell(if limit ~= nil then "stop.pulling_over.over" else "stop.pulling_over", { mph = mph, limit = limit, key = Keybinds.label("stop", State.now.pad) })
 end
 
 local function on_key()

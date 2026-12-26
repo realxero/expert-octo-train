@@ -14,6 +14,7 @@ local Driving = require("lfr/stop/driving")
 local Talk = require("lfr/stop/talk")
 local GameUI = require("game_ui")
 local Stop = require("lfr/stop/stop")
+local Radar = require("lfr/stop/radar")
 local CaseFile = require("lfr/stop/case_file")
 local Records = require("lfr/records/records")
 local Store = require("lfr/core/store")
@@ -336,6 +337,23 @@ T.test("reason: with nothing to cite you pick what you stopped them for, and the
     pick("red light"); pick("Give a warning"); pick("Let the driver go")
     T.equal(#ended[1].citations, 1); T.equal(ended[1].citations[1].id, "lfr.offense.reckless_driving")
     run(4); clean()
+end)
+
+T.test("reason: a car the radar had above the limit is stopped for speeding, also when it is slow by now", function()
+    local of, reading = Radar.of, nil
+    Radar.of = function(h) T.equal(h, CAR); return reading end
+    local values
+    Events.on("notice", function(e) if string.find(e.id, "stop.pulling_over", 1, true) then values = e end end)
+    reading = { car = CAR, side = "front", mph = 52, limit = 35, over = true, at = 0 }
+    clean_driver()
+    T.equal(values.id, "stop.pulling_over.over"); T.equal(values.values.mph, 52); T.equal(values.values.limit, 35)
+    T.truthy(row("Reason for the stop: Speeding")); T.truthy(row("Write a citation").enabled)
+    pick("Let the driver go"); run(4)
+    for _, r in { { mph = 38, limit = 35, over = false }, { mph = 60, over = false } } do
+        reading = r; clean_driver()
+        T.equal(values.id, "stop.pulling_over"); T.truthy(row("Pick the reason")); pick("Let the driver go"); run(4)
+    end
+    Radar.of = of
 end)
 
 T.test("reason: another one takes the place of the first, but not of what you know or have acted on", function()

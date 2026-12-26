@@ -234,6 +234,7 @@ local lines: { [string]: string } = {
     ["stop.in_car"] = "Get behind the wheel first. Then get right behind the car you want to stop.",
     ["stop.nobody"] = "No car to stop. Get right behind one, closer than 150 feet.",
     ["stop.pulling_over"] = "The car marked on your map is pulling over. It was doing {mph} mph. {key} lets it go.",
+    ["stop.pulling_over.over"] = "The car marked on your map is pulling over. Your radar had it at {mph} mph where {limit} is allowed. {key} lets it go.",
     ["stop.parked"] = "The car has stopped. Walk up to the driver and talk to them.",
     ["stop.failed"] = "The car did not stop. You let it go.",
     ["stop.gone"] = "The car or its driver is gone. The stop is over.",

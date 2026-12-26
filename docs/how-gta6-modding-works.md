@@ -52,6 +52,14 @@ not written.
   sent, and how far to the right it was when it was let go (`yield:`).
 - `_SET_VEHICLE_CAN_PULL_OVER` exists, but its name is a guess by VISE. Not used.
 
+## Speed limits
+
+- Every point of the road net has a speed limit in m/s: `GET_NTH_CLOSEST_VEHICLE_NODE_ID_WITH_HEADING`, then
+  `_GET_ROAD_NODE_SPEED_LIMIT(id, false)`, -1 for a wrong id. (read by VISE; seen once: 18 m/s, 40 mph, in the log of 2026-12-25)
+- Whether it matches the signs, and how close to it the traffic drives, is not known until `stop/radar` is tried. It logs the limit
+  with the place, and each speeder once (`radar:`).
+- `_GET_SEGMENT_SPEED_LIMIT_FOR_VEHICLE` exists too. Not used, never seen to answer.
+
 ## Light bars
 
 - `_SET_EMERGENCY_VEHICLE_SIREN_STATE` picks flash pattern 1 to 5; a car has only some of them.

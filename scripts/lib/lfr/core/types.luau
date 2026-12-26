@@ -26,6 +26,8 @@ export type State = {
     },
     -- owner: duty/lights. What the light bar shows, for the glow and the siren sounds.
     lights: { car: string?, flashing: boolean, red_blue: boolean, yellow: number, siren: boolean },
+    -- owner: stop/radar. on: you sit in your patrol car. limit: of the street you are on, in mph, nil = the game does not say
+    radar: { on: boolean, limit: number?, front: RadarReading?, rear: RadarReading? },
     -- owner: ui/panel. The HUD shows what people say, so the tip box need not.
     subtitles: boolean,
     -- What you were handed for the shift and give back afterwards.
@@ -44,6 +46,16 @@ export type State = {
         car_real: boolean, -- one of the game's own, which was parked there: never delete it
         car_id: string?, -- which choice of the garage it is
     },
+}
+
+-- What the radar measured of one car.
+export type RadarReading = {
+    car: string, -- a handle, good only while the car exists
+    side: string, -- "front" or "rear"
+    mph: number,
+    limit: number?, -- of the street that car is on, in mph. nil = the game does not say
+    over: boolean, -- it is speeding. Never without a limit
+    at: number, -- State.now.clock
 }
 
 -- A module. `start` runs once on the first tick, `tick` every tick, `stop` when the script goes away.

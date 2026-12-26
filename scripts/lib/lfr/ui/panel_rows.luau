@@ -11,6 +11,7 @@ local Keys = require("lfr/data/keys")
 local Arrow = require("lfr/duty/arrow")
 local Garage = require("lfr/duty/garage")
 local Siren = require("lfr/duty/siren")
+local Records = require("lfr/ui/panel_records")
 local Menu = require("lfr/ui/kit/menu")
 local KitPages = require("lfr/ui/kit/pages")
 
@@ -152,9 +153,7 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
     local radio = add("radio_page", t("panel.radio"), t("panel.radio.help"))
     later(radio, "radio_backup", t("panel.radio.backup"))
     later(radio, "radio_accept", t("panel.radio.accept"))
-    local records = add("records_page", t("panel.records"), t("panel.records.help"))
-    later(records, "records_plate", t("panel.records.plate"))
-    later(records, "records_license", t("panel.records.license"))
+    add(Records.ROOT, t("panel.records"), t("panel.records.help")) -- filled by panel_records while it is open
 
     local options = add("settings_page", t("panel.settings"), t("page.settings.help"))
     table.insert(options.rows, { id = "hud", kind = "folder", page = "hud", label = t("panel.hud"), help = t("panel.hud.help") })

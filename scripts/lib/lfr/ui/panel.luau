@@ -16,6 +16,7 @@ local Talk = require("lfr/stop/talk")
 local Native = require("lfr/world/native")
 local Input = require("lfr/ui/panel_input")
 local Rows = require("lfr/ui/panel_rows")
+local Records = require("lfr/ui/panel_records")
 local Kit = require("lfr/ui/kit/kit")
 local Hud = require("lfr/ui/kit/hud")
 
@@ -144,7 +145,9 @@ local function snapshot(): Hud.Snapshot?
 end
 
 local function page_values(k: Kit.State): any
-    return Rows.values(k.menu.pages[k.menu.stack[#k.menu.stack].page], facts)
+    local page = k.menu.stack[#k.menu.stack].page
+    Records.refresh(k.menu.pages, page)
+    return Rows.values(k.menu.pages[page], facts)
 end
 
 local function open()

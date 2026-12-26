@@ -11,6 +11,8 @@ local Text = require("lfr/core/text")
 local Talk = require("lfr/stop/talk")
 local Notices = require("lfr/ui/notices")
 local Panel = require("lfr/ui/panel")
+local CaseFile = require("lfr/stop/case_file")
+local Offenses = require("lfr/data/offenses")
 
 local DISABLE = "PAD::DISABLE_CONTROL_ACTION"
 local CAR = T.handle(2)
@@ -286,4 +288,123 @@ T.test("panel: talk and menu are never open together", function()
     open()
     T.equal(menu_is_open(), false)
     Talk.is_on = is_on
+end)
+
+-- the records -------------------------------------------------------------------------------------------------------------
+
+local function records(saved) -- as after a start with that file
+    fresh()
+    Store.set("lfr.records", saved)
+    CaseFile.start()
+    for _ = 1, 50 do CaseFile.tick() end
+end
+local function open_records()
+    open()
+    for _ = 1, 5 do key("DOWN") end
+    key("RETURN")
+end
+local function case(name)
+    return Talk.new_case({ name = name, age = 41, personality = "lfr.personality.friendly", license = "license.suspended",
+        registration = "registration.expired", insurance = "insurance.valid", papers = {}, seen = {} }, {})
+end
+local function meet(name)
+    local c = case(name)
+    CaseFile.meet(c, { ped = "", model = "", person = c.person }, "0xE")
+    return c
+end
+local function row_is(label, value) -- the value stands right after its label
+    local i = table.find(shown, label)
+    return i ~= nil and shown[i + 1] == value
+end
+
+T.test("panel records: nobody on record yet, and nothing to check", function()
+    records(nil)
+    open_records()
+    T.truthy(sees(Text.t("panel.records.nobody")))
+    T.truthy(row_is(Text.t("panel.records.plate"), "UNAVAILABLE") and row_is(Text.t("panel.records.license"), "UNAVAILABLE"))
+    key("RETURN")
+    T.truthy(sees(Text.t("panel.records.nobody"))) -- a row that is off leads nowhere
+end)
+
+T.test("panel records: the car at once, the driver only with their papers", function()
+    records(nil)
+    local c = meet("Ana Test")
+    open_records()
+    T.equal(sees("Ana Test"), false)
+    local v = CaseFile.book().getVehicle(CaseFile.current().car)
+    T.truthy(row_is(Text.t("panel.records.plate"), v.plate .. " >") and row_is(Text.t("panel.records.license"), "UNAVAILABLE"))
+    key("RETURN")
+    T.truthy(row_is(Text.t("panel.records.owner"), "Ana Test") and row_is(Text.t("panel.records.registration"), "EXPIRED"))
+    key("BACK")
+    c.papers = true
+    run(1.2)
+    T.truthy(row_is("Ana Test", "NOW >"))
+    key("DOWN") key("RETURN")
+    T.truthy(row_is(Text.t("panel.records.license_row"), "SUSPENDED") and row_is(Text.t("panel.records.age"), "41"))
+    key("RETURN") -- a row that only tells something does nothing
+    T.truthy(row_is(Text.t("panel.records.age"), "41"))
+    CaseFile.close(c, true)
+    run(1.2)
+    T.truthy(row_is(Text.t("panel.records.last_stop"), "NO ACTION >"))
+    T.equal(CaseFile.current(), nil)
+end)
+
+T.test("panel records: what you did at a stop, down to the fine", function()
+    records(nil)
+    local c = meet("Ana Test")
+    c.warned, c.warned_for = true, Offenses[1].id
+    c.cited = { { id = Offenses[2].id, fine = 120 } }
+    CaseFile.close(c, true)
+    open_records()
+    T.truthy(row_is("Ana Test", "CITED >"))
+    key("DOWN") key("DOWN") key("RETURN")
+    for _ = 1, 4 do key("DOWN") end
+    key("RETURN")
+    T.truthy(row_is(Offenses[1].name, "WARNED") and row_is(Offenses[2].name, "$120") and row_is(Text.t("panel.records.end"), "LET GO"))
+    key("BACK") key("BACK")
+    T.truthy(row_is("Ana Test", "CITED >"))
+end)
+
+T.test("panel records: a full list, newest first, and somebody who has made room meanwhile", function()
+    records(nil)
+    for i = 1, 32 do CaseFile.close(meet("Driver " .. i), true) end
+    open_records()
+    T.truthy(sees("Driver 32") and sees("Driver 31") and sees("1 / 35"))
+    T.equal(sees("Driver 1"), false)
+    for _ = 1, 33 do key("DOWN") end
+    T.truthy(sees("Driver 1") and sees("34 / 35"))
+    key("RETURN")
+    T.truthy(row_is(Text.t("panel.records.age"), "41"))
+    CaseFile.close(meet("Somebody new"), true)
+    run(1.2)
+    T.truthy(sees(Text.t("panel.records.gone")) and sees("Driver 1"))
+    key("BACK")
+    T.truthy(menu_is_open() and sees("34 / 35"))
+end)
+
+T.test("panel records: while they are read, and when they cannot be read", function()
+    records(nil)
+    CaseFile.close(meet("Ana Test"), true)
+    T.wait(0)
+    CaseFile.start() -- the mod starts again and reads bit by bit
+    T.equal(CaseFile.book().status(), "loading")
+    open_records()
+    T.truthy(sees(Text.t("panel.records.loading")))
+    for _ = 1, 50 do CaseFile.tick() end
+    run(1.2)
+    T.truthy(sees("Ana Test"))
+    records({ version = 99 })
+    open_records()
+    T.truthy(sees(Text.t("panel.records.unreadable")))
+    T.equal(sees(Text.t("panel.records.plate")), false)
+    records(nil)
+end)
+
+T.test("panel records: before the records are there at all", function()
+    records(nil)
+    local book = CaseFile.book
+    CaseFile.book = function() return nil end
+    open_records()
+    T.truthy(sees(Text.t("panel.records.loading")))
+    CaseFile.book = book
 end)

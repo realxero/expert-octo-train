@@ -266,7 +266,7 @@ T.test("stop: the car goes to the right, stands, stays there, and drives on afte
     T.truthy(prompt.gone); T.equal(#spoken, 1)
     pick("license and registration"); pick("what happened"); pick("Give a warning")
     T.equal(#spoken, 4)
-    T.equal(list.rows[1].enabled, false); T.equal(list.rows[3].enabled, false)
+    T.equal(list.rows[1].enabled, false); T.equal(list.rows[4].enabled, false)
     pick("Let the driver go")
     T.equal(#ended, 1); T.equal(ended[1].warned, true)
     run(4); T.truthy(things[CAR].v > 2); clean()
@@ -288,7 +288,7 @@ T.test("stop: a citation for what was found, once, with its fine", function()
     prompt.press(); run(0.2)
     pick("Write a citation"); pick("Speeding")
     T.truthy(table.find(told, "talk.cited"))
-    if list.rows[4].enabled then
+    if list.rows[5].enabled then
         pick("Write a citation")
         for _, row in list.rows do T.truthy(row.text ~= "Speeding") end
         pick("Back")
@@ -297,6 +297,62 @@ T.test("stop: a citation for what was found, once, with its fine", function()
     T.equal(ended[1].citations[1].id, "lfr.offense.speeding")
     T.truthy(ended[1].citations[1].fine >= 75)
     run(4); clean()
+end)
+
+local next_ped = 100
+local function new_driver() -- another car with another driver
+    world()
+    next_ped += 1
+    DRIVER = T.handle(next_ped)
+    things[DRIVER] = { model = "0xD", seat = CAR }
+    things[CAR].driver = DRIVER
+end
+
+local function row(text)
+    for _, r in list.rows do if string.find(r.text, text, 1, true) then return r end end
+    return nil
+end
+local function clean_driver() -- at the window, with a driver nothing is wrong with
+    local make, chance = Person.make, Records.REPEAT_CHANCE
+    Records.REPEAT_CHANCE = 0
+    Person.make = function() return make(function() return 0.999999 end) end
+    Stop.stop("reload"); new_driver(); key(); run(8); walk_up(); prompt.press(); run(0.2)
+    Person.make, Records.REPEAT_CHANCE = make, chance
+end
+
+T.test("reason: with nothing to cite you pick what you stopped them for, and then you can cite it", function()
+    clean_driver()
+    pick("license and registration")
+    T.equal(row("Write a citation").enabled, false)
+    pick("Pick the reason"); T.equal(#list.rows, 12)
+    pick("Back"); T.truthy(row("Pick the reason"))
+    pick("Pick the reason"); local back = list.opts; list = nil; back.on_cancel(); run(0.6) -- the back button too
+    T.equal(row("Write a citation").enabled, false)
+    pick("Pick the reason"); pick("Reckless driving")
+    T.truthy(row("Reason for the stop: Reckless driving"))
+    pick("Write a citation"); T.equal(#list.rows, 2); pick("Reckless driving")
+    T.equal(row("Write a citation").enabled, false)
+    pick("Reason for the stop"); T.equal(row("Reckless driving").enabled, false)
+    pick("red light"); pick("Give a warning"); pick("Let the driver go")
+    T.equal(#ended[1].citations, 1); T.equal(ended[1].citations[1].id, "lfr.offense.reckless_driving")
+    run(4); clean()
+end)
+
+T.test("reason: another one takes the place of the first, but not of what you know or have acted on", function()
+    clean_driver()
+    pick("Pick the reason"); pick("Speeding"); pick("Reason for the stop"); pick("stop sign")
+    pick("Write a citation"); T.equal(#list.rows, 2); T.truthy(row("Running a stop sign")); pick("Back")
+    pick("Give a warning"); pick("Reason for the stop"); pick("Speeding")
+    pick("Write a citation"); T.equal(#list.rows, 3); T.truthy(row("Running a stop sign")); pick("Back")
+    pick("Let the driver go"); run(4)
+    clean_driver(); key(); run(4)
+    things[CAR].x, things[CAR].y, things[CAR].v, things[CAR].task = 0, 15, 45, nil -- measured: it stays
+    things[ME].seat, things[MINE].y = MINE, 0
+    key(); run(12); walk_up(); prompt.press(); run(0.2)
+    pick("Reason for the stop: Speeding"); pick("Careless driving")
+    pick("Reason for the stop: Careless driving"); pick("red light")
+    pick("Write a citation"); T.equal(#list.rows, 3); T.truthy(row("Speeding")); T.truthy(row("Running a red light")); pick("Back")
+    pick("Let the driver go"); run(4)
 end)
 
 T.test("stop: the key lets the car go, while it pulls over and when it stands", function()
@@ -385,15 +441,6 @@ local function stop_once(what) -- a whole stop of the car in front of you
     key(); run(8); walk_up(); prompt.press(); run(0.2)
     for _, row in what do pick(row) end
 end
-local next_ped = 100
-local function new_driver() -- another car with another driver
-    world()
-    next_ped += 1
-    DRIVER = T.handle(next_ped)
-    things[DRIVER] = { model = "0xD", seat = CAR }
-    things[CAR].driver = DRIVER
-end
-
 T.test("records: nobody gets one before you talk, whatever ends the stop", function()
     no_records(); new_driver()
     key(); run(8); key(); run(4)
@@ -478,6 +525,60 @@ T.test("records: somebody who is still around in another car does not sit in a s
     stop_once({ "Let the driver go" })
     Records.REPEAT_CHANCE = NEVER
     T.equal(#people(), 3)
+end)
+
+-- the plugin's part: plates[car] is what it reads there
+local plates, questions = {}, 0
+vise.events.on("lfr:plate", function(id)
+    questions += 1
+    for h, text in plates do
+        local hex = string.gsub(h, ".", function(c) return string.format("%02x", string.byte(c)) end)
+        if hex == id then vise.events.emit("lfr:plate.answer", if text == "" then id else id .. " " .. text) end
+    end
+end)
+local function plate_now()
+    local h = people()[1].history
+    return h[#h].plate
+end
+
+T.test("plates: the record has the plate that is on the car, and a made-up one when it cannot be read", function()
+    no_records(); new_driver(); plates[CAR] = "FWA 75V"
+    stop_once({ "Let the driver go" }); run(5)
+    T.equal(plate_now(), "FWA 75V")
+    for _, text in { "", "TOO LONG 1", "a\"b", " X" } do
+        no_records(); new_driver(); plates[CAR] = text
+        stop_once({ "Let the driver go" }); run(5)
+        T.truthy(string.match(plate_now(), "^%u%u%u %d%d%d$"), text)
+    end
+    no_records(); new_driver(); plates[CAR] = nil -- an older plugin
+    local before = questions
+    stop_once({ "Let the driver go" }); run(5)
+    T.truthy(string.match(plate_now(), "^%u%u%u %d%d%d$")); T.equal(questions - before, 2)
+end)
+
+T.test("plates: a car that was not ready at first is asked again, and an answer for another car does not count", function()
+    no_records(); new_driver(); plates[CAR] = nil
+    things[CAR].x, things[CAR].y, things[ME].seat, things[MINE].y = 0, 15, MINE, 0
+    key(); run(1)
+    vise.events.emit("lfr:plate.answer", string.rep("00", 16) .. " WRONG")
+    plates[CAR] = "GOOD 1"
+    run(7); walk_up(); prompt.press(); run(0.2); pick("Let the driver go"); run(5)
+    T.equal(plate_now(), "GOOD 1")
+end)
+
+T.test("plates: the plate decides whether it is the same car, for the same driver and for another one", function()
+    no_records(); new_driver(); plates[CAR] = "FWA 75V"
+    stop_once({ "Let the driver go" }); run(5)
+    plates[CAR] = "OTHER 2"; stop_once({ "Let the driver go" }); run(5)
+    local h = people()[1].history
+    T.equal(#h, 2); T.truthy(h[1].vehicle_id ~= h[2].vehicle_id); T.equal(plate_now(), "OTHER 2")
+    new_driver(); plates[CAR] = "FWA 75V"
+    stop_once({ "license and registration" })
+    local p = people()[1]
+    T.equal(#people(), 2); T.equal(p.history[1].vehicle_id, h[1].vehicle_id)
+    T.equal(CaseFile.book().lookupPlate("FWA 75V").status, "match")
+    pick("Let the driver go"); run(5)
+    plates[CAR] = nil
 end)
 
 T.test("records: a file that cannot be used does not touch the stop", function()

@@ -8,7 +8,7 @@ import pathlib
 import subprocess
 import sys
 
-VERSION = "1.2.2"
+VERSION = "1.3.0"
 source, out = "plugins-source/lfr_lamps/src", pathlib.Path("build/plugins/lfr_lamps.asi")
 out.parent.mkdir(parents=True, exist_ok=True)
 subprocess.run([sys.executable, "-m", "ziglang", "c++", "-target", "x86_64-windows-gnu", "-mcpu=x86_64", "-std=c++20", "-O2", "-s",

@@ -45,10 +45,10 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 ## Traffic stop
 
 1. On duty and at the wheel, get right behind a car, closer than 150 feet, and press Alt+R. A blue marker shows which car it is. It drives to the right and stops.
-2. Get out, walk up to the driver, who lowers the window, and press TALK. In the list you ask for the papers, ask what happened, give a warning, write a citation for anything you found, and choose your tone.
+2. Get out, walk up to the driver, who lowers the window, and press TALK. In the list you ask for the papers, ask what happened, pick the reason for the stop, such as speeding or reckless driving, give a warning, write a citation for that reason or for anything you found, and choose your tone.
 3. *Let the driver go* ends the stop. Alt+R does so at any moment, and so do the end of your shift and driving far away.
 
-**Records.** Once you have talked to a driver, they, their car and what you did stay on record, also after the game closes: up to 32 drivers with their last 5 stops. Now and then one of them is at the wheel again. They remember how the last stop went, and with their papers you see how often they were stopped, warned and cited. *Records* in the LFR menu lists them, newest first, with their license, car and past stops, and checks the plate and license of the driver you have stopped. The game decides what the driver looks like, so somebody you meet again after a restart can have another face. Not tried in the game yet.
+**Records.** Once you have talked to a driver, they, their car and what you did stay on record, also after the game closes: up to 32 drivers with their last 5 stops. Now and then one of them is at the wheel again. They remember how the last stop went, and with their papers you see how often they were stopped, warned and cited. *Records* in the LFR menu lists them, newest first, with their license, car and past stops, and checks the plate and license of the driver you have stopped. The plate on record is the one on the car (new, not tried in the game yet); when it cannot be read, LFR makes one up. The game decides what the driver looks like, so somebody you meet again after a restart can have another face.
 
 **Making way.** With lights and siren on, cars ahead of you slow down, pull to the right, stand there and drive on once you are past. Cars waiting at a red light, oncoming traffic and cars well to your left are left to the game. *Traffic makes way for the siren* in the settings turns this off. Not tried in the game yet.
 

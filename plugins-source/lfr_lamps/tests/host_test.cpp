@@ -1,6 +1,7 @@
 // Loads the finished lfr_lamps.asi like VISE does and gives it a very small game: the code it looks for, one car and the
 // lamp table of its light bar. Usage: host_test <path to lfr_lamps.asi>
 #include "../src/doors.hpp"
+#include "../src/plates.hpp"
 
 #include <vise.h>
 #include <windows.h>
@@ -13,10 +14,10 @@ static int failures = 0;
 static uint8_t *game;
 static vise_tick_fn tick;
 static vise_event_fn event;
-static std::string answers, logs, doors;
+static std::string answers, logs, doors, plates;
 static bool ready = false, group = true, held = false;
 static int left = 0, right = 0;
-static vise_event_fn door_event;
+static vise_event_fn door_event, plate_event;
 static bool (*hooked)(const uint8_t *, const uint8_t *);
 static int asked = 0;
 static bool the_original(const uint8_t *, const uint8_t *) { return ++asked, true; }
@@ -37,7 +38,7 @@ static vise_status_t VISE_CALL host_has(void *, vise_str_view_t name, int32_t *o
 }
 static vise_status_t VISE_CALL host_on(void *, vise_str_view_t name, vise_event_fn fn, void *, vise_handle_t *h)
 {
-    (text(name) == "lfr:doors" ? door_event : event) = fn;
+    (text(name) == "lfr:doors" ? door_event : text(name) == "lfr:plate" ? plate_event : event) = fn;
     h->id = 2;
     return VISE_OK;
 }
@@ -53,8 +54,8 @@ static vise_status_t VISE_CALL host_unhook(void *, vise_handle_t) { hooked = nul
 static vise_status_t VISE_CALL host_off(void *, vise_handle_t) { event = nullptr; return VISE_OK; }
 static vise_status_t VISE_CALL host_emit(void *, vise_str_view_t name, vise_str_view_t json, uint32_t)
 {
-    CHECK(text(name) == "lfr:lamps.answer" || text(name) == "lfr:doors.answer");
-    (text(name) == "lfr:doors.answer" ? doors : answers) += text(json);
+    CHECK(text(name) == "lfr:lamps.answer" || text(name) == "lfr:doors.answer" || text(name) == "lfr:plate.answer");
+    (text(name) == "lfr:doors.answer" ? doors : text(name) == "lfr:plate.answer" ? plates : answers) += text(json);
     return VISE_OK;
 }
 static vise_status_t VISE_CALL host_image(void *, vise_target_image_info_v1 *i)
@@ -153,6 +154,23 @@ static void build_game()
         set(rows + 24 * i + 16, address(w + 4 * i));
         set(w + 4 * i, words[i]);
     }
+    // the same vehicle's component for its looks, slot 1, and the plate it leads to
+    uint8_t *visual = data + 0x6000, *owner = data + 0x6100, *plate = data + 0x6200, *font = data + 0x6300;
+    set(data + 0x1000 + 2 * (5 * 0x20 + lfr::VISUAL_KIND), uint16_t{1});
+    set(data + 0x3000 + 0x160, address(visual) - 0x40);
+    set(data + 0x3000 + 0x168, uint64_t{0x40});
+    set(visual + 8, address(owner) | 1);
+    set(owner, address(plate));
+    set(plate + 0x88, address(font));
+    set(font + 0x10, address(font));
+    std::memcpy(data + 0x6400, "FWA 75V ", 9);
+    // *(owner without its low bits); and the text's address when it gets that plate, else 0
+    copy(0x0037D880, "4883e1f0488b01c3");
+    copy(0x012941F0, "48b8");
+    put<uint64_t>(0x012941F2, address(plate));
+    copy(0x012941FA, "4839c17403" "31c0c3" "48b8");
+    put<uint64_t>(0x01294204, address(data + 0x6400));
+    copy(0x0129420C, "c3");
     // two doors, one without an object; the object's handle is 7, 8
     uint8_t *map = data + 0x4000, *door = data + 0x5000, *far_door = data + 0x5200, *pool = data + 0x5400, *items = data + 0x5600;
     put<uint32_t>(0x7C22880, 1);
@@ -259,6 +277,12 @@ int main(int argc, char **argv)
 
     door_event(nullptr, {"lfr:doors", 9}, {"", 0});
     CHECK(doors == "\"2E8CBCD62682752B 010010C3 500 07000000000000000800000000000000;\"");
+
+    const auto ask = [](const char *s) { plate_event(nullptr, {"lfr:plate", 9}, {s, std::strlen(s)}); };
+    ask("\"nonsense\"");
+    CHECK(plates.empty());
+    ask("\"88776655443322119900000000000000\"");
+    CHECK(plates == "\"88776655443322119900000000000000 FWA 75V\"");
 
     // the guard: people with settings go on to the game, one without joins in with nobody
     CHECK(hooked != nullptr);

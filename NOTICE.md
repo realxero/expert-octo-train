@@ -20,6 +20,8 @@ The list of police car versions (`data/cars.luau`) is from VISE's trainer, which
 Added in 0.3.0:
 
 - the looks of the departments' cars (`data/department_looks.luau`), the civilian versions (`data/cars.luau`) and the method of dressing a car from them (`duty/car.luau`) are from [Sorry Officer!](https://github.com/keiranross/SorryOfficer) by keiranross (GPL-3.0)
+- asking the game for the speed limit of one car (`world/street.luau`) is from [Sorry Officer!](https://github.com/keiranross/SorryOfficer) by keiranross (GPL-3.0)
+- the names and hashes of the speed limit signs (`world/signs.luau`) are from the object list of [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT), as VISE ships it
 - the names of the flash patterns and the check which ones a car has (`duty/lights.luau`) are from [ViceNativeELS](https://github.com/paulohenriquekavasouza/vicenativeels), Copyright (c) 2026 paulohenriquekavasouza (MIT)
 - the glow around the car (`duty/glow.luau`) follows [VIbrant](https://github.com/properrrr/VIbrant) by Proper (GPL-3.0)
 - filling a weapon's magazine (`duty/gear.luau`) and restoring a car's parts follow VISE's trainer by letilav0 (MIT)

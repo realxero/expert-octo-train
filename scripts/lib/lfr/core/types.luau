@@ -26,8 +26,9 @@ export type State = {
     },
     -- owner: duty/lights. What the light bar shows, for the glow and the siren sounds.
     lights: { car: string?, flashing: boolean, red_blue: boolean, yellow: number, siren: boolean },
-    -- owner: stop/radar. on: you sit in your patrol car. limit: of the street you are on, in mph, nil = the game does not say
-    radar: { on: boolean, limit: number?, front: RadarReading?, rear: RadarReading? },
+    -- owner: stop/radar. on: you sit in your patrol car. limit: of the street you are on, in mph, nil = not known.
+    -- posted: a sign says so, else it is the game's number for its traffic
+    radar: { on: boolean, limit: number?, posted: boolean, front: RadarReading?, rear: RadarReading? },
     -- owner: stop/custody. on: you have somebody under arrest. car: the one they ride in or get into, not to be removed
     custody: { on: boolean, car: string? },
     -- owner: ui/panel. The HUD shows what people say, so the tip box need not.
@@ -55,7 +56,8 @@ export type RadarReading = {
     car: string, -- a handle, good only while the car exists
     side: string, -- "front" or "rear"
     mph: number,
-    limit: number?, -- of the street that car is on, in mph. nil = the game does not say
+    limit: number?, -- of the street that car is on, in mph. nil = not known
+    posted: boolean, -- the limit is from a sign
     over: boolean, -- it is speeding. Never without a limit
     at: number, -- State.now.clock
 }

@@ -177,6 +177,7 @@ local function begin(me: string)
     end
     now = { taken = taken, case = case,
         parked = false, marker = nil, prompt = nil, check = CHECK_S, mark = 0, prompt_wait = 0, away = 0 }
+    CaseFile.stopped(case, who, taken.car_model, taken.car)
     Events.emit("stop.stage", "pulling_over")
     tell(if limit ~= nil then "stop.pulling_over.over" else "stop.pulling_over", { mph = mph, limit = limit, key = Keybinds.label("stop", State.now.pad) })
 end
@@ -299,6 +300,7 @@ function Stop.tick(dt: number)
     local result = Driving.pull_over(s.taken, dt)
     if result == "parked" then
         s.parked = true
+        CaseFile.parked(s.case)
         Plates.again() -- for a car that was not all there yet
         Events.emit("stop.stage", "parked")
         tell("stop.parked")

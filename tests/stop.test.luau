@@ -574,6 +574,16 @@ T.test("plates: the record has the plate that is on the car, and a made-up one w
     T.truthy(string.match(plate_now(), "^%u%u%u %d%d%d$")); T.equal(questions - before, 2)
 end)
 
+T.test("plates: checked while the car pulls over, before any talk, and nothing is on record yet", function()
+    no_records(); new_driver(); plates[CAR] = "FWA 75V"
+    T.equal(CaseFile.car(), nil)
+    things[CAR].x, things[CAR].y, things[ME].seat, things[MINE].y = 0, 15, MINE, 0
+    key(); run(1)
+    T.equal(CaseFile.car().plate, "FWA 75V"); T.equal(#people(), 0); T.equal(CaseFile.current(), nil)
+    key(); run(4)
+    T.equal(CaseFile.car(), nil); T.equal(#people(), 0)
+end)
+
 T.test("plates: a car that was not ready at first is asked again, and an answer for another car does not count", function()
     no_records(); new_driver(); plates[CAR] = nil
     things[CAR].x, things[CAR].y, things[ME].seat, things[MINE].y = 0, 15, MINE, 0

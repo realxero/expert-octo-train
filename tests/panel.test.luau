@@ -12,6 +12,7 @@ local Talk = require("lfr/stop/talk")
 local Notices = require("lfr/ui/notices")
 local Panel = require("lfr/ui/panel")
 local CaseFile = require("lfr/stop/case_file")
+local Plates = require("lfr/stop/plates")
 local Offenses = require("lfr/data/offenses")
 
 local DISABLE = "PAD::DISABLE_CONTROL_ACTION"
@@ -367,6 +368,44 @@ T.test("panel records: the car at once, the driver only with their papers", func
     run(1.2)
     T.truthy(row_is(Text.t("panel.records.last_stop"), "NO ACTION >"))
     T.equal(CaseFile.current(), nil)
+end)
+
+T.test("panel records: the plate of a stopped car before you talk, the same one on record later, and gone after the stop", function()
+    records(nil)
+    local car = T.handle(77)
+    local c = case("Ana Test")
+    local known = { ped = "", model = "", person = c.person }
+    CaseFile.stopped(c, known, "0xE", car)
+    open_records()
+    T.truthy(row_is(Text.t("panel.records.plate"), "UNAVAILABLE")) -- not read yet, still driving
+    Plates.ask(car)
+    vise.events.emit("lfr:plate.answer", "4d" .. " no")
+    local hex = string.gsub(car, ".", function(ch) return string.format("%02x", string.byte(ch)) end)
+    vise.events.emit("lfr:plate.answer", hex .. " FWA 75V")
+    run(1.2)
+    T.truthy(row_is(Text.t("panel.records.plate"), "FWA 75V >") and row_is(Text.t("panel.records.license"), "UNAVAILABLE"))
+    T.equal(#CaseFile.book().recent(32), 0)
+    key("RETURN")
+    T.truthy(row_is(Text.t("panel.records.owner"), "Ana Test") and row_is(Text.t("panel.records.registration"), "EXPIRED"))
+    CaseFile.meet(c, known, "0xE", Plates.of(car)); run(1.2)
+    T.truthy(row_is(Text.t("panel.records.plate_row"), "FWA 75V"))
+    CaseFile.close(c, true); run(1.2)
+    T.truthy(sees(Text.t("panel.records.over")))
+    -- a plate that cannot be read is made up once the car stands, and stays the same on record
+    local d = case("Bo Test")
+    CaseFile.stopped(d, { ped = "", model = "", person = d.person }, "0xF", T.handle(78))
+    T.equal(CaseFile.car(), nil)
+    CaseFile.parked(d)
+    local plate = CaseFile.car().plate
+    T.equal(CaseFile.car().plate, plate)
+    CaseFile.close(d, false) -- ended before you talked
+    T.equal(CaseFile.car(), nil); T.equal(#CaseFile.book().recent(32), 1)
+    local who = { ped = "", model = "", person = d.person }
+    CaseFile.stopped(d, who, "0xF", T.handle(78)); CaseFile.parked(d)
+    plate = CaseFile.car().plate
+    CaseFile.meet(d, who, "0xF", nil)
+    T.equal(CaseFile.car().plate, plate); T.truthy(CaseFile.car().id)
+    CaseFile.close(d, true)
 end)
 
 T.test("panel records: what you did at a stop, down to the fine", function()

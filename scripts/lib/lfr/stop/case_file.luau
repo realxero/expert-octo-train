@@ -1,0 +1,213 @@
+--!strict
+-- What stays of a traffic stop: the driver, the car and what you did about them, in the lasting records (lfr/records).
+--
+-- A driver gets a record when you talk to them, not before. From then on each warning and citation is written at once, and the
+-- stop is closed whatever ends it. Now and then somebody from the records sits at the wheel again (Records.REPEAT_CHANCE).
+-- The stop itself never waits for the records and never fails because of them: without them it goes on as before.
+local Types = require("lfr/core/types")
+local State = require("lfr/core/state")
+local Log = require("lfr/core/log")
+local Store = require("lfr/core/store")
+local Native = require("lfr/world/native")
+local Records = require("lfr/records/records")
+local Schema = require("lfr/records/schema")
+local Person = require("lfr/stop/person")
+local Talk = require("lfr/stop/talk")
+
+local CaseFile = {}
+
+local PLATE_TRIES = 5
+local PLATE_LETTERS = "ABCDEFGHJKLMNPRSTUVWXYZ" -- without those that look like digits
+
+-- Somebody you stopped since the game started, and their record once they have one.
+export type Known = {
+    ped: string, model: string, person: Types.Person,
+    record: string?,
+    car: string?, car_model: string?, -- the record of the car they were in, and its model
+}
+
+type Book = typeof(Records.new(Store, vise.time.now, math.random))
+type Open = { stop: string, case: Talk.Case, person: string, car: string? }
+
+local book: Book? = nil
+local loading = false
+local open: Open? = nil
+
+-- For the menu: nil until the mod has started. Look at its status() first.
+function CaseFile.book(): Book?
+    return book
+end
+
+-- For the menu: whom you have stopped now, once you have talked to them, and whether you have seen their papers.
+function CaseFile.current(): { person: string, car: string?, papers: boolean }?
+    local o = open
+    return if o ~= nil then { person = o.person, car = o.car, papers = o.case.papers } else nil
+end
+
+function CaseFile.start()
+    local b = Records.new(Store, function() return vise.time.now() end, math.random)
+    book, open = b, nil
+    local status = b.status()
+    loading = status == "loading"
+    if not loading then
+        Log.info("records: " .. status)
+    end
+end
+
+-- Every tick: the records are read bit by bit.
+function CaseFile.tick()
+    local b = book
+    if b == nil or not loading then
+        return
+    end
+    local status = b.loadStep()
+    if status ~= "loading" then
+        loading = false
+        Log.info(string.format("records: %s, %d people", status, #b.recent(Schema.MAX_PEOPLE)))
+    end
+end
+
+-- Which of the two you play. Drivers remember the one who stopped them, not the other.
+local function officer(): string
+    local me = State.now.player.ped
+    local model = if me ~= nil then Native.model(me) else nil
+    return if model ~= nil then string.sub(model, -8) else "unknown"
+end
+
+-- Somebody from the records for the car you are about to stop, or nil: then it is somebody new.
+-- is_here: that person already sits in another car around you.
+function CaseFile.returning(car_model: string, is_here: (string) -> boolean): Known?
+    local b = book
+    if b == nil then
+        return nil
+    end
+    local p = b.pickRepeat()
+    if p == nil or is_here(p.id) then
+        return nil
+    end
+    local known: Known = { ped = "", model = "", record = p.id, person = nil :: any }
+    local last = p.history[#p.history]
+    local car = if last ~= nil and last.vehicle_id ~= nil then b.getVehicle(last.vehicle_id) else nil
+    if car ~= nil and car.owner_id == p.id and car.model == car_model then
+        known.car, known.car_model = car.id, car.model
+        known.person = Person.again(p, car.registration, car.insurance, math.random)
+    else
+        known.person = Person.again(p, nil, nil, math.random)
+    end
+    Log.info("records: somebody you know is at the wheel, " .. p.id)
+    return known
+end
+
+local function plate(b: Book): string?
+    for _ = 1, PLATE_TRIES do
+        local text = ""
+        for i = 1, 6 do
+            if i <= 3 then
+                local n = math.random(#PLATE_LETTERS)
+                text ..= string.sub(PLATE_LETTERS, n, n) .. (if i == 3 then " " else "")
+            else
+                text ..= tostring(math.random(0, 9))
+            end
+        end
+        if b.lookupPlate(text).status == "not_found" then
+            return text
+        end
+    end
+    return nil
+end
+
+local function outcome(case: Talk.Case): Schema.Outcome
+    local o = Schema.emptyOutcome()
+    if case.warned then
+        if case.warned_for ~= nil then
+            o.warnings = { case.warned_for }
+        else
+            o.general_warning = true
+        end
+    end
+    for _, c in case.cited do
+        table.insert(o.citations, { id = c.id, fine = c.fine })
+    end
+    -- the friendly tone for most of the talk; none of the tones is rude
+    o.treatment = if case.friendly * 2 > case.said then "respectful" else "neutral"
+    return o
+end
+
+local function begin(b: Book, known: Known, car_model: string): (Records.Encounter?, string?)
+    local p = known.person
+    local vehicle: Records.VehicleInput? = nil
+    if known.car ~= nil and known.car_model == car_model and b.getVehicle(known.car) ~= nil then
+        vehicle = { id = known.car }
+    else
+        local text = plate(b)
+        if text ~= nil then
+            vehicle = { plate = text, model = car_model, owner_is_driver = true, registration = p.registration,
+                insurance = p.insurance, stolen = "clear" }
+        end
+    end
+    -- the oldest records make room for new ones, so theirs may be gone
+    local id = if known.record ~= nil and b.getPerson(known.record) ~= nil then known.record else nil
+    local candidate = { name = p.name, age = p.age, personality = p.personality, license = p.license }
+    return b.begin(candidate, vehicle, officer(), id)
+end
+
+-- You talk to the driver for the first time in this stop. Fills in what the records say about them.
+function CaseFile.meet(case: Talk.Case, known: Known, car_model: string)
+    local b = book
+    if b == nil or open ~= nil then
+        return
+    end
+    local ok, met, why = pcall(begin, b, known, car_model)
+    if not ok or met == nil then
+        Log.info("records: this stop is not recorded: " .. tostring(if ok then why else met))
+        return
+    end
+    local e = met :: Records.Encounter
+    open = { stop = e.stop_id, case = case, person = e.person.id, car = if e.vehicle ~= nil then e.vehicle.id else nil }
+    known.record = e.person.id
+    if e.vehicle ~= nil then
+        known.car, known.car_model = e.vehicle.id, car_model
+    end
+    case.again = e.again
+    local before = { stops = 0, warnings = 0, citations = 0 }
+    for _, h in e.person.history do
+        if h.id ~= e.stop_id then
+            before.stops += 1
+            before.warnings += #h.outcome.warnings + (if h.outcome.general_warning then 1 else 0)
+            before.citations += #h.outcome.citations
+        end
+    end
+    case.before = if before.stops > 0 then before else nil
+    Log.info(string.format("records: %s, %s, %d stops before", e.stop_id, e.person.id, before.stops))
+end
+
+-- A warning or a citation was given.
+function CaseFile.acted(case: Talk.Case)
+    local b, o = book, open
+    if b == nil or o == nil or o.case ~= case then
+        return
+    end
+    local ok, saved, why = pcall(b.checkpoint, o.stop, outcome(case))
+    if not ok or not saved then
+        Log.info("records: not written: " .. tostring(if ok then why else saved))
+    end
+end
+
+-- The stop is over. completed: you let the driver go; false when something else ended it.
+function CaseFile.close(case: Talk.Case, completed: boolean)
+    local b, o = book, open
+    if b == nil then
+        return
+    end
+    if o == nil or o.case ~= case then
+        b.discardCandidate() -- you never talked: the next stop may draw again
+        return
+    end
+    open = nil
+    local ok, saved, why = pcall(b.finish, o.stop, outcome(case), completed)
+    if not ok or not saved then
+        Log.info("records: not closed: " .. tostring(if ok then why else saved))
+    end
+end
+
+return CaseFile

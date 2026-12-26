@@ -13,10 +13,12 @@ local Keybinds = require("lfr/core/keybinds")
 local Log = require("lfr/core/log")
 local Text = require("lfr/core/text")
 local Native = require("lfr/world/native")
+local CaseFile = require("lfr/stop/case_file")
 local Driving = require("lfr/stop/driving")
 local Person = require("lfr/stop/person")
 local Talk = require("lfr/stop/talk")
 local Target = require("lfr/stop/target")
+local Yield = require("lfr/stop/yield")
 local GameUI = require("game_ui")
 
 local t = Text.t
@@ -49,21 +51,33 @@ type Current = {
 local duty, player = State.now.duty, State.now.player
 local now: Current? = nil
 
--- Who somebody was the last time, so that a driver you stop twice is the same person. Only until the game closes.
-local known: { { ped: string, model: string, person: Types.Person } } = {}
+-- Who somebody was the last time, so that a driver you stop twice is the same person. Only until the game closes: what lasts
+-- is in the records, but those cannot tell a driver on the street by their looks.
+local known: { CaseFile.Known } = {}
 
-local function person_of(taken: Driving.Taken): Types.Person
+local function is_here(record: string): boolean
     for _, k in known do
-        if k.ped == taken.driver and k.model == taken.driver_model then
-            return k.person
+        if k.record == record and Native.exists(k.ped) and Native.model(k.ped) == k.model then
+            return true
         end
     end
-    local person = Person.make(math.random)
-    table.insert(known, { ped = taken.driver, model = taken.driver_model, person = person })
+    return false
+end
+
+local function known_of(taken: Driving.Taken): CaseFile.Known
+    for _, k in known do
+        if k.ped == taken.driver and k.model == taken.driver_model then
+            return k
+        end
+    end
+    local who: CaseFile.Known = CaseFile.returning(taken.car_model, is_here)
+        or { ped = "", model = "", person = Person.make(math.random) }
+    who.ped, who.model = taken.driver, taken.driver_model
+    table.insert(known, who)
     if #known > MAX_KNOWN then
         table.remove(known, 1)
     end
-    return person
+    return who
 end
 
 local function tell(id: string, values: { [string]: any }?)
@@ -89,8 +103,8 @@ local function distance(a: string, b: string): number?
     return math.sqrt((x - u) ^ 2 + (y - v) ^ 2 + (z - w) ^ 2)
 end
 
--- at_once: no more ticks will come to see the car off
-local function finish(why: string, values: { [string]: any }?, at_once: boolean?)
+-- at_once: no more ticks will come to see the car off. by_you: you let the driver go, nothing else ended it
+local function finish(why: string, values: { [string]: any }?, at_once: boolean?, by_you: boolean?)
     local s = now
     if s == nil then
         return
@@ -99,8 +113,10 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
     Events.emit("stop.stage", nil)
     Log.info("stop: over, " .. why)
     Driving.release(s.taken, at_once)
+    Yield.resume()
     Talk.close()
     drop_prompt(s)
+    CaseFile.close(s.case, by_you == true)
     if s.marker ~= nil then
         pcall(GameUI.remove_blip, s.marker)
     end
@@ -114,13 +130,13 @@ local function let_go()
     end
     local case = s.case
     if not case.warned and #case.cited == 0 then
-        finish("stop.let_go")
+        finish("stop.let_go", nil, nil, true)
     else
         local sum = 0
         for _, c in case.cited do
             sum += c.fine
         end
-        finish("stop.done", { warning = t(if case.warned then "stop.yes" else "stop.no"), count = #case.cited, sum = sum })
+        finish("stop.done", { warning = t(if case.warned then "stop.yes" else "stop.no"), count = #case.cited, sum = sum }, nil, true)
     end
     Events.emit("stop.ended", { warned = case.warned, citations = case.cited })
 end
@@ -131,7 +147,7 @@ local function begin(me: string)
         tell("stop.in_car")
         return
     end
-    local found = Target.ahead(me, mine)
+    local found = Target.ahead(me, mine, Yield.has)
     if found == nil then
         tell("stop.nobody")
         return
@@ -142,7 +158,16 @@ local function begin(me: string)
         tell("stop.nobody")
         return
     end
-    now = { taken = taken, case = Talk.new_case(person_of(taken), if mph >= SPEEDING_MPH then { SPEEDING } else {}),
+    Yield.pause(taken.car)
+    local who = known_of(taken)
+    local case = Talk.new_case(who.person, if mph >= SPEEDING_MPH then { SPEEDING } else {})
+    case.on_meet = function()
+        CaseFile.meet(case, who, taken.car_model)
+    end
+    case.on_act = function()
+        CaseFile.acted(case)
+    end
+    now = { taken = taken, case = case,
         parked = false, marker = nil, prompt = nil, check = CHECK_S, mark = 0, prompt_wait = 0, away = 0 }
     Events.emit("stop.stage", "pulling_over")
     tell("stop.pulling_over", { mph = mph, key = Keybinds.label("stop", State.now.pad) })
@@ -218,6 +243,7 @@ local function over(s: Current, me: string?, far: number?): string?
 end
 
 function Stop.start()
+    CaseFile.start()
     Events.on("key.stop", on_key)
     Events.on("duty.changed", function(e: any)
         if not e.on then
@@ -234,6 +260,7 @@ end
 
 function Stop.tick(dt: number)
     Driving.tick(dt)
+    CaseFile.tick()
     local s = now
     if s == nil then
         return

@@ -42,6 +42,16 @@ not written.
   memory. Never delete one of the game's own cars, give it back. (VISE's trainer)
 - Best of all is a real one: a parked police car can simply be taken over. (seen, 0.2.5)
 
+## Traffic and the siren
+
+- With the siren on, the cars ahead stop at once, in their lane: **the game does that.** With the lights alone a truck ahead drove on;
+  its brake lights came on within about a second of the siren, it stood some 1.5 s later, and so did the van in the next lane, 15 s
+  before LFR touched it. That build had no code of ours for traffic. (video and log, 2026-12-25) Which function does it is not known.
+- `stop/yield` gives each driver ahead an order of their own instead: drive to a point at the side, slower and slower. Whether the
+  game's reaction lets that order through is not known until it is tried. The log says for each car how fast it was, where it was
+  sent, and how far to the right it was when it was let go (`yield:`).
+- `_SET_VEHICLE_CAN_PULL_OVER` exists, but its name is a guess by VISE. Not used.
+
 ## Light bars
 
 - `_SET_EMERGENCY_VEHICLE_SIREN_STATE` picks flash pattern 1 to 5; a car has only some of them.
@@ -58,11 +68,10 @@ not written.
   its left, 5 and 6 left end, 7 to 10 back from left to right, 11 and 12 right end. Read from before the car 1 to 4 go from left to
   right, which is how we had both sides wrong first. Their numbers in the table are the usual name hash. (seen on the
   Montagne from behind and from the front, 2026-12-25)
-- **On the Buffalo the same names are the other way round**, left and right, although both cars wear the same bar (part
-  `B7EC0DD7`). (seen in a video, 2026-12-25) So it goes by the car and not by the bar. `duty/bar_side` has the rule: the
-  Montagne one way, all others the other way, as VIbrant's tables for the Buffalo, Coquette, Stanier and Lowline say. The
-  Stanier, Lowline, Landstalker, Bison, Gauntlet and Coquette were not looked at again. Whether the lamps are bones too, so that
-  their places can be measured, is not known; the log says so (`bar: roof_siren6 ... right`).
+- **On other cars the same names are the other way round**, left and right, with the same bar on the roof (part `B7EC0DD7`). It
+  goes by the single car, not by the model: of two Montagnes one had `roof_siren6` 0.67 m left and one 0.67 m right. The lamps are
+  bones, so `duty/bar_side` measures it, and both Montagnes, measured, ran the right way. (log and video, 2026-12-25) The Buffalo and
+  the Bison measured had it at the right. The list by model is only for a car that cannot be measured.
 - Between 8 and 9 at the back, and 2 and 3 at the front, there are two more lamps each: `C4F8D32C` left and `9FC888CC` right at the
   back, `0D756428` left and `3DCFBEAD` right at the front. (sides seen on the Montagne; that they are the inner ones is worked out)
 - Some bars, the Gauntlet's for one, have no extra yellow lamps: any lamp takes any colour. (seen, 2026-12-24)
@@ -74,7 +83,7 @@ not written.
   for both blinkers after the first use, long after they went off. The blinker flashes 0.4 s on, 0.4 s off. (seen, log and
   video of 2026-12-25)
 - A group switched by hand no longer follows the flash patterns: after a turn signal the car said "lit" and the bar stayed dark.
-  (seen, 2026-12-25) `_SET_LIGHTS_TO_CONTROL_INPUT_STATE` gives it back. (read in VISE's notes; ours not yet seen in game)
+  (seen, 2026-12-25) `_SET_LIGHTS_TO_CONTROL_INPUT_STATE` gives it back. (Nate's third test, 2026-12-25: red and blue come back)
 - A lamp group switched on with `_SET_LIGHTS_STATE` stays lit when the pattern changes or ends. Switch it off yourself.
   Off and on again within one tick is not noticed. (seen, 2026-12-24)
 - Light on the road: `DRAW_LIGHT_WITH_RANGE`, every tick. (seen, VIbrant)
@@ -102,6 +111,10 @@ not written.
   clothes come from VISE and Kerosene.
 - Ask Windows about a page (`VirtualQuery`) rarely: 30 times in a row cost 17 ms. `ReadProcessMemory` on oneself is quick and
   never crashes. (seen)
+
+- `vise.storage` holds 64 KiB for each script, all keys together (`max_storage_bytes`, VISE's modding guide); a value that would go
+  over it is not saved. 25 learned police cars took 32 KB in full. `duty/saved_looks` keeps them in 8 KB and never writes more
+  than 24 KB; the first cars of each department go in first.
 
 ## Weapons
 

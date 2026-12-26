@@ -127,6 +127,23 @@ T.test("bar side: swapped in the menu, at once, for this model only, and saved",
     Store.set("bar_turned", nil)
 end)
 
+T.test("bar side: two cars of one model can differ, so what is measured beats what was chosen for the model", function()
+    local six, twelve = vise.joaat("roof_siren6"), vise.joaat("roof_siren12")
+    Store.set("bar_turned", { ["D879B1C4"] = true })
+    for _, at in { 0.67, -0.67 } do
+        bones[six], bones[twelve] = at, -at
+        fresh(MONTAGNE)
+        T.equal(BarSide.turned(car), at > 0)
+    end
+    Events.emit("bar.swap") -- this one car
+    T.equal(BarSide.turned(car), true)
+    T.equal(Store.get("bar_turned"), { ["D879B1C4"] = true })
+    fresh(MONTAGNE)
+    T.equal(BarSide.turned(car), false)
+    table.clear(bones)
+    Store.set("bar_turned", nil)
+end)
+
 T.test("lamp groups: red and blue come on after a turn signal, whatever the release wants to be called with", function()
     for _, with in { false, true } do
         needs = with

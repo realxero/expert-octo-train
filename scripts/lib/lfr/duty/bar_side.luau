@@ -1,10 +1,11 @@
 --!strict
 -- Which way round a car's light bar is. The lamps have the same names on every car, but where they sit differs even with the
--- same bar on the roof: roof_siren6 is the left end on the Montagne and the right end on the Buffalo (seen, 2026-12-25).
--- "Turned" is a car like the Buffalo. In this order:
---   1. what was chosen in the menu for this model
---   2. where the lamps are, when the car has a bone with the name of a lamp. Not known yet whether any car has: see the log.
+-- same bar on the roof, even between two cars of one model: of two Montagnes one had roof_siren6 at the left end and one at the
+-- right, and both ran the right way when measured (log and video, 2026-12-25). "Turned" has it at the right. In this order:
+--   1. where the lamps are: they are bones of the car
+--   2. what was chosen in the menu for this model
 --   3. the list below
+-- A swap in the menu always turns the car you sit in. Where the lamps can be measured it is for that car only.
 local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Store = require("lfr/core/store")
@@ -24,7 +25,7 @@ local PAIRS = {
 }
 local APART_M = 0.15 -- closer than this says nothing: a missing bone can give the middle of the car
 
-local last: string?, last_model: string?, last_turned = nil, nil, false
+local last: string?, last_model: string?, last_turned, last_measured = nil, nil, false, false
 
 local function side_of(car: string, lamp: string): (number?, number?)
     local ok, bone = Native.call("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", "h,u32->i32", car, vise.joaat(lamp))
@@ -68,30 +69,32 @@ function Bar.turned(car: string): boolean
     end
     local model = string.sub(Native.model(car) or "", -8)
     local by_hand = chosen()[model]
-    local seen = measured(car) -- also when it is chosen, for the log
+    local seen = measured(car)
     local turned, how
-    if type(by_hand) == "boolean" then
-        turned, how = by_hand, "chosen"
-    elseif seen ~= nil then
+    if seen ~= nil then
         turned, how = seen, "measured"
+    elseif type(by_hand) == "boolean" then
+        turned, how = by_hand, "chosen"
     else
         turned, how = STRAIGHT[model] ~= true, "from the list"
     end
-    last, last_model, last_turned = car, model, turned
+    last, last_model, last_turned, last_measured = car, model, turned, seen ~= nil
     Log.info(string.format("bar: model %s is %s, %s", model, if turned then "turned" else "not turned", how))
     return turned
 end
 
--- The other way round for every car of this model, and it stays so.
+-- The other way round: this car, and when its lamps could not be measured every car of this model from now on.
 function Bar.swap(car: string)
     local turned = not Bar.turned(car)
     local model = last_model
     if model == nil or model == "" then
         return
     end
-    local all = chosen()
-    all[model] = turned
-    Store.set(SAVED, all)
+    if not last_measured then
+        local all = chosen()
+        all[model] = turned
+        Store.set(SAVED, all)
+    end
     last_turned = turned
     Log.info(string.format("bar: model %s is now %s, chosen", model, if turned then "turned" else "not turned"))
     Events.emit("bar.changed")

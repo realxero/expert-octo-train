@@ -149,51 +149,51 @@ local DATA={
         {["id"]="lfr.radio.dispatcher.stop_complete.03",["speaker"]="dispatcher",["situation"]="stop_complete",["text_en"]="{unit}, traffic stop complete. You're available for calls."},
     },
     offenses={
-        {["id"]="lfr.offense.speeding",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.red_light",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.stop_sign",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.careless_driving",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.unsafe_lane_change",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.no_signal",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.following_close",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.wrong_way",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.failure_yield",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.pedestrian_yield",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.move_over",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.school_bus",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.seat_belt",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.texting",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.headlights",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.defective_lamps",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.illegal_parking",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.open_container",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.expired_registration",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.license_not_carried",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.no_insurance_proof",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.reckless_driving",["enforcement"]={"citation","arrest"}},
-        {["id"]="lfr.offense.street_racing",["enforcement"]={"citation","arrest"}},
-        {["id"]="lfr.offense.dui",["enforcement"]={"arrest"}},
-        {["id"]="lfr.offense.no_license",["enforcement"]={"citation","arrest"}},
-        {["id"]="lfr.offense.suspended_license",["enforcement"]={"citation","arrest"}},
-        {["id"]="lfr.offense.hit_run_property",["enforcement"]={"citation","arrest"}},
-        {["id"]="lfr.offense.hit_run_injury",["enforcement"]={"arrest"}},
-        {["id"]="lfr.offense.fleeing",["enforcement"]={"arrest"}},
-        {["id"]="lfr.offense.assault",["enforcement"]={"citation","arrest"}},
-        {["id"]="lfr.offense.battery",["enforcement"]={"citation","arrest"}},
-        {["id"]="lfr.offense.aggravated_battery",["enforcement"]={"arrest"}},
-        {["id"]="lfr.offense.petit_theft",["enforcement"]={"citation","arrest"}},
-        {["id"]="lfr.offense.vehicle_theft",["enforcement"]={"arrest"}},
-        {["id"]="lfr.offense.burglary",["enforcement"]={"arrest"}},
-        {["id"]="lfr.offense.trespass",["enforcement"]={"citation","arrest"}},
-        {["id"]="lfr.offense.criminal_mischief",["enforcement"]={"citation","arrest"}},
-        {["id"]="lfr.offense.resist_nonviolent",["enforcement"]={"citation","arrest"}},
-        {["id"]="lfr.offense.resist_violent",["enforcement"]={"arrest"}},
-        {["id"]="lfr.offense.disorderly",["enforcement"]={"citation","arrest"}},
-        {["id"]="lfr.offense.drug_possession",["enforcement"]={"arrest"}},
-        {["id"]="lfr.offense.unlawful_concealed_firearm",["enforcement"]={"arrest"}},
-        {["id"]="lfr.offense.false_name",["enforcement"]={"citation","arrest"}},
-        {["id"]="lfr.offense.no_insurance_coverage",["enforcement"]={"warning","citation"}},
-        {["id"]="lfr.offense.suspended_license_unaware",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.speeding",["name"]="Speeding",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.red_light",["name"]="Running a red light",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.stop_sign",["name"]="Running a stop sign",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.careless_driving",["name"]="Careless driving",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.unsafe_lane_change",["name"]="Unsafe lane change",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.no_signal",["name"]="Failure to signal",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.following_close",["name"]="Following too closely",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.wrong_way",["name"]="Wrong-way driving",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.failure_yield",["name"]="Failure to yield at intersection",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.pedestrian_yield",["name"]="Failure to yield to pedestrian",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.move_over",["name"]="Failure to move over or slow down",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.school_bus",["name"]="Passing stopped school bus",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.seat_belt",["name"]="Seat belt violation",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.texting",["name"]="Texting while driving",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.headlights",["name"]="Required headlights not used",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.defective_lamps",["name"]="Defective rear lamps",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.illegal_parking",["name"]="Prohibited parking",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.open_container",["name"]="Open alcohol container in vehicle",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.expired_registration",["name"]="Expired registration, six months or less",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.license_not_carried",["name"]="Driver license not carried",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.no_insurance_proof",["name"]="Failure to provide insurance proof",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.reckless_driving",["name"]="Reckless driving, basic offense",["enforcement"]={"citation","arrest"}},
+        {["id"]="lfr.offense.street_racing",["name"]="Street racing, driver participation",["enforcement"]={"citation","arrest"}},
+        {["id"]="lfr.offense.dui",["name"]="Driving under the influence, basic offense",["enforcement"]={"arrest"}},
+        {["id"]="lfr.offense.no_license",["name"]="Driving without valid license, basic offense",["enforcement"]={"citation","arrest"}},
+        {["id"]="lfr.offense.suspended_license",["name"]="Knowingly driving with suspended license",["enforcement"]={"citation","arrest"}},
+        {["id"]="lfr.offense.hit_run_property",["name"]="Leaving crash involving attended property damage",["enforcement"]={"citation","arrest"}},
+        {["id"]="lfr.offense.hit_run_injury",["name"]="Leaving crash involving nonfatal injury",["enforcement"]={"arrest"}},
+        {["id"]="lfr.offense.fleeing",["name"]="Fleeing or attempting to elude police",["enforcement"]={"arrest"}},
+        {["id"]="lfr.offense.assault",["name"]="Simple assault",["enforcement"]={"citation","arrest"}},
+        {["id"]="lfr.offense.battery",["name"]="Simple battery",["enforcement"]={"citation","arrest"}},
+        {["id"]="lfr.offense.aggravated_battery",["name"]="Aggravated battery involving serious injury",["enforcement"]={"arrest"}},
+        {["id"]="lfr.offense.petit_theft",["name"]="Petit theft, low-value first offense",["enforcement"]={"citation","arrest"}},
+        {["id"]="lfr.offense.vehicle_theft",["name"]="Motor vehicle theft",["enforcement"]={"arrest"}},
+        {["id"]="lfr.offense.burglary",["name"]="Burglary of unoccupied structure, basic offense",["enforcement"]={"arrest"}},
+        {["id"]="lfr.offense.trespass",["name"]="Trespass on property other than structure or conveyance, basic offense",["enforcement"]={"citation","arrest"}},
+        {["id"]="lfr.offense.criminal_mischief",["name"]="Criminal mischief, low-value damage",["enforcement"]={"citation","arrest"}},
+        {["id"]="lfr.offense.resist_nonviolent",["name"]="Resisting officer without violence",["enforcement"]={"citation","arrest"}},
+        {["id"]="lfr.offense.resist_violent",["name"]="Resisting officer with violence",["enforcement"]={"arrest"}},
+        {["id"]="lfr.offense.disorderly",["name"]="Disorderly conduct, basic offense",["enforcement"]={"citation","arrest"}},
+        {["id"]="lfr.offense.drug_possession",["name"]="Drug possession",["enforcement"]={"arrest"}},
+        {["id"]="lfr.offense.unlawful_concealed_firearm",["name"]="Unlawfully carrying a concealed firearm",["enforcement"]={"arrest"}},
+        {["id"]="lfr.offense.false_name",["name"]="Giving police a false name",["enforcement"]={"citation","arrest"}},
+        {["id"]="lfr.offense.no_insurance_coverage",["name"]="Driving without insurance coverage",["enforcement"]={"warning","citation"}},
+        {["id"]="lfr.offense.suspended_license_unaware",["name"]="Driving on a suspended license without knowing it",["enforcement"]={"warning","citation"}},
     },
     personalities={
         {["id"]="lfr.personality.friendly"},
@@ -374,10 +374,10 @@ T.test("callouts: scheduler gates on duty, priority weight, gap and locations; n
     time(144.9); T.equal(d.tick(all),nil)
     time(145); local first=d.tick(all); T.equal(first.callout_id,DATA.callouts[1].id)
     T.truthy(d.decline(first.token))
-    -- Only last call's type currently possible: refuse, no random repeat.
+    -- Only last call's type possible: cooldown, not permanent exclusion.
     local single=ctx({[DATA.callouts[1].location_type]=true})
     T.equal(d.tick(single),nil); time(190)
-    local e,err=d.tick(single); T.equal(e,nil); T.equal(err,"no_eligible_callout")
+    local e,err=d.tick(single); T.equal(e,nil); T.equal(err,"repeat_cooldown")
     time(205); roll(0); local second=d.tick(all); T.truthy(second.callout_id~=first.callout_id)
     T.truthy(d.decline(second.token))
     T.equal(d.tick(all),nil); time(250); local third=d.tick(all)
@@ -421,15 +421,16 @@ T.test("callouts: invalid random and read/write faults fail closed; terminal cle
     e=a.resolve(id,c.outcomes[1].id); T.equal(e.state,"resolved"); T.equal(e.save_error,"history_write_uncertain")
     T.equal(#e.record_updates,1); T.equal(a.current(),nil); T.equal(a.resolve(id,c.outcomes[1].id),nil)
     local bad=fake("1\nmalformed"); local r=load(bad.store,function() return 0 end,function() return 0 end)
-    T.equal(r.status(),"damaged_history"); T.equal(bad.writes(),0)
+    T.equal(r.status(),"ready"); T.equal(r.historyStatus(),"damaged_history"); T.equal(bad.writes(),0)
     for _,raw in ipairs({"2","1\n"..string.rep("X",2001),"1\n"..c.id.."\tresolved\twrong"}) do
         local h=fake(raw); local loaded=load(h.store,function() return 0 end,function() return 0 end)
-        T.truthy(loaded.status()=="damaged_history" or loaded.status()=="unsupported_history_version")
+        T.equal(loaded.status(),"ready")
+        T.truthy(loaded.historyStatus()=="damaged_history" or loaded.historyStatus()=="unsupported_history_version")
         T.equal(h.raw(),raw); T.equal(h.writes(),0)
     end
     local read=fake(); read.fault.read=true
     local failed=load(read.store,function() return 0 end,function() return 0 end)
-    T.equal(failed.status(),"history_read_failed"); T.equal(read.writes(),0)
+    T.equal(failed.status(),"ready"); T.equal(failed.historyStatus(),"history_read_failed"); T.equal(read.writes(),0)
 end)
 
 T.test("callouts: incremental loader accepts generated reference rows and publishes only on completion",function()
@@ -500,13 +501,172 @@ T.test("callouts: radio substitutes only available safe values, no repeats, both
     T.equal(m,nil); T.equal(reason,"missing_radio_values")
     local no,why=d.radio("officer","plate_check_request",{unit="LFR-12"})
     T.equal(no,nil); T.equal(why,"missing_radio_values")
-    -- Only .03 has no unit placeholder, so repeat must be suppressed.
+    -- Only .03 has no unit placeholder, so repeat is better than silence.
     local single=d.radio("officer","plate_check_request",{plate="ABC123"})
     T.truthy(single); T.equal(single.id,"lfr.radio.officer.plate_check_request.03")
     local duplicate,why2=d.radio("officer","plate_check_request",{plate="ABC123"})
-    T.equal(duplicate,nil); T.equal(why2,"no_alternative")
+    T.equal(duplicate,single); T.equal(why2,nil)
+    local onlyUnit=d.radio("dispatcher","plate_clear",{unit="LFR-12"})
+    T.truthy(onlyUnit); T.equal(d.radio("dispatcher","plate_clear",{unit="LFR-12"}),onlyUnit)
     T.equal(Radio.first("plate_clear"),"dispatcher"); T.equal(Radio.first("plate_check_request"),"officer")
     T.equal(Radio.first("backup_arrived"),"officer"); T.equal(Radio.first("warrant_confirmed"),"dispatcher")
+end)
+
+T.test("callouts: 1, 2 and 3 feasible locations rotate for 60000 seconds and after reload",function()
+    for pool=1,3 do
+        local f=fake()
+        local t=100
+        local function reopen() return load(f.store,function() return t end,function() return 0 end) end
+        local d=reopen()
+        local types,allowed,counts={}, {}, {}
+        for k=1,pool do
+            local c=DATA.callouts[k]
+            types[c.location_type]=true; allowed[c.id]=true; counts[c.id]=0
+        end
+        local current=ctx(types)
+        local lastId,lastTime=nil,nil
+        local offers=0
+        local afterReload=0
+        for n=0,4000 do
+            t=100+n*15
+            if n==2000 then
+                d=reopen()
+                T.equal(d.recent(1)[1].callout_id,lastId)
+                T.equal(d.current(),nil)
+            end
+            local e,why=d.tick(current)
+            if e then
+                T.truthy(allowed[e.callout_id])
+                if lastId then
+                    if pool==1 then T.truthy(t-lastTime>=Dispatch.REPEAT_GAP)
+                    else T.truthy(e.callout_id~=lastId) end
+                end
+                if n>=2000 then
+                    if afterReload==0 and pool==1 then T.truthy(t>=30100+Dispatch.REPEAT_GAP) end
+                    afterReload=afterReload+1
+                end
+                lastId,lastTime=e.callout_id,t
+                counts[e.callout_id]=counts[e.callout_id]+1
+                offers=offers+1
+                T.truthy(d.decline(e.token))
+                T.wait(0)
+            else
+                T.truthy(why==nil or why=="repeat_cooldown",why)
+            end
+            if n%8==0 then T.wait(0) end
+        end
+        local minimum=150; if pool>1 then minimum=900 end
+        T.truthy(offers>=minimum and afterReload>minimum/3,"scheduler starved")
+        for _,count in pairs(counts) do T.truthy(math.abs(count-offers/pool)<=1) end
+        print("Callout rotation: "..pool.." locations, "..offers.." offers, "..afterReload.." after reload")
+        T.wait(0)
+    end
+end)
+
+T.test("callouts: oldest recent fallback uses newest occurrence and empty location retry",function()
+    local a,b,c=DATA.callouts[1],DATA.callouts[2],DATA.callouts[3]
+    local raw="1\n"..b.id.."\tdeclined\t\n"..a.id.."\tdeclined\t\n"..b.id.."\tdeclined\t"
+    local d,_,time=rig(raw)
+    local pair=ctx({[a.location_type]=true,[b.location_type]=true})
+    d.tick(pair); time(145); T.equal(d.tick(pair).callout_id,a.id)
+    local reset,_,resetTime=rig()
+    resetTime(60000); local first=start(reset,a)
+    resetTime(1); local terminal,clockError=reset.accept(first)
+    T.equal(terminal.state,"cancelled"); T.equal(clockError,"clock_reset")
+    local single=ctx({[a.location_type]=true})
+    reset.tick(single); resetTime(46); T.equal(reset.tick(single),nil)
+    resetTime(301); T.equal(reset.tick(single).callout_id,a.id)
+    local idle,_,set=rig()
+    idle.tick(ctx({})); set(145); local e,err=idle.tick(ctx({}))
+    T.equal(e,nil); T.equal(err,"no_eligible_callout")
+    set(160); T.equal(idle.tick(ctx({[c.location_type]=true})).callout_id,c.id)
+end)
+
+T.test("callouts: busy periods preserve planned gap and enforce ten-second grace",function()
+    local d,_,time=rig()
+    local free=ctx()
+    local busy=ctx(); busy.available=false
+    d.tick(free) -- due at 145
+    for _,n in ipairs({110,120,130}) do
+        time(n); T.equal(d.tick(busy),nil)
+        time(n+1); T.equal(d.tick(free),nil)
+    end
+    time(144); T.equal(d.tick(free),nil)
+    time(145); T.truthy(d.tick(free)) -- gap was not reset
+    d.decline(d.current().token)
+    d.tick(free) -- due at 190
+    time(180); T.equal(d.tick(busy),nil)
+    time(200); T.equal(d.tick(busy),nil)
+    T.equal(d.tick(free),nil) -- overdue, still ten seconds after returning free
+    time(209); T.equal(d.tick(free),nil)
+    time(210); T.truthy(d.tick(free))
+    d.decline(d.current().token)
+    d.tick(free)
+    time(220); T.equal(d.tick({on_duty=false,available=false,location_types={}}),nil)
+    time(400); T.equal(d.tick(free),nil)
+    time(444); T.equal(d.tick(free),nil)
+    time(445); T.truthy(d.tick(free))
+end)
+
+T.test("callouts: damaged, future and unreadable saves keep memory-only history",function()
+    for _,scenario in ipairs({
+        {raw="1\nmalformed",diagnostic="damaged_history"},
+        {raw="2",diagnostic="unsupported_history_version"},
+        {raw="1",read=true,diagnostic="history_read_failed"},
+    }) do
+        local f=fake(scenario.raw); f.fault.read=scenario.read
+        local t=100
+        local d=load(f.store,function() return t end,function() return 0 end)
+        T.equal(d.status(),"ready"); T.equal(d.historyStatus(),scenario.diagnostic)
+        d.tick(ctx()); t=145; local offered=d.tick(ctx()); T.truthy(offered)
+        local id=offered.token; arrive(d,id); bind(d,id,offered.definition)
+        local done=d.resolve(id,offered.definition.outcomes[1].id)
+        T.equal(done.state,"resolved"); T.equal(done.save_error,nil)
+        T.equal(d.recent(1)[1].outcome_id,done.outcome_id)
+        for k=1,30 do
+            local next=start(d,DATA.callouts[(k-1)%#DATA.callouts+1])
+            T.truthy(d.decline(next)); T.wait(0)
+        end
+        T.truthy(#d.recent(100)<=History.MAX_ROWS)
+        T.equal(d.historyStatus(),scenario.diagnostic)
+        T.equal(f.raw(),scenario.raw); T.equal(f.writes(),0)
+        local reload=load(f.store,function() return t end,function() return 0 end)
+        T.equal(reload.status(),"ready"); T.equal(reload.historyStatus(),scenario.diagnostic)
+        T.equal(#reload.recent(100),0); T.equal(f.writes(),0)
+    end
+end)
+
+T.test("callouts: every offense name renders in every offense template; overflow chooses another line",function()
+    local combinations=0
+    local longest=0
+    local d=rig()
+    for _,offense in ipairs(DATA.offenses) do
+        longest=math.max(longest,#offense.name)
+        local values={unit="LFR-12",plate="ABC123",location="Beach Road",offense=offense.name}
+        for _,line in ipairs(DATA.radio_lines) do
+            if string.find(line.text_en,"{offense}",1,true) then
+                local key=Content.group(line.speaker,line.situation)
+                local picker=Radio.new({calls={},byId={},radio={[key]={line}}},function() return 0 end)
+                local m,err=picker.pick(line.speaker,line.situation,values)
+                T.truthy(m,err); T.equal(m.id,line.id)
+                T.truthy(string.find(m.text,offense.name,1,true)); T.truthy(#m.text<=160)
+                T.equal(picker.pick(line.speaker,line.situation,values),m)
+                combinations=combinations+1
+            end
+        end
+        T.truthy(d.radio("dispatcher","on_duty",values)) -- unused long offense cannot silence a line
+        T.wait(0)
+    end
+    T.equal(combinations,90); T.truthy(longest>=70)
+    local group="officer/arrest"
+    local lines={
+        {id="long",speaker="officer",situation="arrest",text_en="Dispatch, {unit}: {offense}"},
+        {id="short",speaker="officer",situation="arrest",text_en="Copy {unit}."},
+    }
+    local picker=Radio.new({calls={},byId={},radio={[group]=lines}},function() return 0 end)
+    local values={unit="LFR-12",offense=string.rep("x",160)}
+    T.equal(picker.pick("officer","arrest",values).id,"short")
+    T.equal(picker.pick("officer","arrest",values).id,"short")
 end)
 
 T.test("callouts: real VISE storage stress peaks at 1971 bytes with shared settings",function()

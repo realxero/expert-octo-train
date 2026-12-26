@@ -30,7 +30,7 @@ def lua(v):
 data = {
     "callouts": read("callouts.json", "callouts"),
     "radio_lines": read("radio-lines.json", "lines"),
-    "offenses": [{"id": o["id"], "enforcement": o["enforcement"]} for o in read("offenses.json", "offenses")],
+    "offenses": [{"id": o["id"], "name": o["name"], "enforcement": o["enforcement"]} for o in read("offenses.json", "offenses")],
     "personalities": [{"id": p["id"]} for p in read("driver-personalities.json", "personalities")],
 }
 generated = "local DATA={\n" + "".join(

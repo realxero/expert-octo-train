@@ -10,6 +10,8 @@ Dispatch.MIN_GAP=45
 Dispatch.MAX_GAP=120
 Dispatch.OFFER_TIMEOUT=30
 Dispatch.RECENT_COUNT=3
+Dispatch.REPEAT_GAP=300
+Dispatch.AVAILABLE_GRACE=10
 local RETRY_GAP=15
 local WEIGHT: {[string]: number}={low=1,medium=3,high=5}
 local CANCEL: {[string]: boolean}={player_cancelled=true,scene_unavailable=true,entity_lost=true,
@@ -49,15 +51,19 @@ function Dispatch.new(store: History.Store,clock: Clock,random: Radio.Random,inp
     local active: Active?=nil
     local nextAt: number?=nil
     local lastClock: number?=nil
+    local lastOfferAt: number?=nil
+    local wasUnavailable=false
     local token=0
     local API={}
 
     function API.status(): string
         if loadStatus~="ready" then return loadStatus end
-        local h=history.status()
-        if h~="new" and h~="ready" then return h end
+        if not history.canDispatch() then return history.status() end
         return "ready"
     end
+
+    -- Separate diagnostics: read/decoding faults allow bounded memory-only history.
+    function API.historyStatus(): string return history.status() end
 
     -- Bounded content loading and no partial access. Host calls once/tick.
     function API.loadStep(): string
@@ -76,7 +82,10 @@ function Dispatch.new(store: History.Store,clock: Clock,random: Radio.Random,inp
         if not ok or type(n)~="number" or n~=n or n<0 or n>1e12 then return nil,"invalid_clock" end
         local previous=lastClock
         lastClock=n
-        if previous and n<previous then return nil,"clock_reset" end
+        if previous and n<previous then
+            nextAt=nil; lastOfferAt=nil; wasUnavailable=false
+            return nil,"clock_reset"
+        end
         return n,nil
     end
 
@@ -108,7 +117,7 @@ function Dispatch.new(store: History.Store,clock: Clock,random: Radio.Random,inp
         if err then return nil,err end
         token=token+1
         local a: Active={token=token,state="offered",definition=c,deadline=time+Dispatch.OFFER_TIMEOUT,people={}}
-        active=a; nextAt=nil
+        active=a; nextAt=nil; lastOfferAt=time; wasUnavailable=false
         local e=event(a,"offered",nil)
         e.definition=Content.copy(c)
         return e,nil
@@ -131,7 +140,7 @@ function Dispatch.new(store: History.Store,clock: Clock,random: Radio.Random,inp
     -- not an already accepted call (the officer is naturally busy).
     function API.tick(ctx: Context): (Event?,string?)
         if type(ctx)=="table" and ctx.on_duty==false then
-            nextAt=nil
+            nextAt=nil; wasUnavailable=false
             local a=active
             if a then return close(a,"cancelled","off_duty",nil,nil,nil),nil end
             return nil,nil
@@ -143,7 +152,7 @@ function Dispatch.new(store: History.Store,clock: Clock,random: Radio.Random,inp
             return close(a,"cancelled","scene_unavailable",nil,nil,nil),nil
         end
         if not ctx.available then
-            nextAt=nil
+            wasUnavailable=true
             if a then return close(a,"cancelled","unavailable",nil,nil,nil),nil end
             return nil,nil
         end
@@ -151,13 +160,21 @@ function Dispatch.new(store: History.Store,clock: Clock,random: Radio.Random,inp
         if status~="ready" then return nil,status end
         local time,why=now()
         if not time then
-            nextAt=nil
+            nextAt=nil; lastOfferAt=nil; wasUnavailable=false
             if a then return close(a,"cancelled",why,nil,nil,nil),why end
             return nil,why
         end
         if a then
             if time>=a.deadline then return close(a,"expired","offer_timeout",nil,nil,nil),nil end
             return nil,nil
+        end
+        -- The persisted history intentionally has no timestamps. On reload,
+        -- give the last offered ID a conservative cooldown from the first free tick.
+        if lastOfferAt==nil then lastOfferAt=time end
+        if wasUnavailable then
+            wasUnavailable=false
+            local planned=nextAt
+            if planned then nextAt=math.max(planned,time+Dispatch.AVAILABLE_GRACE) end
         end
         local due=nextAt
         if not due then
@@ -169,18 +186,45 @@ function Dispatch.new(store: History.Store,clock: Clock,random: Radio.Random,inp
         if time<due then return nil,nil end
         local content=index
         if not content then return nil,"loading" end
-        local recent: {[string]: boolean}={}
-        for _,r in ipairs(history.recent(Dispatch.RECENT_COUNT)) do recent[r.callout_id]=true end
+        local recent: {[string]: number}={}
+        local recentRows=history.recent(Dispatch.RECENT_COUNT)
+        for rank,r in ipairs(recentRows) do
+            if recent[r.callout_id]==nil then recent[r.callout_id]=rank end
+        end
         local choices: {Content.Callout}={}
         local total=0
+        local oldest: Content.Callout?=nil
+        local oldestRank=0
+        local feasible=0
         for _,c in ipairs(content.calls) do
-            if ctx.location_types[c.location_type] and not recent[c.id] then
-                table.insert(choices,c); total=total+WEIGHT[c.priority]
+            if ctx.location_types[c.location_type] then
+                feasible=feasible+1
+                local rank=recent[c.id]
+                if rank==nil then
+                    table.insert(choices,c); total=total+WEIGHT[c.priority]
+                elseif rank>oldestRank then
+                    oldestRank=rank; oldest=c
+                end
             end
         end
-        -- Do not silently bypass recent history even when only one type fits.
-        -- A short retry prevents a per-frame search or RNG storm.
-        if total==0 then nextAt=time+RETRY_GAP; return nil,"no_eligible_callout" end
+        if feasible==0 then nextAt=time+RETRY_GAP; return nil,"no_eligible_callout" end
+        if total==0 then
+            -- At least one feasible recent call: never deadlock the rotating pool.
+            -- Rank is its newest occurrence, so duplicates cannot make a very
+            -- recently offered ID look older than another one.
+            local fallback=oldest
+            if not fallback then nextAt=time+RETRY_GAP; return nil,"selection_failed" end
+            if feasible==1 and oldestRank==1 then
+                local previous=lastOfferAt or time
+                lastOfferAt=previous
+                local repeatAt=previous+Dispatch.REPEAT_GAP
+                if time<repeatAt then
+                    nextAt=math.min(time+RETRY_GAP,repeatAt)
+                    return nil,"repeat_cooldown"
+                end
+            end
+            return offer(fallback,time)
+        end
         local n=Radio.roll(random)
         if n==nil then nextAt=time+RETRY_GAP; return nil,"invalid_random" end
         local pick=n*total
@@ -295,7 +339,7 @@ function Dispatch.new(store: History.Store,clock: Clock,random: Radio.Random,inp
     -- No clock, content, RNG or current availability dependency.
     function API.shutdown(reason: string): (Event?,string?)
         if reason~="off_duty" and reason~="death" and reason~="reload" and reason~="unload" then return nil,"invalid_reason" end
-        nextAt=nil; lastClock=nil
+        nextAt=nil; lastClock=nil; lastOfferAt=nil; wasUnavailable=false
         local a=active
         if not a then return nil,nil end
         return close(a,"cancelled",reason,nil,nil,nil),nil

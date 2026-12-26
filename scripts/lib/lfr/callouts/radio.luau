@@ -24,7 +24,9 @@ end
 local function valid(values: any): boolean
     if type(values)~="table" then return false end
     for k,v in pairs(values) do
-        if type(k)~="string" or not ALLOWED[k] or not Content.text(v,48) or string.find(v,"[{}]") then return false end
+        local limit=48
+        if k=="offense" then limit=Content.MAX_RENDERED end
+        if type(k)~="string" or not ALLOWED[k] or not Content.text(v,limit) or string.find(v,"[{}]") then return false end
     end
     return true
 end
@@ -42,7 +44,7 @@ end
 
 function Radio.new(index: Content.Index, random: Random): Picker
     -- One remembered alternative per bounded group. No repeated line if a
-    -- different eligible variant exists; if none, return silence + reason.
+    -- different eligible variant exists; otherwise reuse the only fitting line.
     local last: {[string]: string}={}
     local API={}
     function API.pick(speaker: string,situation: string,values: Values): (Message?,string?)
@@ -52,19 +54,17 @@ function Radio.new(index: Content.Index, random: Random): Picker
         local lines=index.radio[key]
         if not lines then return nil,"unknown_radio_group" end
         local eligible: {Message}={}
-        local rendered=false
+        local repeated: Message?=nil
         for _,line in ipairs(lines) do
             local msg=render(line,values)
             if msg then
-                rendered=true
-                if last[key]~=line.id then
-                    local message: Message={id=line.id,speaker=line.speaker,situation=line.situation,text=msg}
-                    table.insert(eligible,message)
-                end
+                local message: Message={id=line.id,speaker=line.speaker,situation=line.situation,text=msg}
+                if last[key]~=line.id then table.insert(eligible,message)
+                else repeated=message end
             end
         end
         if #eligible==0 then
-            if rendered then return nil,"no_alternative" end
+            if repeated then return repeated,nil end
             return nil,"missing_radio_values"
         end
         local n=Radio.roll(random)

@@ -61,8 +61,12 @@ function History.new(store: Store)
         state=err
         if decoded then rows=decoded end
     end
+    -- Never overwrite an unreadable/damaged/future-version save. Admit and
+    -- finish contacts against a bounded in-memory list for this owner.
+    local memoryOnly=state~="new" and state~="ready"
     local API={}
     function API.status(): string return state end
+    function API.canDispatch(): boolean return memoryOnly or state=="new" or state=="ready" end
     function API.recent(limit: number): {Entry}
         local result: {Entry}={}
         if type(limit)~="number" or limit~=limit or limit<1 then return result end
@@ -70,13 +74,14 @@ function History.new(store: Store)
         return result
     end
     local function commit(candidate: {Entry}): string?
-        if state~="new" and state~="ready" then return state end
+        if not API.canDispatch() then return state end
         while #candidate>History.MAX_ROWS do table.remove(candidate,1) end
         local packed=encode(candidate)
         while History.encodedSize(packed)>History.MAX_BYTES and #candidate>1 do
             table.remove(candidate,1); packed=encode(candidate)
         end
         if History.encodedSize(packed)>History.MAX_BYTES then return "history_full" end
+        if memoryOnly then rows=candidate; return nil end
         local accepted,result=pcall(store.set,History.KEY,packed)
         if not accepted or result==false then state="history_write_uncertain"; return state end
         rows=candidate; state="ready"

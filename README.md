@@ -48,9 +48,11 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 2. Get out, walk up to the driver, who lowers the window, and press TALK. In the list you ask for the papers, ask what happened, give a warning, write a citation for anything you found, and choose your tone.
 3. *Let the driver go* ends the stop. Alt+R does so at any moment, and so do the end of your shift and driving far away.
 
+**Records.** Once you have talked to a driver, they, their car and what you did stay on record, also after the game closes: up to 32 drivers with their last 5 stops. Now and then one of them is at the wheel again. They remember how the last stop went, and with their papers you see how often they were stopped, warned and cited. *Records* in the LFR menu lists them, newest first, with their license, car and past stops, and checks the plate and license of the driver you have stopped. The game decides what the driver looks like, so somebody you meet again after a restart can have another face. Not tried in the game yet.
+
 **Making way.** With lights and siren on, cars ahead of you slow down, pull to the right, stand there and drive on once you are past. Cars waiting at a red light, oncoming traffic and cars well to your left are left to the game. *Traffic makes way for the siren* in the settings turns this off. Not tried in the game yet.
 
-Police cars, ambulances and fire trucks are never picked. Every other driver stops: those who flee, searches and arrests come later. What somebody did and who they are is made up when you stop them, and forgotten when the game closes. The game does not tell the speed limit, so speeding only counts from 85 mph. The offenses, the kinds of drivers and what they say are in [content](content/README.md).
+Police cars, ambulances and fire trucks are never picked. Every other driver stops: those who flee, searches and arrests come later. What somebody did and who they are is made up when you stop them. The game does not tell the speed limit, so speeding only counts from 85 mph. The offenses, the kinds of drivers and what they say are in [content](content/README.md).
 
 ## Your shift
 

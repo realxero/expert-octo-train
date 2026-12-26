@@ -112,6 +112,10 @@ not written.
 - Ask Windows about a page (`VirtualQuery`) rarely: 30 times in a row cost 17 ms. `ReadProcessMemory` on oneself is quick and
   never crashes. (seen)
 
+- `vise.storage` holds 64 KiB for each script, all keys together (`max_storage_bytes`, VISE's modding guide); a value that would go
+  over it is not saved. 25 learned police cars took 32 KB in full. `duty/saved_looks` keeps them in 8 KB and never writes more
+  than 24 KB; the first cars of each department go in first.
+
 ## Weapons
 
 - The game hands the taser to officers, almost never to Jason and Lucia. (seen)

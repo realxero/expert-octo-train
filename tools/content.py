@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes the Luau data in scripts/lib/lfr/data from the JSON in content/. Run from the repository's top folder.
+"""Makes the Luau data in scripts/lib/lfr/data, and what drivers remember in records/memory, from the JSON in content/. Run from the repository's top folder.
 
     python3 -I tools/content.py          write the files
     python3 -I tools/content.py --check  only look: is the content sound, are the files up to date?
@@ -103,6 +103,24 @@ def personalities():
     return write_module("Personality", "driver-personalities.json", out), ids
 
 
+def memory():
+    """How a stop changes the way somebody meets the same officer again, for the records."""
+    names = [("warning", "warning"), ("citation", "citation"), ("arrest", "arrest"),
+             ("respectful", "respectful_stop"), ("rude", "rude_stop")]
+    rows = []
+    for p in load("driver-personalities.json", "personalities"):
+        deltas = p.get("memory", {})
+        for _, name in names:
+            need(number(deltas.get(name), -1, 1), p, f"memory {name} is not -1 to 1")
+        if not errors:
+            rows.append(f"    [{lua(p['id'])}] = " + fields([("base", lua(p["traits"]["cooperation"]))]
+                                                          + [(k, lua(deltas[name])) for k, name in names]) + ",\n")
+    return ("--!strict\n-- Made from content/driver-personalities.json by tools/content.py. Change that file, not this one.\n"
+            "-- base: how willing somebody is at first. The others are added to it after a stop.\n"
+            "export type Rule = { base: number, warning: number, citation: number, arrest: number, respectful: number, rude: number }\n\n"
+            "local rules: { [string]: Rule } = {\n" + "".join(rows) + "}\n\nreturn rules\n")
+
+
 def lines(known):
     out = []
     for x in load("traffic-stop-dialogue.json", "lines"):
@@ -157,11 +175,14 @@ def check_radio():
 made = {"offenses": offenses()}
 made["personalities"], known_ids = personalities()
 made["stop_lines"] = lines(known_ids)
+remembered = memory()
 check_callouts(known_ids)
 check_radio()
 if not errors:
-    for name, body in made.items():
-        path = pathlib.Path(f"scripts/lib/lfr/data/{name}.luau")
+    files = {f"scripts/lib/lfr/data/{name}.luau": body for name, body in made.items()}
+    files["scripts/lib/lfr/records/memory.luau"] = remembered
+    for file, body in files.items():
+        path = pathlib.Path(file)
         if "--check" not in sys.argv[1:]:
             path.write_text(body, encoding="utf-8", newline="\n")
         elif not path.exists() or path.read_text(encoding="utf-8") != body:

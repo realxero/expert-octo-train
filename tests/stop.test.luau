@@ -14,6 +14,9 @@ local Driving = require("lfr/stop/driving")
 local Talk = require("lfr/stop/talk")
 local GameUI = require("game_ui")
 local Stop = require("lfr/stop/stop")
+local CaseFile = require("lfr/stop/case_file")
+local Records = require("lfr/records/records")
+local Store = require("lfr/core/store")
 
 local ME, MINE, CAR, DRIVER, OTHER, OTHER_DRIVER = T.handle(1), T.handle(2), T.handle(3), T.handle(4), T.handle(5), T.handle(6)
 
@@ -365,4 +368,147 @@ T.test("stop: a driver you stop twice is the same person", function()
         pick("license and registration"); key(); run(5)
     end
     T.truthy(names[1]); T.equal(names[2] , names[1])
+end)
+
+-- the records -------------------------------------------------------------------------------------------------------------
+
+local NEVER = Records.REPEAT_CHANCE
+local function no_records() -- a new game with an empty file, and nobody known from before
+    Stop.stop("reload")
+    Store.set("lfr.records", nil)
+    CaseFile.start()
+end
+local function people() T.wait(0) return CaseFile.book().recent(32) end
+local function stop_once(what) -- a whole stop of the car in front of you
+    things[CAR].x, things[CAR].y, things[ME].seat, things[MINE].y = 0, 15, MINE, 0
+    things[CAR].mission, things[CAR].task = false, nil
+    key(); run(8); walk_up(); prompt.press(); run(0.2)
+    for _, row in what do pick(row) end
+end
+local next_ped = 100
+local function new_driver() -- another car with another driver
+    world()
+    next_ped += 1
+    DRIVER = T.handle(next_ped)
+    things[DRIVER] = { model = "0xD", seat = CAR }
+    things[CAR].driver = DRIVER
+end
+
+T.test("records: nobody gets one before you talk, whatever ends the stop", function()
+    no_records(); new_driver()
+    key(); run(8); key(); run(4)
+    T.equal(#people(), 0)
+end)
+
+T.test("records: a warning and a citation are written at once, and the stop is closed when you let them go", function()
+    no_records(); new_driver(); things[CAR].v = 45
+    stop_once({ "license and registration" })
+    local p = people()[1]
+    T.equal(p.history[1].status, "open"); T.equal(p.history[1].outcome.warnings, {})
+    T.truthy(p.history[1].plate)
+    pick("Give a warning")
+    T.equal(people()[1].history[1].outcome.warnings, { "lfr.offense.speeding" })
+    pick("Write a citation"); pick("Speeding")
+    T.equal(people()[1].history[1].outcome.citations[1].id, "lfr.offense.speeding")
+    pick("Let the driver go"); run(4); clean()
+    p = people()[1]
+    T.equal(p.history[1].status, "completed")
+    T.equal(p.history[1].outcome.citations[1].fine, ended[1].citations[1].fine)
+    T.equal(CaseFile.book().getVehicle(p.history[1].vehicle_id).model, "0xE")
+end)
+
+T.test("records: what ends a stop without you is an interruption, and the next stop is recorded again", function()
+    for _, ending in {
+        function() things[CAR], things[DRIVER] = nil, nil; run(1) end,
+        function() Events.emit("duty.changed", { on = false }) end,
+        function() things[ME].dead = true; run(1) end,
+        function() Events.emit("module.failed", "stop") end,
+        function() Stop.stop("reload") end,
+    } do
+        no_records(); new_driver()
+        stop_once({ "Give a warning" }); ending()
+        T.equal(people()[1].history[1].status, "interrupted")
+        T.equal(people()[1].memory, nil)
+        new_driver(); stop_once({}); T.equal(#people(), 2); key(); run(4)
+    end
+end)
+
+T.test("records: the same driver again has the same record and car, remembers you, and you see what is on file", function()
+    no_records(); new_driver()
+    local seen = {}
+    Events.on("notice", function(e) if e.id == "talk.before" then table.insert(seen, e.values) end end)
+    stop_once({ "license and registration", "Give a warning", "Let the driver go" }); run(5)
+    T.equal(seen, {})
+    table.clear(spoken)
+    local asked, pick_line = {}, Lines.pick
+    Lines.pick = function(who, stage, wish, ...) asked[stage] = wish.again or "-" return pick_line(who, stage, wish, ...) end
+    stop_once({ "license and registration", "Let the driver go" }); run(5)
+    Lines.pick = pick_line
+    T.equal(asked.repeat_encounter, "good"); T.equal(asked.approach, nil); T.equal(asked.release, "-")
+    T.equal(seen, { { stops = 1, warnings = 1, citations = 0 } })
+    local all = people()
+    T.equal(#all, 1); T.equal(#all[1].history, 2)
+    T.equal(all[1].history[1].vehicle_id, all[1].history[2].vehicle_id)
+end)
+
+T.test("records: after a restart somebody you know can sit in another car, with their own papers", function()
+    no_records()
+    for _ = 1, 2 do new_driver(); stop_once({ "Let the driver go" }); run(5) end -- the last one never comes back at once
+    local first = people()[2]
+    CaseFile.start() -- read from what was saved
+    for _ = 1, 50 do CaseFile.tick() end
+    T.equal(people()[2], first)
+    Records.REPEAT_CHANCE = 1
+    new_driver(); things[CAR].model = "0xE2"
+    stop_once({ "license and registration" })
+    Records.REPEAT_CHANCE = NEVER
+    local p = people()[1]
+    T.equal(p.id, first.id); T.equal(p.license, first.license); T.equal(#p.history, 2)
+    T.truthy(p.history[2].vehicle_id ~= p.history[1].vehicle_id)
+    pick("Let the driver go"); run(5)
+end)
+
+T.test("records: somebody who is still around in another car does not sit in a second one", function()
+    no_records()
+    local before = {}
+    for i = 1, 2 do new_driver(); stop_once({ "Let the driver go" }); run(5); before[i] = DRIVER end
+    Records.REPEAT_CHANCE = 1
+    new_driver()
+    for _, h in before do things[h] = { model = "0xD", x = 900, y = 900 } end
+    stop_once({ "Let the driver go" })
+    Records.REPEAT_CHANCE = NEVER
+    T.equal(#people(), 3)
+end)
+
+T.test("records: a file that cannot be used does not touch the stop", function()
+    Stop.stop("reload"); Store.set("lfr.records", { version = 99 }); CaseFile.start()
+    for _ = 1, 5 do CaseFile.tick() end
+    local _, usable = CaseFile.book().status()
+    T.equal(usable, false)
+    new_driver(); stop_once({ "license and registration", "Give a warning", "Let the driver go" }); run(4); clean()
+    T.equal(told[#told], "stop.done")
+    T.equal(Store.get("lfr.records"), { version = 99 }) -- left as it is
+    no_records()
+end)
+
+T.test("records: the friendly tone is respectful, the firm one is not rude", function()
+    for _, row in { { "neutral", "neutral" }, { "friendly", "respectful" }, { "firm", "neutral" } } do
+        no_records(); new_driver()
+        key(); run(8); walk_up()
+        local case = Talk.new_case(Person.make(math.random), {})
+        case.said, case.friendly = 4, if row[1] == "friendly" then 3 else 0
+        CaseFile.meet(case, { ped = "", model = "", person = case.person }, "0xE")
+        CaseFile.close(case, true)
+        T.equal(people()[1].history[1].outcome.treatment, row[2])
+        key(); run(4)
+    end
+end)
+
+T.test("person: from the records the papers show what they say, and what the records do not know is drawn", function()
+    local who = { name = "Ann Example", age = 40, personality = "lfr.personality.nervous", license = "license.suspended" }
+    local p = Person.again(who, "registration.expired", "insurance.none", function() return 0.999999 end)
+    T.equal(p.papers, { "lfr.offense.suspended_license", "lfr.offense.expired_registration", "lfr.offense.no_insurance_coverage" })
+    T.equal(p.name, "Ann Example")
+    p = Person.again(who, nil, nil, function() return 0.999999 end)
+    T.equal(p.registration, "registration.valid"); T.equal(p.insurance, "insurance.valid"); T.equal(#p.papers, 1)
 end)

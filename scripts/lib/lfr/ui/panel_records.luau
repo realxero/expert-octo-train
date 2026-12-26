@@ -16,6 +16,7 @@ local t = Text.t
 local Pages = {}
 
 Pages.ROOT = "records_page"
+local HERE = "now" -- in place of an id: the car of this stop, before it is on record
 local EVERY_S = 1 -- a page you keep looking at is read again after this long
 
 type Book = typeof(assert(CaseFile.book()))
@@ -106,11 +107,11 @@ end
 
 local function fill_list(pages: Menu.Pages, page: Menu.Page, book: Book)
     local here = CaseFile.current()
-    local car = if here ~= nil and here.car ~= nil then book.getVehicle(here.car) else nil
+    local car = CaseFile.car()
     local driver = if here ~= nil and here.papers then book.getPerson(here.person) else nil
     folder(page, "plate", t("panel.records.plate"), if car ~= nil then car.plate else nil,
         t(if car ~= nil then "panel.records.plate.help" else "panel.records.plate.none"),
-        if car ~= nil then lead(pages, "records.car." .. car.id, car.plate) else nil)
+        if car ~= nil then lead(pages, "records.car." .. (car.id or HERE), car.plate) else nil)
     folder(page, "license", t("panel.records.license"), nil,
         t(if driver ~= nil then "panel.records.license.help" else "panel.records.license.none"),
         if driver ~= nil then lead(pages, "records.person." .. driver.id, driver.name) else nil)
@@ -152,9 +153,10 @@ local function fill_person(pages: Menu.Pages, page: Menu.Page, book: Book, id: s
 end
 
 local function fill_car(page: Menu.Page, book: Book, id: string)
-    local v = book.getVehicle(id)
+    local v = if id == HERE then CaseFile.car() else book.getVehicle(id)
     if v == nil then
-        info(page, "gone", t("panel.records.gone"), "", t("panel.records.gone.help"))
+        info(page, "gone", t(if id == HERE then "panel.records.over" else "panel.records.gone"), "",
+            t(if id == HERE then "panel.records.over.help" else "panel.records.gone.help"))
         return
     end
     info(page, "its_plate", t("panel.records.plate_row"), v.plate)

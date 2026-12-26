@@ -27,7 +27,8 @@ end
 
 local function id(v: any, prefix: string): boolean
     return validText(v, 96) and string.sub(v, 1, #prefix) == prefix
-        and #v > #prefix and string.match(v, "^[a-z0-9_.]+$") ~= nil
+        and string.match(string.sub(v, #prefix + 1), "^[a-z0-9_]+[a-z0-9_.]*$") ~= nil
+        and string.find(v, "..", 1, true) == nil and string.sub(v, -1) ~= "."
 end
 
 local function probability(v: any): boolean

@@ -206,6 +206,7 @@ T.test("bad content rejected with errors and no crash", function()
         function(d) d.items[1].offense_id = "lfr.offense.not_real" end,
         function(d) d.items[10].offense_id = "lfr.offense.petit_theft" end,
         function(d) d.items[1].id = d.items[2].id end,
+        function(d) d.items[1].id = "lfr.evidence.item..invalid" end,
         function(d) d.items[1].plain_view_chance = 0/0 end,
         function(d) d.personalities[1].personality_id = "unknown" end,
         function(d) table.remove(d.personalities) end,
@@ -252,6 +253,14 @@ T.test("same random seed and immutable results, including caller mutation", func
     d.profiles[3].bac_milli_min = 0; d.profiles[3].bac_milli_max = 0
     local c = e.begin(FRIENDLY, true)
     T.truthy(c.test("breath").over_limit)
+    T.wait(0)
+    -- All random work must finish at begin; action order and repetitions cannot draw again.
+    local rng, locked = fixed("open_container", 0.5), false
+    local frozen = engine(function() assert(not locked, "RNG after begin"); return rng() end).begin(FRIENDLY, true)
+    locked = true
+    frozen.test("walk_turn"); frozen.askConsent("vehicle", CONTACT); frozen.observe(true)
+    frozen.search("search_vehicle", PC); frozen.test("breath"); frozen.line("found")
+    frozen.observe(true); frozen.search("search_vehicle", CONTACT); frozen.close()
 end)
 
 T.test("sober and impaired all tests, thresholds and roadside errors", function()
@@ -328,6 +337,11 @@ T.test("authorization matrix: consent, probable cause, arrest, safety, plain vie
             T.equal(r.permission.reason, row.reason)
             T.wait(0)
         end
+        local consentCase = begin("sober", 0.9)
+        T.equal(consentCase.askConsent(target, CONTACT).status, "granted")
+        local consentSearch = consentCase.search(action, CONTACT)
+        T.equal(consentSearch.permission.reason, "consent"); T.equal(consentSearch.improper, false)
+        T.wait(0)
         local c = begin("sober", 0.9)
         T.equal(c.askConsent(target, CONTACT).status, "granted")
         T.equal(c.permission(action, CONTACT).reason, "consent")

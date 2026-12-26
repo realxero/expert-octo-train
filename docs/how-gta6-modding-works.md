@@ -57,7 +57,8 @@ not written.
 - Every point of the road net has a speed limit in m/s: `GET_NTH_CLOSEST_VEHICLE_NODE_ID_WITH_HEADING`, then
   `_GET_ROAD_NODE_SPEED_LIMIT(id, false)`, -1 for a wrong id. (read by VISE; seen once: 18 m/s, 40 mph, in the log of 2026-12-25)
 - **That is no speed limit by the signs.** It said 40 mph on nearly every city street, where the signs said 25, 30, 25, 30 and once
-  40; 50 to 55 on a trunk road. So it is for the game's traffic, which mostly drove 20 to 38 there. (video, 2026-12-25)
+  40; 50 to 55 on a trunk road. So it is for the game's traffic, which mostly drove 20 to 38 there, 41 at
+  most, and no faster where the number was 50. So `stop/radar` lets up to 40 pass as normal traffic under a lower sign. (video, 2026-12-25)
 - `_GET_SEGMENT_SPEED_LIMIT_FOR_VEHICLE(car, false)` gives m/s for a car; Sorry Officer! fines you by it. Whether it differs from the
   points of the road net is not known: `stop/radar` logs both.
 - The signs are objects, `prop_am_sign_reg_speed_25_01a` and so on: 5, 10, 15, 25, 30, 35, 40 (two) and 55 are in Kerosene's list.

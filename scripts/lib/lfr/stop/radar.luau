@@ -6,6 +6,10 @@
 -- The limit is what the last signs on the street say (world/signs). Until one was seen it is the game's number for its traffic,
 -- which is often too high: then somebody may be missed, and the HUD says EST.
 --
+-- The game's traffic does not go by the signs: it does 28 to 38 mph, 41 at most, where they say 25 or 30 (video, 2026-12-25). So a
+-- car is speeding only when it is clearly faster than the sign and than the traffic there (`line`). How much is over is counted
+-- from the limit.
+--
 -- The HUD shows State.now.radar. For the traffic stop there is Radar.of(car): the worst reading of that car in the last two
 -- minutes, so that somebody who raced past still counts as speeding once you have caught up with them.
 local Types = require("lfr/core/types")
@@ -21,7 +25,8 @@ local Target = require("lfr/stop/target")
 local Radar = { name = "radar", start = nil :: any, tick = nil :: any, stop = nil :: any }
 
 local CHECK_S = 0.25
-local OVER_MPH = 5 -- so much above the limit is speeding. Below that it may as well be the rounding
+local OVER_MPH = 5 -- so much above the line is speeding. Below that it may as well be the rounding
+local TRAFFIC_MPH = 40 -- what traffic does in town, also where the game's own number is 50
 local SIGNS_S = 0.5
 local SURE = 4 -- looks in a row that say the same street: on a crossing the name jumps
 local SAME_WAY = 0.8 -- cosine: a car that drives along your street
@@ -42,7 +47,7 @@ type Kept = { reading: Types.RadarReading, model: string? }
 local kept: { [string]: Kept } = {}
 
 local function above(r: Types.RadarReading): number
-    return r.mph - (r.limit or math.huge) -- without a limit any reading with one is worse
+    return r.mph - (r.line or math.huge) -- without a limit any reading with one is worse
 end
 
 local function keep(r: Types.RadarReading)
@@ -113,14 +118,24 @@ local function limit_for(hit: Hit, fx: number, fy: number): (number?, boolean)
     return Street.of_car(hit.car) or Street.limit(hit.x, hit.y, hit.z, hit.fx, hit.fy), false
 end
 
+-- The sign or the traffic, whichever is faster. Without a sign the limit is the traffic's number already.
+local function line_for(hit: Hit, limit: number?, posted: boolean): number?
+    if limit == nil or not posted or limit >= TRAFFIC_MPH then
+        return limit
+    end
+    local traffic = Street.of_car(hit.car) or Street.limit(hit.x, hit.y, hit.z, hit.fx, hit.fy) or TRAFFIC_MPH
+    return math.max(limit, math.min(traffic, TRAFFIC_MPH))
+end
+
 local function read(hit: Hit?, side: string, fx: number, fy: number): Types.RadarReading?
     if hit == nil then
         return nil
     end
     local mph = math.floor(Driving.speed(hit.car) * Street.MPH + 0.5)
     local limit, posted = limit_for(hit, fx, fy)
+    local line = line_for(hit, limit, posted)
     local r: Types.RadarReading = { car = hit.car, side = side, mph = mph, limit = limit, posted = posted,
-        over = limit ~= nil and mph >= limit + OVER_MPH, at = now.clock }
+        line = line, over = line ~= nil and mph >= line + OVER_MPH, at = now.clock }
     keep(r)
     return r
 end

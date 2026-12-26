@@ -56,7 +56,8 @@ export type RadarReading = {
     mph: number,
     limit: number?, -- of the street that car is on, in mph. nil = not known
     posted: boolean, -- the limit is from a sign
-    over: boolean, -- it is speeding. Never without a limit
+    line: number?, -- faster than this is too fast for the limit and for the traffic there. nil without a limit
+    over: boolean, -- it is speeding: clearly above the line, not only above the limit. Never without a limit
     at: number, -- State.now.clock
 }
 

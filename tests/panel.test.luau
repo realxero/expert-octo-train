@@ -244,12 +244,15 @@ T.test("panel: the radar shows the limit, both cars and who is speeding, in your
     run(0.2)
     T.equal(sees("RADAR / MPH"), false)
     now.radar.on, now.radar.limit = true, 40
-    now.radar.front = { car = "", side = "front", mph = 44, limit = 40, posted = false, over = false, at = 0 }
+    now.radar.front = { car = "", side = "front", mph = 44, limit = 40, line = 40, posted = false, over = false, at = 0 }
     run(0.2)
     T.truthy(sees("RADAR / MPH") and sees("40") and sees("44") and sees("+4") and sees("EST.") and sees("--"))
-    now.radar.rear = { car = "", side = "rear", mph = 71, limit = 55, posted = true, over = true, at = 0 } -- on another street
+    now.radar.rear = { car = "", side = "rear", mph = 71, limit = 55, line = 55, posted = true, over = true, at = 0 } -- on another street
     run(0.2)
     T.truthy(sees("55") and sees("71") and sees("+16") and sees("SIGN"))
+    now.radar.rear = { car = "", side = "rear", mph = 36, limit = 25, line = 40, posted = true, over = false, at = 0 } -- normal traffic
+    run(0.2)
+    T.truthy(sees("36") and not sees("+11"))
     now.radar.limit, now.radar.front, now.radar.rear = nil, nil, nil
     run(0.2)
     T.truthy(sees("RADAR / MPH") and sees("--"))

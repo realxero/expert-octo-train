@@ -558,7 +558,8 @@ T.test("callouts: 1, 2 and 3 feasible locations rotate for 60000 seconds and aft
         local minimum=150; if pool>1 then minimum=900 end
         T.truthy(offers>=minimum and afterReload>minimum/3,"scheduler starved")
         for _,count in pairs(counts) do T.truthy(math.abs(count-offers/pool)<=1) end
-        print("Callout rotation: "..pool.." locations, "..offers.." offers, "..afterReload.." after reload")
+        T.equal(offers,pool==1 and 200 or 1000)
+        T.equal(afterReload,pool==1 and 100 or 500)
         T.wait(0)
     end
 end)

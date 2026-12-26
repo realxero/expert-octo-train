@@ -4,9 +4,9 @@ local Paint = require("lfr/ui/kit/paint")
 local Hud = {}
 export type Placement = {x: number, y: number, scale: number, visible: boolean}
 export type Config = {[string]: Placement}
--- mph: nil = no car there. over: how far above its street's limit it is when it is speeding, else nil.
-export type RadarCar = {mph: number, over: number?}
-export type Radar = {limit: number?, front: RadarCar?, rear: RadarCar?}
+-- over: how far above its street's limit it is, else nil. speeding: far enough to stop it. posted: a sign says the limit.
+export type RadarCar = {mph: number, over: number?, speeding: boolean?}
+export type Radar = {limit: number?, posted: boolean?, front: RadarCar?, rear: RadarCar?}
 export type Snapshot = {visible: boolean, vehicle: boolean?, unit: string?, status: string?, lights: string?, siren: string?, direction: string?, stopActive: boolean?, stopStage: string?, radar: Radar?, subtitle: {speaker: string, text: string}?}
 
 function Hud.defaults(): Config
@@ -106,18 +106,21 @@ function Hud.prepare(config: Config, w: number, h: number, snap: Snapshot?, out:
                 text(14, 38, (snap.stopStage and snap.stopStage ~= "" and snap.stopStage) or "UNKNOWN", Theme.body, def.w-28, c.ink, 2)
             elseif def.id == "radar" and snap.radar then
                 local r = snap.radar
-                local function cell(i: number, label: string, value: number?, over: number?, color: {number})
+                local function cell(i: number, label: string, value: number?, note: string?, color: {number}, noteColor: {number})
                     local x = 14+(i-1)*90
                     rect(x, 34, 84, 72, c.row, 4)
                     text(x+8, 40, label, Theme.small, 68, value and c.ink or c.muted)
                     text(x+8, 60, value and string.format("%d", value) or "--", Theme.title, 68, value and color or c.muted, 2)
-                    if over then text(x+8, 88, string.format("+%d", over), Theme.small, 68, c.red, 2) end
+                    if value and note then text(x+8, 88, note, Theme.small, 68, noteColor, 2) end
                 end
                 local function side(i: number, label: string, car: RadarCar?)
-                    if car then cell(i, label, car.mph, car.over, car.over and c.red or c.cyan)
-                    else cell(i, label, nil, nil, c.muted) end
+                    if car then
+                        local color = c.cyan
+                        if car.speeding then color = c.red elseif car.over then color = c.amber end
+                        cell(i, label, car.mph, car.over and string.format("+%d", car.over) or nil, color, color)
+                    else cell(i, label, nil, nil, c.muted, c.muted) end
                 end
-                cell(1, "LIMIT", r.limit, nil, c.ink)
+                cell(1, "LIMIT", r.limit, r.posted and "SIGN" or "EST.", c.ink, c.muted)
                 side(2, "FRONT", r.front)
                 side(3, "REAR", r.rear)
             elseif def.id == "subtitle" and snap.subtitle then
@@ -163,7 +166,7 @@ function Hud.preview(config: Config, w: number, h: number, bounds: {[string]: Pa
     end
     local sample: Snapshot = {visible = true, unit = "LFR-12", status = "ON PATROL", lights = "on", siren = "off",
         direction = "left", stopActive = true, stopStage = "ID CHECK",
-        radar = {limit = 40, front = {mph = 63, over = 23}, rear = {mph = 38}},
+        radar = {limit = 40, posted = true, front = {mph = 63, over = 23, speeding = true}, rear = {mph = 38}},
         subtitle = {speaker = "DISPATCH / RADIO", text = "Plate comes back clear. No flags on that vehicle."}}
     Hud.prepare(config, w, h, sample, out, mapped)
     if selected and config[selected] and config[selected].visible and mapped[selected] then

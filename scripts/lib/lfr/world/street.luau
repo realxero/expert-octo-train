@@ -1,6 +1,8 @@
 --!strict
--- The speed limit of the street somebody is on. The game keeps one for every point of its road net (in m/s); duty/parking
--- has asked for it since 0.2 and got 18 m/s, 40 mph, on a street in Vice City (seen in Nate's log, 2026-12-25).
+-- How fast the game lets its traffic drive on a street, for where no speed limit sign was seen (world/signs). It is no more
+-- than an estimate: in the city nearly every point of the road net says 40 mph, whatever the signs say (video, 2026-12-25).
+--
+-- First the game is asked about the car itself, as Sorry Officer! by keiranross does, then about the points of the road net.
 --
 -- The closest point can belong to a side street or to a bridge overhead. So a few are asked, and the first one counts whose
 -- road runs the way the car faces and passes under it. Off the road, or without an answer, there is no limit: never a guess.
@@ -20,12 +22,20 @@ local STEP_MPH = 5
 
 local node, head, lanes = buffer.create(16), buffer.create(16), buffer.create(16)
 
-local function limit_of(id: number): number?
-    local ok, ms = Native.call("PATH::_GET_ROAD_NODE_SPEED_LIMIT", "i32,b->f32", id, false)
+local function signed(ok: boolean, ms: any, ...: any): number?
     if not ok or type(ms) ~= "number" or not (ms >= MIN_MS and ms <= MAX_MS) then
         return nil
     end
     return math.floor(ms * Street.MPH / STEP_MPH + 0.5) * STEP_MPH -- as the signs have it
+end
+
+local function limit_of(id: number): number?
+    return signed(Native.call("PATH::_GET_ROAD_NODE_SPEED_LIMIT", "i32,b->f32", id, false))
+end
+
+-- What the game says for that car. In mph.
+function Street.of_car(car: string): number?
+    return signed(Native.call("VEHICLE::_GET_SEGMENT_SPEED_LIMIT_FOR_VEHICLE", "h,b->f32", car, false))
 end
 
 -- In mph. fx, fy: where the car faces.

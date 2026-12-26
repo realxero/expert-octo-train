@@ -1,6 +1,7 @@
 // The rules of lamps.hpp, with a stand-in for the car: real memory laid out like the game's.
 #include "../src/lamps.hpp"
 #include "../src/lamp_wire.hpp"
+#include "../src/plates.hpp"
 
 #include <cstdlib>
 #include <string>
@@ -162,6 +163,41 @@ static std::string join(const std::vector<std::string> &v, size_t n)
         out += v[i] + ' ';
     return out;
 }
+
+// The game around a number plate. Only what was put there can be read.
+struct PlateGame {
+    std::vector<uint8_t> image = std::vector<uint8_t>(0x40), slots = std::vector<uint8_t>(2 * 8 * 0x20, 0xFF), pools = std::vector<uint8_t>(0x200),
+                         visual = std::vector<uint8_t>(3 * 0x40), owner = std::vector<uint8_t>(0x20), data = std::vector<uint8_t>(PLATE_SIZE),
+                         font = std::vector<uint8_t>(0x18), glyphs = std::vector<uint8_t>(0x60), text = std::vector<uint8_t>(8);
+    uint32_t id = 0x00040005;
+    int calls = 0;
+    uint64_t base() const { return at(image.data()) - KINDS_PER_VEHICLE; }
+    explicit PlateGame(const char *plate)
+    {
+        put<uint32_t>(image, 0, 0x20);
+        put<uint64_t>(image, SLOT_LIST - KINDS_PER_VEHICLE, at(slots.data()));
+        put<uint64_t>(image, COMPONENT_POOLS - KINDS_PER_VEHICLE, at(pools.data()));
+        put<uint16_t>(slots, 2 * (5 * 0x20 + VISUAL_KIND), 2);
+        put<uint64_t>(pools, 0x160, at(visual.data()));
+        put<uint64_t>(pools, 0x168, 0x40);
+        put<uint64_t>(visual, 2 * 0x40 + 8, at(owner.data()) | 3); // the game keeps marks in the low bits
+        put<uint64_t>(owner, 0, 1);
+        put<uint64_t>(data, 0x88, at(font.data()));
+        put<uint64_t>(font, 0x10, at(glyphs.data()));
+        std::memcpy(text.data(), plate, std::strlen(plate));
+    }
+    bool load(uint64_t address, void *to, uint32_t bytes)
+    {
+        for (const auto *m : {&image, &slots, &pools, &visual, &owner, &data, &font, &glyphs, &text})
+            if (address >= at(m->data()) && address + bytes <= at(m->data()) + m->size())
+                return std::memcpy(to, reinterpret_cast<const void *>(address), bytes), true;
+        return false;
+    }
+    uint32_t vehicle(Car) { return id; }
+    uint64_t plate_data(uint64_t o) { return ++calls, o == (at(owner.data()) | 3) ? at(data.data()) : 0; }
+    uint64_t plate_text(uint64_t d) { return ++calls, d == at(data.data()) ? at(text.data()) : 0; }
+    std::string read() { return plate(*this, base(), Car{1, 2}); }
+};
 
 int main()
 {
@@ -473,6 +509,32 @@ int main()
         wire.legacy();
         CHECK(wire.reply("yes") == "yes");
         CHECK(!wire.accept(tagged(b, "00000001", "1", ah)));
+    }
+    { // number plates
+        CHECK(PlateGame("FWA 75V").read() == "FWA 75V");
+        CHECK(PlateGame(" ab12c  ").read() == "AB12C");
+        CHECK(PlateGame("ABCD1234").read() == "ABCD1234"); // full, with no end behind it
+        CHECK(PlateGame("        ").read().empty());
+        CHECK(PlateGame("A\"\\\x01" "B").read() == "AB"); // nothing that would break the answer
+        const auto broken = [](auto change, int calls) { // the game's functions only get what they can work with
+            PlateGame g("FWA 75V");
+            change(g);
+            CHECK(g.read().empty() && g.calls == calls);
+        };
+        broken([](PlateGame &g) { g.id = 0; }, 0);
+        broken([](PlateGame &g) { g.id = 0x00060005; }, 0); // a person
+        broken([](PlateGame &g) { put<uint32_t>(g.image, 0, 0x10); }, 0);
+        broken([](PlateGame &g) { put<uint16_t>(g.slots, 2 * (5 * 0x20 + VISUAL_KIND), NO_SLOT); }, 0);
+        broken([](PlateGame &g) { put<uint64_t>(g.pools, 0x160, 0); }, 0);
+        broken([](PlateGame &g) { put<uint64_t>(g.visual, 2 * 0x40 + 8, 0); }, 0);
+        broken([](PlateGame &g) { put<uint64_t>(g.owner, 0, 0); }, 0);
+        broken([](PlateGame &g) { put<uint64_t>(g.data, 0x88, 0); }, 1);
+        broken([](PlateGame &g) { put<uint64_t>(g.font, 0x10, 0x10); }, 1);
+        Car car;
+        const std::string hex = "01000000000000000200000000000000";
+        CHECK(plate_question("\"" + hex + "\"", car) == hex && car == CAR && plate_question(hex, car) == hex);
+        CHECK(plate_question("", car).empty() && plate_question("\"" + hex, car).empty() && plate_question("\"" + hex + "0\"", car).empty());
+        CHECK(plate_question("\"" + std::string(32, 'z') + "\"", car).empty());
     }
     std::printf("%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;

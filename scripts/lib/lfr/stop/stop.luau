@@ -16,6 +16,7 @@ local Native = require("lfr/world/native")
 local CaseFile = require("lfr/stop/case_file")
 local Driving = require("lfr/stop/driving")
 local Person = require("lfr/stop/person")
+local Plates = require("lfr/stop/plates")
 local Talk = require("lfr/stop/talk")
 local Target = require("lfr/stop/target")
 local Yield = require("lfr/stop/yield")
@@ -159,10 +160,11 @@ local function begin(me: string)
         return
     end
     Yield.pause(taken.car)
+    Plates.ask(taken.car)
     local who = known_of(taken)
     local case = Talk.new_case(who.person, if mph >= SPEEDING_MPH then { SPEEDING } else {})
     case.on_meet = function()
-        CaseFile.meet(case, who, taken.car_model)
+        CaseFile.meet(case, who, taken.car_model, Plates.of(taken.car))
     end
     case.on_act = function()
         CaseFile.acted(case)
@@ -291,6 +293,7 @@ function Stop.tick(dt: number)
     local result = Driving.pull_over(s.taken, dt)
     if result == "parked" then
         s.parked = true
+        Plates.again() -- for a car that was not all there yet
         Events.emit("stop.stage", "parked")
         tell("stop.parked")
     elseif result == "failed" then

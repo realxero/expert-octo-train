@@ -68,6 +68,7 @@
     "scripts/lib/lfr/stop/driving.luau",
     "scripts/lib/lfr/stop/lines.luau",
     "scripts/lib/lfr/stop/person.luau",
+    "scripts/lib/lfr/stop/plates.luau",
     "scripts/lib/lfr/stop/stop.luau",
     "scripts/lib/lfr/stop/talk.luau",
     "scripts/lib/lfr/stop/target.luau",

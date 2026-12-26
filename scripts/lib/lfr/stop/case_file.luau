@@ -98,7 +98,8 @@ function CaseFile.returning(car_model: string, is_here: (string) -> boolean): Kn
     return known
 end
 
-local function plate(b: Book): string?
+-- Only for a car whose own plate cannot be read.
+local function made_up(b: Book): string?
     for _ = 1, PLATE_TRIES do
         local text = ""
         for i = 1, 6 do
@@ -133,13 +134,33 @@ local function outcome(case: Talk.Case): Schema.Outcome
     return o
 end
 
-local function begin(b: Book, known: Known, car_model: string): (Records.Encounter?, string?)
+-- The record of the car they are in. on_car: the plate you see on it, nil when it cannot be read: then a car of the same model
+-- as last time is taken for the same one.
+local function same_car(b: Book, known: Known, car_model: string, on_car: string?): Schema.Vehicle?
+    local last = if known.car ~= nil and known.car_model == car_model then b.getVehicle(known.car) else nil
+    if on_car == nil or (last ~= nil and last.plate == on_car) then
+        return last
+    end
+    for _, v in b.lookupPlate(on_car).matches do
+        if v.model == car_model then
+            return v
+        end
+    end
+    return nil
+end
+
+local function begin(b: Book, known: Known, car_model: string, on_car: string?): (Records.Encounter?, string?)
     local p = known.person
     local vehicle: Records.VehicleInput? = nil
-    if known.car ~= nil and known.car_model == car_model and b.getVehicle(known.car) ~= nil then
-        vehicle = { id = known.car }
+    local car = same_car(b, known, car_model, on_car)
+    if car ~= nil then
+        vehicle = { id = car.id }
+        if car.id ~= known.car then -- somebody else had it before: its papers are what they were
+            local again = Person.again(p, car.registration, car.insurance, math.random)
+            p.registration, p.insurance, p.papers = again.registration, again.insurance, again.papers
+        end
     else
-        local text = plate(b)
+        local text = on_car or made_up(b)
         if text ~= nil then
             vehicle = { plate = text, model = car_model, owner_is_driver = true, registration = p.registration,
                 insurance = p.insurance, stolen = "clear" }
@@ -152,12 +173,13 @@ local function begin(b: Book, known: Known, car_model: string): (Records.Encount
 end
 
 -- You talk to the driver for the first time in this stop. Fills in what the records say about them.
-function CaseFile.meet(case: Talk.Case, known: Known, car_model: string)
+-- plate: what it says on the car, nil when it cannot be read.
+function CaseFile.meet(case: Talk.Case, known: Known, car_model: string, plate: string?)
     local b = book
     if b == nil or open ~= nil then
         return
     end
-    local ok, met, why = pcall(begin, b, known, car_model)
+    local ok, met, why = pcall(begin, b, known, car_model, plate)
     if not ok or met == nil then
         Log.info("records: this stop is not recorded: " .. tostring(if ok then why else met))
         return

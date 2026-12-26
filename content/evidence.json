@@ -1,0 +1,656 @@
+{
+  "schema_version": 1,
+  "notes": [
+    "Fictional LFR balancing, not actual search law or medical testing guidance. No finding is a conviction.",
+    "Clean means no modeled illicit item, no drug impairment and BAC below 0.08; unrelated traffic/paperwork offenses excluded. Profile weights sum to 1; clean share 0.85. All draws happen once.",
+    "Item chance is independent legal-item probability; zero-chance items only appear as a required profile item. Duplicate check/location/label alternatives are mutually exclusive.",
+    "Personality changes innocuous behavior and willingness only, not actual guilt; refusal alone does not establish authority.",
+    "Stolen property is not linked to theft without independent evidence of taking and intent; no receiving-stolen-property ID exists."
+  ],
+  "profiles": [
+    {
+      "id": "lfr.evidence.profile.sober",
+      "weight": 0.81,
+      "clean": true,
+      "bac_milli_min": 0,
+      "bac_milli_max": 0,
+      "drug_impairment_chance": 0
+    },
+    {
+      "id": "lfr.evidence.profile.light_alcohol",
+      "weight": 0.04,
+      "clean": true,
+      "bac_milli_min": 5,
+      "bac_milli_max": 35,
+      "drug_impairment_chance": 0
+    },
+    {
+      "id": "lfr.evidence.profile.alcohol_over_limit",
+      "weight": 0.075,
+      "clean": false,
+      "bac_milli_min": 80,
+      "bac_milli_max": 220,
+      "drug_impairment_chance": 0
+    },
+    {
+      "id": "lfr.evidence.profile.possession",
+      "weight": 0.035,
+      "clean": false,
+      "bac_milli_min": 0,
+      "bac_milli_max": 0,
+      "drug_impairment_chance": 0.2,
+      "required_item": "lfr.evidence.item.controlled_packet"
+    },
+    {
+      "id": "lfr.evidence.profile.open_container",
+      "weight": 0.02,
+      "clean": false,
+      "bac_milli_min": 0,
+      "bac_milli_max": 25,
+      "drug_impairment_chance": 0,
+      "required_item": "lfr.evidence.item.open_beer"
+    },
+    {
+      "id": "lfr.evidence.profile.stolen_property",
+      "weight": 0.012,
+      "clean": false,
+      "bac_milli_min": 0,
+      "bac_milli_max": 0,
+      "drug_impairment_chance": 0,
+      "required_item": "lfr.evidence.item.stolen_speaker"
+    },
+    {
+      "id": "lfr.evidence.profile.prohibited_carry",
+      "weight": 0.008,
+      "clean": false,
+      "bac_milli_min": 0,
+      "bac_milli_max": 0,
+      "drug_impairment_chance": 0,
+      "required_item": "lfr.evidence.item.prohibited_firearm"
+    }
+  ],
+  "items": [
+    {
+      "id": "lfr.evidence.item.wallet",
+      "label": "Wallet",
+      "category": "legal",
+      "location": "person",
+      "chance": 0.7,
+      "plain_view_chance": 0,
+      "friskable": false,
+      "check": "none",
+      "verification": ""
+    },
+    {
+      "id": "lfr.evidence.item.phone",
+      "label": "Phone",
+      "category": "legal",
+      "location": "person",
+      "chance": 0.82,
+      "plain_view_chance": 0,
+      "friskable": false,
+      "check": "none",
+      "verification": ""
+    },
+    {
+      "id": "lfr.evidence.item.snacks",
+      "label": "Bag of chips",
+      "category": "legal",
+      "location": "vehicle",
+      "chance": 0.46,
+      "plain_view_chance": 0.55,
+      "friskable": false,
+      "check": "none",
+      "verification": ""
+    },
+    {
+      "id": "lfr.evidence.item.sunscreen",
+      "label": "Sunscreen",
+      "category": "legal",
+      "location": "vehicle",
+      "chance": 0.32,
+      "plain_view_chance": 0.55,
+      "friskable": false,
+      "check": "none",
+      "verification": ""
+    },
+    {
+      "id": "lfr.evidence.item.sealed_beer",
+      "label": "Sealed beer can",
+      "category": "legal",
+      "location": "vehicle",
+      "chance": 0.07,
+      "plain_view_chance": 0.35,
+      "friskable": false,
+      "check": "none",
+      "verification": ""
+    },
+    {
+      "id": "lfr.evidence.item.medicine",
+      "label": "Small unmarked packet",
+      "category": "legal",
+      "location": "person",
+      "chance": 0.05,
+      "plain_view_chance": 0,
+      "friskable": false,
+      "check": "substance",
+      "verification": "Verified lawful medication or harmless contents."
+    },
+    {
+      "id": "lfr.evidence.item.tool",
+      "label": "Folding utility tool",
+      "category": "legal",
+      "location": "person",
+      "chance": 0.08,
+      "plain_view_chance": 0,
+      "friskable": true,
+      "check": "none",
+      "verification": ""
+    },
+    {
+      "id": "lfr.evidence.item.lawful_firearm",
+      "label": "Concealed handgun",
+      "category": "weapon",
+      "location": "person",
+      "chance": 0.055,
+      "plain_view_chance": 0,
+      "friskable": true,
+      "check": "carry",
+      "verification": "Carry eligibility confirmed; no prohibited carry established."
+    },
+    {
+      "id": "lfr.evidence.item.speaker",
+      "label": "Portable speaker",
+      "category": "legal",
+      "location": "vehicle",
+      "chance": 0.12,
+      "plain_view_chance": 0.25,
+      "friskable": false,
+      "check": "ownership",
+      "verification": "Ownership check clear."
+    },
+    {
+      "id": "lfr.evidence.item.open_beer",
+      "label": "Opened beer can",
+      "category": "open_alcohol",
+      "location": "vehicle",
+      "chance": 0,
+      "plain_view_chance": 0.55,
+      "friskable": false,
+      "check": "container",
+      "verification": "Open beverage; verified alcohol, occupant control and applicable location; exceptions checked.",
+      "offense_id": "lfr.offense.open_container"
+    },
+    {
+      "id": "lfr.evidence.item.controlled_packet",
+      "label": "Small unmarked packet",
+      "category": "drugs",
+      "location": "person",
+      "chance": 0,
+      "plain_view_chance": 0,
+      "friskable": false,
+      "check": "substance",
+      "verification": "Controlled substance identified; qualifying quantity, knowing possession and lack of authorization verified.",
+      "offense_id": "lfr.offense.drug_possession"
+    },
+    {
+      "id": "lfr.evidence.item.stolen_speaker",
+      "label": "Portable speaker",
+      "category": "stolen_goods",
+      "location": "vehicle",
+      "chance": 0,
+      "plain_view_chance": 0.2,
+      "friskable": false,
+      "check": "ownership",
+      "verification": "Item matches a confirmed stolen property report; possession alone does not establish theft."
+    },
+    {
+      "id": "lfr.evidence.item.prohibited_firearm",
+      "label": "Concealed handgun",
+      "category": "weapon",
+      "location": "person",
+      "chance": 0,
+      "plain_view_chance": 0,
+      "friskable": true,
+      "check": "carry",
+      "verification": "Concealed knowing carry and ineligibility verified; applicable exceptions checked.",
+      "offense_id": "lfr.offense.unlawful_concealed_firearm"
+    }
+  ],
+  "personalities": [
+    {
+      "personality_id": "lfr.personality.friendly",
+      "innocent_clue_bonus": 0.02,
+      "consent_refusal": 0.08,
+      "test_refusal": 0.06
+    },
+    {
+      "personality_id": "lfr.personality.nervous",
+      "innocent_clue_bonus": 0.22,
+      "consent_refusal": 0.2,
+      "test_refusal": 0.24
+    },
+    {
+      "personality_id": "lfr.personality.hostile",
+      "innocent_clue_bonus": 0.05,
+      "consent_refusal": 0.62,
+      "test_refusal": 0.53
+    },
+    {
+      "personality_id": "lfr.personality.reserved",
+      "innocent_clue_bonus": 0.04,
+      "consent_refusal": 0.24,
+      "test_refusal": 0.22
+    },
+    {
+      "personality_id": "lfr.personality.hurried",
+      "innocent_clue_bonus": 0.08,
+      "consent_refusal": 0.31,
+      "test_refusal": 0.28
+    },
+    {
+      "personality_id": "lfr.personality.confused",
+      "innocent_clue_bonus": 0.13,
+      "consent_refusal": 0.2,
+      "test_refusal": 0.22
+    },
+    {
+      "personality_id": "lfr.personality.charming",
+      "innocent_clue_bonus": 0.02,
+      "consent_refusal": 0.19,
+      "test_refusal": 0.17
+    },
+    {
+      "personality_id": "lfr.personality.by_the_book",
+      "innocent_clue_bonus": 0.01,
+      "consent_refusal": 0.37,
+      "test_refusal": 0.23
+    }
+  ],
+  "clues": [
+    {
+      "id": "lfr.evidence.clue.alcohol_odor",
+      "label": "Smell of alcohol",
+      "condition": "alcohol",
+      "true_chance": 0.72,
+      "false_chance": 0.035,
+      "personality_sensitive": false
+    },
+    {
+      "id": "lfr.evidence.clue.slurred_speech",
+      "label": "Slurred speech",
+      "condition": "impairment",
+      "true_chance": 0.56,
+      "false_chance": 0.035,
+      "personality_sensitive": true
+    },
+    {
+      "id": "lfr.evidence.clue.red_eyes",
+      "label": "Red or watery eyes",
+      "condition": "impairment",
+      "true_chance": 0.62,
+      "false_chance": 0.12,
+      "personality_sensitive": true
+    },
+    {
+      "id": "lfr.evidence.clue.shaking_hands",
+      "label": "Shaking hands",
+      "condition": "impairment",
+      "true_chance": 0.36,
+      "false_chance": 0.055,
+      "personality_sensitive": true
+    },
+    {
+      "id": "lfr.evidence.clue.slow_responses",
+      "label": "Slow responses",
+      "condition": "impairment",
+      "true_chance": 0.48,
+      "false_chance": 0.06,
+      "personality_sensitive": true
+    }
+  ],
+  "roadside_tests": [
+    {
+      "id": "eye",
+      "impaired_fail_chance": 0.71,
+      "sober_fail_chance": 0.07
+    },
+    {
+      "id": "walk_turn",
+      "impaired_fail_chance": 0.76,
+      "sober_fail_chance": 0.12
+    },
+    {
+      "id": "one_leg",
+      "impaired_fail_chance": 0.67,
+      "sober_fail_chance": 0.14
+    }
+  ],
+  "dui_offense_id": "lfr.offense.dui",
+  "lines": [
+    {
+      "id": "lfr.evidence.line.consent_person.01",
+      "speaker": "officer",
+      "situation": "consent_person",
+      "text_en": "May I search your person?"
+    },
+    {
+      "id": "lfr.evidence.line.consent_person.02",
+      "speaker": "officer",
+      "situation": "consent_person",
+      "text_en": "Would you agree to a search of your pockets?"
+    },
+    {
+      "id": "lfr.evidence.line.consent_person.03",
+      "speaker": "officer",
+      "situation": "consent_person",
+      "text_en": "Do I have your consent to search you?"
+    },
+    {
+      "id": "lfr.evidence.line.consent_vehicle.01",
+      "speaker": "officer",
+      "situation": "consent_vehicle",
+      "text_en": "May I search the vehicle?"
+    },
+    {
+      "id": "lfr.evidence.line.consent_vehicle.02",
+      "speaker": "officer",
+      "situation": "consent_vehicle",
+      "text_en": "Do you agree to a search of your car?"
+    },
+    {
+      "id": "lfr.evidence.line.consent_vehicle.03",
+      "speaker": "officer",
+      "situation": "consent_vehicle",
+      "text_en": "Would you consent to a vehicle search?"
+    },
+    {
+      "id": "lfr.evidence.line.consent_agree.01",
+      "speaker": "driver",
+      "situation": "consent_agree",
+      "text_en": "That's fine with me."
+    },
+    {
+      "id": "lfr.evidence.line.consent_agree.02",
+      "speaker": "driver",
+      "situation": "consent_agree",
+      "text_en": "Okay, go ahead."
+    },
+    {
+      "id": "lfr.evidence.line.consent_agree.03",
+      "speaker": "driver",
+      "situation": "consent_agree",
+      "text_en": "Sure, you have my permission."
+    },
+    {
+      "id": "lfr.evidence.line.consent_refuse.01",
+      "speaker": "driver",
+      "situation": "consent_refuse",
+      "text_en": "No, I don't consent."
+    },
+    {
+      "id": "lfr.evidence.line.consent_refuse.02",
+      "speaker": "driver",
+      "situation": "consent_refuse",
+      "text_en": "I'd rather not agree to a search."
+    },
+    {
+      "id": "lfr.evidence.line.consent_refuse.03",
+      "speaker": "driver",
+      "situation": "consent_refuse",
+      "text_en": "I'm not giving permission."
+    },
+    {
+      "id": "lfr.evidence.line.eye.01",
+      "speaker": "officer",
+      "situation": "eye",
+      "text_en": "Follow the target with your eyes."
+    },
+    {
+      "id": "lfr.evidence.line.eye.02",
+      "speaker": "officer",
+      "situation": "eye",
+      "text_en": "Keep your head still and watch the target."
+    },
+    {
+      "id": "lfr.evidence.line.eye.03",
+      "speaker": "officer",
+      "situation": "eye",
+      "text_en": "Ready for the eye test?"
+    },
+    {
+      "id": "lfr.evidence.line.walk_turn.01",
+      "speaker": "officer",
+      "situation": "walk_turn",
+      "text_en": "We'll do the walk and turn test here."
+    },
+    {
+      "id": "lfr.evidence.line.walk_turn.02",
+      "speaker": "officer",
+      "situation": "walk_turn",
+      "text_en": "Please step over to the marked line."
+    },
+    {
+      "id": "lfr.evidence.line.walk_turn.03",
+      "speaker": "officer",
+      "situation": "walk_turn",
+      "text_en": "I'll explain the walking test first."
+    },
+    {
+      "id": "lfr.evidence.line.one_leg.01",
+      "speaker": "officer",
+      "situation": "one_leg",
+      "text_en": "Next is the balance test."
+    },
+    {
+      "id": "lfr.evidence.line.one_leg.02",
+      "speaker": "officer",
+      "situation": "one_leg",
+      "text_en": "We'll check your balance now."
+    },
+    {
+      "id": "lfr.evidence.line.one_leg.03",
+      "speaker": "officer",
+      "situation": "one_leg",
+      "text_en": "Ready for the one-leg stand?"
+    },
+    {
+      "id": "lfr.evidence.line.breath.01",
+      "speaker": "officer",
+      "situation": "breath",
+      "text_en": "I'd like you to take a breath test."
+    },
+    {
+      "id": "lfr.evidence.line.breath.02",
+      "speaker": "officer",
+      "situation": "breath",
+      "text_en": "This device will measure your breath alcohol."
+    },
+    {
+      "id": "lfr.evidence.line.breath.03",
+      "speaker": "officer",
+      "situation": "breath",
+      "text_en": "Are you willing to provide a breath sample?"
+    },
+    {
+      "id": "lfr.evidence.line.test_agree.01",
+      "speaker": "driver",
+      "situation": "test_agree",
+      "text_en": "All right, I'll give it a try."
+    },
+    {
+      "id": "lfr.evidence.line.test_agree.02",
+      "speaker": "driver",
+      "situation": "test_agree",
+      "text_en": "Okay, I'm ready."
+    },
+    {
+      "id": "lfr.evidence.line.test_agree.03",
+      "speaker": "driver",
+      "situation": "test_agree",
+      "text_en": "Sure. Tell me when."
+    },
+    {
+      "id": "lfr.evidence.line.test_refuse.01",
+      "speaker": "driver",
+      "situation": "test_refuse",
+      "text_en": "No, I'm not taking that test."
+    },
+    {
+      "id": "lfr.evidence.line.test_refuse.02",
+      "speaker": "driver",
+      "situation": "test_refuse",
+      "text_en": "I don't want to do that."
+    },
+    {
+      "id": "lfr.evidence.line.test_refuse.03",
+      "speaker": "driver",
+      "situation": "test_refuse",
+      "text_en": "I'm declining the test."
+    },
+    {
+      "id": "lfr.evidence.line.found.01",
+      "speaker": "officer",
+      "situation": "found",
+      "text_en": "I've located an item. We'll check what it is."
+    },
+    {
+      "id": "lfr.evidence.line.found.02",
+      "speaker": "officer",
+      "situation": "found",
+      "text_en": "There's something here that needs a closer look."
+    },
+    {
+      "id": "lfr.evidence.line.found.03",
+      "speaker": "officer",
+      "situation": "found",
+      "text_en": "I found an item. Let's verify the details."
+    },
+    {
+      "id": "lfr.evidence.line.nothing.01",
+      "speaker": "officer",
+      "situation": "nothing",
+      "text_en": "Nothing turned up in this search."
+    },
+    {
+      "id": "lfr.evidence.line.nothing.02",
+      "speaker": "officer",
+      "situation": "nothing",
+      "text_en": "I didn't find anything in that area."
+    },
+    {
+      "id": "lfr.evidence.line.nothing.03",
+      "speaker": "officer",
+      "situation": "nothing",
+      "text_en": "Nothing located here."
+    },
+    {
+      "id": "lfr.evidence.line.found_driver.01",
+      "speaker": "driver",
+      "situation": "found_driver",
+      "text_en": "Can you tell me what you found?"
+    },
+    {
+      "id": "lfr.evidence.line.found_driver.02",
+      "speaker": "driver",
+      "situation": "found_driver",
+      "text_en": "Is there something we need to clear up?"
+    },
+    {
+      "id": "lfr.evidence.line.found_driver.03",
+      "speaker": "driver",
+      "situation": "found_driver",
+      "text_en": "Okay. What happens next?"
+    },
+    {
+      "id": "lfr.evidence.line.nothing_driver.01",
+      "speaker": "driver",
+      "situation": "nothing_driver",
+      "text_en": "All right, thanks."
+    },
+    {
+      "id": "lfr.evidence.line.nothing_driver.02",
+      "speaker": "driver",
+      "situation": "nothing_driver",
+      "text_en": "Can we finish up now?"
+    },
+    {
+      "id": "lfr.evidence.line.nothing_driver.03",
+      "speaker": "driver",
+      "situation": "nothing_driver",
+      "text_en": "I appreciate you letting me know."
+    },
+    {
+      "id": "lfr.evidence.line.eye_driver.01",
+      "speaker": "driver",
+      "situation": "eye_driver",
+      "text_en": "Okay, I'm watching."
+    },
+    {
+      "id": "lfr.evidence.line.eye_driver.02",
+      "speaker": "driver",
+      "situation": "eye_driver",
+      "text_en": "I'll try to keep still."
+    },
+    {
+      "id": "lfr.evidence.line.eye_driver.03",
+      "speaker": "driver",
+      "situation": "eye_driver",
+      "text_en": "I can see the target."
+    },
+    {
+      "id": "lfr.evidence.line.walk_turn_driver.01",
+      "speaker": "driver",
+      "situation": "walk_turn_driver",
+      "text_en": "I'll try my best."
+    },
+    {
+      "id": "lfr.evidence.line.walk_turn_driver.02",
+      "speaker": "driver",
+      "situation": "walk_turn_driver",
+      "text_en": "This shoulder is a little uneven."
+    },
+    {
+      "id": "lfr.evidence.line.walk_turn_driver.03",
+      "speaker": "driver",
+      "situation": "walk_turn_driver",
+      "text_en": "All right, I'm listening."
+    },
+    {
+      "id": "lfr.evidence.line.one_leg_driver.01",
+      "speaker": "driver",
+      "situation": "one_leg_driver",
+      "text_en": "Balance isn't my strong suit."
+    },
+    {
+      "id": "lfr.evidence.line.one_leg_driver.02",
+      "speaker": "driver",
+      "situation": "one_leg_driver",
+      "text_en": "I'll give it a shot."
+    },
+    {
+      "id": "lfr.evidence.line.one_leg_driver.03",
+      "speaker": "driver",
+      "situation": "one_leg_driver",
+      "text_en": "Okay, I'm ready."
+    },
+    {
+      "id": "lfr.evidence.line.breath_driver.01",
+      "speaker": "driver",
+      "situation": "breath_driver",
+      "text_en": "Ready when you are."
+    },
+    {
+      "id": "lfr.evidence.line.breath_driver.02",
+      "speaker": "driver",
+      "situation": "breath_driver",
+      "text_en": "Okay, I'll provide a sample."
+    },
+    {
+      "id": "lfr.evidence.line.breath_driver.03",
+      "speaker": "driver",
+      "situation": "breath_driver",
+      "text_en": "Let's get this done."
+    }
+  ]
+}

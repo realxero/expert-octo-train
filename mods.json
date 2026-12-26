@@ -65,6 +65,7 @@
     "scripts/lib/lfr/records/records.luau",
     "scripts/lib/lfr/records/schema.luau",
     "scripts/lib/lfr/stop/case_file.luau",
+    "scripts/lib/lfr/stop/cuffing.luau",
     "scripts/lib/lfr/stop/custody.luau",
     "scripts/lib/lfr/stop/driving.luau",
     "scripts/lib/lfr/stop/lines.luau",

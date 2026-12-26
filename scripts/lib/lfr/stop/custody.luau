@@ -1,7 +1,7 @@
 --!strict
 -- The arrest: the driver gets out, is cuffed, walks after you, rides in the back of your car and is booked at a station.
 --
---   out -> stands -> follows <-> boards -> aboard -> booking
+--   out -> stands -> cuffing -> follows <-> boards -> aboard -> booking
 --
 -- The traffic stop (stop/stop) owns the one arrest there is and ends it; `release` gives everything back from any step.
 -- How the prisoner walks, gets in and is seated when that fails, and the numbers for it, are from Leonida First Responder,
@@ -14,6 +14,7 @@ local Places = require("lfr/duty/places")
 local Native = require("lfr/world/native")
 local Driving = require("lfr/stop/driving")
 local Prompt = require("lfr/stop/prompt")
+local Cuffing = require("lfr/stop/cuffing")
 
 local t = Text.t
 
@@ -21,7 +22,7 @@ local Custody = {}
 
 local CHECK_S = 0.2
 local WARP_OUT_S, STUCK_S = 8, 12 -- who does not get out is put out, and if that fails too there is no arrest
-local CUFF_M, BOOK_M = 3, 5
+local CUFF_M, BOOK_M = 2, 5
 local FOLLOW_S, FOLLOW_M, HURRY_M = 2.5, 2.5, 8
 local BOARD_M, BOARD_S, SEATED_S = 30, 15, 2
 local SEATS = { 1, 2, 0 } -- behind the driver's side first, next to you last
@@ -45,6 +46,7 @@ export type Custody = {
     full: string?, -- the car they found no seat in
     at_station: boolean,
     prompt: Prompt.Prompt,
+    pair: Cuffing.Pair?, -- the animation of the cuffing
 }
 
 local shared = State.now.custody
@@ -65,7 +67,7 @@ end
 
 function Custody.begin(taken: Driving.Taken, name: string, charges: { string }): Custody
     local c: Custody = { taken = taken, name = name, charges = charges, step = "out", time = 0, check = 0, warped = false,
-        cuffed = false, task = 0, car = nil, seat = 1, full = nil, at_station = false, prompt = Prompt.new() }
+        cuffed = false, task = 0, car = nil, seat = 1, full = nil, at_station = false, prompt = Prompt.new(), pair = nil }
     shared.on = true
     local ok = Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", taken.driver, 0, 0)
     Log.info("arrest: told to get out: " .. tostring(ok))
@@ -77,16 +79,27 @@ function Custody.lost(c: Custody): boolean
     return not Driving.driver_here(c.taken) or Native.is_dead(c.taken.driver)
 end
 
-local function cuff(c: Custody)
+-- The first call lets the game cuff them, the second does it, with its pose. Both in this order are from Florinida FR.
+local function put_cuffs(c: Custody)
     local ped = c.taken.driver
-    if c.step ~= "stands" or Custody.lost(c) then
-        return
-    end
-    local ok = Native.call("PED::SET_ENABLE_HANDCUFFS", "h,b,b->", ped, true, false)
-    Log.info("arrest: cuffs on: " .. tostring(ok))
+    Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, -1) -- the animation took the place of that order
+    local held = Native.call("PED::SET_ENABLE_HANDCUFFS", "h,b,b->", ped, true, false)
+    local posed = Native.call("TASK::_CUFF_PED", "h->", ped)
+    Log.info(string.format("arrest: cuffs on: %s, pose: %s", tostring(held), tostring(posed)))
     c.cuffed = true
     go(c, "follows")
     tell(c, "arrest.cuffed")
+end
+
+local function cuff(c: Custody, me: string)
+    local pair = c.pair
+    if c.step ~= "stands" or Custody.lost(c) then
+        return
+    elseif pair ~= nil and Cuffing.start(pair, me) then
+        go(c, "cuffing")
+    else
+        put_cuffs(c)
+    end
 end
 
 local function book(c: Custody)
@@ -195,6 +208,12 @@ end
 -- "booked" at the end, "stuck" when they cannot be got out of their own.
 function Custody.tick(c: Custody, me: string, far: number, dt: number): string?
     c.time += dt
+    if c.step == "cuffing" then
+        if c.pair == nil or Cuffing.tick(c.pair, me, dt) then
+            put_cuffs(c)
+        end
+        return nil
+    end
     c.check += dt
     if c.check < CHECK_S then
         return nil
@@ -205,6 +224,7 @@ function Custody.tick(c: Custody, me: string, far: number, dt: number): string?
         if Native.vehicle(ped) == nil then
             go(c, "stands")
             Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, -1)
+            c.pair = Cuffing.new(ped)
             tell(c, "arrest.out")
         elseif c.time >= STUCK_S then
             return "stuck"
@@ -215,7 +235,7 @@ function Custody.tick(c: Custody, me: string, far: number, dt: number): string?
         end
     elseif c.step == "stands" then
         if far <= CUFF_M and Native.vehicle(me) == nil then
-            Prompt.offer(c.prompt, ped, t("arrest.cuff"), dt, function() cuff(c) end)
+            Prompt.offer(c.prompt, ped, t("arrest.cuff"), dt, function() cuff(c, me) end)
         else
             Prompt.drop(c.prompt)
         end
@@ -258,6 +278,9 @@ end
 function Custody.cancel(c: Custody)
     shared.on, shared.car = false, nil
     Prompt.drop(c.prompt)
+    if c.pair ~= nil then
+        Cuffing.stop(c.pair)
+    end
 end
 
 -- Free again, from whatever step it was. at_once: no more ticks will come.
@@ -272,6 +295,7 @@ function Custody.release(c: Custody, at_once: boolean?)
     if c.cuffed then
         c.cuffed = false
         Native.call("PED::SET_ENABLE_HANDCUFFS", "h,b,b->", ped, false, false)
+        Native.call("TASK::UNCUFF_PED", "h->", ped)
     end
     local inside = Native.vehicle(ped)
     if inside == taken.car then

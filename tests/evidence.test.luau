@@ -473,5 +473,5 @@ T.test("10000 seeded stops match configured clean distribution and stay bounded"
     end
     T.truthy(math.abs(clean / 10000 - m.clean_weight) < 0.012)
     T.truthy(soberWithClues > 0 and impairedWithoutClues > 0)
-    print("Evidence distribution: " .. clean .. "/10000 clean (target " .. tostring(m.clean_weight) .. ")")
+    T.equal(clean, 8500, "deterministic seed distribution")
 end)

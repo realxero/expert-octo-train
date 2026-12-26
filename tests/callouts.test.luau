@@ -509,7 +509,7 @@ T.test("callouts: radio substitutes only available safe values, no repeats, both
     T.equal(Radio.first("backup_arrived"),"officer"); T.equal(Radio.first("warrant_confirmed"),"dispatcher")
 end)
 
-T.test("callouts: real VISE storage stress peaks at 1929 bytes with shared settings",function()
+T.test("callouts: real VISE storage stress peaks at 1971 bytes with shared settings",function()
     local keys={Dispatch.KEY,"callouts.test.padding1","callouts.test.padding2","callouts.test.padding3","callouts.test.padding4"}
     local old={}
     for _,key in ipairs(keys) do old[key]=vise.storage.get(key) end
@@ -525,12 +525,14 @@ T.test("callouts: real VISE storage stress peaks at 1929 bytes with shared setti
     local store=adapter()
     local d=load(store,function() return 100 end,function() return 0 end)
     local c=DATA.callouts[6]; local o=c.outcomes[2]
-    local high=0
+    local high,highOffer=0,0
     for i=1,60 do
         local id=start(d,c); T.wait(0)
         T.truthy(store.flush()); T.equal(store.pending_count(),0)
         local pending=vise.storage.get(Dispatch.KEY)
-        T.truthy(History.encodedSize(pending)<=History.MAX_BYTES)
+        local offerBytes=History.encodedSize(pending)
+        T.truthy(offerBytes<=History.MAX_BYTES)
+        highOffer=math.max(highOffer,offerBytes)
         if i==1 then
             local recovered=load(adapter(),function() return 100 end,function() return 0 end)
             T.equal(recovered.current(),nil); T.equal(recovered.recent(1)[1].state,"cancelled")
@@ -545,7 +547,7 @@ T.test("callouts: real VISE storage stress peaks at 1929 bytes with shared setti
         T.truthy(bytes<=History.MAX_BYTES); high=math.max(high,bytes)
         T.wait(0)
     end
-    T.equal(high,1929); T.equal(#d.recent(100),23) -- byte cap, not just 24-row cap
+    T.equal(highOffer,1971); T.equal(high,1929); T.equal(#d.recent(100),23) -- byte cap, not just 24-row cap
     local reopened=load(adapter(),function() return 100 end,function() return 0 end)
     T.equal(reopened.status(),"ready"); T.equal(reopened.current(),nil)
     T.equal(reopened.recent(100),d.recent(100))

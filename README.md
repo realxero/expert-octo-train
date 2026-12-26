@@ -52,7 +52,9 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 
 **Making way.** With lights and siren on, cars ahead of you slow down, pull to the right, stand there and drive on once you are past. Cars waiting at a red light, oncoming traffic and cars well to your left are left to the game. *Traffic makes way for the siren* in the settings turns this off. Not tried in the game yet.
 
-Police cars, ambulances and fire trucks are never picked. Every other driver stops: those who flee, searches and arrests come later. What somebody did and who they are is made up when you stop them. The game does not tell the speed limit, so speeding only counts from 85 mph. The offenses, the kinds of drivers and what they say are in [content](content/README.md).
+**Radar.** In your patrol car on duty the HUD shows the speed limit of the street, and how fast the car in front of you and the one behind you drive, up to 150 feet away. Whoever is 5 mph or more too fast turns red, with how much it is. In front it reads the car that Alt+R would stop. `--` means no car, or no limit known there: then nobody counts as speeding. The limit comes from the game's own road data and can differ from the sign. Not tried in the game yet.
+
+Police cars, ambulances and fire trucks are never picked. Every other driver stops: those who flee, searches and arrests come later. What somebody did and who they are is made up when you stop them. At a stop speeding still only counts from 85 mph: it does not use the radar yet. The offenses, the kinds of drivers and what they say are in [content](content/README.md).
 
 ## Your shift
 
@@ -64,7 +66,7 @@ Police cars, ambulances and fire trucks are never picked. Every other driver sto
 - **Gates.** The gates in the yard of a police station open for you on duty and close behind you. Needs the plugin.
 - **Respect.** On duty nobody pulls you out of your car, and after a shot people run instead of fighting you.
 - **Lights.** On duty L3 works the light bar of a police car instead of the horn, and the bar works without the siren. It colours the road and the houses around (*Glow around the car*, on the lights page). The Coast Guard's Granger has no lights in the game at all.
-- **HUD.** On duty it shows your unit, the traffic stop and what people say; in your patrol car also the lights, the siren and the yellow direction LFR asked for, which is not read back from the lamps. Move, resize or hide each part in the LFR menu under *Settings*, *Patrol HUD*.
+- **HUD.** On duty it shows your unit, the traffic stop and what people say; in your patrol car also the radar, the lights, the siren and the yellow direction LFR asked for, which is not read back from the lamps. Move, resize or hide each part in the LFR menu under *Settings*, *Patrol HUD*.
 - **LFR menu.** Arrows, Enter and Backspace, or the D-pad, A and B. While it is open the game does not get those buttons; gas, brake and steering stay yours.
 
 **Turn signals on the light bar.** With the emergency lights off the whole bar, front and back, fills up in yellow towards the side of the blinker, and outwards with the hazard lights. With the emergency lights on there is no yellow while you drive; below 5 mph the blinker makes an arrow at the back and the front flashes red and blue, to direct traffic. *Turn signal by hand* in the F4 menu does it without a blinker. If it runs the wrong way on a car, *Swap left and right on this light bar* in the F4 menu or the LFR menu turns it round for every car of that model. This needs the plugin `lfr_lamps.asi`.

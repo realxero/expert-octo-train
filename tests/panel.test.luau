@@ -238,6 +238,26 @@ T.test("panel: the HUD is there on duty only, and its lights in your car only", 
     T.equal(shown, {})
 end)
 
+T.test("panel: the radar shows the limit, both cars and who is speeding, in your car only", function()
+    fresh()
+    run(0.2)
+    T.equal(sees("RADAR / MPH"), false)
+    now.radar.on, now.radar.limit = true, 40
+    now.radar.front = { car = "", side = "front", mph = 38, limit = 40, over = false, at = 0 }
+    run(0.2)
+    T.truthy(sees("RADAR / MPH") and sees("40") and sees("38") and sees("--"))
+    now.radar.rear = { car = "", side = "rear", mph = 71, limit = 55, over = true, at = 0 } -- on another street
+    run(0.2)
+    T.truthy(sees("55") and sees("71") and sees("+16"))
+    now.radar.limit, now.radar.front, now.radar.rear = nil, nil, nil
+    run(0.2)
+    T.truthy(sees("RADAR / MPH") and sees("--"))
+    car = nil
+    run(0.2)
+    T.equal(sees("RADAR / MPH"), false)
+    now.radar.on = false
+end)
+
 T.test("panel: speech goes to the HUD, one line after the other, and to the tip box without it", function()
     fresh()
     local tips = 0
@@ -268,7 +288,7 @@ T.test("panel: a part of the HUD that was moved is saved, and can be put back", 
     key("DOWN") key("LEFT")
     T.near(Store.get("hud_layout").unit.x, 0.975, 0.001)
     key("BACK")
-    for _ = 1, 5 do key("DOWN") end
+    for _ = 1, 6 do key("DOWN") end
     key("RETURN")
     T.equal(Store.get("hud_layout"), nil)
 end)

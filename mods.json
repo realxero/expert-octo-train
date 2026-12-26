@@ -69,6 +69,7 @@
     "scripts/lib/lfr/stop/lines.luau",
     "scripts/lib/lfr/stop/person.luau",
     "scripts/lib/lfr/stop/plates.luau",
+    "scripts/lib/lfr/stop/radar.luau",
     "scripts/lib/lfr/stop/stop.luau",
     "scripts/lib/lfr/stop/talk.luau",
     "scripts/lib/lfr/stop/target.luau",
@@ -91,6 +92,7 @@
     "scripts/lib/lfr/world/icons.luau",
     "scripts/lib/lfr/world/native.luau",
     "scripts/lib/lfr/world/nearby.luau",
-    "scripts/lib/lfr/world/player.luau"
+    "scripts/lib/lfr/world/player.luau",
+    "scripts/lib/lfr/world/street.luau"
   ]
 }

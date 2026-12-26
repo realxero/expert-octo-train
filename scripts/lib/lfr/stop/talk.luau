@@ -16,10 +16,17 @@ local AGAIN_S = 0.4 -- before the list comes back after a row was picked: the ga
 local TONES = { "neutral", "friendly", "firm" } -- as the officer's lines name them
 local TONE_ROWS = { "talk.row.tone.neutral", "talk.row.tone.friendly", "talk.row.tone.firm" }
 local MAX_ROWS = 12
+-- What you can say you stopped them for: what one sees from a patrol car. With "Back" it fills the list.
+local REASONS = {
+    "lfr.offense.speeding", "lfr.offense.reckless_driving", "lfr.offense.careless_driving", "lfr.offense.red_light",
+    "lfr.offense.stop_sign", "lfr.offense.wrong_way", "lfr.offense.unsafe_lane_change", "lfr.offense.no_signal",
+    "lfr.offense.following_close", "lfr.offense.pedestrian_yield", "lfr.offense.headlights",
+}
 
 export type Case = {
     person: Types.Person,
     reason: string?, -- the offense you stopped them for, where there was one
+    chosen: string?, -- the reason when it is known only because you picked it
     found: { string }, -- the offenses you know of
     met: boolean, -- you have talked
     papers: boolean, -- you have seen them
@@ -43,7 +50,7 @@ local page = "main"
 local at = 1 -- the row to stand on
 
 function Talk.new_case(person: Types.Person, seen: { string }): Case
-    return { person = person, reason = seen[1], found = table.clone(seen), met = false, papers = false, warned = false,
+    return { person = person, reason = seen[1], chosen = nil, found = table.clone(seen), met = false, papers = false, warned = false,
         warned_for = nil, cited = {}, said = 0, friendly = 0, again = nil, before = nil, on_meet = nil, on_act = nil }
 end
 
@@ -81,15 +88,37 @@ local function notice(id: string, values: { [string]: any }?)
     Events.emit("notice", { topic = id, id = id, values = values, slow = true })
 end
 
+local function is_cited(c: Case, id: string): boolean
+    for _, x in c.cited do
+        if x.id == id then
+            return true
+        end
+    end
+    return false
+end
+
+-- You say why you stopped them. It comes first from now on, also for a warning. Another reason takes the place of the one
+-- you picked before, unless you have already acted on that.
+local function choose(c: Case, id: string)
+    local old = c.chosen
+    if old ~= nil and old ~= id and old ~= c.warned_for and not is_cited(c, old) then
+        table.remove(c.found, table.find(c.found, old))
+    end
+    local i = table.find(c.found, id)
+    if i ~= nil then
+        table.remove(c.found, i)
+    end
+    c.chosen = if i == nil or old == id then id else nil
+    table.insert(c.found, 1, id)
+    c.reason = id
+    Log.info("stop: the reason is " .. id)
+end
+
 local function citable(c: Case): { Types.Offense }
     local list = {}
     for _, id in c.found do
         local offense = Person.offense(id)
-        local done = false
-        for _, x in c.cited do
-            done = done or x.id == id
-        end
-        if offense ~= nil and offense.citation and not done and #list < MAX_ROWS - 1 then
+        if offense ~= nil and offense.citation and not is_cited(c, id) and #list < MAX_ROWS - 1 then
             table.insert(list, offense)
         end
     end
@@ -129,9 +158,12 @@ end
 type Row = { text: string, enabled: boolean, act: (Case) -> () }
 
 local function main_rows(c: Case): { Row }
+    local reason = Person.offense(c.reason or "")
     return {
         { text = t("talk.row.papers"), enabled = not c.papers, act = ask_papers },
         { text = t("talk.row.question"), enabled = true, act = function(x: Case) say(x, "questioning") end },
+        { text = if reason ~= nil then t("talk.row.reason", { offense = reason.name }) else t("talk.row.reason.none"), enabled = true,
+            act = function() page, at = "reason", 1 end },
         { text = t("talk.row.warning"), enabled = not c.warned, act = function(x: Case)
             local about = Person.offense(x.found[1] or "")
             x.warned = true
@@ -166,8 +198,23 @@ local function citation_rows(c: Case): { Row }
     return rows
 end
 
+local function reason_rows(c: Case): { Row }
+    local rows: { Row } = {}
+    for _, id in REASONS do
+        local offense = Person.offense(id)
+        if offense ~= nil then
+            table.insert(rows, { text = offense.name, enabled = not is_cited(c, id), act = function(x: Case)
+                page, at = "main", 1
+                choose(x, id)
+            end })
+        end
+    end
+    table.insert(rows, { text = t("talk.row.back"), enabled = true, act = function() page, at = "main", 1 end })
+    return rows
+end
+
 local function show(c: Case): boolean
-    local rows: { Row } = if page == "citation" then citation_rows(c) else main_rows(c)
+    local rows: { Row } = if page == "citation" then citation_rows(c) elseif page == "reason" then reason_rows(c) else main_rows(c)
     local list: { any } = {}
     for i, row in rows do
         list[i] = { text = row.text, enabled = row.enabled }
@@ -182,7 +229,7 @@ local function show(c: Case): boolean
     end
     local function back()
         open = false
-        if page == "citation" then
+        if page ~= "main" then
             page, at, wait = "main", 1, AGAIN_S
         else
             Talk.close()

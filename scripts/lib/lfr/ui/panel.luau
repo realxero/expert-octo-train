@@ -123,6 +123,24 @@ end
 
 local SIDES: { [number]: string } = { [0] = "off", "left", "right", "out" }
 
+local function radar_car(r: Types.RadarReading?): Hud.RadarCar?
+    if r == nil then
+        return nil
+    end
+    return { mph = r.mph, over = if r.over and r.limit ~= nil then r.mph - r.limit else nil }
+end
+
+-- One limit is on the screen: that of a car that is speeding, or of the street you are on.
+local function radar(): Hud.Radar?
+    local r = now.radar
+    if not r.on then
+        return nil
+    end
+    local front, rear = r.front, r.rear
+    local worst = if front ~= nil and front.over then front elseif rear ~= nil and rear.over then rear else nil
+    return { limit = if worst ~= nil then worst.limit else r.limit, front = radar_car(front), rear = radar_car(rear) }
+end
+
 local function snapshot(): Hud.Snapshot?
     if not (Settings.get("hud") and now.duty.on and now.player.visible and now.player.ped ~= nil) then
         return nil
@@ -140,6 +158,7 @@ local function snapshot(): Hud.Snapshot?
         stopActive = stage ~= nil,
         stopStage = if stage == nil then nil elseif Talk.is_on() then t("panel.stage.talking")
             elseif stage == "parked" then t("panel.stage.parked") else t("panel.stage.pulling_over"),
+        radar = radar(),
         subtitle = lines[1],
     }
 end

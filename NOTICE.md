@@ -35,6 +35,7 @@ Added in 0.5.0 and 0.6.0:
 
 Added with the traffic stop:
 
+- how a car's number plate is read (`plugins-source/lfr_lamps/src/plates.hpp`) is from [VISE](https://github.com/letilav0/VISE)'s notes and its trainer, Copyright (c) letilav0 and contributors (MIT)
 - how a car is found ahead, sent to the side, held there and brought back into the traffic, with its numbers and game functions (`stop/target.luau`, `stop/driving.luau`), the prompt over the driver and the marker (`stop/stop.luau`) are from Leonida Dispatch by Fritix, changed and translated
 
 The siren recordings that VIbrant ships are not included, see `scripts/lfr/sirens/README.md`.

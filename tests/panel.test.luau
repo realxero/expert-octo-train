@@ -12,6 +12,7 @@ local Talk = require("lfr/stop/talk")
 local Notices = require("lfr/ui/notices")
 local Panel = require("lfr/ui/panel")
 local CaseFile = require("lfr/stop/case_file")
+local Plates = require("lfr/stop/plates")
 local Offenses = require("lfr/data/offenses")
 
 local DISABLE = "PAD::DISABLE_CONTROL_ACTION"
@@ -238,6 +239,26 @@ T.test("panel: the HUD is there on duty only, and its lights in your car only", 
     T.equal(shown, {})
 end)
 
+T.test("panel: the radar shows the limit, both cars and who is speeding, in your car only", function()
+    fresh()
+    run(0.2)
+    T.equal(sees("RADAR / MPH"), false)
+    now.radar.on, now.radar.limit = true, 40
+    now.radar.front = { car = "", side = "front", mph = 38, limit = 40, over = false, at = 0 }
+    run(0.2)
+    T.truthy(sees("RADAR / MPH") and sees("40") and sees("38") and sees("--"))
+    now.radar.rear = { car = "", side = "rear", mph = 71, limit = 55, over = true, at = 0 } -- on another street
+    run(0.2)
+    T.truthy(sees("55") and sees("71") and sees("+16"))
+    now.radar.limit, now.radar.front, now.radar.rear = nil, nil, nil
+    run(0.2)
+    T.truthy(sees("RADAR / MPH") and sees("--"))
+    car = nil
+    run(0.2)
+    T.equal(sees("RADAR / MPH"), false)
+    now.radar.on = false
+end)
+
 T.test("panel: speech goes to the HUD, one line after the other, and to the tip box without it", function()
     fresh()
     local tips = 0
@@ -268,7 +289,7 @@ T.test("panel: a part of the HUD that was moved is saved, and can be put back", 
     key("DOWN") key("LEFT")
     T.near(Store.get("hud_layout").unit.x, 0.975, 0.001)
     key("BACK")
-    for _ = 1, 5 do key("DOWN") end
+    for _ = 1, 6 do key("DOWN") end
     key("RETURN")
     T.equal(Store.get("hud_layout"), nil)
 end)
@@ -347,6 +368,44 @@ T.test("panel records: the car at once, the driver only with their papers", func
     run(1.2)
     T.truthy(row_is(Text.t("panel.records.last_stop"), "NO ACTION >"))
     T.equal(CaseFile.current(), nil)
+end)
+
+T.test("panel records: the plate of a stopped car before you talk, the same one on record later, and gone after the stop", function()
+    records(nil)
+    local car = T.handle(77)
+    local c = case("Ana Test")
+    local known = { ped = "", model = "", person = c.person }
+    CaseFile.stopped(c, known, "0xE", car)
+    open_records()
+    T.truthy(row_is(Text.t("panel.records.plate"), "UNAVAILABLE")) -- not read yet, still driving
+    Plates.ask(car)
+    vise.events.emit("lfr:plate.answer", "4d" .. " no")
+    local hex = string.gsub(car, ".", function(ch) return string.format("%02x", string.byte(ch)) end)
+    vise.events.emit("lfr:plate.answer", hex .. " FWA 75V")
+    run(1.2)
+    T.truthy(row_is(Text.t("panel.records.plate"), "FWA 75V >") and row_is(Text.t("panel.records.license"), "UNAVAILABLE"))
+    T.equal(#CaseFile.book().recent(32), 0)
+    key("RETURN")
+    T.truthy(row_is(Text.t("panel.records.owner"), "Ana Test") and row_is(Text.t("panel.records.registration"), "EXPIRED"))
+    CaseFile.meet(c, known, "0xE", Plates.of(car)); run(1.2)
+    T.truthy(row_is(Text.t("panel.records.plate_row"), "FWA 75V"))
+    CaseFile.close(c, true); run(1.2)
+    T.truthy(sees(Text.t("panel.records.over")))
+    -- a plate that cannot be read is made up once the car stands, and stays the same on record
+    local d = case("Bo Test")
+    CaseFile.stopped(d, { ped = "", model = "", person = d.person }, "0xF", T.handle(78))
+    T.equal(CaseFile.car(), nil)
+    CaseFile.parked(d)
+    local plate = CaseFile.car().plate
+    T.equal(CaseFile.car().plate, plate)
+    CaseFile.close(d, false) -- ended before you talked
+    T.equal(CaseFile.car(), nil); T.equal(#CaseFile.book().recent(32), 1)
+    local who = { ped = "", model = "", person = d.person }
+    CaseFile.stopped(d, who, "0xF", T.handle(78)); CaseFile.parked(d)
+    plate = CaseFile.car().plate
+    CaseFile.meet(d, who, "0xF", nil)
+    T.equal(CaseFile.car().plate, plate); T.truthy(CaseFile.car().id)
+    CaseFile.close(d, true)
 end)
 
 T.test("panel records: what you did at a stop, down to the fine", function()

@@ -4,7 +4,7 @@ local Paint = require("lfr/ui/kit/paint")
 local Hud = {}
 export type Placement = {x: number, y: number, scale: number, visible: boolean}
 export type Config = {[string]: Placement}
--- over: how far above its street's limit it is, else nil. speeding: far enough to stop it. posted: a sign says the limit.
+-- over: how far above its street's limit it is, nil for normal traffic. speeding: far enough to stop it. posted: a sign says the limit.
 export type RadarCar = {mph: number, over: number?, speeding: boolean?}
 export type Radar = {limit: number?, posted: boolean?, front: RadarCar?, rear: RadarCar?}
 export type Snapshot = {visible: boolean, vehicle: boolean?, unit: string?, status: string?, lights: string?, siren: string?, direction: string?, stopActive: boolean?, stopStage: string?, radar: Radar?, subtitle: {speaker: string, text: string}?}

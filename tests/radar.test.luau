@@ -257,3 +257,38 @@ T.test("radar: without signs the car's own answer comes first, then the road's",
     run(0.25)
     T.equal(now.radar.limit, 40)
 end)
+
+T.test("radar: normal traffic above a low sign is not speeding, a car faster than the traffic is", function()
+    for _, c in { { S25, 18, 38, 40, false }, { S25, 18, 44, 40, false }, { S25, 18, 45, 40, true }, { S30, 22.4, 54, 40, true },
+        { S25, 13.4, 35, 30, true }, { S25, 9, 30, 25, true }, { S55, 18, 59, 55, false }, { S55, 27, 60, 55, true } } do
+        world()
+        street_of = function() return 7 end
+        sign(SIGN, c[1], 6, 25)
+        nodes[1].ms, things[A].mph = c[2], c[3]
+        run(2)
+        local r = now.radar.front
+        T.equal({ r.posted, r.line, r.over }, { true, c[4], c[5] }, `{c[3]} mph`)
+    end
+    world()
+    street_of = function() return 7 end
+    sign(SIGN, S25, 6, 25)
+    table.clear(nodes) -- the game has no number: as in town
+    things[A].mph = 38
+    run(2)
+    T.equal({ now.radar.front.line, now.radar.front.over }, { 40, false })
+end)
+
+T.test("radar: speeding is remembered over traffic that is further above a low sign", function()
+    world()
+    street_of = function(_, y) return if y < 100 then 7 else 8 end
+    nodes[1].ms = 13.4 -- 30 mph
+    things[A].mph = 36
+    run(2)
+    T.equal(Radar.of(A).over, true)
+    things[MINE].y, things[A].y = 200, 220
+    nodes[1].y, nodes[1].ms = 205, 18
+    sign(SIGN, S25, 6, 225)
+    run(3)
+    T.equal({ now.radar.front.limit, now.radar.front.over }, { 25, false })
+    T.equal({ Radar.of(A).limit, Radar.of(A).over }, { 30, true })
+end)

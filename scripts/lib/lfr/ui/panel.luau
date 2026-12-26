@@ -127,7 +127,8 @@ local function radar_car(r: Types.RadarReading?): Hud.RadarCar?
     if r == nil then
         return nil
     end
-    return { mph = r.mph, over = if r.limit ~= nil and r.mph > r.limit then r.mph - r.limit else nil, speeding = r.over }
+    local fast = r.limit ~= nil and r.line ~= nil and r.mph > r.line -- traffic that is only above the sign stays plain
+    return { mph = r.mph, over = if fast and r.limit ~= nil then r.mph - r.limit else nil, speeding = r.over }
 end
 
 -- One limit is on the screen: that of a car that is speeding, or of the street you are on.

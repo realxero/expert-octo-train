@@ -74,6 +74,14 @@ T.test("the door asks to go on duty, then to go off duty, and not from a car", f
     State.now.duty.on = false
 end)
 
+T.test("with a prisoner the door does not ask to go off duty: that would set them free", function()
+    Stations.tick(1); T.truthy(shown())
+    State.now.custody.on = true
+    Stations.tick(1); T.equal(shown(), nil)
+    State.now.custody.on = false
+    Stations.tick(1); T.truthy(shown())
+end)
+
 T.test("only the closest station stays on the rim of the small map", function()
     local parents = {}
     T.equal(on_map(), #Agencies.places)

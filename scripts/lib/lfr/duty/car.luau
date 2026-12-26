@@ -113,7 +113,7 @@ local function replace(me: string, car: string, id: string, real: boolean)
     kit.car, kit.car_id, kit.car_real = car, id, real
     next_icon, openings = 0, 0
     if old ~= nil and old ~= car and Native.exists(old) then
-        if old_real or Native.vehicle(me) == old then
+        if old_real or Native.vehicle(me) == old or State.now.custody.car == old then
             Native.freeze(old, false)
             Native.let_go(old)
         else

@@ -5,23 +5,25 @@ local State = require("lfr/core/state")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
 local Street = require("lfr/world/street")
+local Signs = require("lfr/world/signs")
 local Radar = require("lfr/stop/radar")
 
 local ME, MINE, A, B, DA, DB = T.handle(1), T.handle(2), T.handle(3), T.handle(4), T.handle(5), T.handle(6)
 local now = State.now
 local things, nodes, refuse, asked = {}, {}, {}, 0
+local signs, street_of, segment = {}, nil, nil -- signs[handle] = { x, y, z, fx, fy, model }
 
-Native.exists = function(h) return things[h] ~= nil end
+Native.exists = function(h) return things[h] ~= nil or signs[h] ~= nil end
 Native.is_dead = function() return false end
-Native.model = function(h) return things[h] and things[h].model end
+Native.model = function(h) local o = things[h] or signs[h] return o and o.model end
 Native.driver = function(h) return things[h] and things[h].driver end
 Native.vehicle = function(h) return things[h] and things[h].seat end
-Native.position = function(h) local o = things[h] return o.x, o.y, o.z or 0 end
+Native.position = function(h) local o = things[h] or signs[h] return o.x, o.y, o.z or 0 end
 Nearby.vehicles = function() local out = {} for h, o in things do if o.fx then table.insert(out, h) end end return out end
 Native.call = function(name, _, ...)
     local a = { ... }
     if refuse[name] then return false end
-    if name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, things[a[1]].fx, things[a[1]].fy, 0
+    if name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then local o = things[a[1]] or signs[a[1]] return true, o.fx, o.fy, 0
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, things[a[1]].mph / Street.MPH
     elseif name == "PATH::GET_NTH_CLOSEST_VEHICLE_NODE_ID_WITH_HEADING" then
         asked += 1
@@ -32,6 +34,13 @@ Native.call = function(name, _, ...)
         if n == nil then return true, -1 end
         buffer.writef32(a[5], 0, nodes[n.id].h)
         return true, n.id
+    elseif name == "VEHICLE::_GET_SEGMENT_SPEED_LIMIT_FOR_VEHICLE" then return true, segment
+    elseif name == "PATH::GET_STREET_NAME_AT_COORD" then buffer.writeu32(a[4], 0, if street_of then street_of(a[1], a[2]) else 0)
+    elseif name == "OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then
+        for h, s in signs do
+            if s.model == a[5] and (s.x - a[1]) ^ 2 + (s.y - a[2]) ^ 2 <= a[4] ^ 2 then return true, h end
+        end
+        return true, T.handle(0)
     elseif name == "PATH::GET_VEHICLE_NODE_POSITION" then
         local n = nodes[a[1]]
         buffer.writef32(a[2], 0, n.x) buffer.writef32(a[2], 4, n.y) buffer.writef32(a[2], 8, n.z or 0)
@@ -47,7 +56,9 @@ local function run(s)
 end
 local function world() -- you drive north at 40 mph where 40 are allowed, one car in front and one behind
     Radar.stop()
-    table.clear(things) table.clear(nodes) table.clear(refuse)
+    table.clear(things) table.clear(nodes) table.clear(refuse) table.clear(signs)
+    Signs.forget()
+    street_of, segment = nil, nil
     now.duty.on, now.player.ped, now.player.visible, now.lights.car = true, ME, true, MINE
     things[ME] = { seat = MINE }
     things[MINE] = { x = 0, y = 0, fx = 0, fy = 1, mph = 40, driver = ME, model = "0xC" }
@@ -158,4 +169,126 @@ T.test("radar: asks the game a bounded number of times", function()
     asked = 0
     run(1)
     T.truthy(asked <= 4 * 3 * 6, tostring(asked))
+end)
+
+local SIGN, OTHER = T.handle(20), T.handle(21)
+local S25, S30, S55 = "0x7ED1182BF834E011", "0x9DBF2D817311CEC5", "0xECA3DE7234280686"
+local function sign(h, model, x, y, fx, fy, z) signs[h] = { model = model, x = x, y = y, z = z or 0, fx = fx or 0, fy = fy or -1 } end
+
+T.test("signs: a sign beats what the game says, for you and for the cars on your street", function()
+    world()
+    street_of = function() return 7 end
+    sign(SIGN, S25, 6, 25)
+    things[B].mph = 28
+    run(0.25)
+    T.equal({ now.radar.limit, now.radar.posted }, { 40, false }) -- not yet sure of the street
+    run(2)
+    T.equal({ now.radar.limit, now.radar.posted }, { 25, true })
+    T.equal({ now.radar.front.limit, now.radar.front.posted, now.radar.front.over }, { 25, true, true })
+    T.equal(now.radar.rear.over, false)
+    things[MINE].y, things[A].y = 400, 420 -- far down the same street
+    table.clear(signs)
+    run(1)
+    T.equal(now.radar.limit, 25)
+    street_of = function() return 8 end -- another street
+    things[MINE].y, things[A].y = 0, 20
+    run(2)
+    T.equal({ now.radar.limit, now.radar.posted }, { 40, false })
+end)
+
+T.test("signs: the closest one on the street counts", function()
+    world()
+    street_of = function() return 7 end
+    sign(SIGN, S25, 6, 25)
+    run(2)
+    sign(OTHER, S30, 6, 230)
+    things[MINE].y = 200
+    run(1)
+    T.equal(now.radar.limit, 30)
+end)
+
+T.test("signs: across, too far aside, on another level or without a street they do not count", function()
+    for _, put in { function() sign(SIGN, S25, 6, 25, 1, 0) end, function() sign(SIGN, S25, 30, 5) end,
+        function() sign(SIGN, S25, 6, 25, 0, -1, 15) end, function() sign(SIGN, S25, 6, 25) street_of = nil end,
+        function() sign(SIGN, S25, 6, 25) refuse["OBJECT::GET_CLOSEST_OBJECT_OF_TYPE"] = true end } do
+        world()
+        street_of = function() return 7 end
+        put()
+        run(3)
+        T.equal({ now.radar.limit, now.radar.posted }, { 40, false })
+    end
+end)
+
+T.test("signs: the street's name jumping on a crossing changes nothing", function()
+    world()
+    street_of = function() return 7 end
+    sign(SIGN, S25, 6, 25)
+    run(2)
+    table.clear(signs)
+    sign(OTHER, S55, 6, 25)
+    signs[OTHER].x = 8
+    street_of = function() return 8 end
+    run(0.5)
+    T.equal(now.radar.limit, 25)
+    street_of = function() return 7 end
+    table.clear(signs)
+    run(1)
+    T.equal(now.radar.limit, 25)
+end)
+
+T.test("radar: a car on a street across has the limit of that street", function()
+    world()
+    street_of = function(_, y) return if y > 10 then 8 else 7 end
+    things[A].fx, things[A].fy = 1, 0
+    things[MINE].y, things[MINE].fx, things[MINE].fy = 30, 1, 0
+    sign(SIGN, S25, 5, 36, -1, 0)
+    run(2) -- the sign of street 8 is seen
+    things[MINE].y, things[MINE].fx, things[MINE].fy = 0, 0, 1
+    run(2)
+    T.equal({ now.radar.limit, now.radar.front.limit, now.radar.front.posted }, { 40, 25, true })
+end)
+
+T.test("radar: without signs the car's own answer comes first, then the road's", function()
+    world()
+    segment = 13.4
+    run(0.25)
+    T.equal({ now.radar.limit, now.radar.posted }, { 30, false })
+    segment = -1
+    run(0.25)
+    T.equal(now.radar.limit, 40)
+end)
+
+T.test("radar: normal traffic above a low sign is not speeding, a car faster than the traffic is", function()
+    for _, c in { { S25, 18, 38, 40, false }, { S25, 18, 44, 40, false }, { S25, 18, 45, 40, true }, { S30, 22.4, 54, 40, true },
+        { S25, 13.4, 35, 30, true }, { S25, 9, 30, 25, true }, { S55, 18, 59, 55, false }, { S55, 27, 60, 55, true } } do
+        world()
+        street_of = function() return 7 end
+        sign(SIGN, c[1], 6, 25)
+        nodes[1].ms, things[A].mph = c[2], c[3]
+        run(2)
+        local r = now.radar.front
+        T.equal({ r.posted, r.line, r.over }, { true, c[4], c[5] }, `{c[3]} mph`)
+    end
+    world()
+    street_of = function() return 7 end
+    sign(SIGN, S25, 6, 25)
+    table.clear(nodes) -- the game has no number: as in town
+    things[A].mph = 38
+    run(2)
+    T.equal({ now.radar.front.line, now.radar.front.over }, { 40, false })
+end)
+
+T.test("radar: speeding is remembered over traffic that is further above a low sign", function()
+    world()
+    street_of = function(_, y) return if y < 100 then 7 else 8 end
+    nodes[1].ms = 13.4 -- 30 mph
+    things[A].mph = 36
+    run(2)
+    T.equal(Radar.of(A).over, true)
+    things[MINE].y, things[A].y = 200, 220
+    nodes[1].y, nodes[1].ms = 205, 18
+    sign(SIGN, S25, 6, 225)
+    run(3)
+    T.equal({ now.radar.front.limit, now.radar.front.over }, { 25, false })
+    T.equal({ Radar.of(A).limit, Radar.of(A).over }, { 30, true })
 end)

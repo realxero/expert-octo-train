@@ -20,6 +20,8 @@ The list of police car versions (`data/cars.luau`) is from VISE's trainer, which
 Added in 0.3.0:
 
 - the looks of the departments' cars (`data/department_looks.luau`), the civilian versions (`data/cars.luau`) and the method of dressing a car from them (`duty/car.luau`) are from [Sorry Officer!](https://github.com/keiranross/SorryOfficer) by keiranross (GPL-3.0)
+- asking the game for the speed limit of one car (`world/street.luau`) is from [Sorry Officer!](https://github.com/keiranross/SorryOfficer) by keiranross (GPL-3.0)
+- the names and hashes of the speed limit signs (`world/signs.luau`) are from the object list of [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT), as VISE ships it
 - the names of the flash patterns and the check which ones a car has (`duty/lights.luau`) are from [ViceNativeELS](https://github.com/paulohenriquekavasouza/vicenativeels), Copyright (c) 2026 paulohenriquekavasouza (MIT)
 - the glow around the car (`duty/glow.luau`) follows [VIbrant](https://github.com/properrrr/VIbrant) by Proper (GPL-3.0)
 - filling a weapon's magazine (`duty/gear.luau`) and restoring a car's parts follow VISE's trainer by letilav0 (MIT)
@@ -37,6 +39,8 @@ Added with the traffic stop:
 
 - how a car's number plate is read (`plugins-source/lfr_lamps/src/plates.hpp`) is from [VISE](https://github.com/letilav0/VISE)'s notes and its trainer, Copyright (c) letilav0 and contributors (MIT)
 - how a car is found ahead, sent to the side, held there and brought back into the traffic, with its numbers and game functions (`stop/target.luau`, `stop/driving.luau`), the prompt over the driver and the marker (`stop/stop.luau`) are from Leonida Dispatch by Fritix, changed and translated
+- how a prisoner gets out, is cuffed, follows, gets in and is seated, with its numbers and game functions (`stop/custody.luau`), is from Leonida First Responder (realxero), after Leonida Dispatch by Fritix, changed and translated
+- the animation of the cuffing (`stop/cuffing.luau`): the clips, how they are started and checked, and the controls that are off meanwhile are from Leonida First Responder (realxero) and [Florinida FR](https://github.com/ItsMK1/florinida-fr) by ItsMK1 and contributors (GPL-3.0), rewritten in Luau
 
 The siren recordings that VIbrant ships are not included, see `scripts/lfr/sirens/README.md`.
 

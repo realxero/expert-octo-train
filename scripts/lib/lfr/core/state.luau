@@ -9,7 +9,8 @@ local state: Types.State = {
     duty = { on = false, agency = nil, saved_wanted_cap = nil, story_paused = false },
     officers = { marked = {}, groups = {} },
     lights = { car = nil, flashing = false, red_blue = false, yellow = 0, siren = false },
-    radar = { on = false, limit = nil, front = nil, rear = nil },
+    radar = { on = false, limit = nil, posted = false, front = nil, rear = nil },
+    custody = { on = false, car = nil },
     subtitles = false,
     kit = { changing = false, body = nil, dressed = nil, own_look = nil, armed = nil, given = {}, car = nil, car_real = false, car_id = nil },
 }

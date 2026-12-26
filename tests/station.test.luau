@@ -475,6 +475,19 @@ T.test("car: a new one replaces the old one", function()
     shift(false)
 end)
 
+T.test("car: the old one is not removed while a prisoner sits in it", function()
+    fresh()
+    kit.car, kit.car_real = OLD_CAR, false
+    State.now.custody.car = OLD_CAR
+    shift(true, "hpd", false)
+    Events.emit("car.bring")
+    run(Car, 3)
+    T.equal(kit.car, CAR)
+    T.truthy(not world.gone[OLD_CAR])
+    State.now.custody.car = nil
+    shift(false)
+end)
+
 T.test("car: a road far away: made over you, parked there, held until you come", function()
     fresh()
     world.road = 200

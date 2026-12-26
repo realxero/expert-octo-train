@@ -65,10 +65,13 @@
     "scripts/lib/lfr/records/records.luau",
     "scripts/lib/lfr/records/schema.luau",
     "scripts/lib/lfr/stop/case_file.luau",
+    "scripts/lib/lfr/stop/cuffing.luau",
+    "scripts/lib/lfr/stop/custody.luau",
     "scripts/lib/lfr/stop/driving.luau",
     "scripts/lib/lfr/stop/lines.luau",
     "scripts/lib/lfr/stop/person.luau",
     "scripts/lib/lfr/stop/plates.luau",
+    "scripts/lib/lfr/stop/prompt.luau",
     "scripts/lib/lfr/stop/radar.luau",
     "scripts/lib/lfr/stop/stop.luau",
     "scripts/lib/lfr/stop/talk.luau",
@@ -93,6 +96,7 @@
     "scripts/lib/lfr/world/native.luau",
     "scripts/lib/lfr/world/nearby.luau",
     "scripts/lib/lfr/world/player.luau",
+    "scripts/lib/lfr/world/signs.luau",
     "scripts/lib/lfr/world/street.luau"
   ]
 }

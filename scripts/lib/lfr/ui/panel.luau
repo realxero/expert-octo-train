@@ -127,7 +127,8 @@ local function radar_car(r: Types.RadarReading?): Hud.RadarCar?
     if r == nil then
         return nil
     end
-    return { mph = r.mph, over = if r.over and r.limit ~= nil then r.mph - r.limit else nil }
+    local fast = r.limit ~= nil and r.line ~= nil and r.mph > r.line -- traffic that is only above the sign stays plain
+    return { mph = r.mph, over = if fast and r.limit ~= nil then r.mph - r.limit else nil, speeding = r.over }
 end
 
 -- One limit is on the screen: that of a car that is speeding, or of the street you are on.
@@ -138,7 +139,7 @@ local function radar(): Hud.Radar?
     end
     local front, rear = r.front, r.rear
     local worst = if front ~= nil and front.over then front elseif rear ~= nil and rear.over then rear else nil
-    return { limit = if worst ~= nil then worst.limit else r.limit, front = radar_car(front), rear = radar_car(rear) }
+    return { limit = if worst ~= nil then worst.limit else r.limit, posted = if worst ~= nil then worst.posted else r.posted, front = radar_car(front), rear = radar_car(rear) }
 end
 
 local function snapshot(): Hud.Snapshot?
@@ -157,7 +158,9 @@ local function snapshot(): Hud.Snapshot?
         direction = SIDES[now.lights.yellow],
         stopActive = stage ~= nil,
         stopStage = if stage == nil then nil elseif Talk.is_on() then t("panel.stage.talking")
-            elseif stage == "parked" then t("panel.stage.parked") else t("panel.stage.pulling_over"),
+            elseif stage == "parked" then t("panel.stage.parked")
+            elseif stage == "arrest" then t("panel.stage.arrest")
+            elseif stage == "transport" then t("panel.stage.transport") else t("panel.stage.pulling_over"),
         radar = radar(),
         subtitle = lines[1],
     }

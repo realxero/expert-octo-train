@@ -33,6 +33,7 @@ export type Taken = {
     braked: boolean,
     timer: number,
     window: boolean, -- the driver's window is down
+    left: boolean, -- the car alone went back to the game: it is not ours any more
     who: string, -- whom it was taken for: "stop" or "yield"
 }
 
@@ -53,11 +54,15 @@ end
 
 -- Still the same car and the same driver? A handle can come to stand for something else after its owner is gone.
 local function car_ok(t: Taken): boolean
-    return Native.exists(t.car) and Native.model(t.car) == t.car_model
+    return not t.left and Native.exists(t.car) and Native.model(t.car) == t.car_model
 end
 
 local function driver_ok(t: Taken): boolean
     return Native.exists(t.driver) and Native.model(t.driver) == t.driver_model
+end
+
+function Driving.driver_here(t: Taken): boolean
+    return driver_ok(t)
 end
 
 -- nil while all is well, else why it is over.
@@ -133,7 +138,7 @@ function Driving.claim(car: string, driver: string, who: string): Taken?
         return nil
     end
     local t: Taken = { car = car, driver = driver, car_model = car_model, driver_model = driver_model, pull = nil,
-        steered = false, braked = false, timer = 0, window = false, who = who }
+        steered = false, braked = false, timer = 0, window = false, left = false, who = who }
     Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", car, true, true)
     Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", driver, true, true)
     obey(driver, true)
@@ -218,7 +223,9 @@ function Driving.hold(t: Taken, dt: number)
 end
 
 -- Cars on their way back into the traffic: they used to stay parked now and then, so each is watched until it rolls.
-local leaving: { { taken: Taken, wait: number, tries: number } } = {}
+-- walks: the driver is on the way back to the car. warped: they did not get there and were put in it.
+local leaving: { { taken: Taken, wait: number, tries: number, walks: boolean, warped: boolean } } = {}
+local WALK_S, SEATED_S = 15, 1
 
 local function drive_on(t: Taken)
     obey(t.driver, false)
@@ -248,18 +255,63 @@ function Driving.release(t: Taken, now: boolean?)
     if Driving.lost(t) == nil then
         drive_on(t)
         if not now then
-            table.insert(leaving, { taken = t, wait = ROLL_S, tries = 0 })
+            table.insert(leaving, { taken = t, wait = ROLL_S, tries = 0, walks = false, warped = false })
             return
         end
     end
     Driving.give_back(t)
 end
 
+-- The car alone goes back to the game: its driver comes with you.
+function Driving.leave_car(t: Taken)
+    Driving.window(t, false)
+    if car_ok(t) then
+        Driving.handbrake(t.car, false)
+        Native.let_go(t.car)
+    end
+    t.left = true
+end
+
+function Driving.near_car(t: Taken, m: number): boolean
+    if not car_ok(t) or not driver_ok(t) then
+        return false
+    end
+    local x, y, z = Native.position(t.car)
+    local u, v, w = Native.position(t.driver)
+    return x ~= nil and y ~= nil and z ~= nil and u ~= nil and v ~= nil and w ~= nil
+        and (x - u) ^ 2 + (y - v) ^ 2 + (z - w) ^ 2 <= m * m
+end
+
+-- The driver, who got out, gets in again and drives on.
+function Driving.walk_back(t: Taken)
+    Driving.window(t, false)
+    Native.call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", t.driver, t.car, WALK_S * 1000, -1, 1.0, 1)
+    table.insert(leaving, { taken = t, wait = WALK_S, tries = 0, walks = true, warped = false })
+end
+
 function Driving.tick(dt: number)
     for i = #leaving, 1, -1 do
         local l = leaving[i]
         l.wait -= dt
-        if l.wait <= 0 then
+        if l.walks then
+            local taken = l.taken
+            if not car_ok(taken) or not driver_ok(taken) or Native.is_dead(taken.driver) then
+                table.remove(leaving, i)
+                Driving.give_back(taken)
+                continue
+            end
+            local at_wheel = Native.driver(taken.car)
+            if at_wheel == taken.driver then
+                l.walks, l.wait = false, ROLL_S
+                drive_on(taken)
+            elseif l.wait <= 0 and not l.warped and at_wheel == nil then
+                l.warped, l.wait = true, SEATED_S
+                Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", taken.driver, taken.car, -1)
+            elseif l.wait <= 0 then
+                table.remove(leaving, i)
+                Driving.give_back(taken)
+            end
+        elseif l.wait <= 0 then
             local lost = Driving.lost(l.taken) ~= nil
             local v = if lost then 0 else Driving.speed(l.taken.car)
             if lost or v >= ROLLING_MPS or l.tries >= ROLL_TRIES then

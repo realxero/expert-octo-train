@@ -2,6 +2,7 @@
 -- The traffic stop: from the key behind a car, through the talk at its window, until it drives on.
 --
 --   none -> pulling over -> parked -> none
+--                              \-> arrest -> transport -> none   (stop/custody)
 --
 -- There is one stop at a time, and one way out of it, `finish`. Whatever ends it (you, the end of the shift, a dead or
 -- vanished driver, a reload), the car and the driver go back to the game there.
@@ -13,10 +14,13 @@ local Keybinds = require("lfr/core/keybinds")
 local Log = require("lfr/core/log")
 local Text = require("lfr/core/text")
 local Native = require("lfr/world/native")
+local Places = require("lfr/duty/places")
 local CaseFile = require("lfr/stop/case_file")
+local Custody = require("lfr/stop/custody")
 local Driving = require("lfr/stop/driving")
 local Person = require("lfr/stop/person")
 local Plates = require("lfr/stop/plates")
+local Prompt = require("lfr/stop/prompt")
 local Radar = require("lfr/stop/radar")
 local Talk = require("lfr/stop/talk")
 local Target = require("lfr/stop/target")
@@ -34,7 +38,7 @@ local TALK_M = 5
 local LEFT_M, LEFT_S = 150, 8 -- you drove off without letting them go
 local CHECK_S = 0.25
 local MARK_S = 0.5
-local PROMPT_AGAIN_S = 1.5 -- after the game refused one
+local SURE_S = 6 -- to press the key a second time, which sets a prisoner free
 local COLOR, WAYPOINT = 0x333FC632, 0x85C4987B -- the colour and the kind of marker, as Leonida Dispatch has them: it is blue (seen)
 local MAX_KNOWN = 40
 
@@ -43,10 +47,11 @@ type Current = {
     case: Talk.Case,
     parked: boolean,
     marker: number?,
-    prompt: any?,
+    prompt: Prompt.Prompt,
+    custody: Custody.Custody?, -- the driver is under arrest
+    sure: number, -- the time left to press the key again
     check: number,
     mark: number,
-    prompt_wait: number,
     away: number,
 }
 
@@ -86,16 +91,6 @@ local function tell(id: string, values: { [string]: any }?)
     Events.emit("notice", { topic = "stop", id = id, values = values })
 end
 
-local function drop_prompt(s: Current)
-    local p = s.prompt
-    s.prompt = nil
-    if p ~= nil then
-        pcall(function()
-            p:remove()
-        end)
-    end
-end
-
 local function distance(a: string, b: string): number?
     local x, y, z = Native.position(a)
     local u, v, w = Native.position(b)
@@ -104,6 +99,11 @@ local function distance(a: string, b: string): number?
     end
     return math.sqrt((x - u) ^ 2 + (y - v) ^ 2 + (z - w) ^ 2)
 end
+
+-- What is said instead when somebody was under arrest.
+local ARRESTED: { [string]: string } = {
+    ["stop.let_go"] = "arrest.freed", ["stop.gone"] = "arrest.gone", ["stop.too_far"] = "arrest.too_far",
+}
 
 -- at_once: no more ticks will come to see the car off. by_you: you let the driver go, nothing else ended it
 local function finish(why: string, values: { [string]: any }?, at_once: boolean?, by_you: boolean?)
@@ -114,10 +114,17 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
     now = nil -- first, so that nothing below can end it twice
     Events.emit("stop.stage", nil)
     Log.info("stop: over, " .. why)
-    Driving.release(s.taken, at_once)
+    local c = s.custody
+    if c ~= nil then
+        Custody.release(c, at_once)
+        why = ARRESTED[why] or why
+        values = values or { name = c.name }
+    else
+        Driving.release(s.taken, at_once)
+    end
     Yield.resume()
     Talk.close()
-    drop_prompt(s)
+    Prompt.drop(s.prompt)
     CaseFile.close(s.case, by_you == true)
     if s.marker ~= nil then
         pcall(GameUI.remove_blip, s.marker)
@@ -141,6 +148,20 @@ local function let_go()
         finish("stop.done", { warning = t(if case.warned then "stop.yes" else "stop.no"), count = #case.cited, sum = sum }, nil, true)
     end
     Events.emit("stop.ended", { warned = case.warned, citations = case.cited })
+end
+
+-- The driver is under arrest from here on, see stop/custody.
+local function arrest(charges: { string })
+    local s = now
+    if s == nil or not s.parked or s.custody ~= nil then
+        return
+    end
+    Prompt.drop(s.prompt)
+    local c = Custody.begin(s.taken, if s.case.papers then s.case.person.name else t("talk.title"), charges)
+    s.custody = c
+    Events.emit("stop.stage", "arrest")
+    Log.info("arrest: for " .. table.concat(charges, ", "))
+    tell("arrest.begin", { name = c.name })
 end
 
 local function begin(me: string)
@@ -175,21 +196,66 @@ local function begin(me: string)
     case.on_act = function()
         CaseFile.acted(case)
     end
-    now = { taken = taken, case = case,
-        parked = false, marker = nil, prompt = nil, check = CHECK_S, mark = 0, prompt_wait = 0, away = 0 }
+    case.on_arrest = arrest
+    now = { taken = taken, case = case, parked = false, marker = nil, prompt = Prompt.new(), custody = nil, sure = 0,
+        check = CHECK_S, mark = 0, away = 0 }
     CaseFile.stopped(case, who, taken.car_model, taken.car)
     Events.emit("stop.stage", "pulling_over")
     tell(if limit ~= nil then "stop.pulling_over.over" else "stop.pulling_over", { mph = mph, limit = limit, key = Keybinds.label("stop", State.now.pad) })
 end
 
+-- With somebody under arrest the key asks once more: they would be free.
+local function sure(s: Current): boolean
+    local c = s.custody
+    if c == nil then
+        return true
+    elseif Custody.moving(c) then
+        tell("arrest.moving", { name = c.name })
+        return false
+    elseif s.sure > 0 then
+        return true
+    end
+    s.sure = SURE_S
+    tell("arrest.sure", { name = c.name, key = Keybinds.label("stop", State.now.pad) })
+    return false
+end
+
 local function on_key()
     local me = player.ped
-    if now ~= nil then
+    local s = now
+    if s ~= nil then
+        if not sure(s) then
+            return
+        end
         let_go()
     elseif not duty.on then
         tell("car.off_duty")
     elseif me ~= nil and player.visible and not Native.is_dead(me) then
         begin(me)
+    end
+end
+
+local function put_marker(s: Current, x: number, y: number, z: number, text: string)
+    local id, err = GameUI.blip({ coords = { x = x, y = y, z = z }, style = WAYPOINT, color = COLOR, text = text })
+    if id == nil then
+        id, err = GameUI.blip({ coords = { x = x, y = y, z = z }, style = WAYPOINT, color = COLOR }) -- no text hook
+    end
+    if id == nil then
+        Log.once("stop.marker", "stop: no marker: " .. tostring(err))
+    end
+    s.marker = id
+end
+
+-- With a prisoner in your car the marker shows the nearest station.
+local function mark_station(s: Current)
+    if s.marker ~= nil then
+        pcall(GameUI.remove_blip, s.marker)
+        s.marker = nil
+    end
+    local x, y = Native.position(s.taken.driver)
+    local place = if x ~= nil and y ~= nil then Places.nearest(x, y) else nil
+    if place ~= nil then
+        put_marker(s, place.x, place.y, place.z, t("arrest.marker"))
     end
 end
 
@@ -205,14 +271,7 @@ local function mark(s: Current, dt: number)
         return
     end
     if s.marker == nil then
-        local id, err = GameUI.blip({ coords = { x = x, y = y, z = z }, style = WAYPOINT, color = COLOR, text = t("stop.marker") })
-        if id == nil then
-            id, err = GameUI.blip({ coords = { x = x, y = y, z = z }, style = WAYPOINT, color = COLOR }) -- no text hook
-        end
-        if id == nil then
-            Log.once("stop.marker", "stop: no marker: " .. tostring(err))
-        end
-        s.marker = id
+        put_marker(s, x, y, z, t("stop.marker"))
     else
         Native.call("MAP::SET_BLIP_COORDS", "i32,v3->b", s.marker, x, y, z)
     end
@@ -220,26 +279,45 @@ end
 
 -- TALK over the driver, while you stand next to them on foot. They open the window when you come up.
 local function offer_talk(s: Current, me: string, far: number?, dt: number)
-    s.prompt_wait = math.max(0, s.prompt_wait - dt)
     if Talk.is_on() or far == nil or far > TALK_M or Native.vehicle(me) ~= nil then
-        drop_prompt(s)
+        Prompt.drop(s.prompt)
         return
     end
-    if s.prompt_wait > 0 or (s.prompt ~= nil and s.prompt:exists()) then
-        return
-    end
-    drop_prompt(s)
     Driving.window(s.taken, true)
-    local handle, err = GameUI.prompt_on(s.taken.driver, t("stop.talk"), { x = 0, y = 0, z = 1 }, function()
-        if now == s and not Talk.is_on() then
+    Prompt.offer(s.prompt, s.taken.driver, t("stop.talk"), dt, function()
+        if now == s and s.custody == nil and not Talk.is_on() then
             Talk.start(s.case, let_go)
         end
     end)
-    if handle == nil then
-        s.prompt_wait = PROMPT_AGAIN_S
-        Log.once("stop.prompt", "stop: no prompt at the driver: " .. tostring(err))
+end
+
+local function booked(s: Current, c: Custody.Custody)
+    local names = {}
+    for _, id in c.charges do
+        local offense = Person.offense(id)
+        table.insert(names, if offense ~= nil then offense.name else id)
     end
-    s.prompt = handle
+    s.case.charges = c.charges
+    finish("arrest.booked", { name = c.name, charges = table.concat(names, ", ") }, nil, true)
+    Events.emit("stop.booked", { charges = c.charges })
+end
+
+local function hold_prisoner(s: Current, c: Custody.Custody, me: string, dt: number)
+    s.sure = math.max(0, s.sure - dt)
+    local result = Custody.tick(c, me, distance(me, s.taken.driver) or math.huge, dt)
+    if result == "aboard" then
+        Driving.leave_car(s.taken)
+        Yield.resume() -- on the way to the station the traffic makes way again
+        mark_station(s)
+        Events.emit("stop.stage", "transport")
+    elseif result == "stuck" then
+        Custody.cancel(c)
+        s.custody = nil
+        Events.emit("stop.stage", "parked")
+        tell("arrest.stuck", { name = c.name })
+    elseif result == "booked" then
+        booked(s, c)
+    end
 end
 
 -- What ends a stop by itself. nil = go on.
@@ -274,7 +352,8 @@ function Stop.tick(dt: number)
     if s == nil then
         return
     end
-    if Driving.lost(s.taken) ~= nil then -- every tick: nothing below may ask about a car that is gone
+    local c = s.custody
+    if (if c ~= nil then Custody.lost(c) else Driving.lost(s.taken) ~= nil) then -- every tick: nothing below may ask about a car that is gone
         finish("stop.gone")
         return
     end
@@ -287,6 +366,12 @@ function Stop.tick(dt: number)
             finish(why)
             return
         end
+    end
+    if c ~= nil then
+        if me ~= nil then
+            hold_prisoner(s, c, me, dt)
+        end
+        return
     end
     mark(s, dt)
     if s.parked then

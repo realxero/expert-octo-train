@@ -45,6 +45,7 @@ local MAKE_M = 50 -- from the place, when its people are made
 local THERE_M = 30 -- from the people, when you have arrived
 local TALK_M, LEAVE_TALK_M = 3, 6
 local LEFT_M, LEFT_S = 200, 8 -- you drove off again
+local SHOT_M = 60 -- closer than this the people hear your shots
 local SURE_S = 6 -- to press the key a second time, which gives the call up
 local MILE_M = 1609
 local COLOR, WAYPOINT = 0x333FC632, 0x85C4987B -- as the marker of the traffic stop
@@ -61,6 +62,7 @@ type Now = {
     staged: boolean,
     marker: number?,
     route: boolean,
+    shots: boolean, -- they run from you
     prompt: Prompt.Prompt,
     check: number,
     away: number,
@@ -212,7 +214,7 @@ local function clean_up()
     stop_route(n)
     unmark(n)
     if n.group ~= nil then
-        People.release(n.group)
+        People.release(n.group, if n.shots then player.ped else nil)
     end
     if n.things ~= nil then
         Things.release(n.things)
@@ -246,7 +248,7 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
             return
         end
         local place = list[math.random(math.min(CLOSEST, #list))]
-        local n: Now = { token = e.token, call = call, place = place, case = nil, group = nil, things = nil, staged = false, marker = nil, route = false,
+        local n: Now = { token = e.token, call = call, place = place, case = nil, group = nil, things = nil, staged = false, marker = nil, route = false, shots = false,
             prompt = Prompt.new(), check = 0, away = 0, sure = 0 }
         now, last = n, call.id
         set_stage(n, "offered")
@@ -279,7 +281,7 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
         tell("call.on_scene", nil, true)
     else -- it is over
         clean_up()
-        local id = if e.state == "resolved" or e.reason == nil then nil else ENDED[e.reason]
+        local id = if e.state == "resolved" or e.reason == nil then nil elseif n.shots then "call.shots" else ENDED[e.reason]
         if id ~= nil then
             tell(id)
         end
@@ -443,6 +445,14 @@ local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
             cancel("scene_unavailable")
             return
         elseif made ~= "ready" then
+            return
+        end
+        local ok, shooting = Native.call("PED::IS_PED_SHOOTING", "h->b", me)
+        local x, y = Native.position(People.of(g, scenes[n.call.id].subject) or "")
+        if ok and shooting == true and x ~= nil and y ~= nil and (far_from(x, y) or math.huge) <= SHOT_M then
+            Log.info("calls: shots, the people run")
+            n.shots = true
+            cancel("entity_lost")
             return
         end
         if not n.staged and n.case ~= nil then

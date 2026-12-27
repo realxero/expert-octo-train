@@ -43,6 +43,8 @@ Native.call = function(name, _, ...)
     if name == "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then
         buffer.writef32(a[4], 0, world.ground + (if world.slope then a[1] * 0.3 % 1.9 else 0))
         return true, true
+    elseif name == "PED::IS_PED_SHOOTING" then return true, world.shooting == true
+    elseif name == "TASK::TASK_FLEE_PED" then o.runs = a[2]
     elseif name == "PATH::IS_POINT_ON_ROAD" then return true, world.road
     elseif name == "INTERIOR::GET_INTERIOR_AT_COORDS" then return true, if world.room ~= nil and world.room(a[1], a[2]) then 7 else 0
     elseif name == "INTERIOR::IS_COLLISION_MARKED_OUTSIDE" then return true, false
@@ -145,7 +147,7 @@ Calls.start()
 local real = table.clone(Places)
 local function offer(kind)
     table.clear(told); table.clear(spoken); table.clear(world.people); table.clear(world.things); prompt = nil
-    world.room, world.stand, world.slope, world.tilt, world.taken = nil, nil, false, false, nil
+    world.room, world.stand, world.slope, world.tilt, world.taken, world.shooting = nil, nil, false, false, nil, false
     world.wall, world.no_things, world.physics, world.absent, world.collision = false, false, true, nil, true
     world.car, world.dead, world.road, world.busy, world.never, world.ground = CAR, false, false, 0, false, 3
     table.clear(Places)
@@ -391,6 +393,24 @@ T.test("calls: with room for one car only, the one that was hit stands there", f
     T.equal(cars[1].broken, 5)
     T.truthy(cars[1].visible and not cars[1].tilted)
     Calls.stop("reload")
+end)
+
+T.test("calls: a shot near the people makes them run and ends the call", function()
+    local place = offer("shopping_center")
+    arrive(place)
+    world.car = nil
+    local _, one = anybody()
+    world.me = { x = one.x + 0.5, y = one.y, z = 4 }
+    run(0.6)
+    T.truthy(prompt ~= nil and not prompt.gone)
+    world.shooting = true
+    run(0.1)
+    world.shooting = false
+    T.truthy(was("call.shots")); T.equal(was("call.lost"), false)
+    local n = 0
+    for _, o in world.people do T.equal(o.runs, ME); n += 1 end
+    T.equal(n, 2)
+    clean()
 end)
 
 T.test("calls: a second bag only when it was a mix-up, standing on the ground", function()

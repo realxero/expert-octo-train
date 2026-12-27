@@ -165,7 +165,7 @@ local function snapshot(): Hud.Snapshot?
         siren = if now.lights.siren then "on" else "off",
         direction = SIDES[now.lights.yellow],
         stopActive = stage ~= nil or call ~= nil,
-        stopTitle = if stage == nil and call ~= nil then t("panel.call") else nil,
+        stopTitle = if stage == nil and call ~= nil then t(if call == "offered" then "panel.call.new" else "panel.call") else nil,
         stopStage = if stage == nil then call_stage(call) elseif Talk.is_on() then t("panel.stage.talking")
             elseif stage == "parked" then t("panel.stage.parked")
             elseif stage == "arrest" then t("panel.stage.arrest")

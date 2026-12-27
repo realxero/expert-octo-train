@@ -246,8 +246,8 @@ function People.look_at(ped: string, me: string)
     Native.call("TASK::TASK_TURN_PED_TO_FACE_ENTITY", "h,h,i32,f32,f32,f32->", ped, me, -1, 0, 0, 0)
 end
 
--- They walk on as the game likes. Also in the middle of making them.
-function People.release(g: Group)
+-- They walk on as the game likes, or run from somebody. Also in the middle of making them.
+function People.release(g: Group, from: string?)
     if g.step == "load" or g.step == "find" or g.step == "settle" then
         Native.call("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", g.list[g.at].model)
     end
@@ -261,6 +261,9 @@ function People.release(g: Group)
                 Native.call("TASK::CLEAR_PED_TASKS", "h,b->", ped, true)
             end
             Native.let_go(ped)
+            if from ~= nil and not Native.is_dead(ped) then -- as Leonida First Responder's suspects run (suspects/foot.luau)
+                Native.call("TASK::TASK_FLEE_PED", "h,h,i32,u64->", ped, from, 0, 0)
+            end
         end
     end
     go(g, "failed")

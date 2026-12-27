@@ -5,10 +5,13 @@ local Content = {}
 export type Range = { min: number, max: number }
 export type Ranges = { fine: Range, points: Range, suspension_days: Range, probation_days: Range, jail_days: Range }
 export type Line = { id: string, situation: string, text_en: string }
-export type Offense = { id: string, code: number, severity: string, road: boolean, citation: boolean, arrest: boolean, lesser: string? }
+export type Offense = { id: string, code: number, severity: string, rank: number, road: boolean, parking: boolean,
+    suspend_infraction: boolean, serious_driving: boolean, citation: boolean, arrest: boolean, lesser: string?,
+    weights: {[string]: number}, advice: string }
 export type Model = {
     revision: number, delay: Range, chances: {number}, weights: {[string]: number},
     paid: number, plea: number, deal: number, miss: number, warrant: number, repeat_fraction: number,
+    repeat_source_fraction: number, strong_score: number, suspension: {[string]: number},
     sentences: {[string]: Ranges}, by_id: {[string]: Offense}, by_code: {[number]: Offense},
     lines: {[string]: {Line}},
 }
@@ -16,7 +19,14 @@ local ranks: {[string]: number} = { infraction = 1, misdemeanor = 2, felony = 3 
 local sources = {"observation", "record", "measurement", "witness", "photo", "admission", "roadside", "breath",
     "pat_down", "search_person", "search_vehicle", "plain_view"}
 local groups = {"filed", "court_date", "paid", "guilty_plea", "plea_deal", "guilty", "not_guilty", "dismissed",
-    "note_excluded", "note_improper", "note_weak", "note_strong", "warrant"}
+    "note_excluded", "note_improper", "note_weak", "note_strong", "warrant", "guilty_absent",
+    "note_won_strong", "note_won_thin", "note_lost_thin", "note_lost_strong",
+    "advice_speed", "advice_dui", "advice_documents", "advice_traffic", "advice_property", "advice_witness", "advice_item", "advice_general"}
+local suspensionGroups = {"repeat_infraction", "first_misdemeanor", "first_serious_driving", "repeat_misdemeanor", "felony"}
+local adviceGroups: {[string]: boolean} = {}
+for _, group in ipairs(groups) do
+    if string.sub(group, 1, 7) == "advice_" then adviceGroups[group] = true end
+end
 
 function Content.integer(v: any, lo: number, hi: number): boolean
     return type(v) == "number" and v >= lo and v <= hi and v % 1 == 0
@@ -91,11 +101,14 @@ local function build(data: any, offenseRows: any): Model
         and d.paid > 0 and d.guilty_plea > 0 and d.plea_deal > 0
         and d.paid + d.guilty_plea < 1 and d.guilty_plea + d.plea_deal < 1, "invalid disposition weights")
     assert(probability(data.miss_chance) and probability(data.warrant_chance)
-        and probability(data.repeat_fraction) and data.repeat_fraction > 0, "invalid court probability")
+        and probability(data.repeat_fraction) and data.repeat_fraction > 0
+        and probability(data.repeat_source_fraction) and data.repeat_source_fraction > 0 and data.repeat_source_fraction < 1
+        and Content.integer(data.strong_score, 1, 8), "invalid court probability")
     local model: Model = {
         revision = data.rules_version, delay = range(data.court_delay_days, 1, 365), chances = copied, weights = {},
         paid = d.paid, plea = d.guilty_plea, deal = d.plea_deal, miss = data.miss_chance,
         warrant = data.warrant_chance, repeat_fraction = data.repeat_fraction,
+        repeat_source_fraction = data.repeat_source_fraction, strong_score = data.strong_score, suspension = {},
         sentences = {}, by_id = {}, by_code = {}, lines = {},
     }
     assert(type(data.evidence_weights) == "table", "missing evidence weights")
@@ -109,6 +122,11 @@ local function build(data: any, offenseRows: any): Model
     for key in pairs(data.evidence_weights) do
         n += 1
         assert(n <= #sources and model.weights[key] ~= nil, "unknown evidence source")
+    end
+    assert(type(data.suspension_chance) == "table", "missing suspension chances")
+    for _, key in ipairs(suspensionGroups) do
+        assert(probability(data.suspension_chance[key]), "invalid suspension chance: " .. key)
+        model.suspension[key] = data.suspension_chance[key]
     end
     assert(type(data.sentences) == "table", "missing sentences")
     for kind in pairs(ranks) do model.sentences[kind] = ranges(data.sentences[kind]) end
@@ -133,9 +151,24 @@ local function build(data: any, offenseRows: any): Model
         local citation, arrest = enforcement(o)
         assert(citation or arrest, "offense cannot be filed")
         assert(not arrest or o.severity ~= "infraction", "infraction cannot authorize arrest")
-        local entry: Offense = {id = row.id, code = row.code, severity = o.severity,
-            road = o.category == "moving" or o.category == "impaired" or o.category == "documents",
-            citation = citation, arrest = arrest, lesser = row.lesser}
+        local weights = table.clone(model.weights)
+        if row.weights ~= nil then
+            assert(type(row.weights) == "table", "invalid offense weights")
+            local count = 0
+            for key, value in pairs(row.weights) do
+                count += 1
+                assert(count <= #sources and weights[key] ~= nil and Content.integer(value, 1, 8), "invalid offense weight")
+                weights[key] = value
+            end
+        end
+        assert(weights.roadside >= weights.breath, "aggregate DUI finding must not lose strength")
+        assert(type(row.advice) == "string" and adviceGroups["advice_" .. row.advice], "invalid offense advice")
+        local parking = row.id == "lfr.offense.illegal_parking"
+        local entry: Offense = {id = row.id, code = row.code, severity = o.severity, rank = ranks[o.severity],
+            road = not parking and (o.category == "moving" or o.category == "impaired" or o.category == "documents"),
+            parking = parking, suspend_infraction = not parking and (o.category == "moving" or o.category == "impaired"),
+            serious_driving = row.id == "lfr.offense.dui" or row.id == "lfr.offense.reckless_driving" or row.id == "lfr.offense.street_racing",
+            citation = citation, arrest = arrest, lesser = row.lesser, weights = weights, advice = "advice_" .. row.advice}
         model.by_id[entry.id], model.by_code[entry.code] = entry, entry
     end
     for id in pairs(catalog) do assert(model.by_id[id] ~= nil, "missing permanent code: " .. id) end
@@ -149,7 +182,7 @@ local function build(data: any, offenseRows: any): Model
     end
     for _, group in ipairs(groups) do model.lines[group] = {} end
     local seen: {[string]: boolean} = {}
-    for _, line in ipairs(array(data.lines, 64, "lines")) do
+    for _, line in ipairs(array(data.lines, 128, "lines")) do
         assert(type(line) == "table" and type(line.situation) == "string" and model.lines[line.situation] ~= nil, "invalid line group")
         local prefix = "lfr.court." .. line.situation .. "."
         assert(type(line.id) == "string" and #line.id <= 80 and string.sub(line.id, 1, #prefix) == prefix
@@ -160,7 +193,18 @@ local function build(data: any, offenseRows: any): Model
         seen[line.id] = true
         table.insert(model.lines[line.situation], {id = line.id, situation = line.situation, text_en = t})
     end
-    for _, group in ipairs(groups) do assert(#model.lines[group] >= 2, "missing line variants: " .. group) end
+    for _, group in ipairs(groups) do assert(#model.lines[group] >= 4, "missing line variants: " .. group) end
+    -- Bound the combined feedback text without constructing every possible pair.
+    local longestAdvice, longestNote = 0, 0
+    for group, lines in pairs(model.lines) do
+        for _, line in ipairs(lines) do
+            if adviceGroups[group] then longestAdvice = math.max(longestAdvice, #line.text_en)
+            elseif group == "note_excluded" or string.sub(group, 1, 9) == "note_won_" or string.sub(group, 1, 10) == "note_lost_" then
+                longestNote = math.max(longestNote, #line.text_en)
+            end
+        end
+    end
+    assert(longestAdvice + longestNote + 1 <= 160, "combined feedback too long")
     return model
 end
 
@@ -173,6 +217,15 @@ end
 function Content.line(model: Model, group: string, variant: number): Line
     local rows = model.lines[group]
     return table.clone(rows[variant % #rows + 1])
+end
+
+-- The two permanent line IDs form a stable ID for the combined spoken note.
+function Content.note(model: Model, group: string, advice: string, variant: number): Line
+    local line = Content.line(model, group, variant)
+    local tip = Content.line(model, advice, math.floor(variant / 4))
+    line.id ..= "." .. string.sub(tip.id, #"lfr.court." + 1)
+    line.text_en ..= " " .. tip.text_en
+    return line
 end
 
 return Content

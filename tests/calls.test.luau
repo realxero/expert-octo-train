@@ -99,6 +99,7 @@ local function run(s)
         if i % 20 == 0 then T.wait(1) end
     end
 end
+local function anybody() for h, o in world.people do if not o.gator then return h, o end end return nil, nil end
 local function ours() local n = 0 for _, o in world.people do if o.ours and not o.gator then n += 1 end end return n end
 local function things(kind)
     local out = {}
@@ -141,7 +142,7 @@ local function arrive(place)
     T.equal(now.call.stage, "en_route")
     world.me = { x = place.x + 45, y = place.y, z = 4 }
     run(5)
-    local _, one = next(world.people)
+    local _, one = anybody()
     world.me = { x = one.x + 20, y = one.y, z = 4 }
     run(0.5)
     T.equal(now.call.stage, "on_scene")
@@ -427,11 +428,11 @@ end)
 
 T.test("calls: somebody dies or vanishes, you die, the shift ends", function()
     local place = offer("drive_through"); arrive(place)
-    local _, one = next(world.people); one.dead = true
+    local _, one = anybody(); one.dead = true
     run(0.1); T.truthy(was("call.lost")); clean()
 
     place = offer("drive_through"); arrive(place)
-    world.people[next(world.people)] = nil
+    world.people[anybody()] = nil
     run(0.1); T.truthy(was("call.lost")); clean()
 
     place = offer("drive_through"); arrive(place)

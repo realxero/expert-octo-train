@@ -30,7 +30,7 @@ local STUCK_S, STUCK_M = 1, 0.1 -- nobody comes any closer
 local BY_CAR_M, FRONT_M, BACK_M = 4, 1, -1.5 -- the driver stands next to the car, and how far along it they may stay
 local AT_CAR_M = 0.6 -- close enough to lean on it
 local SLIDE_M = 0.6 -- the last bit to the exact place, while everybody turns
-local HEAD, HAND = vise.joaat("SKEL_Head"), vise.joaat("SKEL_R_Hand")
+local HEAD, HAND, LEFT_HAND = vise.joaat("SKEL_Head"), vise.joaat("SKEL_R_Hand"), vise.joaat("SKEL_L_Hand")
 local AT_WINDOW_M, FACE_M = 0.25, 0.2 -- in front of the car, and ahead of the driver's head: there their mouth is
 local HIGH_M = 0.9 -- a head this far above your middle: a truck, nobody reaches that from the road
 local LOOK_AT = 0.45 -- of the step: your hand is out then, and the log gets how far it is from their head
@@ -161,6 +161,10 @@ function Acting.start(name: string, me: string, driver: string, car: string, car
         name = if ok and male == false then "person_woman" else name
     end
     local steps = Scenes[name]
+    local window = if steps ~= nil and not outside then steps[1].window else nil
+    if window ~= nil then
+        name, steps = window, Scenes[window]
+    end
     if steps == nil or not Settings.get("check_animation") or Native.vehicle(me) ~= nil then
         done()
         return
@@ -420,7 +424,7 @@ end
 
 local function measure(s: Scene)
     s.measured = true
-    local x, y, z = bone_at(s.me, HAND)
+    local x, y, z = bone_at(s.me, if s.steps[s.at].fingers then LEFT_HAND else HAND)
     local u, v, w = bone_at(s.driver, HEAD)
     if x ~= nil and y ~= nil and z ~= nil and u ~= nil and v ~= nil and w ~= nil then
         Log.info(string.format("stop: scene %s, your hand is %.2f m from their head, %.2f m higher, you stand %.2f m apart", s.name,
@@ -467,7 +471,7 @@ local function stand(s: Scene)
         end
     end
     if step.prop ~= nil then
-        s.thing = InHand.new(step.prop, s.me, step.grip)
+        s.thing = InHand.new(step.prop, s.me, step.grip, step.fingers)
     end
     go(s, "stands")
 end

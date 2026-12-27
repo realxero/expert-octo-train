@@ -139,7 +139,7 @@ local function test(k: Checks, id: string, name: string, title: string, stage: S
     if r.status == "refused" then
         result()
     else
-        stage.play(id, result)
+        stage.play(if id == "eye" and r.result == "clues_present" then "eye_signs" else id, result)
     end
 end
 

@@ -94,7 +94,7 @@ Native.call = function(name, _, ...)
     elseif name == "OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then
         local h = things[THING]
         return true, if h and h.model == a[5] and math.abs(h.x - a[1]) < a[4] then THING else nil
-    elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then o.on, o.turn = a[2], a[7]
+    elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then o.on, o.bone, o.turn, o.up = a[2], a[3], a[7], a[8]
     elseif name == "TASK::_CUFF_PED" then o.pose = true
     elseif name == "TASK::UNCUFF_PED" then o.pose = nil
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, o.v
@@ -121,7 +121,8 @@ Native.call = function(name, _, ...)
         if not o.clumsy then local car = things[a[2]]; o.x, o.y = car.x + a[3], car.y + a[4] end -- cars here point along y
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" then return true, a[2] - o.x, a[3] - o.y, 0
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then return true, o.x + a[2], o.y + a[3], o.z or 0
-    elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, if o.bones then 7 else -1
+    elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then
+        return true, if not o.bones or (o.no_tips and (a[2] == vise.joaat("SKEL_L_Finger02") or a[2] == vise.joaat("SKEL_L_Finger12"))) then -1 else 7
     elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" then local x, y, z = Native.position(a[1]); return true, x + o.bones, y - 0.3, z + 0.5
     elseif name == "VEHICLE::_DOES_VEHICLE_HAVE_DOOR" then return true, not o.doorless and a[2] ~= o.lacks
     elseif name == "VEHICLE::SET_VEHICLE_DOOR_OPEN" then if a[4] or not o.stiff then o.door = a[2] end
@@ -1294,15 +1295,40 @@ end)
 
 T.test("acting: next to the car you stand exactly as far away as the hand needs, wherever the walk ended", function()
     for _, gap in { 0.5, 1, 1.4 } do
-        for what, near in { ["Breath test"] = 0.8, ["Eye test"] = 1.1 } do
+        for what, near in { ["Breath test"] = 0.8, ["Eye test"] = 1.3 } do
             game_has(true); out_there("sober"); local me, them = things[ME], things[DRIVER]
-            me.x, me.y, me.bones = them.x - gap, them.y, 0.5; tap(what); run(3); T.equal(me.clip, OFFICER_ACTS)
+            me.x, me.y, me.bones = them.x - gap, them.y, 0.5; tap(what); run(3); T.equal(me.clip, if what == "Eye test" then 0x8FDBFD98 else OFFICER_ACTS)
             T.near(math.sqrt((me.x - them.x) ^ 2 + (me.y - them.y) ^ 2), near, 0.011); T.near(me.hx * (them.x - me.x), near, 0.02)
-            T.near(things[THING].turn, if what == "Eye test" then math.pi / 2 else 0, 0.001) -- radians
+            T.near(things[THING].turn, 0, 0.001) -- the turn around x
             run(20); calm(); pick("Back"); pick("Let the driver go"); run(6); clean()
         end
     end
     game_has(false)
+end)
+
+T.test("acting: the eye test next to the car is the game's own, with a pencil upright between two fingers", function()
+    for profile, theirs in { sober = false, alcohol_over_limit = 0x896CCB74 } :: { [string]: any } do
+        for _, tips in { true, false } do
+            game_has(true); out_there(profile, if theirs then { signs = true, fails = true } else nil); local me, them = things[ME], things[DRIVER]
+            me.bones, me.no_tips = 0.5, not tips
+            tap("Eye test"); run(3)
+            local signs = them.clip ~= nil
+            T.equal(me.clip, 0x8FDBFD98); T.equal(them.clip, theirs or nil)
+            local pencil = things[THING]
+            T.equal(pencil.model, "0xCB62B6984BBE7C87"); T.equal(pencil.on, ME) -- vise-validate: model-hash
+            T.equal(pencil.bone, if tips then -1 else 7); T.near(pencil.up, -math.pi / 2, 0.001)
+            local puts = count("ENTITY::ATTACH_ENTITY_TO_ENTITY"); run(1)
+            T.equal(count("ENTITY::ATTACH_ENTITY_TO_ENTITY") > puts, tips) -- it follows the fingers
+            run(7); calm(); T.truthy(row(if signs then "Eye test: signs found" else "Eye test: nothing unusual"))
+            me.no_tips = nil; pick("Back"); pick("Let the driver go"); run(6); clean()
+        end
+    end
+    -- sitting, or a game without that scene: the light
+    game_has(true); open_checks("sober"); things[ME].bones = 0.5; tap("Eye test"); run(3)
+    T.equal(things[ME].clip, OFFICER_ACTS); T.equal(things[THING].model, "0x3D08DE09C214409C") -- vise-validate: model-hash
+    run(6); calm(); pick("Back"); pick("Let the driver go"); run(5); clean()
+    game_has(true); out_there("sober"); anim.lacks = 0x8815E94B; tap("Eye test"); run(3); T.equal(things[ME].clip, OFFICER_ACTS)
+    run(6); anim.lacks = nil; calm(); pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
 end)
 
 T.test("acting: at the window you stand right in front of the driver's face, unless that is not possible", function()

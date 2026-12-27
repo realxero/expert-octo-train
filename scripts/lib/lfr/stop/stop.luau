@@ -24,6 +24,7 @@ local Prompt = require("lfr/stop/prompt")
 local Radar = require("lfr/stop/radar")
 local Talk = require("lfr/stop/talk")
 local Target = require("lfr/stop/target")
+local Window = require("lfr/stop/window")
 local Yield = require("lfr/stop/yield")
 local GameUI = require("game_ui")
 
@@ -277,7 +278,7 @@ local function mark(s: Current, dt: number)
     end
 end
 
--- TALK over the driver, while you stand next to them on foot. They open the window when you come up.
+-- TALK over the driver, or at the door of a truck, while you stand next to them on foot. They open the window when you come up.
 local function offer_talk(s: Current, me: string, far: number?, dt: number)
     if Talk.is_on() or far == nil or far > TALK_M or Native.vehicle(me) ~= nil then
         Prompt.drop(s.prompt)
@@ -288,7 +289,7 @@ local function offer_talk(s: Current, me: string, far: number?, dt: number)
         if now == s and s.custody == nil and not Talk.is_on() then
             Talk.start(s.case, let_go)
         end
-    end)
+    end, function() return Window.spot(s.taken.car, s.taken.driver, s.taken.car_model) end)
 end
 
 local function booked(s: Current, c: Custody.Custody)

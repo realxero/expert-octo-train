@@ -40,6 +40,7 @@ S	ˈɛs
 Stand by while I check the registration.	stˈænd bI wˌIl ˌI ʧˈɛk ðə ɹˌɛʤəstɹˈAʃən.
 Stand by.	stˈænd bˈI.
 T	tˈi
+There is no insurance on file.	ðˌɛɹ ɪz nˈO ɪnʃˈʊɹəns ˌɔn fˈIl.
 U	jˈu
 USCG	jˌuˌɛssˌiʤˈi
 V	vˈi
@@ -79,6 +80,7 @@ are	ˌɑɹ
 arguing	ˈɑɹɡjuɪŋ
 ariel	ˈɛɹiəl
 arrest	əɹˈɛst
+arrests	əɹˈɛsts
 as	æz
 assigned	əsˈInd
 assignment	əsˈInmənt
@@ -124,6 +126,7 @@ chacey's	kˈAsˌIz
 check	ʧˈɛk
 checking	ʧˈɛkɪŋ
 checks	ʧˈɛks
+citations	sItˈAʃənz
 clear	klˈɪɹ
 cleared	klˈɪɹd
 closed	klˈOzd
@@ -160,16 +163,20 @@ driver	dɹˈIvəɹ
 driver's	dɹˈIvəɹz
 driveway	dɹˈIvwˌA
 duty	dˈuTi
+earlier	ˈɜɹliəɹ
 eight	ˈAt
 eighteen	ˌAtˈin
 eighty	ˈATi
 eleven	əlˈɛvᵊn
 ellison	əlˈIsᵊn
+else	ˈɛls
 emerson	əmˈɜɹsᵊn
 en	ˈɛn
 entry	ˈɛntɹi
+expired	ɪkspˈIəɹd
 fifteen	fˌɪftˈin
 fifty	fˈɪfti
+file	fˈIl
 find	fˈInd
 five	fˈIv
 flags	flˈæɡz
@@ -209,6 +216,7 @@ ibarra	ɪbˈɑɹə
 identity	IdˈɛntəTi
 in	ɪn
 inflatable	ɪnflˈATəbᵊl
+insurance	ɪnʃˈʊɹəns
 is	ɪz
 issuing	ˈɪʃjuɪŋ
 it	ɪt
@@ -266,6 +274,7 @@ ninety	nˈIndi
 no	nˈO
 nobody	nˈObˌɑdi
 noel	nOˈɛl
+nothing	nˈʌθɪŋ
 now	nˈW
 ocean	ˈOʃən
 of	ʌv
@@ -301,6 +310,7 @@ ready	ɹˈɛdi
 recalled	ɹəkˈɔld
 received	ɹəsˈivd
 reese	ɹˈis
+registered	ɹˈɛʤəstəɹd
 registration	ɹˌɛʤəstɹˈAʃən
 remains	ɹəmˈAnz
 report	ɹəpˈɔɹt
@@ -350,6 +360,7 @@ status	stˈATəs
 still	stˈɪl
 stolen	stˈOlən
 stop	stˈɑp
+stops	stˈɑps
 store	stˈɔɹ
 street	stɹˈit
 supermarket	sˈupəɹmˌɑɹkət

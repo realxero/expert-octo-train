@@ -27,11 +27,14 @@ export type Known = {
     record: string?,
     car: string?, car_model: string?, -- the record of the car they were in, and its model
     checks: Checks.Checks?, -- what they carry stays the same when you stop them twice
+    returned: { car: string, registration: string, insurance: string }?, -- what came back when you ran the plate of that car
 }
 
 type Book = typeof(Records.new(Store, vise.time.now, math.random))
 -- The car of this stop before you have talked: nothing is written yet, but its plate can be checked.
 type Ahead = { case: Talk.Case, known: Known, model: string, car: string, parked: boolean, made_up: string? }
+-- A car as the records have it, or as they will.
+export type Car = { id: string?, plate: string, owner_name: string?, registration: string, insurance: string, stolen: string }
 type Open = { stop: string, case: Talk.Case, person: string, car: string? }
 
 local book: Book? = nil
@@ -48,6 +51,15 @@ end
 function CaseFile.current(): { person: string, car: string?, papers: boolean }?
     local o = open
     return if o ~= nil then { person = o.person, car = o.car, papers = o.case.papers } else nil
+end
+
+-- The stop that is on, from the moment the car pulls over.
+function CaseFile.case(): (Talk.Case?, Known?)
+    local a = ahead
+    if a == nil then
+        return nil, nil
+    end
+    return a.case, a.known
 end
 
 function CaseFile.start()
@@ -156,6 +168,11 @@ local function same_car(b: Book, known: Known, car_model: string, on_car: string
     return nil
 end
 
+local function new_car(known: Known, plate: string): Car
+    local p = known.person
+    return { id = nil, plate = plate, owner_name = p.name, registration = p.registration, insurance = p.insurance, stolen = "clear" }
+end
+
 -- A stop begins. car: its handle.
 function CaseFile.stopped(case: Talk.Case, known: Known, car_model: string, car: string)
     ahead = { case = case, known = known, model = car_model, car = car, parked = false, made_up = nil }
@@ -170,7 +187,7 @@ end
 
 -- For the menu: the car of this stop as the records have it, or as they will once you have talked. nil: no stop, or its plate
 -- is not read yet. Only a car that is on record has an id.
-function CaseFile.car(): { id: string?, plate: string, owner_name: string?, registration: string, insurance: string, stolen: string }?
+function CaseFile.car(): Car?
     local b, o, a = book, open, ahead
     if b == nil then
         return nil
@@ -190,11 +207,18 @@ function CaseFile.car(): { id: string?, plate: string, owner_name: string?, regi
     if on_car == nil and a.made_up == nil then
         a.made_up = made_up(b)
     end
-    local plate, p = on_car or a.made_up, a.known.person
-    if plate == nil then
-        return nil
+    local plate = on_car or a.made_up
+    return if plate ~= nil then new_car(a.known, plate) else nil
+end
+
+-- The same for a car you have not stopped, by the plate on it.
+function CaseFile.look_up(known: Known, car_model: string, plate: string): Car
+    local b = book
+    if b == nil then
+        return new_car(known, plate)
     end
-    return { id = nil, plate = plate, owner_name = p.name, registration = p.registration, insurance = p.insurance, stolen = "clear" }
+    b.discardCandidate() -- running a plate is no contact: the next driver may be somebody you know again
+    return same_car(b, known, car_model, plate) or new_car(known, plate)
 end
 
 local function begin(b: Book, known: Known, car_model: string, on_car: string?): (Records.Encounter?, string?)

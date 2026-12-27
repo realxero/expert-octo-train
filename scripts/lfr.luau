@@ -24,7 +24,9 @@ local VERSION = require("lfr/version")
 
 -- Our own menu and HUD. Handlers for drawing are only taken while the script loads.
 local Panel = require("lfr/ui/panel")
+local Cad = require("lfr/cad/cad")
 vise.ui.on_hud(function()
+    Cad.draw(vise.ui) -- first, the HUD stays readable over it
     Panel.draw(vise.ui)
 end)
 
@@ -46,18 +48,23 @@ Runner.add(require("lfr/duty/lamps"))
 Runner.add(require("lfr/duty/lights"))
 Runner.add(require("lfr/duty/siren"))
 Runner.add(require("lfr/voice/voice")) -- before the panel, which asks who is still speaking
+Runner.add(require("lfr/duty/handheld")) -- after the voices, it waits until all is said
 Runner.add(require("lfr/duty/glow"))
 Runner.add(require("lfr/duty/arrow"))
 Runner.add(require("lfr/duty/travel"))
 Runner.add(require("lfr/stop/yield"))
 Runner.add(require("lfr/stop/radar"))
 Runner.add(require("lfr/stop/stop"))
+Runner.add(require("lfr/stop/lookup"))
 Runner.add(require("lfr/calls/calls"))
 Runner.add(require("lfr/ui/f4_menu"))
 Runner.add(Panel)
+Runner.add(Cad) -- after the menu, which can open it
 Runner.add({ name = "keybinds", tick = function(dt: number) -- last, so every module already listens
     if Panel.has_buttons() then
         Keybinds.tick_quiet("menu")
+    elseif Cad.has_buttons() then
+        Keybinds.tick_quiet("computer")
     else
         Keybinds.tick(dt)
     end

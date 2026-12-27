@@ -26,6 +26,7 @@ local Personalities = require("lfr/data/personalities")
 local Agencies = require("lfr/data/agencies")
 local Native = require("lfr/world/native")
 local CaseFile = require("lfr/stop/case_file")
+local Lookup = require("lfr/stop/lookup")
 local Person = require("lfr/stop/person")
 local Prompt = require("lfr/stop/prompt")
 local Interview = require("lfr/calls/interview")
@@ -203,6 +204,7 @@ local function clean_up()
     now = nil -- first, so that nothing below can end it twice
     shared.stage, shared.title, shared.with = nil, nil, nil
     Interview.close()
+    Lookup.hold(nil)
     if n == nil then
         return
     end

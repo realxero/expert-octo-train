@@ -46,6 +46,7 @@ export type Case = {
     checks: Checks.Checks?, -- the tests and searches
     out: boolean, -- the driver stands next to the car
     on_out: (() -> ())?, -- you tell them to step out. The talk is over by then
+    ran: { [string]: boolean }, -- "plate", "name": what you have run by computer or radio
     resume: string?, -- the page to open the next talk on
 }
 
@@ -60,7 +61,7 @@ local at = 1 -- the row to stand on
 function Talk.new_case(person: Types.Person, seen: { string }): Case
     return { person = person, reason = seen[1], chosen = nil, found = table.clone(seen), met = false, papers = false, warned = false,
         warned_for = nil, cited = {}, charges = {}, said = 0, friendly = 0, again = nil, before = nil, on_meet = nil, on_act = nil,
-        on_arrest = nil, checks = nil, out = false, on_out = nil, resume = nil }
+        on_arrest = nil, checks = nil, out = false, on_out = nil, ran = {}, resume = nil }
 end
 
 local function learn(c: Case, ids: { string })
@@ -199,22 +200,62 @@ local function arrest(c: Case, offenses: { Types.Offense })
     end
 end
 
+-- What a check shows is worse than what the missing card showed, and takes its place.
+local LESS: { [string]: string } = {
+    ["lfr.offense.no_license"] = "lfr.offense.license_not_carried",
+    ["lfr.offense.no_insurance_coverage"] = "lfr.offense.no_insurance_proof",
+}
+
+local function has_worse(c: Case, id: string): boolean
+    for worse, less in LESS do
+        if less == id and table.find(c.found, worse) ~= nil then
+            return true
+        end
+    end
+    return false
+end
+
 local function ask_papers(c: Case)
     say(c, "id_request")
     c.papers = true
     local p = c.person
-    notice("talk.papers", { name = p.name, age = p.age, license = t(p.license), registration = t(p.registration),
-        insurance = t(p.insurance) })
-    if c.before ~= nil then
-        notice("talk.before", c.before)
-    end
-    learn(c, p.papers)
-    for _, id in p.papers do
-        local offense = Person.offense(id)
-        if offense ~= nil and offense.arrest then
-            notice("talk.can_arrest", { offense = offense.name })
-            break
+    local no_license = p.license == "license.none" or p.license == "license.not_carried"
+    local no_insurance = p.insurance == "insurance.none" or p.insurance == "insurance.no_proof"
+    notice("talk.papers", { name = p.name, age = p.age, license = t(if no_license then "paper.none" else "paper.shown"),
+        registration = t(p.registration), insurance = t(if no_insurance then "paper.none" else "paper.shown") })
+    -- a card that is missing looks the same whether there is one at home or none at all: only a check tells
+    for _, says in { if no_license then "license.not_carried" else "", p.registration, if no_insurance then "insurance.no_proof" else "" } do
+        local id = Person.proves(says)
+        if id ~= nil and not has_worse(c, id) then
+            learn(c, { id })
         end
+    end
+end
+
+-- What came back for the plate or the name, as the records say it.
+function Talk.checked(c: Case, what: string, says: { string })
+    c.ran[what] = true
+    local new = false
+    for _, s in says do
+        local id = if s == "license.not_carried" or s == "insurance.no_proof" then nil else Person.proves(s) -- on file it is in order
+        local offense = Person.offense(id or "")
+        if id ~= nil and offense ~= nil and table.find(c.found, id) == nil then
+            local less = LESS[id]
+            local i = table.find(c.found, less or "")
+            if less ~= nil and i ~= nil and less ~= c.warned_for and not is_cited(c, less) then
+                table.remove(c.found, i)
+            end
+            table.insert(c.found, id)
+            new = true
+            if offense.arrest then
+                notice("talk.can_arrest", { offense = offense.name })
+            end
+        end
+    end
+    if new and case == c and open then -- the list on the screen still has the old rows
+        open = false
+        GameUI.close_menu()
+        wait = AGAIN_S
     end
 end
 
@@ -251,6 +292,7 @@ local function main_rows(c: Case): { Row }
         { text = t("talk.row.checks"), enabled = c.checks ~= nil, act = function() page, at = "checks", 1 end },
         { text = t("talk.row.arrest"), enabled = c.on_arrest ~= nil and #chargeable(c) > 0,
             act = function() page, at = "arrest", 1 end },
+        { text = t("talk.row.radio"), enabled = true, act = function() page, at = "radio", 1 end },
         { text = t(TONE_ROWS[tone]), enabled = true, act = function() tone = tone % #TONES + 1 end },
         { text = t("talk.row.release"), enabled = true, act = function(x: Case)
             say(x, "release")
@@ -314,6 +356,21 @@ local function check_rows(c: Case): { Row }
     return rows
 end
 
+-- Dispatch answers over the radio, see stop/lookup.
+local function radio_rows(c: Case): { Row }
+    local function ask(what: string): () -> ()
+        return function()
+            page, at = "main", 1
+            Events.emit("radio.run", what)
+        end
+    end
+    return {
+        { text = t("talk.row.radio.plate"), enabled = true, act = ask("plate") },
+        { text = t("talk.row.radio.name"), enabled = c.papers, act = ask("name") },
+        { text = t("talk.row.back"), enabled = true, act = function() page, at = "main", 1 end },
+    }
+end
+
 local function reason_rows(c: Case): { Row }
     local rows: { Row } = {}
     for _, id in REASONS do
@@ -331,7 +388,8 @@ end
 
 local function show(c: Case): boolean
     local rows: { Row } = if page == "citation" then citation_rows(c) elseif page == "arrest" then arrest_rows(c)
-        elseif page == "reason" then reason_rows(c) elseif page == "checks" then check_rows(c) else main_rows(c)
+        elseif page == "reason" then reason_rows(c) elseif page == "checks" then check_rows(c)
+        elseif page == "radio" then radio_rows(c) else main_rows(c)
     local list: { any } = {}
     for i, row in rows do
         list[i] = { text = row.text, enabled = row.enabled }

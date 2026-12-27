@@ -36,6 +36,7 @@ def spoken():
     english = dict(re.findall(r'\["([\w.]+)"\] = "((?:[^"\\]|\\.)*)"', luau("text/en.luau")))
     lines = [x["text_en"] for x in read("radio-lines.json")["lines"] if x["speaker"] == "dispatcher"]
     lines += [c["dispatch_line"] for c in read("callouts.json")["callouts"]] + [english["call.where"], english["call.code4"]]
+    lines += [text for name, text in english.items() if name.startswith("lookup.say.")]
     fill = re.findall(r'kind = "\w+", name = "([^"]+)"', luau("data/callout_places.luau"))
     fill += ["LFR", *re.findall(r'short = "([^"]+)"', luau("data/agencies.luau"))]
     names = luau("data/names.luau")

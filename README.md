@@ -42,6 +42,7 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 | Take a call | Alt+Y | LB + D-pad Right |
 | Turn down a call, or give it up (press twice) | Alt+N | LB + D-pad Left |
 | LFR menu: all of this and the settings | Alt+O | RB + D-pad Down |
+| Police computer, in your patrol car while it stands | Alt+I | LFR menu |
 | Show or hide the HUD | Alt+U | LFR menu |
 | The same rows in VISE's menu, as a backup | F4 → Extensions & Custom Menus → LFR 1 to 4 | the same menu |
 

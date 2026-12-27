@@ -7,6 +7,7 @@ local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Text = require("lfr/core/text")
 local Content = require("lfr/callouts/content")
+local Lookup = require("lfr/stop/lookup")
 local Person = require("lfr/stop/person")
 local GameUI = require("game_ui")
 
@@ -94,7 +95,9 @@ end
 local function show_license(c: Case)
     c.shown[slot] = true
     local p = c.people[slot]
-    Events.emit("notice", { topic = "call.id", id = "call.id", values = { name = p.name, age = p.age, license = t(p.license) }, slow = true })
+    Events.emit("notice", { topic = "call.id", id = "call.id", values = { name = p.name, age = p.age,
+        license = t(if p.license == "license.none" or p.license == "license.not_carried" then "paper.none" else "paper.shown") }, slow = true })
+    Lookup.hold(p)
 end
 
 local function decide(decision: string)

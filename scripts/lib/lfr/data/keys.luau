@@ -15,12 +15,11 @@ local Types = require("lfr/core/types")
 
 local list: { Types.Binding } = {
     -- step 1
-    -- Step 2 gives LB+DPAD_DOWN to the computer, with duty inside.
     -- No Alt+P: the game sees the P and pauses. Not F5 either: larp-more-better switches its mouse mode with it.
     { id = "duty", key = "F3", pad = "LB+DPAD_DOWN", ready = true },
     -- step 2: traffic stop
     { id = "stop", key = "Alt+R", pad = "LB+DPAD_UP", ready = true },
-    { id = "computer", key = "Alt+C", pad = nil, ready = false },
+    { id = "computer", key = "Alt+I", pad = nil, ready = true }, -- with a controller through the LFR menu
     -- L3 is the horn; in a police car on duty it works the lights instead (duty/lights keeps the game off it).
     { id = "lights", key = "Q", pad = "L3", ready = true },
     { id = "code3", key = nil, pad = "hold L3", ready = true },
@@ -49,7 +48,7 @@ return {
     list = list,
     -- What the settings offer for a key, one after the other. The first one is the default.
     choices = {
-        { id = "menu", keys = { "Alt+O", "Alt+L", "Alt+I" } },
+        { id = "menu", keys = { "Alt+O", "Alt+L", "Alt+J" } },
         { id = "hud", keys = { "Alt+U", "Alt+K" } },
         { id = "duty", keys = { "F3", "Alt+J", "Alt+P" } },
     },

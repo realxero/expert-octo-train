@@ -130,6 +130,18 @@ function Person.again(who: { name: string, age: number, personality: string, lic
     }
 end
 
+-- The offense that goes with what a paper or the records say, nil for papers in order.
+function Person.proves(says: string): string?
+    for _, rows in { LICENSE, REGISTRATION, INSURANCE } do
+        for _, row in rows do
+            if row.says == says and offenses[row.offense] ~= nil then
+                return row.offense
+            end
+        end
+    end
+    return nil
+end
+
 -- A round sum between the two ends of the fine.
 function Person.fine(offense: Types.Offense, random: Random): number
     local sum = offense.fine_min + random() * (offense.fine_max - offense.fine_min)

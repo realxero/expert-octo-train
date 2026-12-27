@@ -36,6 +36,8 @@ export type State = {
     -- owner: calls/calls (talking: calls/interview). stage: "offered", "en_route", "on_scene" or nil, title: of the callout,
     -- with: who you talk to there, or talked to last
     call: { stage: string?, title: string?, talking: boolean, with: string? },
+    -- owner: cad/cad. The computer of the patrol car is on the screen
+    computer: boolean,
     -- owner: ui/panel. The HUD shows what people say, so the tip box need not.
     subtitles: boolean,
     -- What you were handed for the shift and give back afterwards.

@@ -11,6 +11,7 @@ local Store = require("lfr/core/store")
 local Native = require("lfr/world/native")
 local Records = require("lfr/records/records")
 local Schema = require("lfr/records/schema")
+local Checks = require("lfr/stop/checks")
 local Person = require("lfr/stop/person")
 local Plates = require("lfr/stop/plates")
 local Talk = require("lfr/stop/talk")
@@ -25,6 +26,7 @@ export type Known = {
     ped: string, model: string, person: Types.Person,
     record: string?,
     car: string?, car_model: string?, -- the record of the car they were in, and its model
+    checks: Checks.Checks?, -- what they carry stays the same when you stop them twice
 }
 
 type Book = typeof(Records.new(Store, vise.time.now, math.random))

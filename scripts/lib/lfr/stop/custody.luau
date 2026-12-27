@@ -22,7 +22,7 @@ local Custody = {}
 
 local CHECK_S = 0.2
 local WARP_OUT_S, STUCK_S = 8, 12 -- who does not get out is put out, and if that fails too there is no arrest
-local CUFF_M, BOOK_M = 2, 5
+local CUFF_M, SEARCH_M, BOOK_M = 2, 3, 5
 local FOLLOW_S, FOLLOW_M, HURRY_M = 2.5, 2.5, 8
 local BOARD_M, BOARD_S, SEATED_S = 30, 15, 2
 local SEATS = { 1, 2, 0 } -- behind the driver's side first, next to you last
@@ -47,6 +47,7 @@ export type Custody = {
     at_station: boolean,
     prompt: Prompt.Prompt,
     pair: Cuffing.Pair?, -- the animation of the cuffing
+    search: (() -> ())?, -- until they have been searched
 }
 
 local shared = State.now.custody
@@ -65,12 +66,14 @@ local function put_out(ped: string)
     Native.call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", ped)
 end
 
-function Custody.begin(taken: Driving.Taken, name: string, charges: { string }): Custody
+function Custody.begin(taken: Driving.Taken, name: string, charges: { string }, search: (() -> ())?): Custody
     local c: Custody = { taken = taken, name = name, charges = charges, step = "out", time = 0, check = 0, warped = false,
-        cuffed = false, task = 0, car = nil, seat = 1, full = nil, at_station = false, prompt = Prompt.new(), pair = nil }
+        cuffed = false, task = 0, car = nil, seat = 1, full = nil, at_station = false, prompt = Prompt.new(), pair = nil, search = search }
     shared.on = true
-    local ok = Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", taken.driver, 0, 0)
-    Log.info("arrest: told to get out: " .. tostring(ok))
+    if Native.vehicle(taken.driver) ~= nil then
+        local ok = Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", taken.driver, 0, 0)
+        Log.info("arrest: told to get out: " .. tostring(ok))
+    end
     return c
 end
 
@@ -100,6 +103,16 @@ local function cuff(c: Custody, me: string)
     else
         put_cuffs(c)
     end
+end
+
+local function search(c: Custody)
+    local look = c.search
+    if c.step ~= "follows" or look == nil or Custody.lost(c) then
+        return
+    end
+    c.search = nil
+    Prompt.drop(c.prompt)
+    look()
 end
 
 local function book(c: Custody)
@@ -241,7 +254,9 @@ function Custody.tick(c: Custody, me: string, far: number, dt: number): string?
         end
     elseif c.step == "follows" then
         follow(c, me, far, dt)
-        if c.step == "follows" then
+        if c.step == "follows" and c.search ~= nil and far <= SEARCH_M and Native.vehicle(me) == nil then
+            Prompt.offer(c.prompt, ped, t("arrest.search"), dt, function() search(c) end)
+        elseif c.step == "follows" then
             offer_booking(c, me, far, dt)
         end
     elseif c.step == "boards" then

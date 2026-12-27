@@ -218,6 +218,26 @@ def radio():
     return "" if errors else rows_module("Line", "radio-lines.json", rows)
 
 
+def evidence(personality_ids):
+    """What drivers carry and how tests go. lfr/evidence/content looks at every number when the mod starts, and the tests run it."""
+    data = json.loads(pathlib.Path("content", "evidence.json").read_text(encoding="utf-8"))
+    offense_ids = {o["id"] for o in load("offenses.json", "offenses")}
+    for name in ("profiles", "items", "clues", "lines"):
+        load("evidence.json", name)
+    for i in data["items"]:
+        need(i.get("offense_id") is None or i["offense_id"] in offense_ids, i, f"no offense {i.get('offense_id')!r}")
+    for x in data["lines"]:
+        need(text(x.get("text_en")) and len(x["text_en"]) <= MAX_LINE, x, f"no text, or longer than {MAX_LINE}")
+    if {p.get("personality_id") for p in data["personalities"]} != personality_ids:
+        errors.append("content/evidence.json: personalities do not match driver-personalities.json")
+    if errors:
+        return ""
+    body = "".join(f"    {k} = {{\n" + "".join(f"        {value(r)},\n" for r in v) + "    },\n" if isinstance(v, list)
+                   else f"    {k} = {lua(v)},\n" for k, v in data.items() if k != "notes")
+    return ("--!strict\n-- Made from content/evidence.json by tools/content.py. Change that file, not this one.\n"
+            "local data: { [string]: any } = {\n" + body + "}\n\nreturn data\n")
+
+
 made = {"offenses": offenses()}
 made["personalities"], known_ids = personalities()
 made["stop_lines"] = lines(known_ids)
@@ -225,6 +245,7 @@ remembered = memory()
 made["callouts"], calls = callouts(known_ids)
 made["radio_lines"] = radio()
 made["callout_scenes"] = scenes(calls)
+made["evidence"] = evidence(known_ids)
 if not errors:
     files = {f"scripts/lib/lfr/data/{name}.luau": body for name, body in made.items()}
     files["scripts/lib/lfr/records/memory.luau"] = remembered
@@ -234,5 +255,5 @@ if not errors:
             path.write_text(body, encoding="utf-8", newline="\n")
         elif not path.exists() or path.read_text(encoding="utf-8") != body:
             errors.append(f"{path} does not match content/: run python3 -I tools/content.py")
-print("\n".join(errors) if errors else "content: " + ", ".join(f"{b.count(chr(10) + '    { id = ')} {n}" for n, b in made.items()))
+print("\n".join(errors) if errors else "content: " + ", ".join(f"{len(re.findall(r'(?m)^ +{ id = ', b))} {n}" for n, b in made.items()))
 sys.exit(1 if errors else 0)

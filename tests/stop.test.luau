@@ -19,6 +19,8 @@ local Radar = require("lfr/stop/radar")
 local CaseFile = require("lfr/stop/case_file")
 local Records = require("lfr/records/records")
 local Store = require("lfr/core/store")
+local Checks = require("lfr/stop/checks")
+local Data = require("lfr/data/evidence")
 
 local ME, MINE, CAR, DRIVER, OTHER, OTHER_DRIVER = T.handle(1), T.handle(2), T.handle(3), T.handle(4), T.handle(5), T.handle(6)
 
@@ -187,6 +189,15 @@ local function clean() -- nothing of ours is left on the car, the driver, the ma
     T.truthy(prompt == nil or prompt.gone)
     for _, there in blips do T.equal(there, false) end
 end
+-- What the driver carries: draws come from here in order, then `rest`. A first draw of 0 is a sober driver with nothing to hide.
+local draws, rest = { 0 }, 0.999
+local drawn = 0
+Checks.random = function()
+    drawn += 1
+    return draws[drawn] or rest
+end
+local new_checks = Checks.new
+Checks.new = function(personality) drawn = 0; return new_checks(personality) end
 Stop.start()
 
 T.test("content: every personality has a line for each moment of the talk, and so has each tone", function()
@@ -939,4 +950,191 @@ T.test("cuffing: whatever ends the arrest meanwhile ends the animation", functio
         pressed(); run(after); things[DRIVER] = nil; run(0.1); T.equal(things[ME].clip, nil); T.equal(anim.held, 0)
     end
     anim.there = false
+end)
+
+-- tests and searches ------------------------------------------------------------------------------------------------------
+
+local DUI, DRUGS, GUN = "lfr.offense.dui", "lfr.offense.drug_possession", "lfr.offense.unlawful_concealed_firearm"
+-- A driver of that profile, at the window with the list open. wish: what they do, over what the draws would give.
+local FRIENDLY = "lfr.personality.friendly"
+local function meet(profile, wish)
+    wish = wish or {}
+    local first, sum = nil, 0
+    for _, p in Data.profiles do
+        if p.id == "lfr.evidence.profile." .. profile then first = sum + p.weight / 2 end
+        sum += p.weight
+    end
+    T.truthy(first, profile)
+    draws = { first, 0.5, 0.999 } -- profile, alcohol, drugs at work in them
+    local function add(n) table.insert(draws, n) end
+    for _ in Data.items do add(0.999); add(if wish.in_view then 0 else 0.999) end
+    for _ in Data.clues do add(if wish.signs then 0 else 0.999) end
+    for _ = 1, 2 do add(if wish.refuses then 0 else 0.999) end
+    for _ = 1, 3 do add(if wish.refuses then 0 else 0.999); add(if wish.fails then 0 else 0.999) end
+    add(if wish.refuses then 0 else 0.999)
+    local make = Person.make
+    no_records()
+    Person.make = function()
+        local p = make(function() return 0.999999 end)
+        p.personality = FRIENDLY
+        return p
+    end
+    new_driver(); key(); run(8); walk_up(); prompt.press(); run(0.2)
+    Person.make, draws = make, { 0 }
+end
+local function grey(text) T.equal(row(text).enabled, false, text) end
+local function step_out()
+    pick("step out"); run(1)
+    T.equal(things[DRIVER].seat, nil); T.equal(told[#told], "stop.stepped_out")
+    step_up(); prompt.press(); run(0.2)
+end
+local function open_checks(profile, wish) meet(profile, wish); pick("Sobriety tests and searches") end
+
+T.test("checks: a sober driver passes, nothing is found, and they drive on", function()
+    open_checks("sober"); T.equal(#list.rows, 10)
+    grey("Walk and turn"); grey("one leg"); grey("Search the driver"); grey("Search the car")
+    pick("Eye test"); T.truthy(row("Eye test: nothing unusual")); grey("Eye test")
+    pick("Breath test"); T.truthy(row("Breath test: 0.000"))
+    pick("Ask to search the car"); T.truthy(row("Ask to search the car: they agreed"))
+    grey("Search the car: they must step out first")
+    step_out() -- the list opens on the same page again
+    pick("Walk and turn"); pick("one leg"); pick("Search the car: they agreed"); grey("Search the car: done")
+    grey("Search the driver: needs their yes")
+    pick("Back"); T.equal(row("Arrest the driver").enabled, false); T.equal(row("Write a citation").enabled, false)
+    pick("Let the driver go"); run(5)
+    T.equal(things[CAR].driver, DRIVER); T.truthy(things[CAR].v > 2); clean()
+end)
+
+T.test("checks: drunk without a breath number takes a sign and two failed tests, then the arrest goes on from next to the car", function()
+    meet("alcohol_over_limit", { signs = true, fails = true })
+    T.truthy(shown["talk.seen"].offenses:find("Smell of alcohol", 1, true))
+    T.equal(row("Arrest the driver").enabled, false)
+    pick("Sobriety tests and searches"); pick("Eye test"); T.truthy(row("Eye test: signs found")); grey("Search the car")
+    step_out(); pick("Walk and turn")
+    T.equal(told[#told], "talk.can_arrest"); T.truthy(row("Search the car: you have a reason").enabled)
+    pick("Back"); pick("Arrest the driver"); pick("Driving under the influence"); run(1)
+    T.equal(told[#told], "arrest.out"); T.equal(count("TASK::TASK_LEAVE_ANY_VEHICLE"), 1)
+    step_up(); prompt.press(); run(0.5); T.equal(things[DRIVER].cuffs, true)
+    get_behind_wheel(); run(1); drive_to(Places.list[1].x, Places.list[1].y); step_up(); prompt.press(); run(2)
+    T.equal(booked[#booked], { DUI }); T.equal(people()[1].history[1].outcome.charges, { DUI })
+end)
+
+T.test("checks: a breath number over the limit is enough", function()
+    open_checks("alcohol_over_limit"); pick("Breath test"); T.truthy(row("Breath test: 0.150"))
+    pick("Back"); T.equal(row("Arrest the driver").enabled, true); pick("Let the driver go"); run(5); clean()
+end)
+
+T.test("checks: who refuses everything gives no reason by that", function()
+    open_checks("possession_vehicle", { refuses = true })
+    pick("Eye test"); T.truthy(row("Eye test: refused")); pick("Breath test"); pick("Ask to search the car"); pick("Ask to search the driver")
+    step_out(); grey("Search the car: needs"); grey("Search the driver: needs")
+    pick("Back"); T.equal(row("Arrest the driver").enabled, false); pick("Let the driver go"); run(5); clean()
+end)
+
+T.test("checks: drugs in the car, found with their yes, can be charged and are a reason to search the driver", function()
+    open_checks("possession_vehicle"); pick("Ask to search the car"); step_out()
+    pick("Search the car"); T.truthy(table.find(told, "check.list")); T.equal(told[#told], "talk.can_arrest")
+    T.truthy(row("Search the driver: you have a reason").enabled)
+    pick("Back"); pick("Arrest the driver"); T.truthy(row("Drug possession")); pick("Back"); pick("Let the driver go"); run(5); clean()
+end)
+
+T.test("checks: an open can in sight is a citation and a reason to search the car", function()
+    meet("open_container", { in_view = true })
+    T.truthy(shown["talk.in_car"].items:find("Opened beer can", 1, true))
+    pick("Write a citation"); T.truthy(row("Open alcohol container")); pick("Back")
+    pick("Sobriety tests and searches"); step_out(); T.truthy(row("Search the car: you have a reason").enabled)
+    pick("Back"); pick("Let the driver go"); run(5); clean()
+    meet("open_container"); T.equal(row("Write a citation").enabled, false); pick("Let the driver go"); run(5) -- not in sight
+end)
+
+T.test("checks: a gun in sight allows a pat down, not a search", function()
+    open_checks("prohibited_carry_vehicle", { in_view = true }); step_out()
+    T.equal(row("Search the driver"), nil); grey("Search the car")
+    pick("Pat the driver down: you saw a gun"); grey("Pat the driver down: done")
+    pick("Ask to search the driver"); T.truthy(row("Search the driver: they agreed").enabled)
+    pick("Back"); pick("Let the driver go"); run(5); clean()
+end)
+
+local function arrest_of(profile, before) -- in cuffs for reckless driving
+    meet(profile)
+    pick("Pick the reason"); pick("Reckless driving")
+    if before then before() end
+    pick("Arrest the driver"); pick("Reckless driving"); run(1); step_up(); prompt.press(); run(0.5)
+end
+
+T.test("checks: a prisoner is searched once, and what is found is added to the charges", function()
+    for profile, offense in { possession = DRUGS, prohibited_carry = GUN } do
+        arrest_of(profile); step_up(); prompt.press(); run(0.5)
+        T.equal(told[#told], "arrest.added"); T.truthy(prompt.gone)
+        get_behind_wheel(); run(1); drive_to(Places.list[1].x, Places.list[1].y); step_up(); prompt.press(); run(2)
+        T.equal(booked[#booked], { "lfr.offense.reckless_driving", offense })
+        T.equal(people()[1].history[1].outcome.charges, { "lfr.offense.reckless_driving", offense })
+    end
+    arrest_of("sober"); step_up(); prompt.press(); run(0.5); T.equal(told[#told], "arrest.cuffed"); key(); key(); run(20); free()
+end)
+
+T.test("checks: who was searched before the arrest is not searched again", function()
+    arrest_of("sober", function()
+        pick("Sobriety tests and searches"); pick("Ask to search the driver"); step_out(); pick("Search the driver"); pick("Back")
+    end)
+    run(1); T.truthy(prompt.gone); key(); key(); run(20); free()
+end)
+
+T.test("checks: the charges never outgrow what the records take", function()
+    local case = Talk.new_case(Person.make(math.random), {})
+    draws = { 0.9675 }; rest = 0.999
+    case.checks = Checks.new(FRIENDLY)
+    draws = { 0 }
+    for i = 1, 7 do table.insert(case.cited, { id = "x" .. i, fine = 1 }) end
+    local charges = { "lfr.offense.reckless_driving" }
+    Talk.search_prisoner(case, charges); T.equal(#charges, 1)
+end)
+
+T.test("checks: the same driver stopped again still has what they had", function()
+    open_checks("alcohol_over_limit"); pick("Breath test"); pick("Back"); pick("Let the driver go"); run(5)
+    things[CAR].x, things[CAR].y, things[ME].seat, things[MINE].y = 0, 15, MINE, 0
+    things[CAR].mission, things[CAR].task = false, nil
+    key(); run(8); walk_up(); prompt.press(); run(0.2)
+    pick("Sobriety tests and searches"); T.truthy(row("Breath test: 0.150")); pick("Back"); pick("Let the driver go"); run(5); clean()
+end)
+
+T.test("step out: who does not get out is put out, and who cannot stays in the car", function()
+    open_checks("sober"); things[DRIVER].stuck = true; pick("step out"); run(5); T.equal(things[DRIVER].seat, CAR)
+    T.truthy(prompt.gone); run(4); T.equal(things[DRIVER].seat, nil); T.equal(told[#told], "stop.stepped_out"); key(); run(5); clean()
+    open_checks("sober"); things[DRIVER].stuck, things[DRIVER].glued = true, true; pick("step out"); run(13)
+    T.equal(told[#told], "stop.step_out.stuck"); prompt.press(); run(0.2); T.equal(row("step out").enabled, true)
+    pick("Back"); pick("Let the driver go"); run(5); clean()
+end)
+
+T.test("step out: whatever ends the stop, on the way out or next to the car, nothing stays ours", function()
+    local endings = {
+        function() key() end,
+        function() State.now.duty.on = false; Events.emit("duty.changed", { on = false }) end,
+        function() things[ME].dead = true; run(0.5) end,
+        function() Events.emit("module.failed", "stop") end,
+        function() Stop.stop("reload") end,
+        function() things[DRIVER].dead = true; run(0.5) end,
+        function() things[MINE].x, things[ME].x = 900, 900; run(10) end,
+    }
+    for _, stuck in { true, false } do
+        for _, ending in endings do
+            T.wait(0); open_checks("sober"); things[DRIVER].stuck = stuck; pick("step out"); run(1); ending(); run(20); T.wait(0)
+            T.equal(things[CAR].mission, false); T.equal(things[DRIVER].mission, false); T.equal(things[CAR].brake, false)
+            T.truthy(prompt == nil or prompt.gone); T.equal(list, nil)
+        end
+        for _, car_gone in { true, false } do
+            T.wait(0); open_checks("sober"); things[DRIVER].stuck = stuck; pick("step out"); run(1)
+            local gone = if car_gone then CAR else DRIVER
+            if car_gone then things[DRIVER].seat, things[DRIVER].x, things[DRIVER].y = nil, 0, 0 else things[CAR].driver = nil end
+            things[gone] = nil; run(1); T.equal(told[#told], "stop.gone")
+            for _, h in { CAR, DRIVER } do if things[h] then T.equal(things[h].mission, false) end end
+        end
+    end
+end)
+
+T.test("checks: without the content the stop goes on, and the row is grey", function()
+    local new = Checks.new
+    Checks.new = function() return nil end
+    clean_driver(); grey("Sobriety tests"); pick("Let the driver go"); run(5); clean()
+    Checks.new = new
 end)

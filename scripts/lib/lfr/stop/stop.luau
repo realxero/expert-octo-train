@@ -16,8 +16,10 @@ local Text = require("lfr/core/text")
 local Native = require("lfr/world/native")
 local Places = require("lfr/duty/places")
 local CaseFile = require("lfr/stop/case_file")
+local Checks = require("lfr/stop/checks")
 local Custody = require("lfr/stop/custody")
 local Driving = require("lfr/stop/driving")
+local Outside = require("lfr/stop/outside")
 local Person = require("lfr/stop/person")
 local Plates = require("lfr/stop/plates")
 local Prompt = require("lfr/stop/prompt")
@@ -48,6 +50,7 @@ type Current = {
     parked: boolean,
     marker: number?,
     prompt: Prompt.Prompt,
+    outside: Outside.Outside?, -- the driver was told to step out
     custody: Custody.Custody?, -- the driver is under arrest
     sure: number, -- the time left to press the key again
     check: number,
@@ -119,6 +122,8 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
         Custody.release(c, at_once)
         why = ARRESTED[why] or why
         values = values or { name = c.name }
+    elseif s.outside ~= nil then
+        Outside.release(s.taken, at_once)
     else
         Driving.release(s.taken, at_once)
     end
@@ -126,6 +131,9 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
     Talk.close()
     Prompt.drop(s.prompt)
     CaseFile.close(s.case, by_you == true)
+    if s.case.met and s.case.checks ~= nil then
+        Log.info("stop: checks " .. Checks.summary(s.case.checks))
+    end
     if s.marker ~= nil then
         pcall(GameUI.remove_blip, s.marker)
     end
@@ -150,6 +158,21 @@ local function let_go()
     Events.emit("stop.ended", { warned = case.warned, citations = case.cited })
 end
 
+local function who_is(s: Current): string
+    return if s.case.papers then s.case.person.name else t("talk.title")
+end
+
+-- For the tests and searches.
+local function step_out()
+    local s = now
+    if s == nil or not s.parked or s.custody ~= nil or s.outside ~= nil then
+        return
+    end
+    Prompt.drop(s.prompt)
+    s.outside = Outside.begin(s.taken)
+    tell("stop.step_out", { name = who_is(s) })
+end
+
 -- The driver is under arrest from here on, see stop/custody.
 local function arrest(charges: { string })
     local s = now
@@ -157,8 +180,10 @@ local function arrest(charges: { string })
         return
     end
     Prompt.drop(s.prompt)
-    local c = Custody.begin(s.taken, if s.case.papers then s.case.person.name else t("talk.title"), charges)
-    s.custody = c
+    local k = s.case.checks
+    local c = Custody.begin(s.taken, who_is(s), charges, if k ~= nil and Checks.can_search_prisoner(k)
+        then function() Talk.search_prisoner(s.case, charges) end else nil)
+    s.custody, s.outside, s.case.out = c, nil, false
     Events.emit("stop.stage", "arrest")
     Log.info("arrest: for " .. table.concat(charges, ", "))
     tell("arrest.begin", { name = c.name })
@@ -196,8 +221,12 @@ local function begin(me: string)
     case.on_act = function()
         CaseFile.acted(case)
     end
-    case.on_arrest = arrest
-    now = { taken = taken, case = case, parked = false, marker = nil, prompt = Prompt.new(), custody = nil, sure = 0,
+    case.on_arrest, case.on_out = arrest, step_out
+    if who.checks == nil then
+        who.checks = Checks.new(who.person.personality)
+    end
+    case.checks = who.checks
+    now = { taken = taken, case = case, parked = false, marker = nil, prompt = Prompt.new(), outside = nil, custody = nil, sure = 0,
         check = CHECK_S, mark = 0, away = 0 }
     CaseFile.stopped(case, who, taken.car_model, taken.car)
     Events.emit("stop.stage", "pulling_over")
@@ -320,6 +349,32 @@ local function hold_prisoner(s: Current, c: Custody.Custody, me: string, dt: num
     end
 end
 
+-- True while they are on their way out of the car.
+local function gets_out(s: Current, dt: number): boolean
+    local o = s.outside
+    if o == nil or o.stands then
+        return false
+    end
+    local result = Outside.tick(o, dt)
+    if result == "stands" then
+        s.case.out = true
+        tell("stop.stepped_out", { name = who_is(s) })
+    elseif result == "stuck" then
+        s.outside = nil
+        tell("stop.step_out.stuck", { name = who_is(s) })
+    end
+    return result == nil
+end
+
+-- Is the car or the driver gone, or the driver where they should not be?
+local function lost(s: Current): boolean
+    if s.custody ~= nil then
+        return Custody.lost(s.custody)
+    end
+    local why = Driving.lost(s.taken)
+    return why ~= nil and not (why == "out" and s.outside ~= nil)
+end
+
 -- What ends a stop by itself. nil = go on.
 local function over(s: Current, me: string?, far: number?): string?
     if not duty.on or me == nil or Native.is_dead(me) then
@@ -331,6 +386,7 @@ end
 
 function Stop.start()
     CaseFile.start()
+    Checks.start()
     Events.on("key.stop", on_key)
     Events.on("duty.changed", function(e: any)
         if not e.on then
@@ -353,7 +409,7 @@ function Stop.tick(dt: number)
         return
     end
     local c = s.custody
-    if (if c ~= nil then Custody.lost(c) else Driving.lost(s.taken) ~= nil) then -- every tick: nothing below may ask about a car that is gone
+    if lost(s) then -- every tick: nothing below may ask about a car that is gone
         finish("stop.gone")
         return
     end
@@ -376,7 +432,7 @@ function Stop.tick(dt: number)
     mark(s, dt)
     if s.parked then
         Driving.hold(s.taken, dt)
-        if me ~= nil then
+        if not gets_out(s, dt) and me ~= nil then
             offer_talk(s, me, distance(me, s.taken.driver), dt)
         end
         Talk.tick(dt)

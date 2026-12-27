@@ -5,6 +5,7 @@ local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Text = require("lfr/core/text")
 local Schema = require("lfr/records/schema")
+local Checks = require("lfr/stop/checks")
 local Lines = require("lfr/stop/lines")
 local Person = require("lfr/stop/person")
 local GameUI = require("game_ui")
@@ -42,6 +43,10 @@ export type Case = {
     on_meet: (() -> ())?, -- before the first word
     on_act: (() -> ())?, -- after a warning or a citation
     on_arrest: (({ string }) -> ())?, -- you arrest them for these offenses. The talk is over by then
+    checks: Checks.Checks?, -- the tests and searches
+    out: boolean, -- the driver stands next to the car
+    on_out: (() -> ())?, -- you tell them to step out. The talk is over by then
+    resume: string?, -- the page to open the next talk on
 }
 
 local tone = 1
@@ -55,7 +60,7 @@ local at = 1 -- the row to stand on
 function Talk.new_case(person: Types.Person, seen: { string }): Case
     return { person = person, reason = seen[1], chosen = nil, found = table.clone(seen), met = false, papers = false, warned = false,
         warned_for = nil, cited = {}, charges = {}, said = 0, friendly = 0, again = nil, before = nil, on_meet = nil, on_act = nil,
-        on_arrest = nil }
+        on_arrest = nil, checks = nil, out = false, on_out = nil, resume = nil }
 end
 
 local function learn(c: Case, ids: { string })
@@ -64,6 +69,10 @@ local function learn(c: Case, ids: { string })
             table.insert(c.found, id)
         end
     end
+end
+
+local function title(c: Case): string
+    return if c.papers then c.person.name else t("talk.title")
 end
 
 -- about: the name of an offense, else the first one you know of. At the start only the reason for the stop counts: what
@@ -84,7 +93,7 @@ local function say(c: Case, stage: string, about: string?)
         table.insert(parts, t("talk.driver", { line = driver }))
     end
     if #parts > 0 then
-        Events.emit("speech", { title = if c.papers then c.person.name else t("talk.title"), body = table.concat(parts, "\n") })
+        Events.emit("speech", { title = title(c), body = table.concat(parts, "\n") })
     end
 end
 
@@ -129,17 +138,53 @@ local function citable(c: Case): { Types.Offense }
     return list
 end
 
--- What you can arrest them for. The records keep only so many things for one stop.
+-- The records keep only so many things for one stop.
+local function room(c: Case): number
+    return Schema.MAX_ACTIONS - #c.cited - (if c.warned_for ~= nil then 1 else 0)
+end
+
+-- What you can arrest them for.
 local function chargeable(c: Case): { Types.Offense }
-    local room = Schema.MAX_ACTIONS - #c.cited - (if c.warned_for ~= nil then 1 else 0)
+    local most = room(c)
     local list = {}
     for _, id in c.found do
         local offense = Person.offense(id)
-        if offense ~= nil and offense.arrest and not is_cited(c, id) and #list < room then
+        if offense ~= nil and offense.arrest and not is_cited(c, id) and #list < most then
             table.insert(list, offense)
         end
     end
     return list
+end
+
+-- What the tests and searches brought to light. The answer: what you did not know yet.
+local function learn_checks(c: Case): { Types.Offense }
+    local new: { Types.Offense } = {}
+    if c.checks ~= nil then
+        for _, id in Checks.found(c.checks) do
+            local offense = Person.offense(id)
+            if offense ~= nil and table.find(c.found, id) == nil then
+                table.insert(c.found, id)
+                table.insert(new, offense)
+            end
+        end
+    end
+    return new
+end
+
+-- The search of somebody under arrest. What is found on them is added to the charges.
+function Talk.search_prisoner(c: Case, charges: { string })
+    local k = c.checks
+    if k == nil then
+        return
+    end
+    Checks.search_prisoner(k, title(c))
+    for _, offense in learn_checks(c) do
+        if offense.arrest and #charges < room(c) then
+            table.insert(charges, offense.id)
+            Log.info("arrest: also for " .. offense.id)
+            notice("arrest.added", { offense = offense.name })
+        end
+    end
 end
 
 local function arrest(c: Case, offenses: { Types.Offense })
@@ -203,6 +248,7 @@ local function main_rows(c: Case): { Row }
             end
         end },
         { text = t("talk.row.citation"), enabled = #citable(c) > 0, act = function() page, at = "citation", 1 end },
+        { text = t("talk.row.checks"), enabled = c.checks ~= nil, act = function() page, at = "checks", 1 end },
         { text = t("talk.row.arrest"), enabled = c.on_arrest ~= nil and #chargeable(c) > 0,
             act = function() page, at = "arrest", 1 end },
         { text = t(TONE_ROWS[tone]), enabled = true, act = function() tone = tone % #TONES + 1 end },
@@ -242,6 +288,32 @@ local function arrest_rows(c: Case): { Row }
     return rows
 end
 
+local function step_out(c: Case)
+    c.resume = "checks"
+    Talk.close()
+    if c.on_out ~= nil then
+        c.on_out()
+    end
+end
+
+local function check_rows(c: Case): { Row }
+    local rows: { Row } = {}
+    if c.checks ~= nil then
+        for _, r in Checks.rows(c.checks, c.out, title(c), if c.on_out ~= nil then function() step_out(c) end else nil) do
+            table.insert(rows, { text = r.text, enabled = r.enabled, act = function(x: Case)
+                r.act()
+                for _, offense in learn_checks(x) do
+                    if offense.arrest then
+                        notice("talk.can_arrest", { offense = offense.name })
+                    end
+                end
+            end })
+        end
+    end
+    table.insert(rows, { text = t("talk.row.back"), enabled = true, act = function() page, at = "main", 1 end })
+    return rows
+end
+
 local function reason_rows(c: Case): { Row }
     local rows: { Row } = {}
     for _, id in REASONS do
@@ -259,7 +331,7 @@ end
 
 local function show(c: Case): boolean
     local rows: { Row } = if page == "citation" then citation_rows(c) elseif page == "arrest" then arrest_rows(c)
-        elseif page == "reason" then reason_rows(c) else main_rows(c)
+        elseif page == "reason" then reason_rows(c) elseif page == "checks" then check_rows(c) else main_rows(c)
     local list: { any } = {}
     for i, row in rows do
         list[i] = { text = row.text, enabled = row.enabled }
@@ -294,8 +366,14 @@ end
 
 -- done: called once when you let the driver go. False when the game did not open the list.
 function Talk.start(c: Case, done: () -> ()): boolean
-    case, finish, page, at, wait = c, done, "main", 1, nil
+    case, finish, page, at, wait = c, done, c.resume or "main", 1, nil
+    c.resume = nil
     learn(c, c.person.visible)
+    local signs: { string }, things: { string } = {}, {}
+    if c.checks ~= nil then
+        signs, things = Checks.look(c.checks)
+        learn_checks(c)
+    end
     if not show(c) then
         Talk.close()
         return false
@@ -313,8 +391,12 @@ function Talk.start(c: Case, done: () -> ()): boolean
                 table.insert(names, offense.name)
             end
         end
+        table.move(signs, 1, #signs, #names + 1, names)
         if #names > 0 then
             notice("talk.seen", { offenses = table.concat(names, ", ") })
+        end
+        if #things > 0 then
+            notice("talk.in_car", { items = table.concat(things, ", ") })
         end
     end
     return true

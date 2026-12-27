@@ -54,11 +54,11 @@ local INSURANCE: { Row } = {
     { chance = 0.07, says = "insurance.no_proof", offense = "lfr.offense.no_insurance_proof" },
     { chance = 0.05, says = "insurance.none", offense = "lfr.offense.no_insurance_coverage" },
 }
+-- An open bottle or can is not here: what lies in the car comes from stop/checks.
 local VISIBLE: { { chance: number, offense: string } } = {
     { chance = 0.15, offense = "lfr.offense.seat_belt" },
     { chance = 0.10, offense = "lfr.offense.texting" },
     { chance = 0.07, offense = "lfr.offense.defective_lamps" },
-    { chance = 0.04, offense = "lfr.offense.open_container" },
 }
 
 local function draw(rows: { Row }, fine: string, into: { string }, random: Random): string

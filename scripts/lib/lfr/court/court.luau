@@ -6,7 +6,7 @@ local Codec = require("lfr/court/codec")
 local Court = {}
 
 export type Finding = { offense_id: string, evidence: string, source: string, improper: boolean, conviction: boolean? }
-export type ChargeInput = { id: string, evidence: {Finding} }
+export type ChargeInput = { id: string, evidence: {Finding}, fine: number? }
 export type Input = { id: string, person_id: string, source: string, charges: {ChargeInput}, improper_search: boolean, prior_convictions: number }
 export type Sentence = { fine: number, points: number, suspension_days: number, probation_days: number, jail_days: number }
 export type ChargeResult = {
@@ -18,7 +18,7 @@ export type Result = {
     missed: boolean, warrant: {status: string, reference: string}?, warrant_line: Content.Line?,
     note: Content.Line,
 }
-export type ViewCharge = { offense_id: string, score: number, excluded: boolean }
+export type ViewCharge = { offense_id: string, score: number, excluded: boolean, fine: number? }
 export type View = {
     id: string, person_id: string, source: string, filed_day: number, court_day: number,
     prior_convictions: number, improper_search: boolean, ready: boolean, charges: {ViewCharge},
@@ -35,7 +35,8 @@ export type Engine = {
 }
 type Clock = () -> number
 type Random = () -> number
-type EvidenceBucket = { weight: number, excluded: boolean }
+type EvidenceBucket = { weight: number, excluded: boolean, family: string }
+type Family = { full: number, partial: number }
 
 local MAX_FINDINGS = 16
 local searchSources: {[string]: boolean} = {pat_down = true, search_person = true, search_vehicle = true, plain_view = true}
@@ -55,34 +56,57 @@ local function summarize(model: Content.Model, id: string, evidence: any, improp
             or type(item.source) ~= "string" or #item.source > 64 then return nil end
         local base, suffix = string.match(item.source, "^([a-z_]+):([a-zA-Z0-9_.%-]+)$")
         local kind: string = base or item.source
-        local weight = model.weights[kind]
+        local itemSlot = suffix ~= nil and string.match(suffix, "^item%.%d+$") ~= nil
+            and (kind == "observation" or searchSources[kind] == true)
+        -- An observed item is a confirmed inspection finding, not a casual glance.
+        if itemSlot and kind == "observation" then kind = "plain_view" end
+        local weight = model.by_id[id].weights[kind]
         if weight == nil then return nil end
-        local key = kind
-        -- First recovery owns an item in Evidence; contradictory provenance
-        -- for the very same slot fails closed instead of laundering it.
-        if suffix ~= nil and string.match(suffix, "^item%.%d+$") ~= nil then
-            key = suffix
+        local key: string = kind
+        local family = kind
+        if itemSlot and suffix ~= nil then
+            key, family = suffix, "item"
+        elseif suffix ~= nil then
+            key = kind .. ":" .. suffix
+        elseif searchSources[kind] then
+            -- A bare finding has no item identity. Distinct descriptions do not
+            -- taint one another; contradictory provenance of an exact repeat does.
+            key = kind .. ":" .. item.evidence
         end
         local excluded = item.improper or (improper and searchSources[kind] == true)
         local prior = buckets[key]
         if prior == nil then
-            buckets[key] = {weight = weight, excluded = excluded}
+            buckets[key] = {weight = weight, excluded = excluded, family = family}
         else
             prior.weight = math.max(prior.weight, weight)
             prior.excluded = prior.excluded or excluded
         end
     end
     local score, excluded = 0, false
+    local families: {[string]: Family} = {}
     for _, b in pairs(buckets) do
-        if b.excluded then excluded = true else score += b.weight end
+        if b.excluded then excluded = true
+        else
+            local discounted = math.max(1, math.floor(b.weight * model.repeat_source_fraction))
+            local family = families[b.family]
+            if family == nil then
+                families[b.family] = {full = b.weight - discounted, partial = discounted}
+            else
+                family.full = math.max(family.full, b.weight - discounted)
+                family.partial += discounted
+            end
+        end
     end
+    -- Order-independent: every distinct corroborating source contributes a
+    -- discounted weight, with the strongest source receiving full weight.
+    for _, family in pairs(families) do score += family.full + family.partial end
     return {code = model.by_id[id].code, score = math.min(8, score), excluded = excluded}
 end
 
 local function view(model: Content.Model, c: Codec.Case): View
     local charges: {ViewCharge} = {}
     for _, charge in ipairs(c.charges) do
-        table.insert(charges, {offense_id = model.by_code[charge.code].id, score = charge.score, excluded = charge.excluded})
+        table.insert(charges, {offense_id = model.by_code[charge.code].id, score = charge.score, excluded = charge.excluded, fine = charge.fine})
     end
     return {id = c.id, person_id = c.person_id, source = c.source, filed_day = c.filed_day, court_day = c.court_day,
         prior_convictions = c.priors, improper_search = c.improper, ready = c.ready, charges = charges}
@@ -94,31 +118,44 @@ local function within(r: Content.Range, random: Random, prior: number, fraction:
     return math.min(r.max, base + prior * math.ceil(span * fraction))
 end
 
-local function sentence(model: Content.Model, offense: Content.Offense?, prior: number, random: Random): Sentence
+local function sentence(model: Content.Model, offense: Content.Offense?, prior: number, random: Random,
+    originalFine: number?, paid: boolean): Sentence
     if offense == nil then return {fine = 0, points = 0, suspension_days = 0, probation_days = 0, jail_days = 0} end
     local r = model.sentences[offense.severity]
     local f = model.repeat_fraction
-    return {fine = within(r.fine, random, prior, f),
-        points = if offense.road then within(r.points, random, prior, f) else 0,
-        suspension_days = if offense.road then within(r.suspension_days, random, prior, f) else 0,
+    local fine = within(r.fine, random, prior, f)
+    if originalFine ~= nil then fine = if paid then originalFine else math.max(originalFine, fine) end
+    local points = within(r.points, random, prior, f)
+    local suspensionRoll = random()
+    local days = within(r.suspension_days, random, prior, f)
+    local chance = 0
+    if offense.road then
+        if offense.severity == "infraction" and prior > 0 and offense.suspend_infraction then
+            chance = model.suspension.repeat_infraction
+        elseif offense.severity == "misdemeanor" then
+            chance = if prior > 0 then model.suspension.repeat_misdemeanor
+                elseif offense.serious_driving then model.suspension.first_serious_driving else model.suspension.first_misdemeanor
+        elseif offense.severity == "felony" then chance = model.suspension.felony end
+    end
+    local suspension = if r.suspension_days.max > 0 and suspensionRoll < chance then math.max(1, days) else 0
+    return {fine = fine, points = if offense.road then points else 0, suspension_days = suspension,
         probation_days = within(r.probation_days, random, prior, f), jail_days = within(r.jail_days, random, prior, f)}
 end
 
 local function decide(model: Content.Model, c: Codec.Case): Result
     local charges: {ChargeResult} = {}
-    local weak, excluded, hearing = false, false, false
+    local hearing, convictedHearing = false, false
+    local mostSerious: ChargeResult? = nil
+    local highestRank = 0
     -- Attendance draws are independent of evidence, charge order and the clock.
     local attendance = Codec.random(c.seed)
-    attendance() -- same first draw used for the filing delay
+    attendance()
     local absent = attendance() < model.miss
     local issue = attendance() < model.warrant
     for i, charge in ipairs(c.charges) do
         local offense = model.by_code[charge.code]
-        -- Independent, stable per-offense stream. Adding evidence/another charge
-        -- never changes this charge's conviction draw.
         local seed = (c.seed * (104729 + charge.code * 251)) % 2147483647
         local random = Codec.random(seed)
-        -- Separate the date/attendance draws from the merits draws.
         random(); random(); random()
         local convictionRoll, dispositionRoll = random(), random()
         local outcome, reason = "dismissed", "No admissible evidence supported the charge."
@@ -142,21 +179,36 @@ local function decide(model: Content.Model, c: Codec.Case): Result
                 outcome, reason = "guilty", "The collected evidence supported the charge."
             end
             if charge.excluded then reason = "Independent admissible evidence supported this outcome." end
+            if absent and outcome ~= "paid" then
+                -- Decide the original charge on the same merits roll, not a
+                -- plea the absent defendant could not enter.
+                outcome, adjudicated = "guilty", offense
+                reason = if charge.excluded then "Independent evidence supported a guilty verdict in the defendant's absence."
+                    else "The court found the defendant guilty in their absence."
+            end
         end
         if outcome ~= "paid" and outcome ~= "dismissed" then hearing = true end
-        if charge.score < 5 then weak = true end
-        if charge.excluded then excluded = true end
-        table.insert(charges, {offense_id = offense.id, outcome = outcome, reason = reason,
+        if adjudicated ~= nil and outcome ~= "paid" then convictedHearing = true end
+        local lineGroup = if absent and outcome == "guilty" then "guilty_absent" else outcome
+        local result: ChargeResult = {offense_id = offense.id, outcome = outcome, reason = reason,
             adjudicated_offense_id = if adjudicated ~= nil then adjudicated.id else nil,
-            score = charge.score, excluded = charge.excluded, sentence = sentence(model, adjudicated, c.priors, random),
-            line = Content.line(model, outcome, c.seed + i)})
+            score = charge.score, excluded = charge.excluded, sentence = sentence(model, adjudicated, c.priors, random, charge.fine, outcome == "paid"),
+            line = Content.line(model, lineGroup, c.seed + i)}
+        table.insert(charges, result)
+        -- Stable tie break: filing/codec sort by permanent charge code.
+        if offense.rank > highestRank then mostSerious, highestRank = result, offense.rank end
     end
     local missed = hearing and absent
-    local warrant = if missed and issue then {status = "active", reference = c.id} else nil
-    local note = if excluded then "note_excluded" elseif c.improper then "note_improper" elseif weak then "note_weak" else "note_strong"
+    local warrant = if missed and convictedHearing and issue then {status = "active", reference = c.id} else nil
+    local focus = assert(mostSerious)
+    local won = focus.adjudicated_offense_id ~= nil
+    local strong = focus.score >= model.strong_score
+    local note = if focus.excluded then "note_excluded"
+        elseif won then (if strong then "note_won_strong" else "note_won_thin")
+        else (if strong then "note_lost_strong" else "note_lost_thin")
     return {id = c.id, person_id = c.person_id, court_day = c.court_day, source = c.source, charges = charges,
         missed = missed, warrant = warrant, warrant_line = if warrant ~= nil then Content.line(model, "warrant", c.seed) else nil,
-        note = Content.line(model, note, c.seed)}
+        note = Content.note(model, note, model.by_id[focus.offense_id].advice, c.seed)}
 end
 
 function Court.new(clock: Clock, random: Random, data: any, offenses: any): (Engine?, string?)
@@ -194,6 +246,10 @@ function Court.new(clock: Clock, random: Random, data: any, offenses: any): (Eng
                 or (input.source == "arrest" and not offense.arrest) then return nil, "invalid_charge" end
             local charge = summarize(model, row.id, row.evidence, input.improper_search)
             if charge == nil then return nil, "invalid_evidence" end
+            if row.fine ~= nil then
+                if input.source ~= "citation" or not Content.integer(row.fine, 0, Codec.MAX_FINE) then return nil, "invalid_fine" end
+                charge.fine = row.fine
+            end
             seen[row.id] = true
             table.insert(charges, charge)
         end
@@ -219,7 +275,13 @@ function Court.new(clock: Clock, random: Random, data: any, offenses: any): (Eng
         local now = day()
         local chosen: Codec.Case? = nil
         for _, c in ipairs(cases) do
-            if now ~= nil and now >= c.court_day then c.ready = true end
+            if now ~= nil and not c.ready then
+                if now < c.filed_day then
+                    c.court_day = now + (c.court_day - c.filed_day)
+                    c.filed_day = now
+                end
+                if now >= c.court_day then c.ready = true end
+            end
             if c.ready then
                 local old = chosen
                 if c.id == delivered or (old == nil or (old.id ~= delivered and

@@ -84,10 +84,14 @@ T.test("court content validates all offense codes, ranges and permanent complete
         T.equal(m.by_code[m.by_id[o.id].code].id, o.id)
     end
     for group, lines in pairs(m.lines) do
-        T.truthy(#lines >= 2)
-        local a, b = Content.line(m, group, 0), Content.line(m, group, 1)
-        T.truthy(a.id ~= b.id)
-        assertLine(a); assertLine(b)
+        T.truthy(#lines >= 4)
+        local ids, texts = {}, {}
+        for i = 0, 3 do
+            local line = Content.line(m, group, i)
+            T.truthy(not ids[line.id] and not texts[line.text_en])
+            ids[line.id], texts[line.text_en] = true, true
+            assertLine(line)
+        end
     end
     local time = {day = 10}
     local e = engine(time)
@@ -109,6 +113,9 @@ T.test("court refuses corrupt content and never uses caller mutation", function(
         function(d) d.repeat_fraction = 0 end,
         function(d) d.evidence_weights.breath = 9 end,
         function(d) d.evidence_weights.hidden = 1 end,
+        function(d) d.offenses[1].weights.observation = 9 end,
+        function(d) d.suspension_chance.first_misdemeanor = -1 end,
+        function(d) d.repeat_source_fraction = 1 end,
         function(d) d.sentences.infraction.jail_days.max = 1 end,
         function(d) d.sentences.felony.fine.max = 0 end,
         function(d) d.offenses[1].code = d.offenses[2].code end,
@@ -257,7 +264,7 @@ T.test("court bounds 40 open cases and 160-byte rows; bad rows do not erase othe
         local row = input(999999900 + i, SPEED, STRONG, "citation", 999999999)
         row.person_id = "p-999999998"
         row.charges = {}
-        for j = 1, 8 do table.insert(row.charges, {id = citation[j], evidence = evidence(citation[j], STRONG)}) end
+        for j = 1, 8 do table.insert(row.charges, {id = citation[j], evidence = evidence(citation[j], STRONG), fine = 1000000}) end
         file(e, row)
         if i % 4 == 0 then T.wait(0) end
     end
@@ -290,7 +297,8 @@ T.test("court bounds 40 open cases and 160-byte rows; bad rows do not erase othe
     T.equal(engine(time).restore("bad"), nil)
     local changed = copy(DATA); changed.rules_version += 1
     local incompatible = engine(time, nil, changed)
-    T.equal(incompatible.restore({rows[1]}).accepted, 0)
+    T.equal(incompatible.restore({rows[1]}).accepted, 1)
+    T.equal(incompatible.list()[1].charges[1].fine, 1000000)
 end)
 
 T.test("court adding admissible evidence never lowers same-seed conviction; duplicates do not inflate", function()
@@ -315,7 +323,7 @@ T.test("court adding admissible evidence never lowers same-seed conviction; dupl
     T.equal(counts[1], 0)
     T.truthy(counts[2] < counts[5])
     local r = finish(e, time, input(1, SPEED, {"observation", "observation", "observation"}))
-    T.equal(r.charges[1].score, DATA.evidence_weights.observation)
+    T.equal(r.charges[1].score, DATA.offenses[1].weights.observation)
 end)
 
 T.test("court repeat sentences stay in bounds and warrant is a records result, not guilt", function()
@@ -333,9 +341,9 @@ T.test("court repeat sentences stay in bounds and warrant is a records result, n
         local high = finish(b, time, input(i, FLEE, STRONG, "arrest", 9))
         T.equal(low.charges[1].outcome, high.charges[1].outcome)
         T.truthy(high.missed)
-        T.equal(high.warrant.status, "active"); T.equal(high.warrant.reference, id(i))
-        assertLine(high.warrant_line)
         if convicted(high.charges[1].outcome) then
+            T.equal(high.warrant.status, "active"); T.equal(high.warrant.reference, id(i))
+            assertLine(high.warrant_line)
             local ranges = DATA.sentences.felony
             for key, value in pairs(high.charges[1].sentence) do
                 T.truthy(value >= low.charges[1].sentence[key])
@@ -343,7 +351,7 @@ T.test("court repeat sentences stay in bounds and warrant is a records result, n
                 T.truthy(value > 0)
             end
             positive = true
-        end
+        else T.equal(high.warrant, nil) end
         if i % 4 == 0 then T.wait(0) end
     end
     T.truthy(positive)
@@ -353,51 +361,83 @@ T.test("court repeat sentences stay in bounds and warrant is a records result, n
     zero(r.charges[1].sentence)
 end)
 
-T.test("10000 court cases match content-derived outcome and warrant shares", function()
+T.test("10000 typical game cases match the content-derived conviction, disposition and warrant shares", function()
     local time = {day = 0}
-    local rng, choice = seeded(5193), seeded(8123)
+    local rng = seeded(5193)
     local e = engine(time, rng)
+    local model = assert(Content.load(DATA, OFFENSES))
     local expected = {paid=0, guilty_plea=0, plea_deal=0, guilty=0, not_guilty=0, dismissed=0, warrant=0}
     local actual = copy(expected)
-    local catalog = {}
-    for _, o in ipairs(OFFENSES) do catalog[o.id] = o end
+    local scenarios = {
+        {SPEED, "citation", "observation", 0.70},
+        {"lfr.offense.headlights", "citation", "observation", 0.70},
+        {"lfr.offense.illegal_parking", "citation", "observation", 0.70},
+        {SPEED, "citation", "measurement", 0.85},
+        {"lfr.offense.expired_registration", "citation", "record", 0.85},
+        {"lfr.offense.dui", "arrest", "breath", 0.80},
+        {"lfr.offense.dui", "arrest", "roadside", 0.80},
+        {DRUG, "arrest", "search_vehicle:item.1", 0.85},
+        {DRUG, "arrest", "observation:item.1", 0.85},
+        {FLEE, "arrest", "observation", 0.75},
+        {"lfr.offense.resist_nonviolent", "arrest", "observation", 0.75},
+        {"lfr.offense.resist_violent", "arrest", "observation", 0.75},
+        {"lfr.offense.battery", "arrest", "observation", 0.25},
+        {"lfr.offense.petit_theft", "arrest", "witness", 0.35},
+        {RECKLESS, "arrest", "measurement", 0.85},
+        {SPEED, "citation", nil, 0},
+    }
+    local trials, wins, probabilities = {}, {}, {}
+    for i, scenario in ipairs(scenarios) do
+        trials[i], wins[i] = 0, 0
+        local o = model.by_id[scenario[1]]
+        local kind = scenario[3] and (scenario[3]:match("^[a-z_]+") or scenario[3])
+        if scenario[3] == "observation:item.1" then kind = "plain_view" end
+        local score = kind and o.weights[kind] or 0
+        probabilities[i] = DATA.conviction_chance[score + 1]
+        T.equal(probabilities[i], scenario[4])
+    end
     for i = 1, 10000 do
-        local citation = choice() < 0.5
-        local offense = if citation then SPEED else RECKLESS
-        local pick = choice()
-        local sources = if pick < 0.1 then {} elseif pick < 0.4 then {"observation"} else STRONG
-        local score = 0
-        for _, source in ipairs(sources) do score += DATA.evidence_weights[source] end
-        score = math.min(score, 8)
-        local p = DATA.conviction_chance[score + 1]
-        local paid = if citation then DATA.disposition.paid else 0
-        local deal = if citation then 0 else DATA.disposition.plea_deal
+        local j = (i - 1) % #scenarios + 1
+        local case = scenarios[j]
+        local offense, source, evidenceSource = case[1], case[2], case[3]
+        local o = model.by_id[offense]
+        local p = probabilities[j]
+        local paid = if source == "citation" and o.severity == "infraction" then DATA.disposition.paid else 0
+        local deal = if o.lesser then DATA.disposition.plea_deal else 0
         local plea = DATA.disposition.guilty_plea
-        if score == 0 then expected.dismissed += 1
+        local miss = DATA.miss_chance
+        if p == 0 then expected.dismissed += 1
         else
             expected.paid += p * paid
-            expected.plea_deal += p * deal
-            expected.guilty_plea += p * plea
-            expected.guilty += p * (1 - paid - deal - plea)
+            expected.plea_deal += p * deal * (1 - miss)
+            expected.guilty_plea += p * plea * (1 - miss)
+            expected.guilty += p * (1 - paid - (deal + plea) * (1 - miss))
             expected.not_guilty += 1 - p
-            expected.warrant += (1 - p * paid) * DATA.miss_chance * DATA.warrant_chance
+            expected.warrant += p * (1 - paid) * miss * DATA.warrant_chance
         end
-        local r = finish(e, time, input(i, offense, sources, if citation then "citation" else "arrest"))
+        local r = finish(e, time, input(i, offense, if evidenceSource then {evidenceSource} else {}, source))
         local c = r.charges[1]
         actual[c.outcome] += 1
-        if r.warrant then actual.warrant += 1 end
-        if c.outcome == "plea_deal" then T.equal(c.adjudicated_offense_id, CARELESS) end
+        trials[j] += 1
+        if convicted(c.outcome) then wins[j] += 1 else zero(c.sentence) end
+        if r.warrant then actual.warrant += 1; T.truthy(convicted(c.outcome) and c.outcome ~= "paid") end
+        if c.outcome == "plea_deal" then T.equal(c.adjudicated_offense_id, o.lesser) end
+        if r.missed then T.truthy(c.outcome ~= "guilty_plea" and c.outcome ~= "plea_deal") end
         if convicted(c.outcome) then
-            local ranges = DATA.sentences[catalog[c.adjudicated_offense_id].severity]
-            for k, v in pairs(c.sentence) do T.truthy(v >= ranges[k].min and v <= ranges[k].max) end
-        else zero(c.sentence) end
+            local ranges = DATA.sentences[model.by_id[c.adjudicated_offense_id].severity]
+            for k, v in pairs(c.sentence) do T.truthy(v >= 0 and v <= ranges[k].max) end
+        end
         T.truthy(#c.reason > 0 and #c.reason <= 160)
         assertLine(c.line); assertLine(r.note)
         if i % 5 == 0 then T.wait(0) end
     end
+    for j, p in ipairs(probabilities) do
+        local tolerance = 5 * math.sqrt(p * (1 - p) / trials[j])
+        T.truthy(math.abs(wins[j] / trials[j] - p) <= tolerance,
+            string.format("%s %s: %.4f vs %.4f", scenarios[j][1], tostring(scenarios[j][3]), wins[j] / trials[j], p))
+    end
     for name, count in pairs(expected) do
         local p = count / 10000
-        -- Five binomial standard deviations, with a small finite-sample floor.
         local tolerance = math.max(0.008, 5 * math.sqrt(p * (1 - p) / 10000))
         T.truthy(actual[name] > 0, name .. " was never reached")
         T.truthy(math.abs(actual[name] / 10000 - p) <= tolerance,
@@ -418,4 +458,228 @@ T.test("a combined public DUI finding cannot lose strength when roadside evidenc
     local enhanced = finish(e, time, combined).charges[1]
     T.truthy(enhanced.score >= base.score)
     T.truthy(not convicted(base.outcome) or convicted(enhanced.outcome))
+end)
+
+T.test("confirmed plain sight and distinct corroboration use correct weights and provenance", function()
+    local time = {day = 0}
+    local e = engine(time)
+    local a = finish(e, time, input(1, DRUG, {"observation:item.1"}, "arrest")).charges[1]
+    local b = finish(e, time, input(2, DRUG, {"plain_view:item.1"}, "arrest")).charges[1]
+    T.equal(a.score, b.score); T.equal(a.score, DATA.evidence_weights.plain_view)
+    T.equal(a.outcome, b.outcome)
+    for _, family in ipairs({"record", "witness"}) do
+        local one = finish(e, time, input(3, DRUG, {family .. ":first"}, "arrest")).charges[1]
+        local two = finish(e, time, input(4, DRUG, {family .. ":first", family .. ":second", family .. ":first"}, "arrest")).charges[1]
+        T.equal(two.score, one.score + math.max(1, math.floor(one.score * DATA.repeat_source_fraction)))
+    end
+    local row = input(5, DRUG, {"search_vehicle:item.2"}, "arrest")
+    table.insert(row.charges[1].evidence, finding(DRUG, "search_vehicle", true))
+    local r = finish(e, time, row).charges[1]
+    T.equal(r.score, DATA.evidence_weights.search_vehicle); T.truthy(r.excluded)
+    row.id = id(6)
+    row.charges[1].evidence[1].source = "search_vehicle"
+    row.charges[1].evidence[1].evidence = "Separately confirmed lawful recovery."
+    r = finish(e, time, row).charges[1]
+    T.equal(r.score, DATA.evidence_weights.search_vehicle); T.truthy(r.excluded)
+    row.id = id(7)
+    row.charges[1].evidence = {finding(DRUG, "observation:item.1", false), finding(DRUG, "search_vehicle:item.1", true)}
+    T.equal(finish(e, time, row).charges[1].outcome, "dismissed")
+end)
+
+T.test("citation fine survives reload exactly for payment and is a floor for convictions", function()
+    local time = {day = 0}
+    local seed = 0
+    local rng = seeded(431)
+    local e = engine(time, function() return seed end)
+    local paid, guilty = false, false
+    for i = 1, 60 do
+        seed = rng()
+        local row = input(i, SPEED, STRONG)
+        row.charges[1].fine = 987654
+        local case = file(e, row)
+        T.equal(case.charges[1].fine, 987654)
+        local saved = e.save()
+        local b = engine(time)
+        assert(b.restore(saved))
+        T.equal(b.list()[1].charges[1].fine, 987654)
+        time.day = case.court_day
+        local r = assert(b.poll())
+        T.truthy(same(r, e.poll()))
+        local c = r.charges[1]
+        if c.outcome == "paid" then T.equal(c.sentence.fine, 987654); paid = true
+        elseif convicted(c.outcome) then T.truthy(c.sentence.fine >= 987654); guilty = true
+        else T.equal(c.sentence.fine, 0) end
+        assert(e.ack(case.id))
+        T.wait(0)
+    end
+    T.truthy(paid and guilty)
+    for _, bad in ipairs({-1, 1.5, 1000001, "50"}) do
+        local row = input(1, SPEED, STRONG); row.charges[1].fine = bad
+        T.equal(e.file(row), nil)
+    end
+    local row = input(1, DRUG, STRONG, "arrest"); row.charges[1].fine = 50
+    T.equal(e.file(row), nil)
+    row = input(1, SPEED, STRONG); row.charges[1].fine = 0
+    T.equal(file(e, row).charges[1].fine, 0)
+    local b = engine(time); assert(b.restore(e.save()))
+    T.equal(b.list()[1].charges[1].fine, 0)
+end)
+
+T.test("suspension is restricted by offense and prior convictions; parking never has points", function()
+    local time = {day = 0}
+    local rng = seeded(214)
+    local d = copy(DATA); d.miss_chance = 0
+    local e = engine(time, rng, d)
+    local parking, docs, dui = "lfr.offense.illegal_parking", "lfr.offense.no_license", "lfr.offense.dui"
+    local repeatSuspensions, ordinaryWins, ordinarySuspensions, seriousWins, seriousSuspensions = 0, 0, 0, 0, 0
+    T.truthy(d.suspension_chance.first_misdemeanor <= 0.10)
+    for i = 1, 180 do
+        for _, scenario in ipairs({{SPEED, "citation", 0}, {SPEED, "citation", 4}, {parking, "citation", 4},
+            {"lfr.offense.expired_registration", "citation", 4}, {docs, "arrest", 0}, {dui, "arrest", 0}}) do
+            local c = finish(e, time, input(i, scenario[1], STRONG, scenario[2], scenario[3])).charges[1]
+            local suspension = c.sentence.suspension_days
+            if scenario[1] == parking then T.equal(c.sentence.points, 0); T.equal(suspension, 0)
+            elseif scenario[1] == SPEED and scenario[3] == 4 then
+                if suspension > 0 then repeatSuspensions += 1 end
+            elseif scenario[1] == docs and c.adjudicated_offense_id == docs then
+                ordinaryWins += 1; if suspension > 0 then ordinarySuspensions += 1 end
+            elseif scenario[1] == dui and convicted(c.outcome) then
+                seriousWins += 1; if suspension > 0 then seriousSuspensions += 1 end
+            else T.equal(suspension, 0) end
+        end
+        T.wait(0)
+    end
+    T.truthy(repeatSuspensions > 0 and repeatSuspensions < 90)
+    T.truthy(ordinaryWins > 50 and ordinarySuspensions / ordinaryWins < 0.20)
+    T.truthy(seriousWins > 50 and seriousSuspensions / seriousWins > 0.35)
+end)
+
+T.test("absence never changes conviction odds, never permits pleas or an acquittal warrant", function()
+    local time = {day = 0}
+    local rng = seeded(812)
+    local seed = 0
+    local present, absent = copy(DATA), copy(DATA)
+    present.miss_chance, absent.miss_chance, absent.warrant_chance = 0, 1, 1
+    local a = engine(time, function() return seed end, present)
+    local b = engine(time, function() return seed end, absent)
+    local plea, deal, lost, paid = false, false, false, false
+    for i = 1, 150 do
+        seed = rng()
+        local row = input(i, RECKLESS, {"measurement"}, "arrest")
+        local x, y = finish(a, time, row), finish(b, time, row)
+        local before, after = x.charges[1], y.charges[1]
+        T.equal(convicted(before.outcome), convicted(after.outcome))
+        if before.outcome == "guilty_plea" then plea = true elseif before.outcome == "plea_deal" then deal = true end
+        if convicted(after.outcome) then
+            T.equal(after.outcome, "guilty"); T.equal(after.adjudicated_offense_id, RECKLESS)
+            T.equal(after.line.situation, "guilty_absent"); T.truthy(after.reason:find("absence"))
+            T.truthy(y.warrant); T.truthy(y.missed)
+        else T.equal(after.outcome, "not_guilty"); T.equal(y.warrant, nil); lost = true end
+        local citation = finish(b, time, input(i, SPEED, {"measurement"}))
+        if citation.charges[1].outcome == "paid" then
+            paid = true; T.equal(citation.missed, false); T.equal(citation.warrant, nil)
+        end
+        if i % 4 == 0 then T.wait(0) end
+    end
+    T.truthy(plea and deal and lost and paid)
+end)
+
+T.test("notes follow the actual outcome and strongest charge severity with specific next steps", function()
+    local time = {day = 0}
+    local e = engine(time, seeded(412))
+    local seen = {}
+    for i = 1, 120 do
+        local r = finish(e, time, input(i, SPEED, {if i % 2 == 0 then "observation" else "measurement"}))
+        local c = r.charges[1]
+        local group = "note_" .. (if convicted(c.outcome) then "won_" else "lost_") .. (if c.score >= DATA.strong_score then "strong" else "thin")
+        T.equal(r.note.situation, group)
+        T.truthy(r.note.text_en:lower():find("radar") or r.note.text_en:lower():find("speed measurement"))
+        seen[group] = true
+        if i % 4 == 0 then T.wait(0) end
+    end
+    for _, group in ipairs({"note_won_thin", "note_won_strong", "note_lost_thin", "note_lost_strong"}) do T.truthy(seen[group]) end
+    local row = input(1, RECKLESS, STRONG, "arrest")
+    table.insert(row.charges, {id = DRUG, evidence = {finding(DRUG, "search_person:item.2", true)}})
+    local r = finish(e, time, row)
+    T.equal(r.note.situation, "note_excluded")
+    T.truthy(r.note.id:find("advice_item"))
+    local d = finish(e, time, input(2, "lfr.offense.dui", {"breath"}, "arrest"))
+    T.truthy(d.note.id:find("advice_dui"))
+    local l = finish(e, time, input(3, "lfr.offense.no_license", {"record"}, "arrest"))
+    T.truthy(l.note.id:find("advice_documents"))
+end)
+
+T.test("forty future cases rebase after older save clock; ready cases and merits stay stable", function()
+    local time = {day = 5000}
+    local e = engine(time)
+    local first = file(e, input(1, SPEED, STRONG))
+    local delay = first.court_day - first.filed_day
+    for i = 2, 40 do file(e, input(i, SPEED, STRONG)); if i % 5 == 0 then T.wait(0) end end
+    local rows = e.save()
+    T.wait(0)
+    local original = engine(time); assert(original.restore(rows))
+    T.wait(0)
+    local b = engine(time); assert(b.restore(rows))
+    T.wait(0)
+    time.day = 0; T.equal(b.poll(), nil)
+    for _, c in ipairs(b.list()) do T.equal(c.filed_day, 0); T.equal(c.court_day, delay) end
+    time.day = delay
+    local shifted = assert(b.poll())
+    time.day = first.court_day
+    local unshifted = assert(original.poll())
+    T.truthy(same(shifted.charges, unshifted.charges))
+    T.truthy(same(shifted.note, unshifted.note))
+    T.equal(shifted.missed, unshifted.missed)
+    time.day = 0
+    T.truthy(same(shifted, b.poll()))
+    for i = 1, 40 do
+        local r = assert(b.poll()); assert(b.ack(r.id))
+        if i % 5 == 0 then T.wait(0) end
+    end
+    T.equal(#b.save(), 0)
+end)
+
+local function checked(body)
+    local h = 0
+    for i = 1, #body do h = (h * 31 + string.byte(body, i)) % 1000000007 end
+    return body .. "|" .. tostring(h)
+end
+T.test("C1 and older C2 rows migrate without today's delay range; future and invalid rows refused", function()
+    local time = {day = 5000}
+    local d = copy(DATA); d.court_delay_days = {min=30,max=40}
+    local e = engine(time, nil, d)
+    local old = checked("C1|1|c-000000001|p-000000001|C|5000|5002|12345|0|0|0|0140")
+    local unknown = checked("C1|1|c-000000002|p-000000001|C|5000|5002|12345|0|0|0|ff40")
+    local future = checked("C1|3|c-000000003|p-000000001|C|5000|5002|12345|0|0|0|0140")
+    local reversed = checked("C1|1|c-000000004|p-000000001|C|5000|4999|12345|0|0|0|0140")
+    local report = assert(e.restore({old, unknown, future, reversed, old .. "0"}))
+    T.equal(report.accepted, 1); T.equal(#report.rejected, 4)
+    T.equal(e.list()[1].charges[1].score, 4); T.equal(e.list()[1].charges[1].fine, nil)
+    T.truthy(e.save()[1]:find("^C2|2|"))
+    local nextRules = copy(d); nextRules.rules_version = 3; nextRules.court_delay_days = {min=100,max=120}
+    local b = engine(time, nil, nextRules); T.equal(b.restore(e.save()).accepted, 1)
+    time.day = 5002
+    T.truthy(same(e.poll(), b.poll()))
+end)
+
+T.test("all requested lesser-charge mappings can actually produce a plea", function()
+    local time = {day = 0}
+    local d = copy(DATA); d.miss_chance = 0
+    local e = engine(time, seeded(443), d)
+    local mapping = {reckless_driving="careless_driving", aggravated_battery="battery",
+        suspended_license="suspended_license_unaware", no_license="license_not_carried",
+        street_racing="careless_driving", fleeing="reckless_driving", hit_run_injury="hit_run_property",
+        vehicle_theft="petit_theft", burglary="trespass"}
+    for original, lesser in pairs(mapping) do
+        local reached = false
+        for i = 1, 80 do
+            local c = finish(e, time, input(i, "lfr.offense." .. original, STRONG, "arrest")).charges[1]
+            if c.outcome == "plea_deal" then
+                T.equal(c.adjudicated_offense_id, "lfr.offense." .. lesser); reached = true; break
+            end
+            if i % 4 == 0 then T.wait(0) end
+        end
+        T.truthy(reached, original)
+        T.wait(0)
+    end
 end)

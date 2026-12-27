@@ -1,11 +1,14 @@
 {
   "schema_version": 1,
-  "rules_version": 1,
+  "rules_version": 2,
   "notes": [
     "Original fictional gameplay balance, not real laws or penalties.",
     "Codes are permanent. Never recycle codes; increment rules_version when balance changes. Clock is absolute game days.",
     "A case is adjudicated on the collected evidence. Absence is simulated separately and never increases guilt.",
-    "The evidence engine may replace a breath finding's source with roadside when both bases exist; their equal weights avoid lowering the score when that aggregate finding grows. Verified item findings include the officer's independent context check."
+    "The evidence engine may replace a breath finding's source with roadside when both bases exist; their equal weights avoid lowering the score when that aggregate finding grows. Verified item findings include the officer's independent context check.",
+    "Score 4 is 70%, 5 is 75%, 6 is 80%, 7 is 85%. Per-offense weights override defaults. Distinct sources of the same kind add half weight, at least one point; exact repeats add nothing. Earlier saved scores are retained with the current conviction curve.",
+    "A suspension is based on the adjudicated offense, prior convictions and configured chance. Parking never carries points or suspension.",
+    "A missed hearing converts a supported nonpaid charge into a guilty verdict in absence, never a plea; a warrant requires a convicted hearing charge."
   ],
   "court_delay_days": {
     "min": 2,
@@ -13,28 +16,28 @@
   },
   "conviction_chance": [
     0,
-    0.15,
-    0.3,
-    0.45,
-    0.6,
-    0.73,
-    0.84,
-    0.92,
+    0.25,
+    0.35,
+    0.55,
+    0.7,
+    0.75,
+    0.8,
+    0.85,
     0.97
   ],
   "evidence_weights": {
     "observation": 1,
     "record": 2,
-    "measurement": 3,
+    "measurement": 7,
     "witness": 2,
     "photo": 2,
     "admission": 2,
-    "roadside": 4,
-    "breath": 4,
-    "pat_down": 5,
-    "search_person": 5,
-    "search_vehicle": 5,
-    "plain_view": 5
+    "roadside": 6,
+    "breath": 6,
+    "pat_down": 7,
+    "search_person": 7,
+    "search_vehicle": 7,
+    "plain_view": 7
   },
   "disposition": {
     "paid": 0.45,
@@ -115,185 +118,321 @@
   "offenses": [
     {
       "id": "lfr.offense.speeding",
-      "code": 1
+      "code": 1,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "speed"
     },
     {
       "id": "lfr.offense.red_light",
-      "code": 2
+      "code": 2,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.stop_sign",
-      "code": 3
+      "code": 3,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.careless_driving",
-      "code": 4
+      "code": 4,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.unsafe_lane_change",
-      "code": 5
+      "code": 5,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.no_signal",
-      "code": 6
+      "code": 6,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.following_close",
-      "code": 7
+      "code": 7,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.wrong_way",
-      "code": 8
+      "code": 8,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.failure_yield",
-      "code": 9
+      "code": 9,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.pedestrian_yield",
-      "code": 10
+      "code": 10,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.move_over",
-      "code": 11
+      "code": 11,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.school_bus",
-      "code": 12
+      "code": 12,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.seat_belt",
-      "code": 13
+      "code": 13,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.texting",
-      "code": 14
+      "code": 14,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.headlights",
-      "code": 15
+      "code": 15,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.defective_lamps",
-      "code": 16
+      "code": 16,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.illegal_parking",
-      "code": 17
+      "code": 17,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.open_container",
-      "code": 18
+      "code": 18,
+      "weights": {
+        "observation": 4
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.expired_registration",
-      "code": 19
+      "code": 19,
+      "weights": {
+        "record": 7
+      },
+      "advice": "documents"
     },
     {
       "id": "lfr.offense.license_not_carried",
-      "code": 20
+      "code": 20,
+      "weights": {
+        "record": 7
+      },
+      "advice": "documents"
     },
     {
       "id": "lfr.offense.no_insurance_proof",
-      "code": 21
+      "code": 21,
+      "weights": {
+        "record": 7
+      },
+      "advice": "documents"
     },
     {
       "id": "lfr.offense.reckless_driving",
       "code": 22,
-      "lesser": "lfr.offense.careless_driving"
+      "lesser": "lfr.offense.careless_driving",
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.street_racing",
-      "code": 23
+      "code": 23,
+      "lesser": "lfr.offense.careless_driving",
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.dui",
-      "code": 24
+      "code": 24,
+      "advice": "dui"
     },
     {
       "id": "lfr.offense.no_license",
-      "code": 25
+      "code": 25,
+      "lesser": "lfr.offense.license_not_carried",
+      "weights": {
+        "record": 7
+      },
+      "advice": "documents"
     },
     {
       "id": "lfr.offense.suspended_license",
-      "code": 26
+      "code": 26,
+      "lesser": "lfr.offense.suspended_license_unaware",
+      "weights": {
+        "record": 7
+      },
+      "advice": "documents"
     },
     {
       "id": "lfr.offense.hit_run_property",
-      "code": 27
+      "code": 27,
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.hit_run_injury",
-      "code": 28
+      "code": 28,
+      "lesser": "lfr.offense.hit_run_property",
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.fleeing",
-      "code": 29
+      "code": 29,
+      "lesser": "lfr.offense.reckless_driving",
+      "weights": {
+        "observation": 5
+      },
+      "advice": "traffic"
     },
     {
       "id": "lfr.offense.assault",
-      "code": 30
+      "code": 30,
+      "advice": "witness"
     },
     {
       "id": "lfr.offense.battery",
-      "code": 31
+      "code": 31,
+      "advice": "witness"
     },
     {
       "id": "lfr.offense.aggravated_battery",
       "code": 32,
-      "lesser": "lfr.offense.battery"
+      "lesser": "lfr.offense.battery",
+      "advice": "witness"
     },
     {
       "id": "lfr.offense.petit_theft",
-      "code": 33
+      "code": 33,
+      "advice": "property"
     },
     {
       "id": "lfr.offense.vehicle_theft",
-      "code": 34
+      "code": 34,
+      "lesser": "lfr.offense.petit_theft",
+      "advice": "property"
     },
     {
       "id": "lfr.offense.burglary",
-      "code": 35
+      "code": 35,
+      "lesser": "lfr.offense.trespass",
+      "advice": "property"
     },
     {
       "id": "lfr.offense.trespass",
-      "code": 36
+      "code": 36,
+      "advice": "property"
     },
     {
       "id": "lfr.offense.criminal_mischief",
-      "code": 37
+      "code": 37,
+      "advice": "property"
     },
     {
       "id": "lfr.offense.resist_nonviolent",
-      "code": 38
+      "code": 38,
+      "weights": {
+        "observation": 5
+      },
+      "advice": "witness"
     },
     {
       "id": "lfr.offense.resist_violent",
-      "code": 39
+      "code": 39,
+      "weights": {
+        "observation": 5
+      },
+      "advice": "witness"
     },
     {
       "id": "lfr.offense.disorderly",
-      "code": 40
+      "code": 40,
+      "advice": "witness"
     },
     {
       "id": "lfr.offense.drug_possession",
-      "code": 41
+      "code": 41,
+      "advice": "item"
     },
     {
       "id": "lfr.offense.unlawful_concealed_firearm",
-      "code": 42
+      "code": 42,
+      "advice": "item"
     },
     {
       "id": "lfr.offense.false_name",
-      "code": 43
+      "code": 43,
+      "advice": "documents"
     },
     {
       "id": "lfr.offense.no_insurance_coverage",
-      "code": 44
+      "code": 44,
+      "weights": {
+        "record": 7
+      },
+      "advice": "documents"
     },
     {
       "id": "lfr.offense.suspended_license_unaware",
-      "code": 45
+      "code": 45,
+      "weights": {
+        "record": 7
+      },
+      "advice": "documents"
     }
   ],
   "lines": [
@@ -380,12 +519,12 @@
     {
       "id": "lfr.court.note_excluded.1",
       "situation": "note_excluded",
-      "text_en": "The court excluded evidence from an improper search. Document lawful grounds and independent evidence."
+      "text_en": "The court excluded evidence from an improper search."
     },
     {
       "id": "lfr.court.note_excluded.2",
       "situation": "note_excluded",
-      "text_en": "Search evidence was excluded. Record the legal basis before recovering evidence."
+      "text_en": "Search evidence was excluded because of improper recovery."
     },
     {
       "id": "lfr.court.note_weak.1",
@@ -426,6 +565,405 @@
       "id": "lfr.court.note_improper.2",
       "situation": "note_improper",
       "text_en": "The case used independent evidence, but the reported search still needs review."
+    },
+    {
+      "id": "lfr.court.filed.3",
+      "situation": "filed",
+      "text_en": "The court has accepted the filing."
+    },
+    {
+      "id": "lfr.court.filed.4",
+      "situation": "filed",
+      "text_en": "The court clerk has entered the case."
+    },
+    {
+      "id": "lfr.court.court_date.3",
+      "situation": "court_date",
+      "text_en": "A hearing has been placed on the court calendar."
+    },
+    {
+      "id": "lfr.court.court_date.4",
+      "situation": "court_date",
+      "text_en": "The case is scheduled for a court hearing."
+    },
+    {
+      "id": "lfr.court.paid.3",
+      "situation": "paid",
+      "text_en": "The defendant paid the citation."
+    },
+    {
+      "id": "lfr.court.paid.4",
+      "situation": "paid",
+      "text_en": "The citation has been settled by payment."
+    },
+    {
+      "id": "lfr.court.guilty_plea.3",
+      "situation": "guilty_plea",
+      "text_en": "The court accepted a guilty plea."
+    },
+    {
+      "id": "lfr.court.guilty_plea.4",
+      "situation": "guilty_plea",
+      "text_en": "The charge was resolved by a guilty plea."
+    },
+    {
+      "id": "lfr.court.plea_deal.3",
+      "situation": "plea_deal",
+      "text_en": "A lesser charge was accepted by agreement."
+    },
+    {
+      "id": "lfr.court.plea_deal.4",
+      "situation": "plea_deal",
+      "text_en": "The defendant pleaded to a reduced charge."
+    },
+    {
+      "id": "lfr.court.guilty.3",
+      "situation": "guilty",
+      "text_en": "A guilty verdict was entered."
+    },
+    {
+      "id": "lfr.court.guilty.4",
+      "situation": "guilty",
+      "text_en": "The court upheld the charge."
+    },
+    {
+      "id": "lfr.court.not_guilty.3",
+      "situation": "not_guilty",
+      "text_en": "The defendant was acquitted of the charge."
+    },
+    {
+      "id": "lfr.court.not_guilty.4",
+      "situation": "not_guilty",
+      "text_en": "The court entered a not guilty verdict."
+    },
+    {
+      "id": "lfr.court.dismissed.3",
+      "situation": "dismissed",
+      "text_en": "The charge was dropped for insufficient admissible evidence."
+    },
+    {
+      "id": "lfr.court.dismissed.4",
+      "situation": "dismissed",
+      "text_en": "The court did not proceed with the charge."
+    },
+    {
+      "id": "lfr.court.note_excluded.3",
+      "situation": "note_excluded",
+      "text_en": "Improperly obtained evidence was thrown out."
+    },
+    {
+      "id": "lfr.court.note_excluded.4",
+      "situation": "note_excluded",
+      "text_en": "The court could not use the excluded search evidence."
+    },
+    {
+      "id": "lfr.court.note_improper.3",
+      "situation": "note_improper",
+      "text_en": "The reported search needs review."
+    },
+    {
+      "id": "lfr.court.note_improper.4",
+      "situation": "note_improper",
+      "text_en": "Review the grounds for the reported search."
+    },
+    {
+      "id": "lfr.court.note_weak.3",
+      "situation": "note_weak",
+      "text_en": "The evidence could have been better documented."
+    },
+    {
+      "id": "lfr.court.note_weak.4",
+      "situation": "note_weak",
+      "text_en": "The case would benefit from stronger evidence."
+    },
+    {
+      "id": "lfr.court.note_strong.3",
+      "situation": "note_strong",
+      "text_en": "The court had substantial collected evidence."
+    },
+    {
+      "id": "lfr.court.note_strong.4",
+      "situation": "note_strong",
+      "text_en": "The collected evidence was well documented."
+    },
+    {
+      "id": "lfr.court.warrant.3",
+      "situation": "warrant",
+      "text_en": "A warrant was authorized after the missed hearing."
+    },
+    {
+      "id": "lfr.court.warrant.4",
+      "situation": "warrant",
+      "text_en": "The missed hearing resulted in a warrant."
+    },
+    {
+      "id": "lfr.court.guilty_absent.1",
+      "situation": "guilty_absent",
+      "text_en": "The court found the defendant guilty in their absence."
+    },
+    {
+      "id": "lfr.court.guilty_absent.2",
+      "situation": "guilty_absent",
+      "text_en": "The defendant missed the hearing, and the court entered a guilty verdict."
+    },
+    {
+      "id": "lfr.court.guilty_absent.3",
+      "situation": "guilty_absent",
+      "text_en": "The charge was upheld without the defendant present."
+    },
+    {
+      "id": "lfr.court.guilty_absent.4",
+      "situation": "guilty_absent",
+      "text_en": "A guilty verdict was entered in the defendant's absence."
+    },
+    {
+      "id": "lfr.court.note_won_strong.1",
+      "situation": "note_won_strong",
+      "text_en": "The charge was upheld with strong evidence."
+    },
+    {
+      "id": "lfr.court.note_won_strong.2",
+      "situation": "note_won_strong",
+      "text_en": "Good evidence supported the successful case."
+    },
+    {
+      "id": "lfr.court.note_won_strong.3",
+      "situation": "note_won_strong",
+      "text_en": "The documented evidence helped secure the conviction."
+    },
+    {
+      "id": "lfr.court.note_won_strong.4",
+      "situation": "note_won_strong",
+      "text_en": "Strong evidence supported the court's decision."
+    },
+    {
+      "id": "lfr.court.note_won_thin.1",
+      "situation": "note_won_thin",
+      "text_en": "The charge was upheld, despite limited evidence."
+    },
+    {
+      "id": "lfr.court.note_won_thin.2",
+      "situation": "note_won_thin",
+      "text_en": "The case succeeded, but the evidence could be stronger."
+    },
+    {
+      "id": "lfr.court.note_won_thin.3",
+      "situation": "note_won_thin",
+      "text_en": "The court accepted the charge on limited support."
+    },
+    {
+      "id": "lfr.court.note_won_thin.4",
+      "situation": "note_won_thin",
+      "text_en": "The charge was upheld, but additional evidence would help."
+    },
+    {
+      "id": "lfr.court.note_lost_thin.1",
+      "situation": "note_lost_thin",
+      "text_en": "The charge failed with limited admissible evidence."
+    },
+    {
+      "id": "lfr.court.note_lost_thin.2",
+      "situation": "note_lost_thin",
+      "text_en": "The evidence was too thin to support the charge."
+    },
+    {
+      "id": "lfr.court.note_lost_thin.3",
+      "situation": "note_lost_thin",
+      "text_en": "The court was not persuaded by the limited evidence."
+    },
+    {
+      "id": "lfr.court.note_lost_thin.4",
+      "situation": "note_lost_thin",
+      "text_en": "The charge was not upheld. More support was needed."
+    },
+    {
+      "id": "lfr.court.note_lost_strong.1",
+      "situation": "note_lost_strong",
+      "text_en": "The charge failed despite good evidence."
+    },
+    {
+      "id": "lfr.court.note_lost_strong.2",
+      "situation": "note_lost_strong",
+      "text_en": "The court did not uphold the charge, even with strong support."
+    },
+    {
+      "id": "lfr.court.note_lost_strong.3",
+      "situation": "note_lost_strong",
+      "text_en": "The evidence was substantial, but the charge was not upheld."
+    },
+    {
+      "id": "lfr.court.note_lost_strong.4",
+      "situation": "note_lost_strong",
+      "text_en": "Good evidence was collected, but the case did not succeed."
+    },
+    {
+      "id": "lfr.court.advice_speed.1",
+      "situation": "advice_speed",
+      "text_en": "Record a radar reading next time."
+    },
+    {
+      "id": "lfr.court.advice_speed.2",
+      "situation": "advice_speed",
+      "text_en": "Use a documented radar measurement when available."
+    },
+    {
+      "id": "lfr.court.advice_speed.3",
+      "situation": "advice_speed",
+      "text_en": "Confirm the speed with radar."
+    },
+    {
+      "id": "lfr.court.advice_speed.4",
+      "situation": "advice_speed",
+      "text_en": "Collect a reliable speed measurement."
+    },
+    {
+      "id": "lfr.court.advice_dui.1",
+      "situation": "advice_dui",
+      "text_en": "Collect a breath test or documented sobriety findings."
+    },
+    {
+      "id": "lfr.court.advice_dui.2",
+      "situation": "advice_dui",
+      "text_en": "Document the breath test when available."
+    },
+    {
+      "id": "lfr.court.advice_dui.3",
+      "situation": "advice_dui",
+      "text_en": "Record the breath reading and sobriety observations."
+    },
+    {
+      "id": "lfr.court.advice_dui.4",
+      "situation": "advice_dui",
+      "text_en": "Collect reliable breath or roadside test results."
+    },
+    {
+      "id": "lfr.court.advice_documents.1",
+      "situation": "advice_documents",
+      "text_en": "Confirm the driver's name and license records."
+    },
+    {
+      "id": "lfr.court.advice_documents.2",
+      "situation": "advice_documents",
+      "text_en": "Record the identity and document check."
+    },
+    {
+      "id": "lfr.court.advice_documents.3",
+      "situation": "advice_documents",
+      "text_en": "Verify the driver's name and license status."
+    },
+    {
+      "id": "lfr.court.advice_documents.4",
+      "situation": "advice_documents",
+      "text_en": "Keep a record of the document and identity checks."
+    },
+    {
+      "id": "lfr.court.advice_traffic.1",
+      "situation": "advice_traffic",
+      "text_en": "Document the specific traffic violation or equipment defect."
+    },
+    {
+      "id": "lfr.court.advice_traffic.2",
+      "situation": "advice_traffic",
+      "text_en": "Record the driver's conduct and relevant observations."
+    },
+    {
+      "id": "lfr.court.advice_traffic.3",
+      "situation": "advice_traffic",
+      "text_en": "Document the observed violation and any available measurement."
+    },
+    {
+      "id": "lfr.court.advice_traffic.4",
+      "situation": "advice_traffic",
+      "text_en": "Record what you saw and collect any relevant measurements."
+    },
+    {
+      "id": "lfr.court.advice_property.1",
+      "situation": "advice_property",
+      "text_en": "Document ownership and independent witness accounts."
+    },
+    {
+      "id": "lfr.court.advice_property.2",
+      "situation": "advice_property",
+      "text_en": "Record the property details and any witness statements."
+    },
+    {
+      "id": "lfr.court.advice_property.3",
+      "situation": "advice_property",
+      "text_en": "Confirm ownership and document the observed conduct."
+    },
+    {
+      "id": "lfr.court.advice_property.4",
+      "situation": "advice_property",
+      "text_en": "Collect photographs and reliable witness accounts."
+    },
+    {
+      "id": "lfr.court.advice_witness.1",
+      "situation": "advice_witness",
+      "text_en": "Collect independent witness statements and specific observations."
+    },
+    {
+      "id": "lfr.court.advice_witness.2",
+      "situation": "advice_witness",
+      "text_en": "Record what each witness saw and document the conduct."
+    },
+    {
+      "id": "lfr.court.advice_witness.3",
+      "situation": "advice_witness",
+      "text_en": "Document the conduct and seek independent corroboration."
+    },
+    {
+      "id": "lfr.court.advice_witness.4",
+      "situation": "advice_witness",
+      "text_en": "Collect distinct witness accounts and record the facts."
+    },
+    {
+      "id": "lfr.court.advice_item.1",
+      "situation": "advice_item",
+      "text_en": "Document the lawful grounds and confirm the recovered item."
+    },
+    {
+      "id": "lfr.court.advice_item.2",
+      "situation": "advice_item",
+      "text_en": "Confirm the item's identity and lawful provenance."
+    },
+    {
+      "id": "lfr.court.advice_item.3",
+      "situation": "advice_item",
+      "text_en": "Record the legal basis and independent verification."
+    },
+    {
+      "id": "lfr.court.advice_item.4",
+      "situation": "advice_item",
+      "text_en": "Document the recovery and the item's confirmed status."
+    },
+    {
+      "id": "lfr.court.advice_general.1",
+      "situation": "advice_general",
+      "text_en": "Collect independent evidence and record the specific facts."
+    },
+    {
+      "id": "lfr.court.advice_general.2",
+      "situation": "advice_general",
+      "text_en": "Document the conduct and any available corroboration."
+    },
+    {
+      "id": "lfr.court.advice_general.3",
+      "situation": "advice_general",
+      "text_en": "Record reliable observations and independent checks."
+    },
+    {
+      "id": "lfr.court.advice_general.4",
+      "situation": "advice_general",
+      "text_en": "Gather separate, relevant evidence when available."
     }
-  ]
+  ],
+  "repeat_source_fraction": 0.5,
+  "strong_score": 5,
+  "suspension_chance": {
+    "repeat_infraction": 0.25,
+    "first_misdemeanor": 0.08,
+    "first_serious_driving": 0.65,
+    "repeat_misdemeanor": 0.75,
+    "felony": 1
+  }
 }

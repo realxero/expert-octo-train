@@ -11,7 +11,7 @@ local Keys = require("lfr/data/keys")
 local Arrow = require("lfr/duty/arrow")
 local Garage = require("lfr/duty/garage")
 local Siren = require("lfr/duty/siren")
-local Records = require("lfr/ui/panel_records")
+local Lookup = require("lfr/stop/lookup")
 local Menu = require("lfr/ui/kit/menu")
 local KitPages = require("lfr/ui/kit/pages")
 
@@ -147,6 +147,12 @@ local function fill_radio(page: Menu.Page)
     row(page, "call_decline", "button", t("panel.radio.decline"), t("panel.radio.decline.help", keys("decline")), {
         enabled = function() return call.stage ~= nil end, act = emit("key.decline"), closes = true,
     })
+    row(page, "radio_plate", "button", t("panel.radio.plate"), t("panel.radio.plate.help"), {
+        enabled = function() return State.now.duty.on and Lookup.busy() == nil end, act = function() Events.emit("radio.run", "plate") end, closes = true,
+    })
+    row(page, "radio_name", "button", t("panel.radio.name"), t("panel.radio.name.help"), {
+        enabled = function() return Lookup.holds() ~= nil and Lookup.busy() == nil end, act = function() Events.emit("radio.run", "name") end, closes = true,
+    })
     setting(page, "callouts")
     local backup = State.now.backup
     row(page, "backup_request", "button", t("panel.radio.backup"), t("panel.radio.backup.help", keys("backup")), {
@@ -176,7 +182,9 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
     fill_stop(add("stop_page", t("panel.stop"), t("panel.stop.help")))
     local radio = add("radio_page", t("panel.radio"), t("panel.radio.help"))
     fill_radio(radio)
-    add(Records.ROOT, t("panel.records"), t("panel.records.help")) -- filled by panel_records while it is open
+    row(root, "computer", "button", t("key.computer"), t("panel.computer.help", keys("computer")), {
+        enabled = function(facts: Facts) return State.now.duty.on and facts.vehicle end, act = emit("key.computer"), closes = true,
+    })
 
     local options = add("settings_page", t("panel.settings"), t("page.settings.help"))
     table.insert(options.rows, { id = "hud", kind = "folder", page = "hud", label = t("panel.hud"), help = t("panel.hud.help") })

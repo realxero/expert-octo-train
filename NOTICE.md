@@ -52,6 +52,10 @@ Added with the callouts:
 - the cars and bags of the callouts (`data/callout_things.luau`) are from VISE's catalogs, the names of the animals from [vi-data](https://github.com/ragetools/vi-data) by ragetools, and how an object is made and found again (`calls/things.luau`) follows its `body_prop` library, by letilav0 (MIT)
 - the route on the map (`calls/calls.luau`) follows VISE's notes on routes, by letilav0 and contributors (MIT)
 
+Added with the police computer:
+
+- the radio in your hand (`duty/handheld.luau`): the clips, their data block, the object, its place in the hand and the check whether the clip keeps you from walking are from Florinida FR 1.0.0 by ItsMK1 and contributors (GPL-3.0), rewritten in Luau
+
 Added with the voices:
 
 - `plugins-source/lfr_voice/src/sherpa_tts.h` is a part of the C header of [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.4 by the k2-fsa authors (Apache-2.0)

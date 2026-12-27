@@ -21,6 +21,7 @@ local Checks = require("lfr/stop/checks")
 local Custody = require("lfr/stop/custody")
 local Driving = require("lfr/stop/driving")
 local Hands = require("lfr/stop/hands")
+local Known = require("lfr/stop/known")
 local Outside = require("lfr/stop/outside")
 local Person = require("lfr/stop/person")
 local Plates = require("lfr/stop/plates")
@@ -48,7 +49,6 @@ local CHECK_S = 0.25
 local MARK_S = 0.5
 local SURE_S = 6 -- to press the key a second time, which sets a prisoner free
 local COLOR, WAYPOINT = 0x333FC632, 0x85C4987B -- the colour and the kind of marker, as Leonida Dispatch has them: it is blue (seen)
-local MAX_KNOWN = 40
 
 type Current = {
     taken: Driving.Taken,
@@ -70,35 +70,6 @@ type Current = {
 
 local duty, player = State.now.duty, State.now.player
 local now: Current? = nil
-
--- Who somebody was the last time, so that a driver you stop twice is the same person. Only until the game closes: what lasts
--- is in the records, but those cannot tell a driver on the street by their looks.
-local known: { CaseFile.Known } = {}
-
-local function is_here(record: string): boolean
-    for _, k in known do
-        if k.record == record and Native.exists(k.ped) and Native.model(k.ped) == k.model then
-            return true
-        end
-    end
-    return false
-end
-
-local function known_of(taken: Driving.Taken): CaseFile.Known
-    for _, k in known do
-        if k.ped == taken.driver and k.model == taken.driver_model then
-            return k
-        end
-    end
-    local who: CaseFile.Known = CaseFile.returning(taken.car_model, is_here)
-        or { ped = "", model = "", person = Person.make(math.random) }
-    who.ped, who.model = taken.driver, taken.driver_model
-    table.insert(known, who)
-    if #known > MAX_KNOWN then
-        table.remove(known, 1)
-    end
-    return who
-end
 
 local function tell(id: string, values: { [string]: any }?)
     Events.emit("notice", { topic = "stop", id = id, values = values })
@@ -129,6 +100,7 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
     Events.emit("stop.stage", nil)
     Log.info("stop: over, " .. why)
     Acting.stop()
+    State.now.stop.acting = false
     Hands.drop()
     local c = s.custody
     if c ~= nil then
@@ -228,6 +200,7 @@ local function act_out(s: Current, scene: string, done: () -> ())
         done()
     else
         Acting.start(scene, me, s.taken.driver, s.taken.car, s.taken.car_model, s.custody ~= nil or s.case.out, done)
+        State.now.stop.acting = Acting.is_on()
     end
 end
 
@@ -272,7 +245,7 @@ local function begin(me: string)
     end
     Yield.pause(taken.car)
     Plates.ask(taken.car)
-    local who = known_of(taken)
+    local who = Known.of(taken.driver, taken.driver_model, taken.car_model)
     local case = Talk.new_case(who.person, if limit ~= nil or mph >= SPEEDING_MPH then { SPEEDING } else {})
     case.on_meet = function()
         CaseFile.meet(case, who, taken.car_model, Plates.of(taken.car))
@@ -285,6 +258,11 @@ local function begin(me: string)
         who.checks = Checks.new(who.person.personality)
     end
     case.checks = who.checks
+    local returned = who.returned
+    if returned ~= nil and returned.car == taken.car then -- you ran the plate before
+        Talk.checked(case, "plate", { returned.registration, returned.insurance })
+        case.reason = case.reason or case.found[1]
+    end
     now = { taken = taken, case = case, parked = false, marker = nil, prompt = Prompt.new(), outside = nil, custody = nil, sure = 0,
         check = CHECK_S, mark = 0, away = 0, armed = false, calm = 0, hinted = false, at_gun = false }
     local s = now :: Current
@@ -502,6 +480,7 @@ function Stop.tick(dt: number)
     end
     if me ~= nil then
         Acting.tick(me, dt)
+        State.now.stop.acting = Acting.is_on()
         if now ~= s then
             return
         end

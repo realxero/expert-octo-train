@@ -28,6 +28,8 @@
 --   backup.request      somebody wants another unit: the menu, the key or a chase
 --   backup.dismiss      all units can go
 --   backup.stage        { stage: string?, units: number }: State.now.backup changed
+--   radio.run           "plate" or "name": the player asks dispatch to run it
+--   radio.wait          how many seconds the player keeps the radio in hand for an answer
 --   setting.changed     { id: string, value: boolean }
 --   keys.changed        the player picked another key
 --   module.failed       the name of a module that was switched off after repeated errors

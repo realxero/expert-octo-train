@@ -17,7 +17,6 @@ local Talk = require("lfr/stop/talk")
 local Native = require("lfr/world/native")
 local Input = require("lfr/ui/panel_input")
 local Rows = require("lfr/ui/panel_rows")
-local Records = require("lfr/ui/panel_records")
 local Kit = require("lfr/ui/kit/kit")
 local Hud = require("lfr/ui/kit/hud")
 
@@ -56,6 +55,10 @@ function Panel.vise_menu()
     vise_menu_at = now.clock
 end
 vise.ui.on_menu(Panel.vise_menu)
+
+function Panel.vise_menu_open(): boolean
+    return now.clock - vise_menu_at < VISE_MENU_S
+end
 
 -- From the drawing handler in lfr.luau.
 function Panel.draw(ui: any)
@@ -180,7 +183,6 @@ end
 
 local function page_values(k: Kit.State): any
     local page = k.menu.stack[#k.menu.stack].page
-    Records.refresh(k.menu.pages, page)
     return Rows.values(k.menu.pages[page], facts)
 end
 
@@ -192,7 +194,7 @@ local function open()
         Kit.close(k)
         return
     elseif not now.player.visible or now.player.ped == nil or Native.is_dead(now.player.ped) or Talk.is_on() or now.call.talking
-        or now.clock - vise_menu_at < VISE_MENU_S then
+        or now.computer or Panel.vise_menu_open() then
         return -- another menu has the buttons, or there is nobody to play
     end
     if broken or now.clock - drawn_at > UNSEEN_S or not Kit.open(k, screen, Input.block()) then
@@ -210,7 +212,7 @@ local function must_close(): string?
         return "no player"
     elseif Native.is_dead(me) then
         return "dead"
-    elseif now.clock - vise_menu_at < VISE_MENU_S then
+    elseif Panel.vise_menu_open() then
         return "VISE's menu is open"
     elseif Talk.is_on() or now.call.talking then
         return "a talk is open"

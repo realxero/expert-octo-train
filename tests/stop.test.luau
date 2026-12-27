@@ -14,6 +14,7 @@ local Driving = require("lfr/stop/driving")
 local Talk = require("lfr/stop/talk")
 local GameUI = require("game_ui")
 local Stop = require("lfr/stop/stop")
+local Lookup = require("lfr/stop/lookup")
 local Settings = require("lfr/core/settings")
 local Radar = require("lfr/stop/radar")
 local Window = require("lfr/stop/window")
@@ -192,6 +193,7 @@ local function run(s)
         if i % 10 == 0 then T.wait(0) end -- a new tick: one has only so many steps
         for _, o in things do if o.fx then drive(o, 0.1) end end
         Stop.tick(0.1)
+        Lookup.tick(0.1)
     end
 end
 local function world()
@@ -243,6 +245,7 @@ end
 local new_checks = Checks.new
 Checks.new = function(personality) drawn = 0; return new_checks(personality) end
 Stop.start()
+Lookup.start()
 
 T.test("content: every personality has a line for each moment of the talk, and so has each tone", function()
     for _, stage in { "approach", "id_request", "questioning", "warning", "citation", "release" } do
@@ -619,17 +622,16 @@ end)
 
 T.test("records: the same driver again has the same record and car, remembers you, and you see what is on file", function()
     no_records(); new_driver()
-    local seen = {}
-    Events.on("notice", function(e) if e.id == "talk.before" then table.insert(seen, e.values) end end)
-    stop_once({ "license and registration", "Give a warning", "Let the driver go" }); run(5)
-    T.equal(seen, {})
+    stop_once({ "license and registration", "Give a warning", "Radio dispatch", "Run the license" }); run(4)
+    T.equal(Lookup.person.before, nil)
+    pick("Let the driver go"); run(5)
     table.clear(spoken)
     local asked, pick_line = {}, Lines.pick
     Lines.pick = function(who, stage, wish, ...) asked[stage] = wish.again or "-" return pick_line(who, stage, wish, ...) end
-    stop_once({ "license and registration", "Let the driver go" }); run(5)
+    stop_once({ "license and registration", "Radio dispatch", "Run the license" }); run(4); pick("Let the driver go"); run(5)
     Lines.pick = pick_line
     T.equal(asked.repeat_encounter, "good"); T.equal(asked.approach, nil); T.equal(asked.release, "-")
-    T.equal(seen, { { stops = 1, warnings = 1, citations = 0, arrests = 0 } })
+    T.equal(Lookup.person.before, { stops = 1, warnings = 1, citations = 0, arrests = 0 })
     local all = people()
     T.equal(#all, 1); T.equal(#all[1].history, 2)
     T.equal(all[1].history[1].vehicle_id, all[1].history[2].vehicle_id)
@@ -769,7 +771,8 @@ local booked, shown = {}, {}
 Events.on("stop.booked", function(e) table.insert(booked, e.charges) end)
 Events.on("notice", function(e) shown[e.id] = e.values end)
 
-local function suspect(chosen) -- at the window, papers seen: the license is suspended
+local function run_name() pick("Radio dispatch"); pick("Run the license"); run(4.5) end -- dispatch answers
+local function suspect(chosen) -- at the window, the name is run: the license is suspended
     local make = Person.make
     no_records()
     Person.make = function()
@@ -779,7 +782,7 @@ local function suspect(chosen) -- at the window, papers seen: the license is sus
     end
     new_driver(); key(); run(8); walk_up(); prompt.press(); run(0.2)
     Person.make = make
-    pick("license and registration")
+    pick("license and registration"); T.equal(row("Arrest the driver").enabled, false); run_name()
     for _, text in chosen or {} do pick(text) end
 end
 local function arrest(setup)
@@ -1345,6 +1348,7 @@ local function tap(text) -- like pick, without the time it takes
     T.fail("no row " .. text)
 end
 local function calm() -- nothing plays, nothing is asked for, nothing is in your hand
+    T.truthy(not State.now.stop.acting)
     T.equal(things[ME].clip, nil); if things[DRIVER] then T.equal(things[DRIVER].clip, nil) end
     T.equal(anim.held, 0); T.equal(things[THING], nil); T.equal(things[CAR] and things[CAR].door, nil)
 end
@@ -1354,7 +1358,7 @@ T.test("acting: the breath test at the window, with the tester in your hand, and
     game_has(true); open_checks("alcohol_over_limit"); things[ME].bones = 1; tap("Breath test"); run(3)
     T.equal(things[ME].clip, OFFICER_ACTS); T.equal(things[DRIVER].clip, nil) -- they sit
     T.equal(things[THING].on, ME); T.equal(things[THING].model, "0x1D6A46E6DAD581D1") -- vise-validate: model-hash
-    T.equal(list, nil); T.equal(table.find(told, "check.breath.told"), nil); T.truthy(prompt.gone)
+    T.equal(list, nil); T.equal(table.find(told, "check.breath.told"), nil); T.truthy(prompt.gone); T.truthy(State.now.stop.acting)
     run(18); T.equal(told[#told], "talk.can_arrest"); T.truthy(table.find(told, "check.breath.told")); calm()
     T.truthy(row("Breath test: 0.150")); pick("Back"); pick("Let the driver go"); run(5); clean(); game_has(false)
 end)
@@ -1469,4 +1473,73 @@ T.test("content: everybody has something to say when ordered out, and you before
     for _, stage in { "step_out", "step_out_gun", "hands_up", "search_person", "search_prisoner", "search_vehicle" } do
         for _, tone in { "neutral", "friendly", "firm" } do T.truthy(Lines.pick("officer", stage, { tone = tone }, math.random), stage) end
     end
+end)
+-- plates and names --------------------------------------------------------------------------------------------------------
+
+local function carries(fields) -- the next driver has these papers
+    local make = Person.make
+    no_records(); new_driver()
+    local license, registration, insurance = fields.license or "license.valid", fields.registration or "registration.valid", fields.insurance or "insurance.valid"
+    Person.make = function()
+        local p = make(function() return 0.999999 end)
+        return Person.again({ name = p.name, age = p.age, personality = p.personality, license = license }, registration, insurance, function() return 0.999999 end)
+    end
+    return function() Person.make = make end
+end
+local function has(id) return table.find(CaseFile.case().found, id) ~= nil end
+
+T.test("lookup: dispatch runs the plate of the car you stopped, says what is on file, and you can cite it", function()
+    local done = carries({ registration = "registration.expired", insurance = "insurance.none" })
+    plates[CAR] = "FWA 75V"
+    key(); run(8); table.clear(spoken)
+    Events.emit("radio.run", "plate"); run(1)
+    T.equal(#spoken, 1); T.truthy(string.find(spoken[1], "FWA 75V", 1, true)); T.equal(has("lfr.offense.expired_registration"), false)
+    Events.emit("radio.run", "name"); T.equal(told[#told], "lookup.busy")
+    run(4)
+    T.equal(#spoken, 2); T.truthy(string.find(spoken[2], "expired", 1, true)); T.truthy(string.find(spoken[2], "insurance", 1, true))
+    T.truthy(string.find(spoken[2], "FWA 75V", 1, true))
+    T.truthy(has("lfr.offense.expired_registration") and has("lfr.offense.no_insurance_coverage"))
+    walk_up(); prompt.press(); run(0.2); pick("license and registration")
+    T.equal(has("lfr.offense.no_insurance_proof"), false) -- the worse one is known already
+    done(); pick("Let the driver go"); run(5); plates[CAR] = nil
+end)
+
+T.test("lookup: the car ahead before you stop it, on the computer without a word, and it is the reason for the stop", function()
+    local done = carries({ registration = "registration.expired" })
+    plates[CAR] = "FWA 75V"; table.clear(spoken)
+    Lookup.run("plate", "computer"); run(2)
+    T.equal(Lookup.plate.plate, "FWA 75V"); T.equal(Lookup.plate.registration, "registration.expired"); T.equal(#spoken, 0)
+    local owner = Lookup.plate.owner_name
+    T.equal(CaseFile.case(), nil); T.equal(#people(), 0)
+    done() -- from here on others have other papers, but this driver keeps theirs
+    key(); run(8)
+    T.equal(CaseFile.case().reason, "lfr.offense.expired_registration"); T.equal(CaseFile.car().owner_name, owner)
+    key(); run(5); plates[CAR] = nil
+end)
+
+T.test("lookup: a card that is missing, and what the name check makes of it", function()
+    for license, id in { ["license.none"] = "lfr.offense.no_license", ["license.not_carried"] = "lfr.offense.license_not_carried" } do
+        local done = carries({ license = license })
+        key(); run(8); walk_up(); prompt.press(); run(0.2)
+        done()
+        Lookup.run("name", "computer"); T.equal(told[#told], "lookup.no_name")
+        pick("license and registration")
+        T.truthy(has("lfr.offense.license_not_carried"))
+        Lookup.run("name", "computer"); run(2)
+        T.equal(Lookup.person.license, license); T.truthy(has(id))
+        T.equal(has("lfr.offense.license_not_carried"), license == "license.not_carried")
+        pick("Let the driver go"); run(5)
+    end
+end)
+
+T.test("lookup: nobody ahead, a plate that is not read, off duty, and forgotten when the shift ends", function()
+    no_records(); new_driver(); plates[CAR] = nil
+    Lookup.run("plate", "radio"); run(3); T.equal(told[#told], "lookup.no_plate"); T.equal(Lookup.busy(), nil)
+    things[CAR].y = 300; Lookup.run("plate", "radio"); T.equal(told[#told], "lookup.nobody")
+    Lookup.hold({ name = "Ana Test", age = 41, license = "license.valid" })
+    table.clear(spoken); Lookup.run("name", "radio"); run(5)
+    T.equal(#spoken, 2); T.truthy(string.find(spoken[1], "Ana Test", 1, true)); T.equal(Lookup.person.id, nil)
+    Events.emit("duty.changed", { on = false }); T.equal(Lookup.holds(), nil); T.equal(Lookup.person, nil)
+    State.now.duty.on = false; Lookup.run("plate", "radio"); T.equal(told[#told], "car.off_duty")
+    State.now.duty.on = true
 end)

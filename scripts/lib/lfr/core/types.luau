@@ -31,14 +31,17 @@ export type State = {
     radar: { on: boolean, limit: number?, posted: boolean, front: RadarReading?, rear: RadarReading? },
     -- owner: stop/custody. on: you have somebody under arrest. car: the one they ride in or get into, not to be removed
     custody: { on: boolean, car: string? },
-    -- owner: stop/stop. The driver you stopped, also once they are under arrest
-    stop: { driver: string? },
+    -- owner: stop/stop. The driver you stopped, also once they are under arrest. acting: you act out a
+    -- test or a search, so your hands are not free
+    stop: { driver: string?, acting: boolean },
     -- owner: calls/calls (talking: calls/interview). stage: "offered", "en_route", "on_scene" or nil, title: of the callout,
     -- with: who you talk to there, or talked to last
     call: { stage: string?, title: string?, talking: boolean, with: string? },
     -- owner: backup/backup. stage: "requested", "en_route", "on_scene" or nil, of the unit that got furthest, units: how many are
     -- on the way or there
     backup: { stage: string?, units: number },
+    -- owner: cad/cad. The computer of the patrol car is on the screen
+    computer: boolean,
     -- owner: ui/panel. The HUD shows what people say, so the tip box need not.
     subtitles: boolean,
     -- What you were handed for the shift and give back afterwards.

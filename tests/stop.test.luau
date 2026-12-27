@@ -1373,6 +1373,20 @@ T.test("acting: next to the car both move, and they walk along the car, not into
     pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
 end)
 
+T.test("acting: a driver who gets out right next to you gets room first, and you do not back off at the window", function()
+    for _, gap in { 0.5, 0 } do
+        game_has(true); out_there("sober"); local me, them = things[ME], things[DRIVER]
+        me.x, me.y = them.x, them.y - gap
+        tap("Walk and turn"); run(3); T.equal(me.clip, OFFICER_ACTS); T.near(math.sqrt((me.x - them.x) ^ 2 + (me.y - them.y) ^ 2), 2, 0.3)
+        T.truthy(me.hx * (them.x - me.x) + me.hy * (them.y - me.y) > 0) -- and look at them
+        run(28); calm(); pick("Back"); pick("Let the driver go"); run(6); clean()
+    end
+    game_has(true); open_checks("sober"); local before = count("TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY")
+    things[ME].x, things[ME].y = things[CAR].x - 0.6, things[CAR].y; tap("Breath test"); run(3)
+    T.equal(things[ME].clip, OFFICER_ACTS); T.equal(count("TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY"), before)
+    run(18); calm(); pick("Back"); pick("Let the driver go"); run(5); clean(); game_has(false)
+end)
+
 T.test("acting: walking away cuts it short with the result, the stick you held already does not", function()
     game_has(true); open_checks("sober"); anim.stick = 1; tap("Breath test"); run(4); T.equal(things[ME].clip, OFFICER_ACTS)
     anim.stick = 0; run(0.2); anim.stick = -0.6; run(0.1); calm(); T.equal(told[#told], "check.breath.told")

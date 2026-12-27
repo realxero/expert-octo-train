@@ -15,10 +15,12 @@ local Log = require("lfr/core/log")
 local Text = require("lfr/core/text")
 local Native = require("lfr/world/native")
 local Places = require("lfr/duty/places")
+local Acting = require("lfr/stop/acting")
 local CaseFile = require("lfr/stop/case_file")
 local Checks = require("lfr/stop/checks")
 local Custody = require("lfr/stop/custody")
 local Driving = require("lfr/stop/driving")
+local Hands = require("lfr/stop/hands")
 local Outside = require("lfr/stop/outside")
 local Person = require("lfr/stop/person")
 local Plates = require("lfr/stop/plates")
@@ -38,6 +40,9 @@ local MPH = 2.23694
 local SPEEDING_MPH = 85 -- too fast on any road there is; for a car the radar has no limit for
 local SPEEDING = "lfr.offense.speeding"
 local TALK_M = 5
+local ORDER_M = 15 -- they hear you shout, with your gun drawn
+local GUN = 4 -- the game's kinds of weapons: anything that shoots
+local CALM_S = 1.5 -- the gun is away this long before they lower their hands
 local LEFT_M, LEFT_S = 150, 8 -- you drove off without letting them go
 local CHECK_S = 0.25
 local MARK_S = 0.5
@@ -57,6 +62,10 @@ type Current = {
     check: number,
     mark: number,
     away: number,
+    armed: boolean, -- your gun is in your hand
+    calm: number, -- how long it has been away
+    hinted: boolean, -- you were told what the key does
+    at_gun: boolean, -- they were ordered out at gunpoint
 }
 
 local duty, player = State.now.duty, State.now.player
@@ -119,6 +128,8 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
     State.now.stop.driver = nil
     Events.emit("stop.stage", nil)
     Log.info("stop: over, " .. why)
+    Acting.stop()
+    Hands.drop()
     local c = s.custody
     if c ~= nil then
         Custody.release(c, at_once)
@@ -171,8 +182,53 @@ local function step_out()
         return
     end
     Prompt.drop(s.prompt)
+    s.at_gun = s.armed
+    Talk.order(s.case, if s.armed then "step_out_gun" else "step_out")
     s.outside = Outside.begin(s.taken)
     tell("stop.step_out", { name = who_is(s) })
+end
+
+-- With your gun drawn: out of the car with their hands up, or only the hands when they stand there already.
+local function order()
+    local s = now
+    local me = player.ped
+    if s == nil or me == nil or not s.parked or s.custody ~= nil or not s.armed or Native.vehicle(me) ~= nil
+        or Acting.is_on() or Hands.are_up(s.taken.driver) or (distance(me, s.taken.driver) or math.huge) > ORDER_M then
+        return
+    end
+    local o = s.outside
+    if o == nil then
+        Talk.close()
+        step_out()
+    elseif o.stands then
+        Talk.close()
+        Prompt.drop(s.prompt)
+        Talk.order(s.case, "hands_up")
+        Hands.up(s.taken.driver)
+        tell("stop.hands_up", { name = who_is(s) })
+    end
+end
+
+-- Your gun in your hand, and what the driver makes of it.
+local function look_at_gun(s: Current, me: string, far: number?, dt: number)
+    local ok, armed = Native.call("WEAPON::IS_PED_ARMED", "h,i32->b", me, GUN)
+    s.armed = ok and armed == true and Native.vehicle(me) == nil
+    s.calm = if s.armed then 0 else s.calm + dt
+    if s.armed and not s.hinted and s.outside == nil and far ~= nil and far <= ORDER_M then
+        s.hinted = true
+        tell("stop.gun", { key = Keybinds.label("order", State.now.pad) })
+    elseif s.calm >= CALM_S and not Acting.is_on() and Hands.are_up(s.taken.driver) then
+        Hands.down()
+    end
+end
+
+local function act_out(s: Current, scene: string, done: () -> ())
+    local me = player.ped
+    if me == nil then
+        done()
+    else
+        Acting.start(scene, me, s.taken.driver, s.taken.car, s.taken.car_model, s.custody ~= nil or s.case.out, done)
+    end
 end
 
 -- The driver is under arrest from here on, see stop/custody.
@@ -182,6 +238,7 @@ local function arrest(charges: { string })
         return
     end
     Prompt.drop(s.prompt)
+    Hands.drop()
     local k = s.case.checks
     local c = Custody.begin(s.taken, who_is(s), charges, if k ~= nil and Checks.can_search_prisoner(k)
         then function() Talk.search_prisoner(s.case, charges) end else nil)
@@ -229,7 +286,9 @@ local function begin(me: string)
     end
     case.checks = who.checks
     now = { taken = taken, case = case, parked = false, marker = nil, prompt = Prompt.new(), outside = nil, custody = nil, sure = 0,
-        check = CHECK_S, mark = 0, away = 0 }
+        check = CHECK_S, mark = 0, away = 0, armed = false, calm = 0, hinted = false, at_gun = false }
+    local s = now :: Current
+    case.play = function(scene: string, done: () -> ()) act_out(s, scene, done) end
     State.now.stop.driver = taken.driver
     CaseFile.stopped(case, who, taken.car_model, taken.car)
     Events.emit("stop.stage", "pulling_over")
@@ -316,8 +375,15 @@ local function offer_talk(s: Current, me: string, far: number?, dt: number)
         return
     end
     Driving.window(s.taken, true)
-    Prompt.offer(s.prompt, s.taken.driver, t("stop.talk"), dt, function()
-        if now == s and s.custody == nil and not Talk.is_on() then
+    local driver = s.taken.driver
+    local orders = s.armed and not Hands.are_up(driver)
+    local text = if not orders then "stop.talk" elseif s.outside == nil then "stop.order_out" else "stop.order_hands"
+    Prompt.offer(s.prompt, driver, t(text), dt, function()
+        if now ~= s or s.custody ~= nil or Talk.is_on() then
+            return
+        elseif orders then
+            order()
+        else
             Talk.start(s.case, let_go)
         end
     end, function() return Window.spot(s.taken.car, s.taken.driver, s.taken.car_model) end)
@@ -336,6 +402,10 @@ end
 
 local function hold_prisoner(s: Current, c: Custody.Custody, me: string, dt: number)
     s.sure = math.max(0, s.sure - dt)
+    if Acting.is_on() then -- you search them
+        Prompt.drop(c.prompt)
+        return
+    end
     local result = Custody.tick(c, me, distance(me, s.taken.driver) or math.huge, dt)
     if result == "aboard" then
         Driving.leave_car(s.taken)
@@ -361,7 +431,10 @@ local function gets_out(s: Current, dt: number): boolean
     local result = Outside.tick(o, dt)
     if result == "stands" then
         s.case.out = true
-        tell("stop.stepped_out", { name = who_is(s) })
+        if s.at_gun then
+            Hands.up(s.taken.driver)
+        end
+        tell(if s.at_gun then "stop.hands_up" else "stop.stepped_out", { name = who_is(s) })
     elseif result == "stuck" then
         s.outside = nil
         tell("stop.step_out.stuck", { name = who_is(s) })
@@ -391,6 +464,7 @@ function Stop.start()
     CaseFile.start()
     Checks.start()
     Events.on("key.stop", on_key)
+    Events.on("key.order", order)
     Events.on("duty.changed", function(e: any)
         if not e.on then
             finish("stop.let_go")
@@ -426,6 +500,13 @@ function Stop.tick(dt: number)
             return
         end
     end
+    if me ~= nil then
+        Acting.tick(me, dt)
+        if now ~= s then
+            return
+        end
+    end
+    Hands.tick(dt)
     if c ~= nil then
         if me ~= nil then
             hold_prisoner(s, c, me, dt)
@@ -435,8 +516,12 @@ function Stop.tick(dt: number)
     mark(s, dt)
     if s.parked then
         Driving.hold(s.taken, dt)
-        if not gets_out(s, dt) and me ~= nil then
-            offer_talk(s, me, distance(me, s.taken.driver), dt)
+        if me ~= nil then
+            local far = distance(me, s.taken.driver)
+            look_at_gun(s, me, far, dt)
+            if not gets_out(s, dt) then
+                offer_talk(s, me, far, dt)
+            end
         end
         Talk.tick(dt)
         return

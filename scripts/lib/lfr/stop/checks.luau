@@ -22,7 +22,10 @@ export type Checks = {
     searched: { [string]: boolean },
     weapon: boolean, -- you saw one
 }
-export type Row = { text: string, enabled: boolean, act: () -> () }
+-- after: when it has been acted out and the result is known
+export type Row = { text: string, enabled: boolean, act: (after: () -> ()) -> () }
+-- Acts a scene out, see data/scenes, then calls back. say: you say a line of that stage, see stop/lines.
+export type Stage = { play: (scene: string, done: () -> ()) -> (), say: (stage: string) -> () }
 
 -- outside: they have to stand next to the car for it
 local TESTS = {
@@ -121,14 +124,23 @@ local function outcome(r: Evidence.TestResult): string
     return t(if r.result == "clues_present" then "check.signs" else "check.no_signs")
 end
 
-local function test(k: Checks, id: string, name: string, title: string)
+local function test(k: Checks, id: string, name: string, title: string, stage: Stage, after: () -> ())
     local r = k.case.test(id)
     if r == nil then
+        after()
         return
     end
     k.tests[id] = r
     speak(k, title, id, if r.status == "refused" then "test_refuse" else id .. "_driver")
-    tell("check." .. id, if r.bac ~= nil then "check.breath.told" else "check.told", { what = t(name), state = outcome(r) })
+    local function result()
+        tell("check." .. id, if r.bac ~= nil then "check.breath.told" else "check.told", { what = t(name), state = outcome(r) })
+        after()
+    end
+    if r.status == "refused" then
+        result()
+    else
+        stage.play(id, result)
+    end
 end
 
 local function ask(k: Checks, target: string, title: string)
@@ -143,16 +155,7 @@ local function authority(k: Checks, arrested: boolean): Evidence.Authority
     return { lawful_contact = true, protective_frisk = k.weapon, lawful_arrest = arrested }
 end
 
-local function search(k: Checks, action: string, title: string, arrested: boolean)
-    local may = authority(k, arrested)
-    if k.searched[action] or not k.case.permission(action, may).allowed then
-        return
-    end
-    local r = k.case.search(action, may)
-    if r == nil then
-        return
-    end
-    k.searched[action] = true
+local function finds(k: Checks, r: Evidence.SearchResult, title: string)
     local names: { string }, innocent: { string }, offenses: { string } = {}, {}, {}
     for _, item in r.items do
         table.insert(names, item.label)
@@ -172,32 +175,53 @@ local function search(k: Checks, action: string, title: string, arrested: boolea
     end
 end
 
+-- What is there is told after the search was acted out.
+local function search(k: Checks, action: string, title: string, arrested: boolean, stage: Stage, after: () -> ())
+    local may = authority(k, arrested)
+    if k.searched[action] or not k.case.permission(action, may).allowed then
+        after()
+        return
+    end
+    local r = k.case.search(action, may)
+    if r == nil then
+        after()
+        return
+    end
+    k.searched[action] = true
+    local scene = if arrested then "prisoner" elseif action == "search_vehicle" then "vehicle" else "person"
+    stage.say(if arrested then "search_prisoner" elseif action == "search_vehicle" then "search_vehicle" else "search_person")
+    stage.play(scene, function()
+        finds(k, r, title)
+        after()
+    end)
+end
+
 -- Once they are in cuffs: that alone allows it.
 function Checks.can_search_prisoner(k: Checks): boolean
     return not k.searched.search_person
 end
 
-function Checks.search_prisoner(k: Checks, title: string)
-    search(k, "search_person", title, true)
+function Checks.search_prisoner(k: Checks, title: string, stage: Stage, after: () -> ())
+    search(k, "search_person", title, true, stage, after)
 end
 
-local function row(what: string, state: string?, enabled: boolean, act: () -> ()): Row
+local function row(what: string, state: string?, enabled: boolean, act: (() -> ()) -> ()): Row
     return { text = if state ~= nil then t("check.row", { what = t(what), state = state }) else t(what), enabled = enabled, act = act }
 end
 
 -- out: the driver stands next to the car
-local function search_row(k: Checks, action: string, name: string, out: boolean, title: string): Row
+local function search_row(k: Checks, action: string, name: string, out: boolean, title: string, stage: Stage): Row
     local may = k.case.permission(action, authority(k, false))
     local open = out and may.allowed and not k.searched[action]
     local state = if k.searched[action] then "check.done"
         elseif not may.allowed then "check.no_reason"
         elseif not out then "check.out_first"
         else REASONS[may.reason]
-    return row(name, if state ~= nil then t(state) else nil, open, function() search(k, action, title, false) end)
+    return row(name, if state ~= nil then t(state) else nil, open, function(after: () -> ()) search(k, action, title, false, stage, after) end)
 end
 
 -- The page in the list at the window. title: who speaks. step_out: tells the driver to get out, nil when they cannot be told.
-function Checks.rows(k: Checks, out: boolean, title: string, step_out: (() -> ())?): { Row }
+function Checks.rows(k: Checks, out: boolean, title: string, stage: Stage, step_out: (() -> ())?): { Row }
     local rows: { Row } = {
         row("check.step_out", if out then t("check.done") else nil, not out and step_out ~= nil, function()
             if step_out ~= nil then
@@ -209,18 +233,21 @@ function Checks.rows(k: Checks, out: boolean, title: string, step_out: (() -> ()
         local r = k.tests[x.id]
         local far = x.outside and not out
         local state = if r ~= nil then outcome(r) elseif far then t("check.out_first") else nil
-        table.insert(rows, row(x.name, state, r == nil and not far, function() test(k, x.id, x.name, title) end))
+        table.insert(rows, row(x.name, state, r == nil and not far, function(after: () -> ()) test(k, x.id, x.name, title, stage, after) end))
     end
     for _, x in ASK do
         local answer = k.asked[x.id]
         table.insert(rows, row(x.name, if answer ~= nil then t(if answer == "granted" then "check.agreed" else "check.refused") else nil,
-            answer == nil, function() ask(k, x.id, title) end))
+            answer == nil, function(after: () -> ())
+                ask(k, x.id, title)
+                after()
+            end))
     end
     local full = k.searched.search_person or k.case.permission("search_person", authority(k, false)).allowed
     local frisk = not full and k.weapon
-    table.insert(rows, if frisk then search_row(k, "pat_down", "check.frisk", out, title)
-        else search_row(k, "search_person", "check.person", out, title))
-    table.insert(rows, search_row(k, "search_vehicle", "check.vehicle", out, title))
+    table.insert(rows, if frisk then search_row(k, "pat_down", "check.frisk", out, title, stage)
+        else search_row(k, "search_person", "check.person", out, title, stage))
+    table.insert(rows, search_row(k, "search_vehicle", "check.vehicle", out, title, stage))
     return rows
 end
 

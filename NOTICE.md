@@ -42,6 +42,8 @@ Added with the traffic stop:
 - how a car is found ahead, sent to the side, held there and brought back into the traffic, with its numbers and game functions (`stop/target.luau`, `stop/driving.luau`), the prompt over the driver and the marker (`stop/stop.luau`) are from Leonida Dispatch by Fritix, changed and translated
 - how a prisoner gets out, is cuffed, follows and is seated, with its numbers and game functions (`stop/custody.luau`), is from Leonida First Responder (realxero), after Leonida Dispatch by Fritix, changed and translated; putting them straight into the seat at the door, and the doors' names and places, are from Florinida FR by ItsMK1 and contributors (GPL-3.0)
 - the animation of the cuffing (`stop/cuffing.luau`): the clips, how they are started and checked, and the controls that are off meanwhile are from Leonida First Responder (realxero) and [Florinida FR](https://github.com/ItsMK1/florinida-fr) by ItsMK1 and contributors (GPL-3.0), rewritten in Luau
+- the hands up (`stop/hands.luau`), the breath tester and how it is held (`world/in_hand.luau`), the officer's part of the breath test and the hands that search (`data/scenes.luau`), and that walking ends an animation (`stop/acting.luau`) are from Florinida FR 1.0.0 by ItsMK1 and contributors (GPL-3.0), rewritten in Luau
+- the names and lengths of the other animations (`data/scenes.luau`) are from [vi-data](https://github.com/ragetools/vi-data) by ragetools; what the fields of a scripted animation mean (`world/clips.luau`) is from VISE by letilav0 (MIT)
 
 Added with the callouts:
 

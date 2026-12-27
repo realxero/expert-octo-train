@@ -24,6 +24,7 @@ local Checks = require("lfr/stop/checks")
 local Data = require("lfr/data/evidence")
 
 local ME, MINE, CAR, DRIVER, OTHER, OTHER_DRIVER = T.handle(1), T.handle(2), T.handle(3), T.handle(4), T.handle(5), T.handle(6)
+local THING = T.handle(99) -- made by us, in your hand
 
 -- the world: things[h] = { x, y, z, model, fx, fy, v, driver, seat, mission, cop, dead, brake, engine, task, blocked }
 local anim = { there = false, loaded = false, held = 0, stiff = false, push = 0 }
@@ -81,10 +82,19 @@ Native.call = function(name, _, ...)
     elseif name == "ENTITY::SET_ENTITY_HEADING" then if not anim.stiff then o.hx, o.hy = -math.sin(a[2]), math.cos(a[2]) end
     elseif name == "ENTITY::SET_ENTITY_COORDS_NO_OFFSET" then o.x, o.y, o.z = a[2] + anim.push, a[3], a[4]
     elseif name == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" then
-        T.equal(buffer.readu32(a[2], 0x08), 0xF89EC4E3); T.equal(buffer.readi32(a[2], 0x28), 6033)
+        if buffer.readu32(a[2], 0x08) == 0xF89EC4E3 then T.equal(buffer.readi32(a[2], 0x28), 6033) end
         o.clip = buffer.readu32(a[2], 0x0C)
     elseif name == "TASK::STOP_ANIM_TASK" then if o.clip == a[3] then o.clip = nil end
     elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then return true, o.clip == a[3]
+    elseif name == "WEAPON::IS_PED_ARMED" then return true, anim.gun == true
+    elseif name == "PAD::GET_CONTROL_NORMAL" then return true, anim.stick or 0
+    elseif name == "PED::IS_PED_MALE" then return true, not o.woman
+    elseif name == "STREAMING::HAS_MODEL_LOADED" then return true, anim.models == true
+    elseif name == "VISE::_CREATE_OBJECT" then things[THING] = { x = a[2], y = a[3], z = a[4], model = a[1], v = 0 }; return true, 1
+    elseif name == "OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then
+        local h = things[THING]
+        return true, if h and h.model == a[5] and math.abs(h.x - a[1]) < a[4] then THING else nil
+    elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then o.on = a[2]
     elseif name == "TASK::_CUFF_PED" then o.pose = true
     elseif name == "TASK::UNCUFF_PED" then o.pose = nil
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, o.v
@@ -95,7 +105,7 @@ Native.call = function(name, _, ...)
     elseif name == "MISC::GET_MODEL_DIMENSIONS" then
         local wide, up = 0.95, 0.6
         if a[1] == "0xEE" then wide, up = 1.3, 1.2 end
-        buffer.writef32(a[2], 0, -wide); buffer.writef32(a[2], 8, -up); buffer.writef32(a[3], 0, wide)
+        buffer.writef32(a[2], 4, -2.4); buffer.writef32(a[2], 0, -wide); buffer.writef32(a[2], 8, -up); buffer.writef32(a[3], 0, wide)
     elseif name == "VEHICLE::ROLL_DOWN_WINDOW" then T.equal(a[2], 0); o.window = true
     elseif name == "VEHICLE::ROLL_UP_WINDOW" then T.equal(a[2], 0); o.window = false
     elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.mission = true
@@ -1223,4 +1233,146 @@ T.test("checks: without the content the stop goes on, and the row is grey", func
     Checks.new = function() return nil end
     clean_driver(); grey("Sobriety tests"); pick("Let the driver go"); run(5); clean()
     Checks.new = new
+end)
+
+-- acting out -------------------------------------------------------------------------------------------------------------
+
+local OFFICER_ACTS, DRIVER_ACTS, REACHES = 0x615E042D, 0xE2C086F4, 0x49F4AC81
+local HANDS_IN, HANDS_LOOP, HANDS_OUT = 0xDA8F5F53, 0x4C633D07, 0x5D40B28D
+local function game_has(what) anim.there, anim.loaded, anim.models, anim.stick, anim.gun = what, what, what, 0, false end
+local function tap(text) -- like pick, without the time it takes
+    for i, r in list.rows do
+        if string.find(r.text, text, 1, true) then
+            T.truthy(r.enabled, text .. " is grey")
+            local opts = list.opts
+            list = nil; opts.on_select(i, r.text)
+            return
+        end
+    end
+    T.fail("no row " .. text)
+end
+local function calm() -- nothing plays, nothing is asked for, nothing is in your hand
+    T.equal(things[ME].clip, nil); if things[DRIVER] then T.equal(things[DRIVER].clip, nil) end
+    T.equal(anim.held, 0); T.equal(things[THING], nil); T.equal(things[CAR] and things[CAR].door, nil)
+end
+local function out_there(profile, wish) open_checks(profile, wish); step_out() end
+
+T.test("acting: the breath test at the window, with the tester in your hand, and the result after it", function()
+    game_has(true); open_checks("alcohol_over_limit"); things[ME].bones = 1; tap("Breath test"); run(3)
+    T.equal(things[ME].clip, OFFICER_ACTS); T.equal(things[DRIVER].clip, nil) -- they sit
+    T.equal(things[THING].on, ME); T.equal(things[THING].model, "0x1D6A46E6DAD581D1") -- vise-validate: model-hash
+    T.equal(list, nil); T.equal(table.find(told, "check.breath.told"), nil); T.truthy(prompt.gone)
+    run(18); T.equal(told[#told], "talk.can_arrest"); T.truthy(table.find(told, "check.breath.told")); calm()
+    T.truthy(row("Breath test: 0.150")); pick("Back"); pick("Let the driver go"); run(5); clean(); game_has(false)
+end)
+
+T.test("acting: next to the car both move, and they walk along the car, not into you", function()
+    game_has(true); out_there("sober")
+    tap("Walk and turn"); run(3); T.equal(things[ME].clip, OFFICER_ACTS); T.equal(things[DRIVER].clip, DRIVER_ACTS)
+    T.near(math.abs(things[DRIVER].hy), 1, 0.01)
+    T.truthy(things[DRIVER].hy * (things[DRIVER].y - things[ME].y) >= 0)
+    run(28); calm(); T.truthy(row("Walk and turn: nothing unusual"))
+    tap("one leg"); run(3); T.equal(things[DRIVER].clip, DRIVER_ACTS); run(23); calm()
+    pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
+end)
+
+T.test("acting: walking away cuts it short with the result, the stick you held already does not", function()
+    game_has(true); open_checks("sober"); anim.stick = 1; tap("Breath test"); run(4); T.equal(things[ME].clip, OFFICER_ACTS)
+    anim.stick = 0; run(0.2); anim.stick = -0.6; run(0.1); calm(); T.equal(told[#told], "check.breath.told")
+    anim.stick = 0; run(0.6); T.truthy(row("Breath test: 0.000")); pick("Back"); pick("Let the driver go"); run(5); clean(); game_has(false)
+end)
+
+T.test("acting: a search of the driver, turned away with the hands up, and of the car at its doors", function()
+    game_has(true); out_there("possession_vehicle"); pick("Ask to search the car"); pick("Ask to search the driver")
+    tap("Search the driver"); run(1); T.equal(things[DRIVER].clip, HANDS_IN); run(2.9)
+    T.equal(things[DRIVER].clip, HANDS_LOOP); T.equal(things[ME].clip, REACHES)
+    local me, them = things[ME], things[DRIVER]
+    T.near(me.hx * them.hx + me.hy * them.hy, 1, 0.01) -- both look the same way: you are behind them
+    run(8); T.equal(them.clip, HANDS_OUT); run(3); calm()
+    tap("Search the car"); run(0.8); T.equal(things[CAR].door, 1); T.near(me.x - things[CAR].x, 1.3, 0.01)
+    T.equal(table.find(told, "check.list"), nil)
+    run(4.2); T.equal(things[CAR].door, 5); T.near(me.y - things[CAR].y, -2.75, 0.01); run(4)
+    T.truthy(table.find(told, "check.list")); T.equal(told[#told], "talk.can_arrest"); calm()
+    pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
+end)
+
+T.test("acting: a prisoner is searched in cuffs, does not walk off meanwhile, and the find is charged after it", function()
+    game_has(false); arrest_of("possession"); step_up(); game_has(true); local before = count("TASK::TASK_GO_TO_ENTITY")
+    prompt.press(); run(3); T.equal(things[ME].clip, REACHES); T.truthy(prompt.gone); T.truthy(told[#told] ~= "arrest.added")
+    T.truthy(string.find(spoken[#spoken], "You", 1, true)); T.truthy(count("TASK::TASK_GO_TO_ENTITY") <= before + 1)
+    run(8); T.truthy(table.find(told, "arrest.added")); calm(); T.equal(things[DRIVER].cuffs, true)
+    key(); key(); run(20); free(); game_has(false)
+end)
+
+T.test("acting: whatever the game does not do, the result comes all the same", function()
+    local cases = {
+        function() anim.there = false end, function() anim.loaded = false end,
+        function() refuse["TASK::PLAY_ENTITY_SCRIPTED_ANIM"] = true end, function() refuse["ENTITY::IS_ENTITY_PLAYING_ANIM"] = true end,
+        function() refuse["STREAMING::REQUEST_ANIM_DICT"] = true end, function() Settings.set("check_animation", false) end,
+        function() anim.models = false; run(1); refuse["ENTITY::IS_ENTITY_PLAYING_ANIM"] = true end,
+        function() refuse["ENTITY::SET_ENTITY_HEADING"] = true; refuse["ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME"] = true end,
+    }
+    for i, case in cases do
+        T.wait(0); game_has(true); open_checks("sober"); case(); tap("Breath test"); run(24)
+        T.truthy(row("Breath test: 0.000"), "case " .. i); calm(); T.equal(told[#told], "check.breath.told")
+        Settings.set("check_animation", true); table.clear(refuse); pick("Back"); pick("Let the driver go"); run(5); clean()
+    end
+    game_has(false)
+end)
+
+T.test("acting: whatever ends the stop meanwhile, nobody keeps moving and nothing is left", function()
+    local endings = {
+        function() key() end,
+        function() State.now.duty.on = false; Events.emit("duty.changed", { on = false }) end,
+        function() things[ME].dead = true; run(0.5) end,
+        function() Events.emit("module.failed", "stop") end,
+        function() Stop.stop("reload") end,
+        function() things[DRIVER].dead = true; run(0.5) end,
+    }
+    for _, after in { 0, 0.4, 5 } do
+        for i, ending in endings do
+            for _, what in { "Breath test", "Search the car" } do
+                T.wait(0); game_has(true); out_there("sober"); things[ME].bones = 1; pick("Ask to search the car")
+                local results = #told
+                tap(what); run(after); ending()
+                if not things[ME].dead and not things[DRIVER].dead then calm() end
+                T.equal(anim.held, 0); T.equal(things[THING], nil); run(20)
+                for k = results + 1, #told do T.truthy(told[k] ~= "check.breath.told" and told[k] ~= "check.list") end
+                T.equal(list, nil); T.equal(things[DRIVER].mission, false); T.equal(things[CAR].mission, false)
+            end
+        end
+    end
+    game_has(false)
+end)
+
+T.test("gunpoint: the key orders them out, hands up until your gun is away, and then you talk", function()
+    game_has(true); no_records(); world(); key(); run(8); things[ME].seat = nil; things[ME].x, things[ME].y = things[CAR].x + 1, things[CAR].y - 10
+    Events.emit("key.order"); run(0.2); T.equal(things[DRIVER].seat, CAR) -- no gun, no order
+    anim.gun = true; run(0.2); T.equal(told[#told], "stop.gun")
+    Events.emit("key.order"); T.equal(#spoken, 1); run(0.5); T.equal(told[#told], "stop.hands_up"); T.equal(things[DRIVER].seat, nil)
+    T.equal(things[DRIVER].clip, HANDS_IN); run(3); T.equal(things[DRIVER].clip, HANDS_LOOP)
+    local said = #spoken; Events.emit("key.order"); T.equal(#spoken, said) -- they are up
+    anim.gun = false; run(1); T.equal(things[DRIVER].clip, HANDS_LOOP); run(0.8); T.equal(things[DRIVER].clip, HANDS_OUT); run(3); calm()
+    anim.gun = true; run(0.2); Events.emit("key.order"); T.equal(#spoken, said + 1); run(4); T.equal(things[DRIVER].clip, HANDS_LOOP)
+    step_up(); prompt.press(); run(0.2); T.truthy(list) -- TALK also with their hands up
+    key(); T.equal(things[DRIVER].clip, nil); T.equal(anim.held, 0); run(10); clean(); game_has(false)
+end)
+
+T.test("gunpoint: close by the button gives the order, not from the list, a car or too far away", function()
+    game_has(true); no_records(); world(); key(); run(8); anim.gun = true
+    Events.emit("key.order"); T.equal(things[DRIVER].seat, CAR) -- you sit
+    walk_up(); prompt.press(); run(0.5); T.equal(list, nil); T.equal(things[DRIVER].seat, nil); T.equal(told[#told], "stop.hands_up")
+    key(); run(20); clean(); calm()
+    world(); key(); run(8); things[ME].seat = nil; things[ME].x, things[ME].y = things[CAR].x, things[CAR].y - 20
+    anim.gun = true; run(0.5); Events.emit("key.order"); run(1); T.equal(things[DRIVER].seat, CAR); key(); run(5); clean()
+    game_has(false)
+end)
+
+T.test("content: everybody has something to say when ordered out, and you before a search", function()
+    for _, stage in { "step_out", "step_out_gun", "hands_up" } do
+        for _, p in Personalities do T.truthy(Lines.pick("driver", stage, { personality = p.id }, math.random), stage .. p.id) end
+    end
+    for _, stage in { "step_out", "step_out_gun", "hands_up", "search_person", "search_prisoner", "search_vehicle" } do
+        for _, tone in { "neutral", "friendly", "firm" } do T.truthy(Lines.pick("officer", stage, { tone = tone }, math.random), stage) end
+    end
 end)

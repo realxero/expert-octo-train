@@ -20,6 +20,8 @@ local list: { Types.Binding } = {
     { id = "duty", key = "F3", pad = "LB+DPAD_DOWN", ready = true },
     -- step 2: traffic stop
     { id = "stop", key = "Alt+R", pad = "LB+DPAD_UP", ready = true },
+    -- With your gun in hand. Alt+Z: the left hand reaches it, and the game does not use the letter.
+    { id = "order", key = "Alt+Z", pad = "RB+DPAD_UP", ready = true },
     { id = "computer", key = "Alt+C", pad = nil, ready = false },
     -- L3 is the horn; in a police car on duty it works the lights instead (duty/lights keeps the game off it).
     { id = "lights", key = "Q", pad = "L3", ready = true },

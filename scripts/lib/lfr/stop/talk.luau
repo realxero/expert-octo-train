@@ -47,6 +47,8 @@ export type Case = {
     out: boolean, -- the driver stands next to the car
     on_out: (() -> ())?, -- you tell them to step out. The talk is over by then
     resume: string?, -- the page to open the next talk on
+    play: ((scene: string, done: () -> ()) -> ())?, -- acts a test or a search out
+    acting: boolean, -- one is being acted out: the list waits
 }
 
 local tone = 1
@@ -60,7 +62,7 @@ local at = 1 -- the row to stand on
 function Talk.new_case(person: Types.Person, seen: { string }): Case
     return { person = person, reason = seen[1], chosen = nil, found = table.clone(seen), met = false, papers = false, warned = false,
         warned_for = nil, cited = {}, charges = {}, said = 0, friendly = 0, again = nil, before = nil, on_meet = nil, on_act = nil,
-        on_arrest = nil, checks = nil, out = false, on_out = nil, resume = nil }
+        on_arrest = nil, checks = nil, out = false, on_out = nil, resume = nil, play = nil, acting = false }
 end
 
 local function learn(c: Case, ids: { string })
@@ -95,6 +97,36 @@ local function say(c: Case, stage: string, about: string?)
     if #parts > 0 then
         Events.emit("speech", { title = title(c), body = table.concat(parts, "\n") })
     end
+end
+
+-- You alone say something.
+local function say_only(c: Case, stage: string)
+    local line = Lines.pick("officer", stage, { tone = TONES[tone] }, math.random)
+    if line ~= nil then
+        Events.emit("speech", { title = title(c), body = t("talk.you", { line = line }) })
+    end
+end
+
+-- An order to the driver, and what they say to it: "step_out", "step_out_gun" or "hands_up".
+function Talk.order(c: Case, stage: string)
+    say(c, stage)
+end
+
+local function stage_for(c: Case): Checks.Stage
+    return {
+        play = function(scene: string, done: () -> ())
+            if c.play == nil then
+                done()
+                return
+            end
+            c.acting = true
+            c.play(scene, function()
+                c.acting = false
+                done()
+            end)
+        end,
+        say = function(stage: string) say_only(c, stage) end,
+    }
 end
 
 local function notice(id: string, values: { [string]: any }?)
@@ -177,14 +209,15 @@ function Talk.search_prisoner(c: Case, charges: { string })
     if k == nil then
         return
     end
-    Checks.search_prisoner(k, title(c))
-    for _, offense in learn_checks(c) do
-        if offense.arrest and #charges < room(c) then
-            table.insert(charges, offense.id)
-            Log.info("arrest: also for " .. offense.id)
-            notice("arrest.added", { offense = offense.name })
+    Checks.search_prisoner(k, title(c), stage_for(c), function()
+        for _, offense in learn_checks(c) do
+            if offense.arrest and #charges < room(c) then
+                table.insert(charges, offense.id)
+                Log.info("arrest: also for " .. offense.id)
+                notice("arrest.added", { offense = offense.name })
+            end
         end
-    end
+    end)
 end
 
 local function arrest(c: Case, offenses: { Types.Offense })
@@ -299,14 +332,15 @@ end
 local function check_rows(c: Case): { Row }
     local rows: { Row } = {}
     if c.checks ~= nil then
-        for _, r in Checks.rows(c.checks, c.out, title(c), if c.on_out ~= nil then function() step_out(c) end else nil) do
+        for _, r in Checks.rows(c.checks, c.out, title(c), stage_for(c), if c.on_out ~= nil then function() step_out(c) end else nil) do
             table.insert(rows, { text = r.text, enabled = r.enabled, act = function(x: Case)
-                r.act()
-                for _, offense in learn_checks(x) do
-                    if offense.arrest then
-                        notice("talk.can_arrest", { offense = offense.name })
+                r.act(function()
+                    for _, offense in learn_checks(x) do
+                        if offense.arrest then
+                            notice("talk.can_arrest", { offense = offense.name })
+                        end
                     end
-                end
+                end)
             end })
         end
     end
@@ -412,7 +446,7 @@ end
 
 function Talk.tick(dt: number)
     local c = case
-    if c == nil or wait == nil then
+    if c == nil or wait == nil or c.acting then
         return
     end
     wait -= dt

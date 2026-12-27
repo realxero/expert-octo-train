@@ -3202,6 +3202,762 @@
       "tone": null,
       "repeat_context": null,
       "text_en": "I can't remain here!"
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.step_out.any.01",
+      "speaker": "officer",
+      "stage": "step_out",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "Could you step out of the car for me, please?"
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.step_out.any.02",
+      "speaker": "officer",
+      "stage": "step_out",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "Would you hop out for a moment, please? Watch the traffic."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.step_out.any.01",
+      "speaker": "officer",
+      "stage": "step_out",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "Please step out of the vehicle."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.step_out.any.02",
+      "speaker": "officer",
+      "stage": "step_out",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "Step out of the car for me, and stay right here."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.step_out.any.01",
+      "speaker": "officer",
+      "stage": "step_out",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "Step out of the vehicle. Now, please."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.step_out.any.02",
+      "speaker": "officer",
+      "stage": "step_out",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "Out of the car. Stand right here next to it."
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.step_out_gun.any.01",
+      "speaker": "officer",
+      "stage": "step_out_gun",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "Step out slowly, please. Keep your hands where I can see them."
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.step_out_gun.any.02",
+      "speaker": "officer",
+      "stage": "step_out_gun",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "Easy now. Come out slowly with your hands up."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.step_out_gun.any.01",
+      "speaker": "officer",
+      "stage": "step_out_gun",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "Get out of the car! Hands where I can see them!"
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.step_out_gun.any.02",
+      "speaker": "officer",
+      "stage": "step_out_gun",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "Out of the vehicle! Keep your hands up!"
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.step_out_gun.any.01",
+      "speaker": "officer",
+      "stage": "step_out_gun",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "Police! Get out of the car! Hands up, now!"
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.step_out_gun.any.02",
+      "speaker": "officer",
+      "stage": "step_out_gun",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "Out of the car, now! Let me see those hands!"
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.hands_up.any.01",
+      "speaker": "officer",
+      "stage": "hands_up",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "Put your hands up for me, please. Nice and slow."
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.hands_up.any.02",
+      "speaker": "officer",
+      "stage": "hands_up",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "Hands up, please. Stay calm."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.hands_up.any.01",
+      "speaker": "officer",
+      "stage": "hands_up",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "Hands up! Don't move!"
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.hands_up.any.02",
+      "speaker": "officer",
+      "stage": "hands_up",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "Let me see your hands! Stay where you are!"
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.hands_up.any.01",
+      "speaker": "officer",
+      "stage": "hands_up",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "Hands in the air! Now!"
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.hands_up.any.02",
+      "speaker": "officer",
+      "stage": "hands_up",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "Don't move! Get your hands up!"
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.search_person.any.01",
+      "speaker": "officer",
+      "stage": "search_person",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "I'm going to search you now. Turn around for me, please."
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.search_person.any.02",
+      "speaker": "officer",
+      "stage": "search_person",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "Turn around, please. This won't take long."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.search_person.any.01",
+      "speaker": "officer",
+      "stage": "search_person",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "Turn around and put your hands up. I'm going to search you."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.search_person.any.02",
+      "speaker": "officer",
+      "stage": "search_person",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "Face away from me. I'm going to check your pockets."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.search_person.any.01",
+      "speaker": "officer",
+      "stage": "search_person",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "Turn around. Hands up. Don't reach for anything."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.search_person.any.02",
+      "speaker": "officer",
+      "stage": "search_person",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "Hands up and face away. I'm searching you now."
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.search_prisoner.any.01",
+      "speaker": "officer",
+      "stage": "search_prisoner",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "I'm going to search you now. Stand still for me, please."
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.search_prisoner.any.02",
+      "speaker": "officer",
+      "stage": "search_prisoner",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "Hold still, please. I just need to check your pockets."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.search_prisoner.any.01",
+      "speaker": "officer",
+      "stage": "search_prisoner",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "Stand still. I'm going to search you now."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.search_prisoner.any.02",
+      "speaker": "officer",
+      "stage": "search_prisoner",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "Hold still. I'm checking your pockets."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.search_prisoner.any.01",
+      "speaker": "officer",
+      "stage": "search_prisoner",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "Don't move. I'm searching you."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.search_prisoner.any.02",
+      "speaker": "officer",
+      "stage": "search_prisoner",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "Stand still while I search you."
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.search_vehicle.any.01",
+      "speaker": "officer",
+      "stage": "search_vehicle",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "Wait right here, please. I'll have a look in the car."
+    },
+    {
+      "id": "lfr.dialogue.officer.friendly.search_vehicle.any.02",
+      "speaker": "officer",
+      "stage": "search_vehicle",
+      "personality_id": null,
+      "tone": "friendly",
+      "repeat_context": null,
+      "text_en": "Stay here for me, please. I'm going to check your car."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.search_vehicle.any.01",
+      "speaker": "officer",
+      "stage": "search_vehicle",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "Stay here. I'm going to search the vehicle."
+    },
+    {
+      "id": "lfr.dialogue.officer.neutral.search_vehicle.any.02",
+      "speaker": "officer",
+      "stage": "search_vehicle",
+      "personality_id": null,
+      "tone": "neutral",
+      "repeat_context": null,
+      "text_en": "Wait there while I search the car."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.search_vehicle.any.01",
+      "speaker": "officer",
+      "stage": "search_vehicle",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "Stay right there. I'm searching the vehicle."
+    },
+    {
+      "id": "lfr.dialogue.officer.firm.search_vehicle.any.02",
+      "speaker": "officer",
+      "stage": "search_vehicle",
+      "personality_id": null,
+      "tone": "firm",
+      "repeat_context": null,
+      "text_en": "Don't move from there. I'm going through the car."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.step_out.any.01",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Sure, officer. Coming out."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.step_out.any.02",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "No problem. Let me get my belt."
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.step_out_gun.any.01",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Okay, okay! I'm coming out!"
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.step_out_gun.any.02",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Please don't shoot! I'm getting out!"
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.hands_up.any.01",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "They're up! They're up!"
+    },
+    {
+      "id": "lfr.dialogue.driver.friendly.hands_up.any.02",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.friendly",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Okay, officer! No trouble here!"
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.step_out.any.01",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Did I do something wrong? Okay, I'm getting out."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.step_out.any.02",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Oh no. Okay. Okay, I'm coming."
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.step_out_gun.any.01",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Oh my God, please don't shoot!"
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.step_out_gun.any.02",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'm coming out! Please, I'm coming out!"
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.hands_up.any.01",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Please don't shoot!"
+    },
+    {
+      "id": "lfr.dialogue.driver.nervous.hands_up.any.02",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.nervous",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "They're up! I'm not moving!"
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.step_out.any.01",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "This is ridiculous. Fine."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.step_out.any.02",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "You'd better have a good reason for this."
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.step_out_gun.any.01",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Are you serious? Put that thing away!"
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.step_out_gun.any.02",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Fine! I'm getting out! Take it easy!"
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.hands_up.any.01",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "What is wrong with you? They're up!"
+    },
+    {
+      "id": "lfr.dialogue.driver.hostile.hands_up.any.02",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.hostile",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "All right! All right!"
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.step_out.any.01",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "All right."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.step_out.any.02",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Okay. I'm getting out."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.step_out_gun.any.01",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'm getting out. Please stay calm."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.step_out_gun.any.02",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "My hands are empty. I'm coming out."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.hands_up.any.01",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "My hands are up."
+    },
+    {
+      "id": "lfr.dialogue.driver.reserved.hands_up.any.02",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.reserved",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'm not moving."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.step_out.any.01",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Will this take long? I have somewhere to be."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.step_out.any.02",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Fine, but I'm really running late."
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.step_out_gun.any.01",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Okay! Okay! I'm getting out!"
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.step_out_gun.any.02",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'm moving! I'm moving!"
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.hands_up.any.01",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Okay! They're up!"
+    },
+    {
+      "id": "lfr.dialogue.driver.hurried.hands_up.any.02",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.hurried",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "All right, all right!"
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.step_out.any.01",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "For you, officer? Of course."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.step_out.any.02",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Well, I could use some fresh air."
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.step_out_gun.any.01",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Whoa, easy! I'm coming out!"
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.step_out_gun.any.02",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Hey, no need for that! I'm getting out!"
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.hands_up.any.01",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Whoa! Easy there, officer!"
+    },
+    {
+      "id": "lfr.dialogue.driver.charming.hands_up.any.02",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.charming",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "They're up! Let's all stay calm!"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.step_out.any.01",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Get out? Out here?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.step_out.any.02",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "Oh. All right. Which way do I go?"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.step_out_gun.any.01",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "What? What's going on? I'm coming out!"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.step_out_gun.any.02",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I don't understand! I'm getting out!"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.hands_up.any.01",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "What did I do? They're up!"
+    },
+    {
+      "id": "lfr.dialogue.driver.confused.hands_up.any.02",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.confused",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "My hands? Okay! Okay!"
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.step_out.any.01",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'll comply, officer."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.step_out.any.02",
+      "speaker": "driver",
+      "stage": "step_out",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'm stepping out. I do not consent to any searches."
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.step_out_gun.any.01",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I am complying! My hands are visible!"
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.step_out_gun.any.02",
+      "speaker": "driver",
+      "stage": "step_out_gun",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'm not resisting! I'm getting out!"
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.hands_up.any.01",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "My hands are up! I am complying!"
+    },
+    {
+      "id": "lfr.dialogue.driver.by_the_book.hands_up.any.02",
+      "speaker": "driver",
+      "stage": "hands_up",
+      "personality_id": "lfr.personality.by_the_book",
+      "tone": null,
+      "repeat_context": null,
+      "text_en": "I'm not armed! My hands are visible!"
     }
   ]
 }

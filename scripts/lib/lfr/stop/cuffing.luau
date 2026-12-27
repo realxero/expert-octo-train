@@ -240,6 +240,11 @@ function Cuffing.keep_arms(ped: string): boolean
     return arms(ped, CUFFED_DICT, CUFFED, 0, 1, BOTH_ARMS)
 end
 
+function Cuffing.arms_kept(ped: string): boolean
+    local ok, on = Native.call("ENTITY::IS_ENTITY_PLAYING_ANIM", "h,u32,u32,i32->b", ped, CUFFED_DICT, CUFFED, 1)
+    return ok and on == true
+end
+
 function Cuffing.free_arms(ped: string)
     Native.call("TASK::STOP_ANIM_TASK", "h,u32,u32,f32->", ped, CUFFED_DICT, CUFFED, ARMS_BLEND)
 end

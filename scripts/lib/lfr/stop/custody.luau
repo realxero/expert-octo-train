@@ -20,6 +20,7 @@ local Driving = require("lfr/stop/driving")
 local Prompt = require("lfr/stop/prompt")
 local Cuffing = require("lfr/stop/cuffing")
 local CarDoor = require("lfr/stop/car_door")
+local WalkIn = require("lfr/stop/walk_in")
 
 local t = Text.t
 
@@ -32,17 +33,18 @@ local STAND_S = 1.5 -- out of the car, but still busy with the door
 local FOLLOW_S, FOLLOW_M, HURRY_M = 2.5, 2.5, 8
 local BOARD_M, BOARD_S, SEATED_S = 30, 15, 2
 local SEATS = { 1, 2, 0 } -- behind the driver's side first, next to you last
+-- The numbers of the doors go down the left side and then down the right, seen in the game on 2026-12-27 for all but the last.
 -- For each seat its door, the door's name in the car, and where it is when a car does not know the name: right and ahead.
 local DOORS = {
-    [0] = { id = 1, bone = "door_pside_f", right = 1.1, ahead = 0.8 },
-    [1] = { id = 2, bone = "door_dside_r", right = -1.1, ahead = -0.8 },
+    [0] = { id = 2, bone = "door_pside_f", right = 1.1, ahead = 0.8 },
+    [1] = { id = 1, bone = "door_dside_r", right = -1.1, ahead = -0.8 },
     [2] = { id = 3, bone = "door_pside_r", right = 1.1, ahead = -0.8 },
 }
 local BESIDE_M, BEHIND_M = 0.8, 0.5 -- where they stand at the door: out from it, and back so that it can open
 local AT_DOOR_M, OPEN_S = 1, 0.8
 local PUT_M, WITH_M = 1.8, 5 -- how close you have to be to the door for PUT IN CAR, and the prisoner to you
 local CLIMB_S = 6
-local CLIMB_FLAGS = 1 + 256 -- in the older games 256 leaves the door open. Not known for this one; it is shut for them anyway
+local CLIMB_AGAIN_S, STARTED_M = 3, 1.5 -- who is still this far from the door by then did not take the order
 local STILL_MPS = 1
 local STATION_M = 40 -- as far as the prompt for the shift reaches
 local BOOKING_S, STEP_OUT_S = 0.5, 1 -- how long they still stand there: on foot, and after getting out of your car
@@ -64,11 +66,14 @@ export type Custody = {
     spot: CarDoor.Spot?, -- where they wait at the door, seen by the car
     open: number?, -- the door open for them
     opened: number?, -- when that was, in this step
+    arms: boolean, -- held behind their back by a clip
+    again: boolean, -- told to climb in for the second time
     climbs: number?, -- when they were told to get in, or out at the station
     put: number?, -- and when they were put in
     hand: CarDoor.CarDoor?, -- you are doing it, on foot
     used: string?, -- the last car you sat in at the wheel
     full: string?, -- the car they found no seat in
+    walks_in: boolean?, -- booked and on their way into the station: not ours any more, see stop/walk_in
     at_station: boolean,
     prompt: Prompt.Prompt,
     pair: Cuffing.Pair?, -- the animation of the cuffing
@@ -94,20 +99,36 @@ end
 -- And nobody stays in the middle of getting in.
 local function end_boarding(c: Custody)
     shut_door(c)
-    local hand, ped = c.hand, c.taken.driver
-    c.hand = nil
+    local hand = c.hand
+    c.hand, c.climbs = nil, nil
     if hand ~= nil then
         CarDoor.stop(hand)
     end
-    if c.climbs ~= nil and Native.exists(ped) and not Native.is_dead(ped) then
+end
+
+-- The cuffed pose of the game gets lost: they held their arms in front after a search and while they waited at the car.
+local function hold_arms(c: Custody)
+    local ped = c.taken.driver
+    if not Cuffing.arms_kept(ped) then
+        c.arms = Cuffing.keep_arms(ped) or c.arms
+    end
+end
+
+local function free_arms(c: Custody)
+    local ped = c.taken.driver
+    if c.arms and Native.exists(ped) and not Native.is_dead(ped) then
         Cuffing.free_arms(ped)
     end
-    c.climbs = nil
+    c.arms = false
 end
 
 local function go(c: Custody, step: string)
     end_boarding(c)
+    if step == "aboard" then
+        free_arms(c)
+    end
     c.step, c.time, c.warped, c.task = step, 0, false, 0
+    c.again = false
     c.spot, c.opened, c.put = nil, nil, nil
     Prompt.drop(c.prompt)
     shared.car = if step == "boards" or step == "aboard" then c.car else nil
@@ -120,7 +141,7 @@ end
 function Custody.begin(taken: Driving.Taken, name: string, charges: { string }, search: (() -> ())?,
     moment: ((string) -> ())?): Custody
     local c: Custody = { taken = taken, name = name, charges = charges, step = "out", time = 0, check = 0, warped = false,
-        cuffed = false, task = 0, car = nil, seat = 1, spot = nil, open = nil, opened = nil, climbs = nil, put = nil,
+        cuffed = false, arms = false, again = false, task = 0, car = nil, seat = 1, spot = nil, open = nil, opened = nil, climbs = nil, put = nil,
         hand = nil, used = nil, full = nil, at_station = false, prompt = Prompt.new(), pair = nil, search = search, moment = moment }
     shared.on = true
     if Native.vehicle(taken.driver) ~= nil then
@@ -228,7 +249,8 @@ local function booked(c: Custody): boolean
                 CarDoor.ensure(car, c.open)
             end
             Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", ped, 0, 0)
-            Log.info("arrest: told to get out at the station, arms held back: " .. tostring(Cuffing.keep_arms(ped)))
+            hold_arms(c)
+            Log.info("arrest: told to get out at the station, arms held back: " .. tostring(c.arms))
         elseif c.time >= PUT_OUT_S and not c.warped then
             c.warped = true
             Log.info("arrest: did not get out at the station, putting them out")
@@ -245,7 +267,11 @@ local function booked(c: Custody): boolean
         return false
     end
     end_boarding(c)
-    Native.delete(ped) -- into the station. Ours since the stop began
+    if WalkIn.begin(ped, c.taken.driver_model, car or c.used) then
+        c.walks_in = true
+    else
+        Native.delete(ped) -- ours since the stop began
+    end
     return true
 end
 
@@ -297,6 +323,7 @@ local function board(c: Custody, car: string)
     local spot = beside(car, SEATS[c.seat])
     c.spot = spot
     CarDoor.walk_to(c.taken.driver, car, spot.x, spot.y, 1.5)
+    hold_arms(c)
 end
 
 -- How far somebody is from a place at the car.
@@ -317,8 +344,9 @@ local function climb(c: Custody, car: string)
     if c.open ~= nil then
         CarDoor.ensure(car, c.open)
     end
-    Native.call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", c.taken.driver, car, CLIMB_S * 1000, SEATS[c.seat], 1.0, CLIMB_FLAGS)
-    Log.info("arrest: told to climb in, arms held back: " .. tostring(Cuffing.keep_arms(c.taken.driver)))
+    Native.call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", c.taken.driver, car, CLIMB_S * 1000, SEATS[c.seat], 1.0, 1)
+    hold_arms(c)
+    Log.info("arrest: told to climb in, arms held back: " .. tostring(c.arms))
 end
 
 -- On foot next to a door of your patrol car, or of the car you drove last: the car, the place in SEATS and where that door is.
@@ -354,6 +382,7 @@ local function put_in(c: Custody, me: string, car: string, place: number, spot: 
     c.spot = spot
     c.open = DOORS[seat].id -- shut again however this ends
     c.hand = CarDoor.begin(me, c.taken.driver, car, seat, DOORS[seat].id, spot)
+    hold_arms(c)
 end
 
 local function station_here(c: Custody): boolean
@@ -393,6 +422,7 @@ local function follow(c: Custody, me: string, far: number, dt: number)
         if c.task <= 0 and Native.vehicle(me) == nil and far > FOLLOW_M then
             c.task = FOLLOW_S
             Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", c.taken.driver, me, -1, 2.0, if far > HURRY_M then 2.0 else 1.0)
+            hold_arms(c)
         end
     elseif mine ~= c.full and far <= BOARD_M and Driving.speed(mine) < STILL_MPS then
         c.seat = 1
@@ -429,6 +459,10 @@ local function boards(c: Custody, me: string): boolean
         elseif c.time >= opened + OPEN_S then
             climb(c, car)
         end
+    elseif put == nil and not c.again and c.time >= climbs + CLIMB_AGAIN_S and spot ~= nil and off_spot(ped, car, spot) > STARTED_M then
+        c.again = true
+        climb(c, car)
+        c.climbs = climbs -- the time runs on
     elseif put == nil and c.time >= climbs + CLIMB_S then
         Log.info("arrest: did not climb in, put in the seat")
         c.put = c.time
@@ -448,6 +482,7 @@ end
 -- Every tick while you put them in the car yourself.
 local function by_hand(c: Custody, hand: CarDoor.CarDoor, me: string, dt: number)
     local result = CarDoor.tick(hand, me, dt)
+    c.open = hand.door -- the one that really opened
     if result == "off" or not Native.exists(hand.car) then
         go(c, "follows")
         Native.call("TASK::TASK_STAND_STILL", "h,i32->", c.taken.driver, -1)
@@ -549,6 +584,7 @@ function Custody.cancel(c: Custody)
     shared.on, shared.car = false, nil
     Prompt.drop(c.prompt)
     end_boarding(c)
+    free_arms(c)
     Cuffing.drop_arms()
     if c.pair ~= nil then
         Cuffing.stop(c.pair)
@@ -559,6 +595,12 @@ end
 function Custody.release(c: Custody, at_once: boolean?)
     local taken, moving = c.taken, Custody.moving(c)
     Custody.cancel(c)
+    if c.walks_in then
+        if not taken.left then
+            Driving.leave_car(taken) -- booked without a ride: their car is still ours
+        end
+        return
+    end
     if Custody.lost(c) then
         Driving.give_back(taken) -- what is still there
         return

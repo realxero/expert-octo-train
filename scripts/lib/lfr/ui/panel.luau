@@ -30,6 +30,7 @@ local REFRESH_S = 0.1
 local UNSEEN_S = 1 -- a menu that is not drawn for this long closes: nobody can see it, and it holds the buttons
 local VISE_MENU_S = 0.25 -- since VISE last drew its own menu
 local LINE_MIN_S, LINE_CHAR_S = 2.5, 0.06 -- how long a line of speech stays
+local LINE_MAX_S = 30 -- a line that is spoken goes when it is said, or after this
 local MAX_LINES = 6
 
 local now = State.now
@@ -46,7 +47,9 @@ local drawn_at = -math.huge
 local vise_menu_at = -math.huge
 local draw_error: string? = nil
 
-local lines: { { speaker: string, text: string } } = {} -- what people say, the first one is on the screen
+-- What people say, the first one is on the screen. voice: from voice/voice, when somebody is heard saying it.
+type Line = { speaker: string, text: string, voice: { over: boolean, spoken: boolean }? }
+local lines: { Line } = {}
 local line_left = 0.0
 
 function Panel.vise_menu()
@@ -171,7 +174,7 @@ local function snapshot(): Hud.Snapshot?
             elseif stage == "arrest" then t("panel.stage.arrest")
             elseif stage == "transport" then t("panel.stage.transport") else t("panel.stage.pulling_over"),
         radar = radar(),
-        subtitle = lines[1],
+        subtitle = if lines[1] ~= nil then { speaker = lines[1].speaker, text = lines[1].text } else nil,
     }
 end
 
@@ -251,7 +254,12 @@ local function run_lines(dt: number)
         return
     end
     line_left -= dt
-    if line_left <= 0 then
+    local voice = line.voice
+    local gone = line_left <= 0
+    if voice ~= nil and (voice.spoken or not voice.over) then -- else nobody said it, and it stays as long as it takes to read
+        gone = voice.over or line_left <= math.max(LINE_MIN_S, #line.text * LINE_CHAR_S) - LINE_MAX_S
+    end
+    if gone then
         table.remove(lines, 1)
         refresh = 0
         local following = lines[1]
@@ -274,13 +282,14 @@ function Panel.start()
         if not now.subtitles then
             return
         end
-        for _, part in string.split(e.body, "\n") do
+        for i, part in string.split(e.body, "\n") do
             if #lines < MAX_LINES then
                 local who, said = string.match(part, "^([^:]+): (.+)$")
                 local text = said or part
                 -- the driver goes by the name on the licence once you have seen it, which is the title
                 local driver = who == nil or who .. ": " == t("talk.driver", { line = "" })
-                table.insert(lines, { speaker = if driver then e.title else who :: string, text = text })
+                table.insert(lines, { speaker = if driver then e.title else who :: string, text = text,
+                    voice = if e.voices ~= nil then e.voices[i] else nil })
                 if #lines == 1 then
                     line_left = math.max(LINE_MIN_S, #text * LINE_CHAR_S)
                 end

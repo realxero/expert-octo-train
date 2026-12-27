@@ -198,7 +198,7 @@ end
 local function clean_up()
     local n = now
     now = nil -- first, so that nothing below can end it twice
-    shared.stage, shared.title = nil, nil
+    shared.stage, shared.title, shared.with = nil, nil, nil
     Interview.close()
     if n == nil then
         return
@@ -415,6 +415,7 @@ local function talk_to(n: Now, me: string, dt: number)
     Prompt.offer(n.prompt, ped, t("call.talk", { who = case.scene.titles[slot] }), dt, function()
         if now == n and not Interview.is_on() then
             People.look_at(ped, me)
+            shared.with = ped
             Interview.start(case, slot, function(decision: string) settle(n, decision) end)
         end
     end)

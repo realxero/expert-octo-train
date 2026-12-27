@@ -45,6 +45,7 @@ Runner.add(require("lfr/duty/car"))
 Runner.add(require("lfr/duty/lamps"))
 Runner.add(require("lfr/duty/lights"))
 Runner.add(require("lfr/duty/siren"))
+Runner.add(require("lfr/voice/voice")) -- before the panel, which asks who is still speaking
 Runner.add(require("lfr/duty/glow"))
 Runner.add(require("lfr/duty/arrow"))
 Runner.add(require("lfr/duty/travel"))

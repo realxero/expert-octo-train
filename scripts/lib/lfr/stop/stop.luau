@@ -115,6 +115,7 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
         return
     end
     now = nil -- first, so that nothing below can end it twice
+    State.now.stop.driver = nil
     Events.emit("stop.stage", nil)
     Log.info("stop: over, " .. why)
     local c = s.custody
@@ -228,6 +229,7 @@ local function begin(me: string)
     case.checks = who.checks
     now = { taken = taken, case = case, parked = false, marker = nil, prompt = Prompt.new(), outside = nil, custody = nil, sure = 0,
         check = CHECK_S, mark = 0, away = 0 }
+    State.now.stop.driver = taken.driver
     CaseFile.stopped(case, who, taken.car_model, taken.car)
     Events.emit("stop.stage", "pulling_over")
     tell(if limit ~= nil then "stop.pulling_over.over" else "stop.pulling_over", { mph = mph, limit = limit, key = Keybinds.label("stop", State.now.pad) })

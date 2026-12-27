@@ -1,0 +1,220 @@
+--!nonstrict
+-- Who is heard, saying what, from where. The helper, the sound and the game are stand-ins.
+local T = require("vise_test")
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Settings = require("lfr/core/settings")
+local Native = require("lfr/world/native")
+local Cast = require("lfr/data/voices")
+local Voice = require("lfr/voice/voice")
+
+local ME, HIM, HER, OTHER = T.handle(1), T.handle(2), T.handle(3), T.handle(4)
+local at, dead, women = {}, {}, {}
+local on, heard, moved, stopped, no_sound, dumb = {}, {}, {}, 0, false, false
+Native.exists = function(h) return at[h] ~= nil end
+Native.is_dead = function(h) return dead[h] == true end
+Native.position = function(h) if at[h] == nil then return nil, nil, nil end return at[h], 0, 0 end
+Native.call = function(name, _, h)
+    if name == "PED::IS_PED_MALE" then if dumb then return false, nil end return true, not women[h]
+    elseif string.find(name, "CAMERA::") then return true, 100, 200, 3 end
+    return true, nil
+end
+Voice.audio = {
+    play_at = function(file, x) if no_sound then return nil end table.insert(heard, { file = file, x = x }); on[#heard] = true; return #heard end,
+    playing = function(id) return on[id] == true end,
+    stop = function(id) if on[id] then stopped += 1 end on[id] = nil end,
+    move = function(id, x) moved[id] = x return true end,
+    listener = function() end,
+}
+Voice.random = function(_, n) return n end
+
+local asked, words = {}, {} -- say: { id, voice, pace, text }, and everything else the plugin was told
+vise.events.on("lfr:voice", function(line)
+    local id, voice, pace, text = string.match(line, "^say (%S+) (%S+) (%d+) (.+)$")
+    if id then table.insert(asked, { id = id, voice = voice, pace = tonumber(pace), text = text }) else table.insert(words, line) end
+end)
+local function answer(line) vise.events.emit("lfr:voice.answer", line) end
+local function made(i, n, of) answer(string.format("%s %d %d %016x.wav 1000", asked[i].id, n or 1, of or 1, i * 16 + (n or 1))) end
+Voice.start()
+
+local function run(s) for _ = 1, math.ceil(s / 0.05) do Voice.tick(0.05) end end
+local function say(body) local e = { title = "", body = body }; Events.emit("speech", e); return e.voices end
+local function file(i, n) return string.format("lfr/voices/made/%016x.wav", i * 16 + (n or 1)) end
+local function count(word) local n = 0 for _, w in words do if w == word then n += 1 end end return n end
+local function off_duty() State.now.duty.on = false run(0.1) end
+local function on_duty() State.now.duty.on = true run(0.1) answer("ready") end
+local function fresh()
+    vise.wait(0)
+    State.now.player.ped, State.now.player.visible = ME, true
+    Settings.set("voices", true)
+    Voice.stop("test")
+    for _, list in { heard, on, moved, dead, women, asked, words } do table.clear(list) end
+    at = { [ME] = 1, [HIM] = 2, [HER] = 3, [OTHER] = 4 }
+    women[HER] = true
+    stopped, no_sound, dumb = 0, false, false
+    State.now.stop.driver, State.now.call.with = HIM, nil
+    off_duty() on_duty()
+    table.clear(words)
+end
+local function has(list, id) for _, v in list do if v.id == id then return true end end return false end
+
+T.test("voice: you and the driver speak one after the other, each from where they are", function()
+    fresh()
+    local voices = say("You: May I search the vehicle?\nDriver: Okay, go ahead.")
+    T.equal(#asked, 2)
+    T.equal(asked[1].text, "May I search the vehicle?") T.equal(asked[1].voice, Cast.officer.man[1].id)
+    T.equal(asked[2].text, "Okay, go ahead.") T.truthy(has(Cast.person.man, asked[2].voice))
+    made(2) run(0.2)
+    T.equal(#heard, 0) -- yours comes first
+    made(1) run(0.1)
+    T.equal(heard[1].file, file(1)) T.equal(heard[1].x, 1)
+    T.truthy(voices[1].spoken and not voices[1].over and not voices[2].spoken)
+    on[1] = nil run(0.1)
+    T.equal(#heard, 1) -- a breath between them
+    T.truthy(voices[1].over)
+    run(0.4)
+    T.equal(heard[2].file, file(2)) T.equal(heard[2].x, 2)
+    at[HIM] = 9 run(0.1)
+    T.equal(moved[2], 9)
+    on[2] = nil run(5)
+    T.truthy(voices[2].over) T.equal(#heard, 2)
+end)
+
+T.test("voice: the first sentence is heard while the next one is being made", function()
+    fresh()
+    local voices = say("Driver: One. Two.")
+    made(1, 1, 2) run(0.1)
+    T.equal(heard[1].file, file(1, 1))
+    on[1] = nil run(1)
+    T.equal(#heard, 1) T.equal(voices[1].over, false)
+    made(1, 2, 2) run(0.1)
+    T.equal(heard[2].file, file(1, 2))
+    on[2] = nil run(0.1)
+    T.truthy(voices[1].over)
+end)
+
+T.test("voice: a woman has a woman's voice, also when it is you, and everybody keeps theirs", function()
+    fresh()
+    women[ME] = true
+    State.now.call.with = HER -- at a call it is not the driver who answers
+    say("You: What happened here?\nThere was a gator.")
+    T.equal(asked[1].voice, Cast.officer.woman[1].id) T.truthy(has(Cast.person.woman, asked[2].voice))
+    State.now.call.with = nil
+    say("Driver: Hi.")
+    State.now.call.with = HER
+    say("Me again.")
+    T.equal(asked[4].voice, asked[2].voice)
+    T.truthy(has(Cast.person.man, asked[3].voice))
+end)
+
+T.test("voice: two people of one kind do not sound the same, nor like you", function()
+    fresh()
+    say("Driver: Hi.")
+    State.now.call.with = OTHER
+    say("Driver: Hi.")
+    T.truthy(asked[1].voice ~= asked[2].voice)
+    for _, sex in { "man", "woman" } do
+        T.truthy(#Cast.person[sex] >= 2)
+        T.equal(has(Cast.person[sex], Cast.officer[sex][1].id), false)
+    end
+end)
+
+T.test("voice: a man's voice when the game does not say", function()
+    fresh()
+    dumb = true
+    State.now.call.with = HER
+    say("Hello.")
+    T.truthy(has(Cast.person.man, asked[1].voice))
+end)
+
+T.test("voice: dispatch is in your ear, with one voice for the shift and the other on the next", function()
+    fresh()
+    say("Dispatch: Copy, VCPD 12. That call is yours.")
+    T.equal(asked[1].voice, "k1") T.equal(asked[1].text, "Copy, VCPD 12. That call is yours.")
+    made(1) run(0.1)
+    T.equal(heard[1].x, 100)
+    on[1] = nil run(0.5)
+    Voice.random = function() return 1 end
+    say("Dispatch: Still me.") T.equal(asked[2].voice, "k1")
+    made(2) run(0.1) on[2] = nil run(0.5)
+    off_duty() on_duty()
+    say("Dispatch: Hello.") T.equal(asked[3].voice, "k0")
+    Voice.random = function(_, n) return n end
+end)
+
+T.test("voice: the helper runs on duty, after the last words, and only with the setting on", function()
+    fresh()
+    say("Dispatch: You're off duty.")
+    off_duty()
+    T.equal(count("stop"), 0)
+    made(1) run(0.1) on[1] = nil run(0.5)
+    T.equal(#heard, 1) T.equal(count("stop"), 1)
+    T.equal(say("Driver: Hi."), nil)
+    State.now.duty.on = true run(7)
+    T.equal(count("start"), 3) -- until it answers
+    T.equal(say("Driver: Hi."), nil)
+    answer("ready") run(7)
+    T.equal(count("start"), 3)
+    T.truthy(say("Driver: Hi.")) made(2) run(0.1)
+    Settings.set("voices", false) run(0.1)
+    T.equal(stopped, 1) T.equal(count("stop"), 2)
+    T.equal(say("Driver: Hi."), nil)
+end)
+
+T.test("voice: without the plugin or the voices everything is only read", function()
+    fresh()
+    off_duty() table.clear(words)
+    State.now.duty.on = true run(200)
+    T.equal(count("start"), 30)
+    T.equal(say("Driver: Hi."), nil)
+    off_duty() table.clear(words)
+    State.now.duty.on = true run(0.1)
+    answer("off the voices are not downloaded, start get-voices.cmd") run(20)
+    T.equal(count("start"), 1)
+    T.equal(say("Driver: Hi."), nil)
+end)
+
+T.test("voice: a line that cannot be made, or takes too long, lets the next one through", function()
+    fresh()
+    local voices = say("You: One.\nDriver: Two.\nYou: Three.")
+    answer(asked[1].id .. " failed") made(3) run(0.5)
+    T.truthy(voices[1].over and not voices[1].spoken)
+    T.equal(#heard, 0)
+    run(9) -- the second one never comes
+    T.truthy(voices[2].over and not voices[2].spoken)
+    T.equal(heard[1].file, file(3))
+    answer("somebody-else 1 1 0000000000000001.wav 1000") answer("nonsense") answer(5) -- none of ours
+    run(0.1)
+    T.equal(#heard, 1)
+end)
+
+T.test("voice: who dies or goes away falls silent, and a loading screen ends it all", function()
+    fresh()
+    say("Driver: Hi.") made(1) run(0.1)
+    dead[HIM] = true run(0.1)
+    T.equal(stopped, 1)
+    fresh()
+    say("Driver: Hi.") made(1) run(0.1)
+    at[HIM] = nil run(0.1)
+    T.equal(stopped, 1)
+    T.equal(say("Driver: Hi.")[1], nil)
+    fresh()
+    local voices = say("You: What happened here?\nDriver: Hi.") made(1) made(2) run(0.1)
+    State.now.player.visible = false run(0.1)
+    State.now.player.visible = true run(1)
+    T.equal(#heard, 1) T.equal(stopped, 1) T.equal(count("drop"), 1)
+    T.truthy(voices[2].over)
+end)
+
+T.test("voice: a sound that never ends is given up, and one that never plays stops it for the shift", function()
+    fresh()
+    say("Driver: Hi.") made(1) run(5)
+    T.equal(stopped, 1)
+    fresh()
+    no_sound = true
+    for i = 1, 3 do say("Driver: Hi.") made(i) run(1) end
+    no_sound = false
+    T.equal(say("Driver: Hi."), nil)
+    off_duty() on_duty()
+    T.truthy(say("Driver: Hi."))
+end)

@@ -48,6 +48,17 @@ Added with the callouts:
 - the places of the callouts (`data/callout_places.luau`) are from the place catalog of [VISE](https://github.com/letilav0/VISE) by letilav0 (MIT), which has them from [gta6-runtime-hashes](https://github.com/shyncf-source/gta6-runtime-hashes) by shyncf-source
 - the route on the map (`calls/calls.luau`) follows VISE's notes on routes, by letilav0 and contributors (MIT)
 
+Added with the voices:
+
+- `plugins-source/lfr_voice/src/sherpa_tts.h` is a part of the C header of [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.4 by the k2-fsa authors (Apache-2.0)
+- how the words of dispatch sound (`plugins-source/lfr_voice/words.txt`) comes from the word lists and rules of [misaki](https://github.com/hexgrad/misaki) by hexgrad (Apache-2.0), by way of [misaki-js](https://www.npmjs.com/package/misaki-js) 0.2.0 (Apache-2.0); `tokens.txt` is the symbol table of Kokoro-82M (Apache-2.0)
+
+Not in this repository and not in the zip. `get-voices.ps1` downloads it from the npm registry to the player's PC, in fixed versions that are checked by SHA-256:
+
+- sherpa-onnx 2.0.4 for Windows (Apache-2.0), with ONNX Runtime by Microsoft (MIT)
+- the voices of dispatch: [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) v1.0 by hexgrad (Apache-2.0), in ONNX format by the onnx-community. The script adds a description of the model to the end of the file, which the library reads
+- the voices of everybody else: [Supertonic 3](https://huggingface.co/Supertone/supertonic-3), Copyright (c) 2026 Supertone Inc., converted for sherpa-onnx. Its [licence, OpenRAIL-M](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE), allows free use but forbids certain uses, for example to deceive or to harm people. Whoever changes or passes on the voices has to keep to it. LFR says openly that its voices are AI speech
+
 The siren recordings that VIbrant ships are not included, see `scripts/lfr/sirens/README.md`.
 
 Some station positions are from the GTA VI Landmarks Data by [gtadb.org](https://map.gtadb.org) and contributors (CC BY 4.0), by way of Kerosene.

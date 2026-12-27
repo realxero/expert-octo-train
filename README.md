@@ -21,8 +21,9 @@ It is built step by step. **Here so far:** going on and off duty, at the station
 You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 
 1. Remove the old mod first: move `leonida_responder.luau` out of the `scripts` folder. Both use the same keys.
-2. Unpack the zip into the folder that holds `vise.ini`, so that `lfr.luau` ends up in its `scripts` folder and `lfr_lamps.asi` in `plugins`. A new plugin needs a restart of the game. With Larp More Better that is `%LOCALAPPDATA%\larp-more-better\bin`, not the folder with the game's own files.
-3. Start the game. A small message says the mod is ready.
+2. Unpack the zip into the folder that holds `vise.ini`, so that `lfr.luau` ends up in its `scripts` folder and `lfr_lamps.asi`, `lfr_voice.asi` and the folder `lfr_voice` in `plugins`. A new plugin needs a restart of the game. With Larp More Better that is `%LOCALAPPDATA%\larp-more-better\bin`, not the folder with the game's own files.
+3. For spoken lines, start `plugins\lfr_voice\get-voices.cmd` once. It downloads about 460 MB. Without it you read the lines, as before.
+4. Start the game. A small message says the mod is ready.
 
 ## Controls
 
@@ -70,7 +71,7 @@ On duty and free, dispatch offers you a call every one to two minutes, or when y
 2. Taken, the place is on your map with a route. The people are there once you are close.
 3. Get out, walk up to everybody and press TALK. What really happened is drawn anew for each call. A citation opens only when you have heard everybody and there is an offense; otherwise settle it without one. It goes on record under the name on their license.
 
-Three calls so far: an alligator in a drive-through line, a mixed-up beach bag, and a bump in a parking lot. They are played at 38 real places. You get no calls during a traffic stop, during an arrest or with a prisoner. Death, the end of your shift and driving off close the call. *Calls from dispatch* on the *Radio* page turns them off. The alligator has already been taken away when you come, there is no arrest at a call yet, and the radio is text only.
+Three calls so far: an alligator in a drive-through line, a mixed-up beach bag, and a bump in a parking lot. They are played at 38 real places. You get no calls during a traffic stop, during an arrest or with a prisoner. Death, the end of your shift and driving off close the call. *Calls from dispatch* on the *Radio* page turns them off. The alligator has already been taken away when you come and there is no arrest at a call yet.
 
 ## Your shift
 
@@ -82,6 +83,7 @@ Three calls so far: an alligator in a drive-through line, a mixed-up beach bag, 
 - **Gates.** The gates in the yard of a police station open for you on duty and close behind you. Needs the plugin.
 - **Respect.** On duty nobody pulls you out of your car, and after a shot people run instead of fighting you.
 - **Lights.** On duty L3 works the light bar of a police car instead of the horn, and the bar works without the siren. It colours the road and the houses around (*Glow around the car*, on the lights page). The Coast Guard's Granger has no lights in the game at all.
+- **Voices.** On duty dispatch, you and the people you talk to are heard, not only read. **Not tried in the game yet.** All of it is AI speech, made on your PC while you play by a helper program, `lfr_voice.exe`; nothing you do is sent anywhere. Dispatch comes over the radio, in one of two voices for each shift. People are heard from where they stand, a man with a man's voice and a woman with a woman's, and keep their voice. A new line takes about a second or two to make, one you have heard before is there at once. The helper runs on duty only, on two processor threads at low priority, and needs roughly 1 GB of memory. *Spoken lines* in the settings turns it off. Their lips do not move.
 - **HUD.** On duty it shows your unit, the traffic stop and what people say; in your patrol car also the radar, the lights, the siren and the yellow direction LFR asked for, which is not read back from the lamps. Move, resize or hide each part in the LFR menu under *Settings*, *Patrol HUD*.
 - **LFR menu.** Arrows, Enter and Backspace, or the D-pad, A and B. While it is open the game does not get those buttons; gas, brake and steering stay yours.
 
@@ -94,6 +96,7 @@ Uniform, weapons, the car at the station and the map badges can be switched off 
 
 - `scripts/lfr.luau` loads the modules in `scripts/lib/lfr/` and runs them. `core/types.luau` lists the shared state and who owns each part; `core/events.luau` lists the events.
 - Every line the player reads is in `text/en.luau`, every key in `data/keys.luau`.
+- `plugins-source/lfr_voice` holds the plugin and the helper that speak; who has which voice is in `data/voices.luau`. After a change to what dispatch says, run `tools/voice-words.py`.
 - `tools/check.sh <VISE folder> <luau-lsp program>` runs the type check and the other offline checks.
 - `vise-mod-test scripts --lib <VISE>/scripts/lib --natives <VISE>/profiles/natives.1.0.2.1.json --tests tests --seconds 300` runs the tests without the game.
 

@@ -11,7 +11,8 @@ local state: Types.State = {
     lights = { car = nil, flashing = false, red_blue = false, yellow = 0, siren = false },
     radar = { on = false, limit = nil, posted = false, front = nil, rear = nil },
     custody = { on = false, car = nil },
-    call = { stage = nil, title = nil, talking = false },
+    stop = { driver = nil },
+    call = { stage = nil, title = nil, talking = false, with = nil },
     subtitles = false,
     kit = { changing = false, body = nil, dressed = nil, own_look = nil, armed = nil, given = {}, car = nil, car_real = false, car_id = nil },
 }

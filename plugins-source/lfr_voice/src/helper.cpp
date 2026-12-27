@@ -1,0 +1,308 @@
+// lfr_voice.exe: makes speech while you play. GPL-3.0, see NOTICE.md.
+//
+// The plugin next to it starts it and writes one request per line, this answers one line per piece of speech:
+//     say <id> <voice> <pace in percent> <text>   ->   <id> <piece> <of how many> <file> <milliseconds>,  or  <id> failed
+//     drop                                        ->   forgets what was asked and not started yet
+// First of all it says "ready", or "off <why>" and ends. It ends as well when its input closes, which is when the game ends.
+//
+//     lfr_voice --out <folder for the sounds> [--home <folder with words.txt and model>]
+//
+// The voices: s0 to s9 of Supertonic 3 (0 to 4 women, 5 to 9 men), k0 (woman) and k1 (man) of Kokoro, over the radio.
+#include "sherpa_tts.h"
+#include "sound.hpp"
+#include "words.hpp"
+
+#include <condition_variable>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
+namespace fs = std::filesystem;
+using namespace lfr;
+
+namespace {
+
+constexpr int THREADS = 2; // the game needs the others
+constexpr int STEPS = 8;   // of Supertonic: more sounds a little better and takes longer
+constexpr uint64_t KEEP_BYTES = 150u << 20;
+constexpr const char *VERSION = "2.0.4", *MAKE = "1"; // MAKE: count up when the same words come out differently
+
+struct Library {
+    SherpaGetVersion version = nullptr;
+    SherpaCreate create = nullptr;
+    SherpaDestroy destroy = nullptr;
+    SherpaGenerate generate = nullptr;
+    SherpaDestroyAudio destroy_audio = nullptr;
+
+    bool open(const fs::path &folder)
+    {
+#ifdef _WIN32
+        // its own onnxruntime.dll stands next to it: Windows has another one
+        const HMODULE lib = LoadLibraryExW((folder / "sherpa-onnx-c-api.dll").c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        const auto get = [lib](const char *name) { return reinterpret_cast<void *>(GetProcAddress(lib, name)); };
+#else
+        void *lib = dlopen((folder / "libsherpa-onnx-c-api.so").c_str(), RTLD_NOW);
+        const auto get = [lib](const char *name) { return dlsym(lib, name); };
+#endif
+        if (lib == nullptr)
+            return false;
+        version = reinterpret_cast<SherpaGetVersion>(get("SherpaOnnxGetVersionStr"));
+        create = reinterpret_cast<SherpaCreate>(get("SherpaOnnxCreateOfflineTts"));
+        destroy = reinterpret_cast<SherpaDestroy>(get("SherpaOnnxDestroyOfflineTts"));
+        generate = reinterpret_cast<SherpaGenerate>(get("SherpaOnnxOfflineTtsGenerateWithConfig"));
+        destroy_audio = reinterpret_cast<SherpaDestroyAudio>(get("SherpaOnnxDestroyOfflineTtsGeneratedAudio"));
+        return version != nullptr && create != nullptr && destroy != nullptr && generate != nullptr && destroy_audio != nullptr &&
+               std::string(version()) == VERSION;
+    }
+};
+
+void tell(const std::string &line)
+{
+    std::cout << line << '\n' << std::flush;
+}
+
+class Studio {
+public:
+    explicit Studio(fs::path out) : out_(std::move(out)) {}
+
+    // nullptr when all is well. Paths are relative to the model folder: the library takes no other letters than ASCII.
+    const char *open(const fs::path &home)
+    {
+        std::ifstream words(home / "words.txt", std::ios::binary);
+        if (!words)
+            return "words.txt is missing";
+        words_.read(words);
+        std::error_code ec;
+        fs::create_directories(out_, ec);
+        fs::current_path(home / "model", ec);
+        if (ec)
+            return "the voices are not downloaded, start get-voices.cmd";
+        for (const char *f : {"supertonic/voice.bin", "supertonic/vector_estimator.onnx", "kokoro/model.onnx", "kokoro/voices.bin"})
+            if (!fs::exists(f))
+                return "the voices are not downloaded, start get-voices.cmd";
+        if (!lib_.open(fs::current_path()))
+            return "the speech library does not load";
+        SherpaOnnxOfflineTtsConfig people{};
+        people.model.num_threads = THREADS;
+        people.model.provider = "cpu";
+        people.model.supertonic = {"supertonic/duration_predictor.onnx", "supertonic/text_encoder.onnx", "supertonic/vector_estimator.onnx",
+            "supertonic/vocoder.onnx", "supertonic/tts.json", "supertonic/unicode_indexer.bin", "supertonic/voice.bin"};
+        people_ = lib_.create(&people);
+        SherpaOnnxOfflineTtsConfig dispatch{};
+        dispatch.model.num_threads = THREADS;
+        dispatch.model.provider = "cpu";
+        dispatch.model.kokoro.model = "kokoro/model.onnx";
+        dispatch.model.kokoro.voices = "kokoro/voices.bin";
+        dispatch.model.kokoro.tokens = "kokoro/tokens.txt";
+        dispatch.model.kokoro.length_scale = 1;
+        dispatch_ = lib_.create(&dispatch);
+        if (people_ == nullptr || dispatch_ == nullptr)
+            return "a voice model does not load";
+        clean();
+        return nullptr;
+    }
+
+    void say(const Ask &ask)
+    {
+        const auto parts = pieces(ask.text);
+        const bool radio = ask.voice[0] == 'k';
+        const int number = ask.voice.size() == 2 && digit(ask.voice[1]) ? ask.voice[1] - '0' : -1;
+        if (number < 0 || !(radio ? number < 2 : ask.voice[0] == 's'))
+            return tell(ask.id + " failed");
+        for (size_t i = 0; i < parts.size(); ++i) {
+            const bool first = i == 0, last = i + 1 == parts.size();
+            const std::string name = file_name(std::string(MAKE) + "|" + ask.voice + "|" + std::to_string(ask.pace) + "|" +
+                                               (radio && first ? "<" : "") + (radio && last ? ">" : "") + "|" + parts[i]);
+            uint32_t ms = known(name);
+            if (ms == 0)
+                ms = make(name, parts[i], radio, number, static_cast<float>(ask.pace) / 100, first, last);
+            if (ms == 0)
+                return tell(ask.id + " failed");
+            tell(ask.id + " " + std::to_string(i + 1) + " " + std::to_string(parts.size()) + " " + name + " " + std::to_string(ms));
+        }
+    }
+
+private:
+    uint32_t known(const std::string &name)
+    {
+        std::ifstream f(out_ / name, std::ios::binary);
+        std::string head(WAV_HEAD, '\0');
+        if (!f || !f.read(head.data(), static_cast<std::streamsize>(head.size())))
+            return 0;
+        std::error_code ec;
+        const uint64_t size = fs::file_size(out_ / name, ec);
+        const uint32_t ms = ec ? 0 : wav_ms(head, size);
+        if (ms != 0) // so that clean() takes the ones nobody said for long
+            fs::last_write_time(out_ / name, fs::file_time_type::clock::now(), ec);
+        return ms;
+    }
+
+    uint32_t make(const std::string &name, const std::string &text, bool radio, int number, float pace, bool first, bool last)
+    {
+        SherpaOnnxGenerationConfig how{};
+        how.sid = number;
+        how.speed = pace;
+        how.silence_scale = 0.2f;
+        std::vector<int32_t> sounds;
+        int32_t count = 0;
+        if (radio) {
+            sounds = codepoints(words_.sentence(text));
+            if (!words_.unknown.empty())
+                std::cerr << "not in words.txt: " << words_.unknown << '\n';
+            count = static_cast<int32_t>(sounds.size());
+            if (count == 0)
+                return 0;
+            how.phoneme_codepoints = sounds.data();
+            how.phoneme_codepoints_lens = &count;
+            how.phoneme_codepoints_num_sentences = 1;
+        } else {
+            how.num_steps = STEPS;
+            how.extra = "{\"lang\": \"en\"}";
+        }
+        const SherpaOnnxGeneratedAudio *made = lib_.generate(radio ? dispatch_ : people_, radio ? "" : text.c_str(), &how, nullptr, nullptr);
+        if (made == nullptr)
+            return 0;
+        Sound a(made->samples, made->samples + std::max(made->n, 0));
+        const int rate = made->sample_rate;
+        lib_.destroy_audio(made);
+        if (rate < 8000 || !trim(a, rate))
+            return 0;
+        if (radio)
+            lfr::radio(a, rate, first, last);
+        const std::string bytes = wav(a, rate);
+        // under another name first: nobody plays half a file
+        const fs::path part = out_ / "part.tmp";
+        {
+            std::ofstream f(part, std::ios::binary | std::ios::trunc);
+            if (!f.write(bytes.data(), static_cast<std::streamsize>(bytes.size())))
+                return 0;
+        }
+        std::error_code ec;
+        fs::rename(part, out_ / name, ec);
+        if (ec)
+            return 0;
+        written_ += bytes.size();
+        if (written_ > KEEP_BYTES / 4)
+            clean();
+        return wav_ms(bytes.substr(0, WAV_HEAD), bytes.size());
+    }
+
+    // Deletes the oldest sounds beyond KEEP_BYTES. Only files with names that file_name() gives.
+    void clean()
+    {
+        written_ = 0;
+        struct File { fs::file_time_type at; uint64_t size; fs::path path; };
+        std::vector<File> files;
+        uint64_t sum = 0;
+        std::error_code ec;
+        for (fs::directory_iterator it(out_, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code e;
+            if (!it->is_regular_file(e) || !our_file(it->path().filename().string()))
+                continue;
+            files.push_back({it->last_write_time(e), it->file_size(e), it->path()});
+            sum += files.back().size;
+        }
+        std::sort(files.begin(), files.end(), [](const File &a, const File &b) { return a.at < b.at; });
+        for (const File &f : files) {
+            if (sum <= KEEP_BYTES)
+                break;
+            std::error_code e;
+            if (fs::remove(f.path, e))
+                sum -= f.size;
+        }
+    }
+
+    fs::path out_;
+    Library lib_;
+    Words words_;
+    const SherpaOnnxOfflineTts *people_ = nullptr, *dispatch_ = nullptr;
+    uint64_t written_ = 0;
+};
+
+int run(const fs::path &home, const fs::path &out)
+{
+    Studio studio(fs::absolute(out));
+    if (const char *why = studio.open(fs::absolute(home)); why != nullptr) {
+        tell(std::string("off ") + why);
+        return 1;
+    }
+    tell("ready");
+    std::mutex lock;
+    std::condition_variable news;
+    std::deque<Ask> asked;
+    bool over = false;
+    std::thread maker([&] {
+        for (;;) {
+            Ask ask;
+            {
+                std::unique_lock hold(lock);
+                news.wait(hold, [&] { return over || !asked.empty(); });
+                if (asked.empty())
+                    return;
+                ask = std::move(asked.front());
+                asked.pop_front();
+            }
+            studio.say(ask);
+        }
+    });
+    for (std::string line; std::getline(std::cin, line);) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        Ask ask;
+        const std::lock_guard hold(lock);
+        if (line == "drop")
+            asked.clear();
+        else if (parse_ask(line, ask))
+            asked.push_back(std::move(ask));
+        news.notify_one();
+    }
+    {
+        const std::lock_guard hold(lock);
+        over = true;
+    }
+    news.notify_one();
+    maker.join();
+    return 0;
+}
+
+} // namespace
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t **argv)
+#else
+int main(int argc, char **argv)
+#endif
+{
+    fs::path home = fs::absolute(argv[0]).parent_path(), out;
+    for (int i = 1; i + 1 < argc; i += 2) {
+        const std::string what = fs::path(argv[i]).string();
+        if (what == "--out")
+            out = argv[i + 1];
+        else if (what == "--home")
+            home = argv[i + 1];
+    }
+    if (out.empty()) {
+        std::cerr << "lfr_voice --out <folder> [--home <folder>], see helper.cpp\n";
+        return 2;
+    }
+#ifdef _WIN32
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+#endif
+    return run(home, out);
+}

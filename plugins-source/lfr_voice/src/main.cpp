@@ -1,0 +1,284 @@
+// lfr_voice.asi: starts the helper that makes speech (helper.cpp) and carries the words between it and the script. It touches
+// nothing of the game. GPL-3.0, see NOTICE.md.
+//
+// The script sends the VISE event "lfr:voice":  "start"  "stop"  "drop"  or  "say <id> <voice> <pace in percent> <text>"
+// and gets "lfr:voice.answer":  "ready"  "off <why>"  or what the helper answers to "say".
+//
+// Next to this file:  lfr_voice/lfr_voice.exe, words.txt and model/ (get-voices.cmd). The sounds go to scripts/lfr/voices/made.
+#include "wire.hpp"
+
+#include <vise.h>
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+namespace {
+
+constexpr const char *ASK = "lfr:voice", *ANSWER = "lfr:voice.answer";
+constexpr int MAX_STARTS = 3; // a helper that keeps ending is left alone
+
+const vise_host_api_v1 *g_host = nullptr;
+vise_handle_t g_tick{}, g_event{};
+
+vise_str_view_t view(const char *s) { return {s, std::strlen(s)}; }
+
+void log_line(vise_log_level_t level, const std::string &text)
+{
+    const std::string line = "[lfr voice] " + text;
+    g_host->log(g_host->ctx, level, {line.data(), line.size()});
+}
+void answer(const std::string &line)
+{
+    const std::string json = "\"" + line + "\"";
+    g_host->emit_event(g_host->ctx, view(ANSWER), {json.data(), json.size()}, VISE_EVENT_EMIT_DEFERRED | VISE_EVENT_EMIT_EXCLUDE_SELF);
+}
+
+// The folder "plugins" this file is in. VISE may have loaded a copy from a folder below it.
+std::filesystem::path plugins_folder()
+{
+    HMODULE self = nullptr;
+    wchar_t name[2048];
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<const wchar_t *>(&plugins_folder), &self))
+        return {};
+    const DWORD n = GetModuleFileNameW(self, name, 2048);
+    if (n == 0 || n >= 2048)
+        return {};
+    std::filesystem::path at = std::filesystem::path(name).parent_path();
+    for (int i = 0; i < 3 && !at.empty(); ++i, at = at.parent_path()) {
+        std::error_code ec;
+        if (std::filesystem::exists(at / "lfr_voice" / "lfr_voice.exe", ec))
+            return at;
+    }
+    return {};
+}
+
+class Helper {
+public:
+    // nullptr when it runs
+    const char *start()
+    {
+        if (process_ != nullptr)
+            return nullptr;
+        if (starts_ >= MAX_STARTS)
+            return "it ended three times, see vise.log";
+        const auto plugins = plugins_folder();
+        if (plugins.empty())
+            return "lfr_voice.exe is missing";
+        const auto home = plugins / "lfr_voice", out = plugins.parent_path() / "scripts" / "lfr" / "voices" / "made";
+        SECURITY_ATTRIBUTES pass{sizeof(pass), nullptr, TRUE};
+        HANDLE its_in = nullptr, its_out = nullptr, nowhere = nullptr;
+        if (!CreatePipe(&its_in, &write_, &pass, 1 << 16) || !CreatePipe(&read_, &its_out, &pass, 1 << 16))
+            return "no pipe";
+        SetHandleInformation(write_, HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(read_, HANDLE_FLAG_INHERIT, 0);
+        nowhere = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE, &pass, OPEN_EXISTING, 0, nullptr);
+
+        // only these three handles go to the helper, not whatever the game has open
+        HANDLE given[] = {its_in, its_out, nowhere};
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        std::vector<char> room(size);
+        STARTUPINFOEXW si{};
+        si.StartupInfo.cb = sizeof(si);
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput = its_in;
+        si.StartupInfo.hStdOutput = its_out;
+        si.StartupInfo.hStdError = nowhere;
+        si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(room.data());
+        std::wstring line = L"\"" + (home / "lfr_voice.exe").wstring() + L"\" --out \"" + out.wstring() + L"\"";
+        PROCESS_INFORMATION pi{};
+        const bool ok = InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size) &&
+            UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, given, sizeof(given), nullptr, nullptr) &&
+            CreateProcessW((home / "lfr_voice.exe").c_str(), line.data(), nullptr, nullptr, TRUE,
+                CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS | EXTENDED_STARTUPINFO_PRESENT, nullptr, home.c_str(),
+                &si.StartupInfo, &pi);
+        CloseHandle(its_in);
+        CloseHandle(its_out);
+        CloseHandle(nowhere);
+        if (!ok) {
+            CloseHandle(write_);
+            CloseHandle(read_);
+            write_ = read_ = nullptr;
+            ++starts_;
+            return "lfr_voice.exe does not start";
+        }
+        // it ends with the game, however the game ends
+        job_ = CreateJobObjectW(nullptr, nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
+        limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limit, sizeof(limit));
+        AssignProcessToJobObject(job_, pi.hProcess);
+        ResumeThread(pi.hThread);
+        CloseHandle(pi.hThread);
+        process_ = pi.hProcess;
+        ++starts_;
+        reader_ = std::thread([this] { listen(); });
+        return nullptr;
+    }
+
+    void stop()
+    {
+        if (process_ == nullptr)
+            return;
+        CloseHandle(write_);
+        CloseHandle(job_); // ends it at once, which closes its side of the pipe
+        reader_.join();
+        CloseHandle(read_);
+        CloseHandle(process_);
+        process_ = write_ = read_ = job_ = nullptr;
+        ready = false;
+        lines_.clear();
+    }
+
+    void send(const std::string &line)
+    {
+        // The helper reads all the time, so the pipe never fills up while it is well.
+        const std::string all = line + "\n";
+        DWORD n = 0;
+        if (process_ != nullptr)
+            WriteFile(write_, all.data(), static_cast<DWORD>(all.size()), &n, nullptr);
+    }
+
+    std::vector<std::string> heard()
+    {
+        const std::lock_guard hold(lock_);
+        return std::exchange(lines_, {});
+    }
+    bool runs() const { return process_ != nullptr; }
+    bool ended() const { return process_ != nullptr && WaitForSingleObject(process_, 0) == WAIT_OBJECT_0; }
+    void forgive() { starts_ = 0; }
+
+    bool ready = false;
+
+private:
+    void listen()
+    {
+        std::string line;
+        char some[512];
+        for (DWORD n = 0; ReadFile(read_, some, sizeof(some), &n, nullptr) && n > 0;) {
+            for (DWORD i = 0; i < n; ++i) {
+                if (some[i] != '\n') {
+                    if (some[i] != '\r' && line.size() < 1000)
+                        line += some[i];
+                    continue;
+                }
+                const std::lock_guard hold(lock_);
+                if (lines_.size() < 1000)
+                    lines_.push_back(line);
+                line.clear();
+            }
+        }
+    }
+
+    HANDLE process_ = nullptr, write_ = nullptr, read_ = nullptr, job_ = nullptr;
+    int starts_ = 0;
+    std::thread reader_;
+    std::mutex lock_;
+    std::vector<std::string> lines_;
+};
+
+Helper g_helper;
+
+void off(const std::string &why)
+{
+    g_helper.stop();
+    log_line(VISE_LOG_WARN, "off: " + why);
+    answer("off " + why);
+}
+
+void VISE_CALL on_event(void *, vise_str_view_t, vise_str_view_t json)
+{
+    if (json.data == nullptr)
+        return;
+    const std::string line = lfr::text_of({json.data, json.len});
+    if (line == "start") {
+        if (g_helper.runs()) {
+            if (g_helper.ready)
+                answer("ready");
+            return;
+        }
+        if (const char *why = g_helper.start(); why != nullptr)
+            off(why);
+        else
+            log_line(VISE_LOG_INFO, "the helper starts");
+    } else if (line == "stop") {
+        g_helper.stop();
+        g_helper.forgive();
+    } else if (g_helper.ready && (line == "drop" || line.starts_with("say "))) {
+        g_helper.send(line);
+    }
+}
+
+void VISE_CALL on_tick(void *, double)
+{
+    if (!g_helper.runs())
+        return;
+    const bool ended = g_helper.ended(); // asked first, so that its last words are not lost
+    for (const std::string &line : g_helper.heard()) {
+        if (!lfr::plain_line(line))
+            continue;
+        if (line.starts_with("off "))
+            return off(line.substr(4));
+        if (line == "ready") {
+            g_helper.ready = true;
+            log_line(VISE_LOG_INFO, "ready to speak");
+        }
+        answer(line);
+    }
+    if (ended)
+        off("the helper ended");
+}
+
+} // namespace
+
+VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
+{
+    if (!vise_host_compatible(host))
+        return VISE_ERR_ABI_MISMATCH;
+    if (info == nullptr || !host->log || !host->register_tick || !host->subscribe_event || !host->emit_event)
+        return VISE_ERR_INVALID_ARG;
+    if (g_host != nullptr)
+        return VISE_ERR_ALREADY_REGISTERED;
+    g_host = host;
+    vise_status_t st = host->subscribe_event(host->ctx, view(ASK), on_event, nullptr, &g_event);
+    if (st == VISE_OK) {
+        st = host->register_tick(host->ctx, on_tick, nullptr, &g_tick);
+        if (st != VISE_OK)
+            host->unsubscribe_event(host->ctx, g_event);
+    }
+    if (st != VISE_OK) {
+        g_host = nullptr;
+        return st;
+    }
+    info->size = sizeof(*info);
+    info->abi_major = VISE_ABI_MAJOR;
+    info->abi_minor = VISE_ABI_MINOR;
+    info->name = view("lfr-voice");
+    info->version = view(LFR_VOICE_VERSION);
+    info->author = view("realxero");
+    log_line(VISE_LOG_INFO, "loaded");
+    return VISE_OK;
+}
+
+VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *host)
+{
+    if (g_host == nullptr || host != g_host)
+        return;
+    host->unregister_tick(host->ctx, g_tick);
+    host->unsubscribe_event(host->ctx, g_event);
+    g_helper.stop();
+    g_host = nullptr;
+}

@@ -283,6 +283,22 @@ T.test("panel: speech goes to the HUD, one line after the other, and to the tip 
     Settings.set("hud", true)
 end)
 
+T.test("panel: a line stays until it is said, and as long as it takes to read when nobody says it", function()
+    fresh()
+    local first, second = { over = false, spoken = false }, { over = false, spoken = false }
+    Events.emit("speech", { title = "Driver", body = "You: Good evening.\nDriver: Evening.", voices = { first, second } })
+    for _ = 1, 4 do run(2) vise.wait(0) end
+    T.truthy(sees("Good evening."))
+    first.spoken = true run(1) first.over = true run(0.3)
+    T.truthy(sees("Evening.") and not sees("Good evening."))
+    second.over = true -- it could not be made
+    run(1.5) T.truthy(sees("Evening."))
+    run(2) T.equal(sees("COMMUNICATIONS"), false)
+    Events.emit("speech", { title = "Driver", body = "Driver: Hello.", voices = { { over = false, spoken = true } } })
+    for _ = 1, 16 do run(2) vise.wait(0) end
+    T.equal(sees("COMMUNICATIONS"), false) -- whatever happens to the voice
+end)
+
 T.test("panel: a part of the HUD that was moved is saved, and can be put back", function()
     fresh()
     open()

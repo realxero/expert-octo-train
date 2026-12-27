@@ -3,3 +3,4 @@
 *.png binary
 *.asi binary
 *.ps1 text eol=crlf
+plugins-source/lfr_voice/*.txt text eol=lf

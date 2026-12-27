@@ -14,6 +14,7 @@ local list: { Types.Setting } = {
     { id = "hud", default = true },
     { id = "yield", default = true },
     { id = "callouts", default = true },
+    { id = "voices", default = true },
     { id = "arrest_animation", default = true },
     { id = "station_icons", default = true },
     { id = "pause_story", default = true },

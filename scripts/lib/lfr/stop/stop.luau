@@ -17,6 +17,7 @@ local Native = require("lfr/world/native")
 local Places = require("lfr/duty/places")
 local CaseFile = require("lfr/stop/case_file")
 local Custody = require("lfr/stop/custody")
+local WalkIn = require("lfr/stop/walk_in")
 local Driving = require("lfr/stop/driving")
 local Person = require("lfr/stop/person")
 local Plates = require("lfr/stop/plates")
@@ -342,12 +343,14 @@ function Stop.start()
         if name == Stop.name then -- no more ticks for us
             finish("stop.let_go", nil, true)
             Driving.stop()
+            WalkIn.stop()
         end
     end)
 end
 
 function Stop.tick(dt: number)
     Driving.tick(dt)
+    WalkIn.tick(dt)
     CaseFile.tick()
     local s = now
     if s == nil then
@@ -399,6 +402,7 @@ function Stop.stop(reason: string)
     if reason ~= "shutdown" then
         finish("stop.let_go", nil, true)
         Driving.stop()
+        WalkIn.stop()
     end
 end
 

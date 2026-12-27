@@ -19,6 +19,7 @@ local Driving = require("lfr/stop/driving")
 local Prompt = require("lfr/stop/prompt")
 local Cuffing = require("lfr/stop/cuffing")
 local CarDoor = require("lfr/stop/car_door")
+local WalkIn = require("lfr/stop/walk_in")
 
 local t = Text.t
 
@@ -68,6 +69,7 @@ export type Custody = {
     hand: CarDoor.CarDoor?, -- you are doing it, on foot
     used: string?, -- the last car you sat in at the wheel
     full: string?, -- the car they found no seat in
+    walks_in: boolean?, -- booked and on their way into the station: not ours any more, see stop/walk_in
     at_station: boolean,
     prompt: Prompt.Prompt,
     pair: Cuffing.Pair?, -- the animation of the cuffing
@@ -198,7 +200,11 @@ local function booked(c: Custody): boolean
         return false
     end
     end_boarding(c)
-    Native.delete(ped) -- into the station. Ours since the stop began
+    if WalkIn.begin(ped, c.taken.driver_model, car or c.used) then
+        c.walks_in = true
+    else
+        Native.delete(ped) -- ours since the stop began
+    end
     return true
 end
 
@@ -507,6 +513,12 @@ end
 function Custody.release(c: Custody, at_once: boolean?)
     local taken, moving = c.taken, Custody.moving(c)
     Custody.cancel(c)
+    if c.walks_in then
+        if not taken.left then
+            Driving.leave_car(taken) -- booked without a ride: their car is still ours
+        end
+        return
+    end
     if Custody.lost(c) then
         Driving.give_back(taken) -- what is still there
         return

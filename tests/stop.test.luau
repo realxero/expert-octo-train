@@ -112,7 +112,7 @@ Native.call = function(name, _, ...)
     elseif name == "PED::_WARP_PED_OUT_OF_VEHICLE" then if not o.glued then get_out(a[1]) end
     elseif name == "TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY" then
         o.after = nil
-        if not o.clumsy then local car = things[a[2]]; o.x, o.y = car.x + a[3], car.y + a[4] end -- cars here point along y
+        if not o.clumsy and not (o.slow and math.abs(a[3]) > 5) then local car = things[a[2]]; o.x, o.y = car.x + a[3], car.y + a[4] end -- cars here point along y
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" then return true, a[2] - o.x, a[3] - o.y, 0
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then return true, o.x + a[2], o.y + a[3], 0
     elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, if o.bones then 7 else -1
@@ -1036,6 +1036,24 @@ T.test("arrest: whatever goes wrong with getting out at the station, they are bo
         at_station(function() end); run(after); key(); key(); run(2)
         T.equal(things[MINE].door, nil); T.equal(things[DRIVER].arms, nil); T.equal(things[DRIVER].seat, nil); free()
     end
+end)
+
+T.test("arrest: once booked they walk into the station, and nothing undoes the booking", function()
+    local place = Places.list[1]
+    local function walking()
+        aboard(); drive_to(place.x + 20, place.y); step_up(); things[DRIVER].slow = true; prompt.press(); run(3)
+        T.equal(told[#told], "arrest.booked"); T.truthy(things[DRIVER]); T.equal(things[DRIVER].seat, nil); T.equal(things[DRIVER].cuffs, true)
+        T.equal(State.now.custody.on, false); T.equal(things[MINE].door, nil); T.equal(count("let_go", DRIVER), 0)
+    end
+    local before = #booked
+    walking(); run(5); T.truthy(things[DRIVER]); things[DRIVER].x, things[DRIVER].y = place.x + 1, place.y; run(0.5); T.equal(things[DRIVER], nil)
+    walking(); run(21); T.equal(things[DRIVER], nil) -- never got there
+    walking(); things[MINE].v = 5; run(0.5); T.equal(things[DRIVER], nil) -- you drive off
+    walking(); things[DRIVER] = nil; run(1)
+    walking(); State.now.duty.on = false; Events.emit("duty.changed", { on = false }); run(1); T.truthy(things[DRIVER]); run(20); T.equal(things[DRIVER], nil)
+    State.now.duty.on = true
+    walking(); Stop.stop("reload"); T.equal(things[DRIVER], nil)
+    T.equal(#booked, before + 6)
 end)
 
 T.test("arrest: the next time you see on file that they were arrested", function()

@@ -8,6 +8,7 @@ local Nearby = require("lfr/world/nearby")
 local Settings = require("lfr/core/settings")
 local Places = require("lfr/data/callout_places")
 local Scenes = require("lfr/data/callout_scenes")
+local Things = require("lfr/data/callout_things")
 local Callouts = require("lfr/data/callouts")
 local Models = require("lfr/data/people_models")
 local CaseFile = require("lfr/stop/case_file")
@@ -17,10 +18,10 @@ local Calls = require("lfr/calls/calls")
 
 local ME, CAR = T.handle(1), T.handle(2)
 local now = State.now
-local world = { me = { x = 0, y = 0, z = 4 }, car = nil, dead = false, people = {}, road = false, busy = 0, never = false, ground = 3, made = 0, things = {}, wall = false, no_things = false, late = nil }
+local world = { me = { x = 0, y = 0, z = 4 }, car = nil, dead = false, people = {}, road = false, busy = 0, never = false, ground = 3, made = 0, things = {}, wall = false, no_things = false, late = nil, physics = true, absent = nil, collision = true }
 local calls, told, spoken, list, prompt, blips, routes = {}, {}, {}, nil, nil, {}, 0
 
-local GATOR = "0xE16499EB1B7A6734" -- vise-validate: model-hash
+local GATOR, GATOR_2 = "0xD824844D21A18524", "0x2BAC3FDB15AB81A9" -- vise-validate: model-hash
 local function get(h) return world.people[h] or world.things[h] end
 Native.exists = function(h) return h == ME or get(h) ~= nil end
 Native.delete = function(h) world.people[h] = nil; world.things[h] = nil end
@@ -32,7 +33,7 @@ Native.position = function(h)
     if o == nil then return nil, nil, nil end
     return o.x, o.y, o.z
 end
-Native.place = function(h, x, y, z) local o = world.people[h]; o.x, o.y, o.z = x, y, z end
+Native.place = function(h, x, y, z) local o = get(h); o.x, o.y, o.z = x, y, z end
 Native.let_go = function(h) get(h).ours = false end
 Nearby.people = function() local out = {} for h in world.people do table.insert(out, h) end return out end
 Nearby.vehicles = function() local out = {} for h, o in world.things do if o.kind == "car" then table.insert(out, h) end end return out end
@@ -45,13 +46,16 @@ Native.call = function(name, _, ...)
         return true, true
     elseif name == "PATH::IS_POINT_ON_ROAD" then return true, world.road
     elseif name == "GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD" then return true, false
-    elseif name == "STREAMING::HAS_MODEL_LOADED" then return true, true
+    elseif name == "STREAMING::HAS_MODEL_LOADED" then return true, a[1] ~= world.absent
+    elseif name == "ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY" then return true, world.collision
+    elseif name == "ENTITY::FREEZE_ENTITY_POSITION" then o.frozen = a[2]
+    elseif name == "VEHICLE::SET_VEHICLE_DOOR_BROKEN" then o.broken = a[2]
     elseif name == "MISC::GET_HEADING_FROM_VECTOR_2D" then return true, 1
     elseif name == "VISE::_CREATE_PED" then
         if world.busy > 0 then world.busy -= 1 return true, 0 end
         if not world.never then
             world.made += 1
-            world.people[T.handle(100 + world.made)] = { x = a[2] + 1, y = a[3], z = a[4], model = a[1], gator = a[1] == GATOR }
+            world.people[T.handle(100 + world.made)] = { x = a[2] + 1, y = a[3], z = a[4], model = a[1], gator = a[1] == GATOR or a[1] == GATOR_2 }
         end
         return true, 1
     elseif name == "VISE::_CREATE_VEHICLE" or name == "VISE::_CREATE_OBJECT" then
@@ -69,7 +73,13 @@ Native.call = function(name, _, ...)
     elseif name == "MISC::GET_MODEL_DIMENSIONS" then buffer.writef32(a[2], 8, -0.2)
     elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, false
     elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD" then return true, not world.wall
-    elseif name == "VEHICLE::SET_VEHICLE_FORWARD_SPEED" then o.speed = a[2]
+    elseif name == "VEHICLE::SET_VEHICLE_FORWARD_SPEED" then
+        if world.physics and not o.frozen and not o.speed then -- rolls into the one in front
+            o.x, o.y = o.x - math.sin(o.h) * 2, o.y + math.cos(o.h) * 2
+        elseif not world.physics then
+            o.z = 2.4 -- sinks in
+        end
+        o.speed = a[2]
     elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then o.brake = a[2]
     elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.ours = true
     elseif name == "ENTITY::SET_ENTITY_VISIBLE" then o.visible = a[2]
@@ -126,7 +136,7 @@ Calls.start()
 local real = table.clone(Places)
 local function offer(kind)
     table.clear(told); table.clear(spoken); table.clear(world.people); table.clear(world.things); prompt = nil
-    world.wall, world.no_things = false, false
+    world.wall, world.no_things, world.physics, world.absent, world.collision = false, false, true, nil, true
     world.car, world.dead, world.road, world.busy, world.never, world.ground = CAR, false, false, 0, false, 3
     table.clear(Places)
     local place
@@ -253,22 +263,64 @@ T.test("calls: the alligator lies there, bites nobody, and goes once you are far
     T.equal(#things("gator"), 0)
 end)
 
-T.test("calls: two cars, one runs into the back of the other", function()
-    local place = offer("shopping_center")
+T.test("calls: another alligator when the first model is not in the game", function()
+    world.absent = nil
+    local place = offer("drive_through")
+    world.absent = GATOR
     arrive(place)
-    run(8)
+    run(12)
+    T.equal(#things("gator"), 1)
+    T.equal(things("gator")[1].model, GATOR_2)
+    Calls.stop("reload")
+    clean()
+end)
+
+local function two_cars()
     local cars = things("car")
     T.equal(#cars, 2)
-    T.truthy(cars[1].model ~= cars[2].model and cars[1].brake and cars[2].brake)
     local front, back = cars[1], cars[2]
     if front.speed ~= nil then front, back = back, front end
+    return front, back
+end
+
+T.test("calls: two cars wait unseen until you are near, then one runs into the back of the other", function()
+    local place = offer("shopping_center")
+    Events.emit("key.accept")
+    world.me = { x = place.x + 49, y = place.y, z = 4 }
+    run(6)
+    local cars = things("car")
+    if #cars == 2 then
+        local far = math.sqrt((cars[1].x - world.me.x) ^ 2 + (cars[1].y - world.me.y) ^ 2)
+        if far > 40 then T.truthy(cars[1].frozen and cars[1].visible == false and cars[1].speed == nil) end
+    end
+    local _, one = anybody()
+    world.me = { x = one.x + 20, y = one.y, z = 4 }
+    run(8)
+    local front, back = two_cars()
+    T.truthy(front.model ~= back.model and front.brake and back.brake and front.visible and back.visible)
+    T.truthy(not front.frozen and not back.frozen)
     T.equal(front.speed, nil); T.equal(back.speed, 8)
-    -- in one line, the one behind facing the other
+    -- in one line, bumper to bumper, the one behind facing the other
     local dx, dy = front.x - back.x, front.y - back.y
-    T.near(math.sqrt(dx * dx + dy * dy), 7.3, 0.01)
-    T.near(-math.sin(back.h) * 7.3, dx, 0.01); T.near(math.cos(back.h) * 7.3, dy, 0.01)
+    T.near(math.sqrt(dx * dx + dy * dy), 4.9, 0.01)
+    T.near(-math.sin(back.h) * 4.9, dx, 0.01); T.near(math.cos(back.h) * 4.9, dy, 0.01)
+    T.near(front.z, 3.2, 0.01); T.near(back.z, 3.2, 0.01)
     Calls.stop("reload")
     T.equal(#things("car"), 0) -- a reload forgets them, so they go at once
+    clean()
+end)
+
+T.test("calls: when the push moves nothing and a car sinks in, both are put right by hand", function()
+    local place = offer("shopping_center")
+    world.physics, world.collision = false, false
+    arrive(place)
+    run(14)
+    local front, back = two_cars()
+    T.near(math.sqrt((front.x - back.x) ^ 2 + (front.y - back.y) ^ 2), 4.75, 0.01)
+    T.near(front.z, 3.2, 0.01); T.near(back.z, 3.2, 0.01)
+    T.truthy(back.frozen and front.visible and back.visible)
+    T.equal(front.broken, 5); T.equal(back.broken, 4)
+    Calls.stop("reload")
     clean()
 end)
 
@@ -289,6 +341,27 @@ T.test("calls: a second bag only when it was a mix-up, standing on the ground", 
         T.near(bags[1].z, 3.2, 0.01)
         Calls.stop("reload")
         T.equal(#things("object"), 0)
+    end
+end)
+
+T.test("calls: every object lies on the ground, as far from its person as it should be", function()
+    for id, list in Things do
+        for _, thing in list do
+            if thing.kind == "object" and thing.only == nil then
+                local kind
+                for _, c in Callouts do if c.id == id then kind = c.location_type end end
+                arrive(offer(kind))
+                run(3)
+                local one, close = things("object")[1], math.huge
+                T.equal(one.model, thing.models[1])
+                for _, o in world.people do
+                    if o.ours then close = math.min(close, math.sqrt((o.x - one.x) ^ 2 + (o.y - one.y) ^ 2)) end
+                end
+                T.near(close, thing.m or 0.7, 0.05)
+                Calls.stop("reload")
+                T.equal(#things("object"), 0)
+            end
+        end
     end
 end)
 

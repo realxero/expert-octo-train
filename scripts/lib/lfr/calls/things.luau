@@ -1,5 +1,5 @@
 --!strict
--- What belongs to a callout besides its people: the alligator, the beach bags, the two cars that bumped. Made one after the
+-- What belongs to a callout besides its people: the alligator, the two cars that bumped, a bag or another object. Made one after the
 -- other once the people stand there. A thing that cannot be made is only missed: the call goes on without it.
 --
 -- As with people, the game does not say what it made: it is found again by its model, close to where it was asked for.
@@ -14,24 +14,33 @@ local Nearby = require("lfr/world/nearby")
 local Things = {}
 
 local WAYS, A_TICK = 12, 6
-local RINGS = { animal = { 7, 10, 14, 19 }, crash = { 9, 13, 18, 24 } } -- from the people
+local RINGS = { animal = { 6, 9, 13, 18 }, crash = { 9, 13, 18, 24 } } -- from the people
 local FROM_ME_M, SEEN_M, REACH_M = 10, 28, 45 -- as in calls/people
-local SPOT_S, AGAIN_S = 25, 1
+local SPOT_S, AGAIN_S = 90, 1 -- people walk by and cars drive off: it can be free a moment later
 local LOAD_S, FIND_S = 10, 6
 local FOUND_M = 8
-local FLAT_M = 0.5
+local FLAT_M = 0.8 -- higher or lower than the feet of the people
 local BAG_M = 0.7 -- from the feet
 local BAG_FOUND_M = 0.3 -- it is made on the very spot
 local FEET_M = 0.8 -- as in calls/people
 -- The crash: both cars stand in one line, and the one behind gets a push into the other. So the dents are the game's own.
+-- Far from you the game has no ground under a car and moves none: there one sank in halfway, and the push did nothing (Nate's
+-- game, 2026-12-27). So both are held above the ground, unseen, until you are near and the ground is there. Afterwards their
+-- height is checked, and what the game got wrong is put right by hand.
 local AHEAD_M, BEHIND_M = 3.4, 3.9 -- from the middle of the spot to the middle of each car
+local GAP_M = 2 -- between them before the push
+local CRASH_NEAR_M, HOLD_S = 35, 4
+local TOUCH_M = 0.6 -- closer than this they have met
+local SUNK_M = 0.25 -- so far from where its wheels belong
+local LONG_M, LOW_M = 2.45, 0.6 -- half a car, and from its wheels to its middle, when the game does not say
+local BONNET, BOOT = 4, 5
 local LINE = { 5.8, 2, -2, -6.4 } -- has to be free, along that line
 local CAR_FREE_M, PERSON_FREE_M = 2.2, 4
 local PUSH_MS, PUSH_S, BRAKE_S, CRASH_S = 8, 0.3, 0.7, 3
 local GONE_M, OLD_EVERY_S = 80, 1
 
 type Spot = { x: number, y: number, z: number, heading: number }
-type Job = { model: string, spot: Spot }
+type Job = { model: string, spot: Spot, ground: number, low: number, front: number, back: number }
 type Made = { model: string, entity: string }
 export type Set = {
     group: People.Group,
@@ -39,7 +48,7 @@ export type Set = {
     at: number, -- in list
     jobs: { Job }, -- what this thing is made of
     job: number,
-    step: string, -- spot, load, find, crash, done
+    step: string, -- spot, load, find, hold, crash, done
     time: number,
     pass: number,
     try: number,
@@ -79,6 +88,10 @@ function Things.new(id: string, truth: string, group: People.Group): Set?
         return nil
     end
     return { group = group, list = list, at = 1, jobs = {}, job = 1, step = "spot", time = 0, pass = 1, try = 0, pause = 0, made = {}, known = {} }
+end
+
+local function job(model: string, x: number, y: number, ground: number, up: number, heading: number): Job
+    return { model = model, spot = { x = x, y = y, z = ground + up, heading = heading }, ground = ground, low = -LOW_M, front = LONG_M, back = LONG_M }
 end
 
 local function flat(x: number, y: number, ox: number, oy: number): number
@@ -134,7 +147,10 @@ local function try_spot(s: Set, me: string, thing: List.Thing): boolean
         if z == nil then
             return false
         end
-        s.jobs = { { model = thing.models[1], spot = { x = x, y = y, z = z + 0.4, heading = math.atan2(x - x0, y0 - y) } } }
+        s.jobs = {}
+        for _, model in thing.models do -- one after the other, until one comes
+            table.insert(s.jobs, job(model, x, y, z, 0.4, math.atan2(x - x0, y0 - y)))
+        end
         return true
     end
     for turn = 0, 1 do -- across the view of the people, or along it
@@ -151,8 +167,8 @@ local function try_spot(s: Set, me: string, thing: List.Thing): boolean
             local i = math.random(#thing.models)
             local other = (i + math.random(#thing.models - 1) - 1) % #thing.models + 1
             s.jobs = {
-                { model = thing.models[i], spot = { x = x + fx * AHEAD_M, y = y + fy * AHEAD_M, z = z + 0.6, heading = h } },
-                { model = thing.models[other], spot = { x = x - fx * BEHIND_M, y = y - fy * BEHIND_M, z = z + 0.6, heading = h } },
+                job(thing.models[i], x + fx * AHEAD_M, y + fy * AHEAD_M, z, 0.6, h),
+                job(thing.models[other], x - fx * BEHIND_M, y - fy * BEHIND_M, z, 0.6, h),
             }
             return true
         end
@@ -168,9 +184,10 @@ local function beside(s: Set, thing: List.Thing): boolean
         if somebody.slot == thing.beside and spot ~= nil and other ~= nil then
             local dx, dy = spot.x - other.x, spot.y - other.y
             local m = math.max(0.01, math.sqrt(dx * dx + dy * dy))
-            local x, y = spot.x + dx / m * BAG_M, spot.y + dy / m * BAG_M
+            local off = thing.m or BAG_M
+            local x, y = spot.x + dx / m * off, spot.y + dy / m * off
             local street = spot.z - FEET_M
-            s.jobs = { { model = thing.models[1], spot = { x = x, y = y, z = Ground.at(x, y, street) or street, heading = 0 } } }
+            s.jobs = { job(thing.models[1], x, y, Ground.at(x, y, street) or street, 0, 0) }
             return true
         end
     end
@@ -181,7 +198,10 @@ local function forget(model: string)
     Native.call("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", model)
 end
 
+local show: (Set) -> ()
+
 local function miss(s: Set, why: string)
+    show(s)
     Log.info(string.format("calls: no %s here, %s", s.list[s.at].kind, why))
     next_thing(s)
 end
@@ -225,77 +245,94 @@ local function same_kind(me: string, kind: string): { string }
 end
 
 -- The closest object of that model within a hand's breadth of the spot.
-local function object_at(job: Job): string?
+local function object_at(j: Job): string?
     for _, mission in { true, false } do
-        local ok, h = Native.call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", job.spot.x, job.spot.y, job.spot.z,
-            BAG_FOUND_M, job.model, 0, mission)
-        if ok and type(h) == "string" and vise.native.handle_valid(h) and Native.exists(h) and Native.model(h) == job.model then
+        local ok, h = Native.call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", j.spot.x, j.spot.y, j.spot.z,
+            BAG_FOUND_M, j.model, 0, mission)
+        if ok and type(h) == "string" and vise.native.handle_valid(h) and Native.exists(h) and Native.model(h) == j.model then
             return h
         end
     end
     return nil
 end
 
--- Its lowest point stands on the ground, wherever its middle is.
-local function stand(job: Job)
+local function sane(v: number, least: number, most: number): boolean
+    return v == v and v >= least and v <= most
+end
+
+-- How big it is, from its middle: the lowest point, and to the front and the back. Only once the model is loaded.
+local function measure(j: Job)
     buffer.fill(low, 0, 0)
-    if Native.call("MISC::GET_MODEL_DIMENSIONS", "u64,buf,buf->", job.model, low, high) then
-        local bottom = buffer.readf32(low, 8)
-        if bottom == bottom and bottom > -1 and bottom < 1 then
-            job.spot.z -= bottom
-        end
+    buffer.fill(high, 0, 0)
+    if not Native.call("MISC::GET_MODEL_DIMENSIONS", "u64,buf,buf->", j.model, low, high) then
+        return
+    end
+    local bottom, back, front = buffer.readf32(low, 8), -buffer.readf32(low, 4), buffer.readf32(high, 4)
+    if sane(bottom, -1.5, 1) then
+        j.low = bottom
+    end
+    if sane(back, 1.2, 4) and sane(front, 1.2, 4) then
+        j.back, j.front = back, front
     end
 end
 
 local function load(s: Set, me: string, thing: List.Thing, dt: number)
-    local job = s.jobs[s.job]
+    local j = s.jobs[s.job]
     if s.time <= dt then
-        Native.call("STREAMING::REQUEST_MODEL", "u64->", job.model)
+        Native.call("STREAMING::REQUEST_MODEL", "u64->", j.model)
     end
-    local ok, loaded = Native.call("STREAMING::HAS_MODEL_LOADED", "u64->b", job.model)
+    local ok, loaded = Native.call("STREAMING::HAS_MODEL_LOADED", "u64->b", j.model)
     if ok and loaded == true then
         table.clear(s.known)
         local asked, taken
-        local spot = job.spot
+        local spot = j.spot
         if thing.kind == "object" then
-            stand(job)
-            local there = object_at(job)
+            j.low = 0
+            measure(j)
+            spot.z = j.ground - j.low -- its lowest point stands on the ground, wherever its middle is
+            local there = object_at(j)
             if there ~= nil then -- the game's own
                 s.known[there] = true
             end
-            asked, taken = Native.call("VISE::_CREATE_OBJECT", "u64,v3,b->i32", job.model, spot.x, spot.y, spot.z, false)
+            asked, taken = Native.call("VISE::_CREATE_OBJECT", "u64,v3,b->i32", j.model, spot.x, spot.y, spot.z, false)
         else
             for _, h in same_kind(me, thing.kind) do
                 s.known[h] = true
             end
             asked, taken = Native.call(if thing.kind == "crash" then "VISE::_CREATE_VEHICLE" else "VISE::_CREATE_PED",
-                "u64,v3,f32->i32", job.model, spot.x, spot.y, spot.z, spot.heading)
+                "u64,v3,f32->i32", j.model, spot.x, spot.y, spot.z, spot.heading)
         end
         if asked and taken == 1 then
             go(s, "find")
             return
         elseif not asked or thing.kind == "object" or taken ~= 0 then
-            forget(job.model)
+            forget(j.model)
             miss(s, "the game does not make it: " .. tostring(taken))
             return
         end -- 0: it is busy, once more
     end
     if s.time > LOAD_S then
-        forget(job.model)
-        miss(s, "the model " .. job.model .. " did not come")
+        forget(j.model)
+        if thing.kind == "animal" and s.job < #s.jobs then
+            Log.info("calls: the model " .. j.model .. " did not come, trying the next")
+            s.job += 1
+            go(s, "load")
+            return
+        end
+        miss(s, "the model " .. j.model .. " did not come")
     end
 end
 
 local function found(s: Set, me: string, kind: string): string?
-    local job = s.jobs[s.job]
+    local j = s.jobs[s.job]
     if kind == "object" then
-        local h = object_at(job)
+        local h = object_at(j)
         return if h ~= nil and not s.known[h] then h else nil
     end
     for _, h in same_kind(me, kind) do
-        if not s.known[h] and Native.model(h) == job.model then
+        if not s.known[h] and Native.model(h) == j.model then
             local x, y = Native.position(h)
-            if x ~= nil and y ~= nil and flat(x, y, job.spot.x, job.spot.y) <= FOUND_M then
+            if x ~= nil and y ~= nil and flat(x, y, j.spot.x, j.spot.y) <= FOUND_M then
                 return h
             end
         end
@@ -303,41 +340,60 @@ local function found(s: Set, me: string, kind: string): string?
     return nil
 end
 
-local function settle(h: string, kind: string, spot: Spot)
-    Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
-    if kind == "object" then
-        return
-    end
-    Native.call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", h, true) -- as with people, it can come unseen
+local function visible(h: string, on: boolean)
+    Native.call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", h, on)
+end
+
+local function put(h: string, spot: Spot)
+    Native.place(h, spot.x, spot.y, spot.z)
     Native.call("ENTITY::SET_ENTITY_HEADING", "h,f32->", h, spot.heading)
+end
+
+local function settle(s: Set, h: string, kind: string)
+    local j = s.jobs[s.job]
+    Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
     if kind == "animal" then -- it lies there and bites nobody
+        visible(h, true) -- as with people, it can come unseen
+        Native.call("ENTITY::SET_ENTITY_HEADING", "h,f32->", h, j.spot.heading)
         Native.call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", h, true)
         Native.call("PED::SET_PED_KEEP_TASK", "h,b->", h, true)
         Native.call("TASK::TASK_STAND_STILL", "h,i32->", h, -1)
-    else
-        Native.call("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", h, true, 0, true)
+    elseif kind == "crash" then
+        Native.freeze(h, true)
+        visible(h, false)
+        measure(j)
+        j.spot.z = j.ground - j.low
+        local front = s.jobs[1]
+        if s.job == 2 then
+            local m = front.back + j.front + GAP_M
+            j.spot.x = front.spot.x + math.sin(j.spot.heading) * m
+            j.spot.y = front.spot.y - math.cos(j.spot.heading) * m
+        end
+        put(h, j.spot)
         Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", h, false, true, true)
     end
 end
 
 local function find(s: Set, me: string, thing: List.Thing)
-    local job = s.jobs[s.job]
+    local j = s.jobs[s.job]
     local h = found(s, me, thing.kind)
     if h ~= nil then
-        table.insert(s.made, { model = job.model, entity = h })
-        settle(h, thing.kind, job.spot)
-        forget(job.model)
-        if s.job < #s.jobs then
-            s.job += 1
-            go(s, "load")
-        elseif thing.kind == "crash" then
-            go(s, "crash")
+        table.insert(s.made, { model = j.model, entity = h })
+        settle(s, h, thing.kind)
+        forget(j.model)
+        if thing.kind == "crash" then
+            if s.job < #s.jobs then
+                s.job += 1
+                go(s, "load")
+            else
+                go(s, "hold")
+            end
         else
-            Log.info(string.format("calls: %s at %.0f, %.0f, %.1f", thing.kind, job.spot.x, job.spot.y, job.spot.z))
+            Log.info(string.format("calls: %s at %.0f, %.0f, %.1f", thing.kind, j.spot.x, j.spot.y, j.spot.z))
             next_thing(s)
         end
     elseif s.time > FIND_S then
-        forget(job.model)
+        forget(j.model)
         miss(s, "it was asked for and did not come")
     end
 end
@@ -346,21 +402,105 @@ local function is_there(m: Made): boolean
     return Native.exists(m.entity) and Native.model(m.entity) == m.model
 end
 
+-- Both held cars: nothing moves until the ground under them is there.
+local function hold(s: Set, me: string)
+    local px, py = Native.position(me)
+    local spot = s.jobs[2].spot
+    if px == nil or py == nil or flat(px, py, spot.x, spot.y) > CRASH_NEAR_M then
+        s.time = 0
+        return
+    end
+    Native.call("STREAMING::REQUEST_COLLISION_AT_COORD", "v3->", spot.x, spot.y, spot.z)
+    local ready = true
+    for i = #s.made - 1, #s.made do
+        local ok, loaded = Native.call("ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY", "h->b", s.made[i].entity)
+        ready = ready and ok and loaded == true
+    end
+    if ready or s.time > HOLD_S then
+        if not ready then
+            Log.info("calls: the game does not say that the ground is there")
+        end
+        for i = #s.made - 1, #s.made do
+            Native.freeze(s.made[i].entity, false)
+            Native.call("PHYSICS::ACTIVATE_PHYSICS", "h->", s.made[i].entity)
+        end
+        go(s, "crash")
+    end
+end
+
+-- Puts a car back on its wheels and keeps it there. false: it stood right.
+local function lift(m: Made, j: Job): boolean
+    local x, y, z = Native.position(m.entity)
+    if x == nil or y == nil or z == nil then
+        return false
+    end
+    local want = (Ground.at(x, y, j.ground) or j.ground) - j.low
+    if math.abs(z - want) <= SUNK_M then
+        return false
+    end
+    Log.info(string.format("calls: a car stood %.2f m off the ground, put right", z - want))
+    Native.freeze(m.entity, true)
+    put(m.entity, { x = x, y = y, z = want, heading = j.spot.heading })
+    return true
+end
+
+-- The push did not bring them together: the one behind is put against the other, and both show it.
+local function press(front: Made, back: Made, a: Job, b: Job)
+    local x, y = Native.position(front.entity)
+    if x == nil or y == nil then
+        return
+    end
+    local m, h = a.back + b.front - 0.15, a.spot.heading
+    local bx, by = x + math.sin(h) * m, y - math.cos(h) * m
+    Native.freeze(back.entity, true)
+    put(back.entity, { x = bx, y = by, z = (Ground.at(bx, by, b.ground) or b.ground) - b.low, heading = h })
+    Native.call("VEHICLE::SET_VEHICLE_DOOR_BROKEN", "h,i32,b->", front.entity, BOOT, true)
+    Native.call("VEHICLE::SET_VEHICLE_DOOR_BROKEN", "h,i32,b->", back.entity, BONNET, true)
+end
+
+local function apart(front: Made, back: Made, a: Job, b: Job): number
+    local x, y = Native.position(front.entity)
+    local bx, by = Native.position(back.entity)
+    if x == nil or y == nil or bx == nil or by == nil then
+        return 0
+    end
+    return flat(x, y, bx, by) - a.back - b.front
+end
+
 local function crash(s: Set)
     local front, back = s.made[#s.made - 1], s.made[#s.made]
-    if not is_there(front) or not is_there(back) then
-        miss(s, "a car is gone")
-    elseif s.time <= PUSH_S then
+    local a, b = s.jobs[1], s.jobs[2]
+    if s.time <= PUSH_S then
         Native.call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", front.entity, true)
         Native.call("VEHICLE::SET_VEHICLE_FORWARD_SPEED", "h,f32,b->", back.entity, PUSH_MS, false)
     elseif s.time >= BRAKE_S then
         Native.call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", back.entity, true)
         if s.time >= CRASH_S then
-            local x, y = Native.position(front.entity)
-            local bx, by = Native.position(back.entity)
-            Log.info(string.format("calls: crash at %.0f, %.0f, the cars are %.1f m apart", x or 0, y or 0,
-                flat(x or 0, y or 0, bx or 0, by or 0)))
+            local gap = apart(front, back, a, b)
+            local pushed = gap <= TOUCH_M
+            lift(front, a)
+            if pushed then
+                lift(back, b)
+            else
+                press(front, back, a, b)
+            end
+            visible(front.entity, true)
+            visible(back.entity, true)
+            Log.info(string.format("calls: crash at %.0f, %.0f, %.1f m between the cars, %s", a.spot.x, a.spot.y, gap,
+                if pushed then "by the push" else "put together by hand"))
             next_thing(s)
+        end
+    end
+end
+
+-- Cars that nobody has seen yet are shown, whatever became of the crash.
+function show(s: Set)
+    local thing = s.list[s.at]
+    if thing ~= nil and thing.kind == "crash" then
+        for _, m in s.made do
+            if is_there(m) then
+                visible(m.entity, true)
+            end
         end
     end
 end
@@ -378,8 +518,14 @@ function Things.tick(s: Set, me: string, dt: number)
         load(s, me, thing, dt)
     elseif s.step == "find" then
         find(s, me, thing)
-    elseif s.step == "crash" then
-        crash(s)
+    elseif s.step == "hold" or s.step == "crash" then
+        if not is_there(s.made[#s.made - 1]) or not is_there(s.made[#s.made]) then
+            miss(s, "a car is gone")
+        elseif s.step == "hold" then
+            hold(s, me)
+        else
+            crash(s)
+        end
     end
 end
 
@@ -388,6 +534,7 @@ function Things.release(s: Set)
     if s.step == "load" then
         forget(s.jobs[s.job].model)
     end
+    show(s)
     if s.step ~= "find" then
         go(s, "done")
     end
@@ -418,14 +565,15 @@ function Things.tick_old(me: string?, dt: number)
         local s = old[i]
         if s.step == "find" then
             s.time += dt
-            local job = s.jobs[s.job]
+            local j = s.jobs[s.job]
             local h = found(s, me, s.list[s.at].kind)
             if h ~= nil then
-                table.insert(s.made, { model = job.model, entity = h })
-                settle(h, s.list[s.at].kind, job.spot)
+                table.insert(s.made, { model = j.model, entity = h })
+                settle(s, h, s.list[s.at].kind)
+                show(s)
             end
             if h ~= nil or s.time > FIND_S then
-                forget(job.model)
+                forget(j.model)
                 go(s, "done")
             end
         elseif clean then

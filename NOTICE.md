@@ -49,7 +49,7 @@ Added with the callouts:
 
 - how a person is made, found again and kept (`calls/people.luau`) and the list of their models (`data/people_models.luau`) are from Leonida First Responder (realxero), after Leonida Dispatch by Fritix, changed and translated
 - the places of the callouts (`data/callout_places.luau`) are from the place catalog of [VISE](https://github.com/letilav0/VISE) by letilav0 (MIT), which has them from [gta6-runtime-hashes](https://github.com/shyncf-source/gta6-runtime-hashes) by shyncf-source
-- the alligator, cars and bags of the callouts (`data/callout_things.luau`) are from VISE's catalogs, and how an object is made and found again (`calls/things.luau`) follows its `body_prop` library, by letilav0 (MIT)
+- the cars and bags of the callouts (`data/callout_things.luau`) are from VISE's catalogs, the names of the animals from [vi-data](https://github.com/ragetools/vi-data) by ragetools, and how an object is made and found again (`calls/things.luau`) follows its `body_prop` library, by letilav0 (MIT)
 - the route on the map (`calls/calls.luau`) follows VISE's notes on routes, by letilav0 and contributors (MIT)
 
 Added with the voices:

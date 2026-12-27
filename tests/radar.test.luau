@@ -311,6 +311,47 @@ T.test("signs: the street's name jumping on a crossing changes nothing", functio
     T.equal(now.radar.limit, 25)
 end)
 
+T.test("signs: getting out and in again changes nothing, unless the car is somewhere else", function()
+    world()
+    street_of = function() return 7 end
+    sign(SIGN, S25, 6, 5)
+    run(2)
+    things[ME].seat = nil
+    run(20)
+    T.equal(now.radar.on, false)
+    things[ME].seat = MINE
+    run(0.25)
+    T.equal({ now.radar.limit, now.radar.posted }, { 25, true })
+    things[ME].seat = nil
+    run(1)
+    things[ME].seat, things[MINE].y, things[A].y, nodes[1].y = MINE, 900, 920, 905
+    street_of = function() return 8 end
+    run(0.25)
+    T.equal({ now.radar.limit, now.radar.posted }, { 30, false })
+end)
+
+T.test("signs: where the street has no name for a bit it goes on, but not onto a highway", function()
+    world()
+    local function at(y) for _ = 1, 40 do
+        local d = math.clamp(y - things[MINE].y, -10, 10)
+        things[MINE].y += d things[A].y += d nodes[1].y += d
+        run(0.25)
+    end run(1) end
+    street_of = function(_, y) return if y > 100 and y < 700 then 0 else 7 end
+    sign(SIGN, S25, 6, 5)
+    run(2)
+    at(250)
+    T.equal({ now.radar.limit, now.radar.posted }, { 25, true })
+    segment = 29
+    run(1)
+    T.equal({ now.radar.limit, now.radar.posted }, { 55, false })
+    segment = nil
+    at(500)
+    T.equal({ now.radar.limit, now.radar.posted }, { 30, false }) -- too long without a name
+    at(750)
+    T.equal({ now.radar.limit, now.radar.posted }, { 25, true })
+end)
+
 T.test("radar: a car on a street across has the limit of that street", function()
     world()
     street_of = function(_, y) return if y > 10 then 8 else 7 end

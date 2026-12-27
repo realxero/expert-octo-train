@@ -70,6 +70,7 @@ not written.
 - A sign's forward vector seems to point the way of those it is for: in that log 18 of 26 pointed the car's way, also on the median.
   Of the 8 others 6 stood 7 to 17 m to the left, for the other direction; two on the right are not explained.
 - `GET_STREET_NAME_AT_COORD` gives 0 on highways, ramps and in car parks. A sign for 30 was dropped for that. (log, 2026-12-27)
+  Streets in town have short pieces with 0 too, so `stop/radar` lets the street before go on there for up to 300 m. (log, 2026-12-27)
 - A model's number is the lower half of MurmurHash3 of its name (`vise.mm3_64`), so `world/signs` also knows names nobody has listed,
   like `prop_am_sign_reg_speed_45_01a`, if they exist.
 - VISE cuts a line in its log at 256 letters.

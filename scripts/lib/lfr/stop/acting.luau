@@ -174,22 +174,54 @@ local function at_spot(s: Scene): boolean
     return ok and type(u) == "number" and type(v) == "number" and (u - spot.x) ^ 2 + (v - spot.y) ^ 2 <= NEAR_M ^ 2
 end
 
+-- Where to step back to when the driver stands closer than the scene needs, as they do when they just got out next to you:
+-- seen by the car, straight away from them.
+local function back_off(s: Scene, near: number): { x: number, y: number }?
+    local x, y, z = Native.position(s.me)
+    local u, v = Native.position(s.driver)
+    if x == nil or u == nil or v == nil then
+        return nil
+    end
+    local far, dx, dy = apart(s.me, s.driver)
+    if far < 0.05 then
+        local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", s.car)
+        if not ok or type(fx) ~= "number" or type(fy) ~= "number" then
+            return nil
+        end
+        far, dx, dy = 1, -fx, -fy
+    end
+    local ok, a, b = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", s.car,
+        u - dx / far * near, v - dy / far * near, z)
+    return if ok and type(a) == "number" and type(b) == "number" then { x = a, y = b } else nil
+end
+
+local function walk_to_spot(s: Scene, spot: { x: number, y: number })
+    s.spot = spot
+    Native.call("TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY", "h,h,v3,f32,i32,f32,b,b,b,b,b->",
+        s.me, s.car, spot.x, spot.y, 0, 1, WALK_S * 1000, 0.25, false, true, false, false, false)
+end
+
 local function begin_step(s: Scene)
     local step = s.steps[s.at]
     quiet(s)
     s.spot = nil
     if step.walk == "driver" then
-        if apart(s.me, s.driver) > (step.near or 1) + 0.3 then
-            Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", s.me, s.driver, WALK_S * 1000, step.near or 1, 1)
+        local near = step.near or 1
+        local far = apart(s.me, s.driver)
+        if far > near + 0.3 then
+            Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", s.me, s.driver, WALK_S * 1000, near, 1)
+        elseif far < near - 0.3 and s.outside then
+            local spot = back_off(s, near)
+            if spot ~= nil then
+                walk_to_spot(s, spot)
+            end
         end
     else
         local door = DOOR[step.walk]
         local ok, there = Native.call("VEHICLE::_DOES_VEHICLE_HAVE_DOOR", "h,i32->b", s.car, door)
-        s.spot = if ok and there == true then beside(s, step.walk) else nil
-        local spot = s.spot
+        local spot = if ok and there == true then beside(s, step.walk) else nil
         if spot ~= nil then
-            Native.call("TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY", "h,h,v3,f32,i32,f32,b,b,b,b,b->",
-                s.me, s.car, spot.x, spot.y, 0, 1, WALK_S * 1000, 0.25, false, true, false, false, false)
+            walk_to_spot(s, spot)
         end
     end
     go(s, "walks")
@@ -298,7 +330,7 @@ function Acting.tick(me: string, dt: number)
         end
     elseif s.step == "walks" then
         local there: boolean
-        if step.walk == "driver" then
+        if step.walk == "driver" and s.spot == nil then
             there = apart(s.me, s.driver) <= (step.near or 1) + 0.3
         else
             there = s.spot == nil or at_spot(s)

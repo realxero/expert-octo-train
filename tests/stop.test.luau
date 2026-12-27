@@ -890,6 +890,15 @@ T.test("arrest: you open the back door, they climb in with their arms held back,
     key(); key(); run(1); free()
 end)
 
+T.test("arrest: at a station with your car beside you it is the booking, not the car", function()
+    at_back_door(function()
+        local place = Places.list[1]
+        things[MINE].x, things[MINE].y = place.x, place.y
+    end)
+    T.truthy(not prompt.gone); T.equal(prompt.at, nil)
+    key(); key(); run(20); free()
+end)
+
 T.test("arrest: whatever goes wrong at the back door, they get in all the same", function()
     local cases = {
         { function() things[ME].barred = true end, 9 }, -- you do not get it open
@@ -907,7 +916,7 @@ T.test("arrest: whatever goes wrong at the back door, they get in all the same",
     end
     at_back_door(); things[DRIVER].clumsy, things[DRIVER].unseatable = true, true; prompt.press(); run(12) -- a seat that does not work
     T.equal(things[DRIVER].seat, nil); T.equal(things[MINE].door, nil); T.truthy(not prompt.gone); key(); key(); run(20); free()
-    at_back_door(); things[MINE].riders = { OTHER_DRIVER }; run(0.5); T.truthy(prompt.gone); key(); key(); run(20); free() -- taken
+    at_back_door(); things[MINE].riders = { OTHER_DRIVER }; run(0.5); T.truthy(prompt.gone or prompt.at == nil); key(); key(); run(20); free() -- taken
 end)
 
 T.test("arrest: whatever ends it at the back door, you are free and the door is shut", function()

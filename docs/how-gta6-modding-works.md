@@ -59,11 +59,17 @@ not written.
 - **That is no speed limit by the signs.** It said 40 mph on nearly every city street, where the signs said 25, 30, 25, 30 and once
   40; 50 to 55 on a trunk road. So it is for the game's traffic, which mostly drove 20 to 38 there, 41 at
   most, and no faster where the number was 50. So `stop/radar` lets up to 40 pass as normal traffic under a lower sign. (video, 2026-12-25)
-- `_GET_SEGMENT_SPEED_LIMIT_FOR_VEHICLE(car, false)` gives m/s for a car; Sorry Officer! fines you by it. Whether it differs from the
-  points of the road net is not known: `stop/radar` logs both.
+- `_GET_SEGMENT_SPEED_LIMIT_FOR_VEHICLE(car, false)` gives m/s for a car; Sorry Officer! fines you by it. It is mostly the number of
+  the road, 60 on ramps and 10 in car parks, but twice 10 in the middle of a highway of 65. (log, 2026-12-26)
+- On that highway the signs say 55, and traffic drove up to 61. (video, 2026-12-26)
 - The signs are objects, `prop_am_sign_reg_speed_25_01a` and so on: 5, 10, 15, 25, 30, 35, 40 (two) and 55 are in Kerosene's list.
-  `world/signs` looks for them with `GET_CLOSEST_OBJECT_OF_TYPE`. Whether that finds signs the map put there is not tried; each one
-  found is in the log (`signs:`), with the way it faces.
+- `GET_CLOSEST_OBJECT_OF_TYPE(at, 40 m, model, 0, false)` found none in a whole session, though the car stood 3 m from a sign for 25.
+  (log and video, 2026-12-26) Why is not known: the log did not tell nothing found from something left out by our own test of the
+  way the sign faces. That test is gone.
+- `world/signs` now goes through all objects near the car: `CREATE_ITEMSET`, `_GET_ENTITIES_NEAR_POINT(at, radius, set, 3)`,
+  `GET_INDEXED_ITEM_IN_ITEMSET`, `_GET_ENTITY_FROM_ITEM`. Florinida FR finds objects in a car's trunk like that and calls it proven in
+  game; whether it lists signs is not tried. The log says how many objects there are, each sign found, and which models are around
+  when the car stands still (`signs:`).
 - The PS5 trigger's "reasonable speed for the road": what it goes by is not known, no function for it is.
 
 ## Light bars

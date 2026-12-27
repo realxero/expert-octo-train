@@ -39,7 +39,7 @@ Added with the traffic stop:
 
 - how a car's number plate is read (`plugins-source/lfr_lamps/src/plates.hpp`) is from [VISE](https://github.com/letilav0/VISE)'s notes and its trainer, Copyright (c) letilav0 and contributors (MIT)
 - how a car is found ahead, sent to the side, held there and brought back into the traffic, with its numbers and game functions (`stop/target.luau`, `stop/driving.luau`), the prompt over the driver and the marker (`stop/stop.luau`) are from Leonida Dispatch by Fritix, changed and translated
-- how a prisoner gets out, is cuffed, follows and is seated, with its numbers and game functions (`stop/custody.luau`), is from Leonida First Responder (realxero), after Leonida Dispatch by Fritix, changed and translated; putting them straight into the seat at the door, and the doors' names and places, are from Florinida FR by ItsMK1 and contributors (GPL-3.0)
+- how a prisoner gets out, is cuffed, follows and is seated, with its numbers and game functions (`stop/custody.luau`), is from Leonida First Responder (realxero), after Leonida Dispatch by Fritix, changed and translated; putting them straight into the seat at the door, the doors' names and places, the hand on the prisoner's arm and how the arms stay behind the back (`stop/cuffing.luau`) are from Florinida FR by ItsMK1 and contributors (GPL-3.0)
 - the animation of the cuffing (`stop/cuffing.luau`): the clips, how they are started and checked, and the controls that are off meanwhile are from Leonida First Responder (realxero) and [Florinida FR](https://github.com/ItsMK1/florinida-fr) by ItsMK1 and contributors (GPL-3.0), rewritten in Luau
 
 The siren recordings that VIbrant ships are not included, see `scripts/lfr/sirens/README.md`.

@@ -253,11 +253,12 @@ local lines: { [string]: string } = {
     ["stop.no"] = "no",
 
     ["arrest.cuff"] = "CUFF",
+    ["arrest.put_in"] = "PUT IN CAR",
     ["arrest.book"] = "BOOK",
     ["arrest.marker"] = "Book your prisoner",
     ["arrest.begin"] = "{name} is told to get out. Stay close.",
     ["arrest.out"] = "{name} is out of the car. Step up close and press CUFF.",
-    ["arrest.cuffed"] = "{name} is in cuffs and follows you. Get in your patrol car, they get in the back.",
+    ["arrest.cuffed"] = "{name} is in cuffs and follows you. Go to a back door of your patrol car and press PUT IN CAR.",
     ["arrest.no_seat"] = "There is no free seat for {name} in this car. Take another one.",
     ["arrest.aboard"] = "{name} is in your car. The nearest station is marked on your map.",
     ["arrest.at_station"] = "You are at the station. Stop, get out, step up to {name} and press BOOK.",

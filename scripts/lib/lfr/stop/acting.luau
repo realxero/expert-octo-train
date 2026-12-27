@@ -29,10 +29,17 @@ local OUT_M = 0.35 -- in front of the car
 local STUCK_S, STUCK_M = 1, 0.1 -- nobody comes any closer
 local BY_CAR_M, FRONT_M, BACK_M = 4, 1, -1.5 -- the driver stands next to the car, and how far along it they may stay
 local AT_CAR_M = 0.6 -- close enough to lean on it
+local SLIDE_M = 0.6 -- the last bit to the exact place, while everybody turns
+local HEAD, HAND = vise.joaat("SKEL_Head"), vise.joaat("SKEL_R_Hand")
+local AT_WINDOW_M, FACE_M = 0.25, 0.2 -- in front of the car, and ahead of the driver's head: there their mouth is
+local HIGH_M = 0.9 -- a head this far above your middle: a truck, nobody reaches that from the road
+local LOOK_AT = 0.45 -- of the step: your hand is out then, and the log gets how far it is from their head
 local AGAIN_S = 0.9 -- a clip that ends sooner than this does not work here
 local SWING_S, SHUT_RATIO = 0.8, 0.1
 
 type Spot = { x: number, y: number }
+
+type Slide = { x: number, y: number, z: number, dx: number, dy: number }
 
 type Scene = {
     name: string,
@@ -52,6 +59,9 @@ type Scene = {
     theirs_at: Spot?, -- and the driver
     door: number?, -- the one you go to
     been: { number }, -- where the two of you were a moment ago
+    window: boolean, -- you stand at the window of the driver, who sits
+    slide: Slide?,
+    measured: boolean,
     began: number, -- your clip, in the time of this step
     short: boolean, -- it ended early and that was logged
     open: number?, -- the door that is open
@@ -157,7 +167,7 @@ function Acting.start(name: string, me: string, driver: string, car: string, car
     end
     local s: Scene = { name = name, steps = steps, me = me, driver = driver, car = car, car_model = car_model, outside = outside,
         done = done, at = 1, step = "loads", time = 0, look = 0, dicts = {}, spot = nil, theirs_at = nil, door = nil, been = {},
-        began = 0, short = false, open = nil, mine = nil, theirs = nil,
+        window = false, slide = nil, measured = false, began = 0, short = false, open = nil, mine = nil, theirs = nil,
         thing = nil, released = false, swings = false }
     now = s
     for _, step in steps do
@@ -200,6 +210,17 @@ end
 local function off(s: Scene, ped: string, spot: Spot): number
     local at = where(s, ped)
     return if at ~= nil then math.sqrt((at.x - spot.x) ^ 2 + (at.y - spot.y) ^ 2) else math.huge
+end
+
+local function bone_at(ped: string, name: number): (number?, number?, number?)
+    local ok, bone = Native.call("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", "h,u32->i32", ped, name)
+    if ok and type(bone) == "number" and bone > 0 then
+        local at, x, y, z = Native.call("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "h,i32->v3", ped, bone)
+        if at and type(x) == "number" and type(y) == "number" and type(z) == "number" then
+            return x, y, z
+        end
+    end
+    return nil, nil, nil
 end
 
 -- Half the width of their car, and its back end.
@@ -256,6 +277,21 @@ local function places(s: Scene, step: Scenes.Step): (Spot?, Spot?)
     return { x = theirs.x, y = theirs.y + (if me.y > theirs.y then near else -near) }, theirs
 end
 
+-- Right at the window, so that what you hold out is in front of their face. nil: from where you stand.
+local function at_window(s: Scene): Spot?
+    local x, y, z = bone_at(s.driver, HEAD)
+    local _, _, high = Native.position(s.me)
+    local wide, at = size(s), where(s, s.me)
+    if x == nil or y == nil or z == nil or high == nil or wide == nil or at == nil or z - high > HIGH_M then
+        return nil
+    end
+    local head = seen(s, x, y, z)
+    if head == nil or head.x * at.x <= 0 then
+        return nil -- you are on the other side
+    end
+    return { x = (wide + AT_WINDOW_M) * (if at.x < 0 then -1 else 1), y = head.y + FACE_M }
+end
+
 local function at_spot(s: Scene): boolean
     return s.spot ~= nil and off(s, s.me, s.spot) <= NEAR_M and (s.theirs_at == nil or off(s, s.driver, s.theirs_at) <= NEAR_M)
 end
@@ -304,7 +340,7 @@ end
 local function begin_step(s: Scene)
     local step = s.steps[s.at]
     quiet(s)
-    s.spot, s.theirs_at, s.door, s.been = nil, nil, nil, {}
+    s.spot, s.theirs_at, s.door, s.been, s.window, s.slide = nil, nil, nil, {}, false, nil
     if step.walk == "driver" then
         s.spot, s.theirs_at = places(s, step)
         if step.facing == "car" and s.theirs_at == nil and instead(s, "is too far from the car") then
@@ -312,7 +348,11 @@ local function begin_step(s: Scene)
         end
         local near = step.near or 1
         local far = apart(s.me, s.driver)
-        if s.spot == nil and far > near + 0.3 then
+        if step.exact and not s.outside then
+            s.spot = at_window(s)
+            s.window = s.spot ~= nil
+        end
+        if s.spot == nil and far > near + (if step.exact and s.outside then 0.15 else 0.3) then
             Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", s.me, s.driver, WALK_S * 1000, near, 1)
         elseif s.spot == nil and far < near - 0.3 and s.outside then
             s.spot = back_off(s, near)
@@ -345,6 +385,49 @@ local function to_car(s: Scene, ped: string, trunk: boolean?)
     end
 end
 
+-- From where the walk ended to the exact place. The walk is right to about 0.3 m only, too much for a hand at a mouth.
+local function slide_to(s: Scene, near: number)
+    local x, y, z = Native.position(s.me)
+    local u, v = Native.position(s.driver)
+    if x == nil or y == nil or z == nil or u == nil or v == nil then
+        return
+    end
+    local dx, dy = 0, 0
+    if s.window and s.spot ~= nil then
+        local ok, a, b = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", s.car, s.spot.x, s.spot.y, 0)
+        if ok and type(a) == "number" and type(b) == "number" then
+            dx, dy = a - x, b - y
+        end
+    elseif s.outside then
+        local far = math.sqrt((u - x) ^ 2 + (v - y) ^ 2)
+        if far > 0.05 then
+            dx, dy = (u - x) * (far - near) / far, (v - y) * (far - near) / far
+        end
+    end
+    local far = math.sqrt(dx * dx + dy * dy)
+    if far > 0.02 and far <= SLIDE_M then
+        s.slide = { x = x, y = y, z = z, dx = dx, dy = dy }
+    end
+end
+
+local function slide(s: Scene)
+    local to = s.slide
+    if to ~= nil then
+        local part = math.min(1, s.time / STAND_S)
+        Native.place(s.me, to.x + to.dx * part, to.y + to.dy * part, to.z)
+    end
+end
+
+local function measure(s: Scene)
+    s.measured = true
+    local x, y, z = bone_at(s.me, HAND)
+    local u, v, w = bone_at(s.driver, HEAD)
+    if x ~= nil and y ~= nil and z ~= nil and u ~= nil and v ~= nil and w ~= nil then
+        Log.info(string.format("stop: scene %s, your hand is %.2f m from their head, %.2f m higher, you stand %.2f m apart", s.name,
+            math.sqrt((u - x) ^ 2 + (v - y) ^ 2), z - w, (apart(s.me, s.driver))))
+    end
+end
+
 -- Everybody turns the right way; the clips begin a moment later, or the turn does not stick.
 local function stand(s: Scene)
     local step = s.steps[s.at]
@@ -354,7 +437,14 @@ local function stand(s: Scene)
     end
     if step.walk == "driver" then
         local _, dx, dy = apart(s.me, s.driver)
-        Clips.face(s.me, dx, dy)
+        if s.window then
+            to_car(s, s.me)
+        else
+            Clips.face(s.me, dx, dy)
+        end
+        if step.exact then
+            slide_to(s, step.near or 1)
+        end
         if s.outside and step.facing == "you" then
             Clips.face(s.driver, -dx, -dy)
         elseif s.outside and step.facing == "away" then
@@ -377,7 +467,7 @@ local function stand(s: Scene)
         end
     end
     if step.prop ~= nil then
-        s.thing = InHand.new(step.prop, s.me)
+        s.thing = InHand.new(step.prop, s.me, step.grip)
     end
     go(s, "stands")
 end
@@ -385,7 +475,7 @@ end
 local function play(s: Scene)
     local step = s.steps[s.at]
     go(s, "plays")
-    s.began, s.short = 0, false
+    s.began, s.short, s.measured = 0, false, false
     if step.you ~= nil then
         s.mine = step.you
         Clips.play(s.me, step.you.dict, step.you.clip, step.seconds, step.you.from)
@@ -464,7 +554,7 @@ function Acting.tick(me: string, dt: number)
     elseif s.step == "walks" then
         local there: boolean
         if step.walk == "driver" and s.spot == nil then
-            there = apart(s.me, s.driver) <= (step.near or 1) + 0.3
+            there = apart(s.me, s.driver) <= (step.near or 1) + (if step.exact and s.outside then 0.15 else 0.3)
         else
             there = s.spot == nil or at_spot(s)
         end
@@ -482,11 +572,14 @@ function Acting.tick(me: string, dt: number)
             stand(s)
         end
     elseif s.step == "stands" then
+        slide(s)
         if s.time >= (if step.facing ~= nil and step.hands then HANDS_S else STAND_S) then
             play(s)
         end
     elseif s.time >= step.seconds then
         next_step(s)
+    elseif step.exact and not s.measured and s.time >= step.seconds * LOOK_AT then
+        measure(s)
     elseif s.time >= s.look and s.time < step.seconds - LOOK_S then
         s.look += LOOK_S
         local mine, theirs = s.mine, s.theirs

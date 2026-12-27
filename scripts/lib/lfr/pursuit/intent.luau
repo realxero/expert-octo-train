@@ -52,6 +52,9 @@ function Intent.generate(model: Content.Model, personality: string, facts: Facts
     for i in ipairs(model.moments) do
         signs[i] = draw(random) < (if i == moment then model.warning_intent else model.warning_innocent)
     end
+    -- The same warning may be noticed one moment earlier. Keep the innocent
+    -- draw there too, and never consume another random number.
+    if moment > 1 and signs[moment] then signs[moment - 1] = true end
     local responses: { [string]: number } = {}
     for _, choice in ipairs(model.choices) do responses[choice.id] = draw(random) end
     local b = model.behavior

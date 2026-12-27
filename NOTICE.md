@@ -42,6 +42,12 @@ Added with the traffic stop:
 - how a prisoner gets out, is cuffed, follows, gets in and is seated, with its numbers and game functions (`stop/custody.luau`), is from Leonida First Responder (realxero), after Leonida Dispatch by Fritix, changed and translated
 - the animation of the cuffing (`stop/cuffing.luau`): the clips, how they are started and checked, and the controls that are off meanwhile are from Leonida First Responder (realxero) and [Florinida FR](https://github.com/ItsMK1/florinida-fr) by ItsMK1 and contributors (GPL-3.0), rewritten in Luau
 
+Added with the callouts:
+
+- how a person is made, found again and kept (`calls/people.luau`) and the list of their models (`data/people_models.luau`) are from Leonida First Responder (realxero), after Leonida Dispatch by Fritix, changed and translated
+- the places of the callouts (`data/callout_places.luau`) are from the place catalog of [VISE](https://github.com/letilav0/VISE) by letilav0 (MIT), which has them from [gta6-runtime-hashes](https://github.com/shyncf-source/gta6-runtime-hashes) by shyncf-source
+- the route on the map (`calls/calls.luau`) follows VISE's notes on routes, by letilav0 and contributors (MIT)
+
 The siren recordings that VIbrant ships are not included, see `scripts/lfr/sirens/README.md`.
 
 Some station positions are from the GTA VI Landmarks Data by [gtadb.org](https://map.gtadb.org) and contributors (CC BY 4.0), by way of Kerosene.

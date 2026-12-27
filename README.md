@@ -38,6 +38,8 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 | Turn signal left or right | the game's own | D-pad Left or Right, the game's own |
 | Hazard lights, the light bar runs outwards | | tap D-pad Down twice |
 | Next light bar pattern | Shift+Q | F4 page |
+| Take a call | Alt+Y | LB + D-pad Right |
+| Turn down a call, or give it up (press twice) | Alt+N | LB + D-pad Left |
 | LFR menu: all of this and the settings | Alt+O | RB + D-pad Down |
 | Show or hide the HUD | Alt+U | LFR menu |
 | The same rows in VISE's menu, as a backup | F4 → Extensions & Custom Menus → LFR 1 to 4 | the same menu |
@@ -57,6 +59,16 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 **Radar.** In your patrol car on duty the HUD shows the speed limit of the street, and how fast the car in front of you and the one behind you drive, up to 150 feet away. The limit comes from the speed limit signs you drive past: *SIGN* under the number. Until you have passed one on a street it is the speed the game sets for its own traffic, *EST.*, which is often higher than the sign. A sign you have seen is remembered until the game closes. The game's traffic does not go by the signs: 30 to 40 mph is normal where they say 25. So where a sign says less than 40, a car turns yellow only when it is faster than the traffic there too, mostly above 40 mph, and red from 5 mph more. Elsewhere it is yellow above the limit and red from 5 mph above it. The number with the plus counts from the limit; only red counts as speeding. In front it reads the car that Alt+R would stop. `--` means no car, or no limit known there. The signs are not tried in the game yet.
 
 Police cars, ambulances and fire trucks are never picked. Every other driver stops: those who flee or resist, searches and sobriety tests come later. Until then nothing shows that somebody is drunk or has drugs. What somebody did and who they are is made up when you stop them. A car your radar had in red in the last two minutes is stopped for speeding, and you can cite it. Where the radar knows no limit, speeding counts from 85 mph. The offenses, the kinds of drivers and what they say are in [content](content/README.md).
+
+## Callouts
+
+On duty and free, dispatch offers you a call every one to two minutes, or when you use *Ask for a call* on the *Radio* page of the LFR menu. **Not tried in the game yet.**
+
+1. The radio says what happened, where, and how far it is. You have half a minute for your answer.
+2. Taken, the place is on your map with a route. The people are there once you are close.
+3. Get out, walk up to everybody and press TALK. What really happened is drawn anew for each call. A citation opens only when you have heard everybody and there is an offense; otherwise settle it without one. It goes on record under the name on their license.
+
+Three calls so far: an alligator in a drive-through line, a mixed-up beach bag, and a bump in a parking lot. They are played at 38 real places. You get no calls during a traffic stop, during an arrest or with a prisoner. Death, the end of your shift and driving off close the call. *Calls from dispatch* on the *Radio* page turns them off. The alligator has already been taken away when you come, there is no arrest at a call yet, and the radio is text only.
 
 ## Your shift
 

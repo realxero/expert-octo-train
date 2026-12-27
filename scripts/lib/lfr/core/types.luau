@@ -31,6 +31,8 @@ export type State = {
     radar: { on: boolean, limit: number?, posted: boolean, front: RadarReading?, rear: RadarReading? },
     -- owner: stop/custody. on: you have somebody under arrest. car: the one they ride in or get into, not to be removed
     custody: { on: boolean, car: string? },
+    -- owner: calls/calls (talking: calls/interview). stage: "offered", "en_route", "on_scene" or nil, title: of the callout
+    call: { stage: string?, title: string?, talking: boolean },
     -- owner: ui/panel. The HUD shows what people say, so the tip box need not.
     subtitles: boolean,
     -- What you were handed for the shift and give back afterwards.

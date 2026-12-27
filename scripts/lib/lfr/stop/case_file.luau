@@ -250,6 +250,39 @@ function CaseFile.meet(case: Talk.Case, known: Known, car_model: string, plate: 
     Log.info(string.format("records: %s, %s, %d stops before", e.stop_id, e.person.id, before.stops))
 end
 
+export type Contact = { person: string, stop: string }
+
+-- Somebody you dealt with at a callout, on foot. It goes on record at once, so open and close it in the same tick: the
+-- records know one contact at a time. nil: not recorded.
+function CaseFile.open_contact(p: Types.Person): Contact?
+    local b = book
+    if b == nil or open ~= nil then
+        return nil
+    end
+    local ok, met, why = pcall(b.begin, { name = p.name, age = p.age, personality = p.personality, license = p.license }, nil, officer(), nil)
+    if not ok or met == nil then
+        Log.info("records: this contact is not recorded: " .. tostring(if ok then why else met))
+        return nil
+    end
+    local e = met :: Records.Encounter
+    return { person = e.person.id, stop = e.stop_id }
+end
+
+function CaseFile.close_contact(c: Contact, citations: { { id: string, fine: number } }, completed: boolean)
+    local b = book
+    if b == nil then
+        return
+    end
+    local o = Schema.emptyOutcome()
+    for _, x in citations do
+        table.insert(o.citations, { id = x.id, fine = x.fine })
+    end
+    local ok, saved, why = pcall(b.finish, c.stop, o, completed)
+    if not ok or not saved then
+        Log.info("records: contact not closed: " .. tostring(if ok then why else saved))
+    end
+end
+
 -- A warning or a citation was given.
 function CaseFile.acted(case: Talk.Case)
     local b, o = book, open

@@ -7,7 +7,7 @@ export type Config = {[string]: Placement}
 -- over: how far above its street's limit it is, nil for normal traffic. speeding: far enough to stop it. posted: a sign says the limit.
 export type RadarCar = {mph: number, over: number?, speeding: boolean?}
 export type Radar = {limit: number?, posted: boolean?, front: RadarCar?, rear: RadarCar?}
-export type Snapshot = {visible: boolean, vehicle: boolean?, unit: string?, status: string?, lights: string?, siren: string?, direction: string?, stopActive: boolean?, stopStage: string?, radar: Radar?, subtitle: {speaker: string, text: string}?}
+export type Snapshot = {visible: boolean, vehicle: boolean?, unit: string?, status: string?, lights: string?, siren: string?, direction: string?, stopActive: boolean?, stopStage: string?, stopTitle: string?, radar: Radar?, subtitle: {speaker: string, text: string}?}
 
 function Hud.defaults(): Config
     local config: Config = {}
@@ -74,7 +74,7 @@ function Hud.prepare(config: Config, w: number, h: number, snap: Snapshot?, out:
             end
             rect(0, 0, def.w, def.h, c.panel, Theme.radius)
             rect(0, 0, Theme.bar, def.h, c.cyan, 2)
-            text(14, 9, def.title, Theme.small, def.w-28, c.muted)
+            text(14, 9, (def.id == "stop" and snap.stopTitle) or def.title, Theme.small, def.w-28, c.muted)
             if def.id == "unit" then
                 text(14, 30, snap.unit or "UNKNOWN", Theme.body, def.w-28, c.ink, 2)
                 text(14, 53, snap.status or "UNKNOWN", Theme.small, def.w-28, c.cyan, 1)

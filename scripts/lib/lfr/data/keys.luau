@@ -34,9 +34,8 @@ local list: { Types.Binding } = {
     -- step 3: arrest
     { id = "transport", key = "Alt+T", pad = "RB+DPAD_RIGHT", ready = false },
     -- step 5: callouts
-    { id = "accept", key = "Alt+Y", pad = "LB+DPAD_RIGHT", ready = false },
-    { id = "decline", key = "Alt+N", pad = nil, ready = false }, -- LB+DPAD_LEFT while a call is offered, as before
-    { id = "end_call", key = "Alt+X", pad = "LB+DPAD_LEFT", ready = false },
+    { id = "accept", key = "Alt+Y", pad = "LB+DPAD_RIGHT", ready = true },
+    { id = "decline", key = "Alt+N", pad = "LB+DPAD_LEFT", ready = true }, -- also gives up a call you took, pressed twice
     -- step 6: backup and services
     { id = "radio", key = "F6", pad = nil, ready = false },
     { id = "backup", key = "Alt+B", pad = nil, ready = false },

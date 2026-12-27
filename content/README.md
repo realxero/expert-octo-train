@@ -1,8 +1,8 @@
 # Game content
 
-The offenses, the driver personalities and the lines spoken at a traffic stop. Edit these files, not the Luau ones made from them:
+The offenses, the driver personalities, the lines spoken at a traffic stop, and the callouts with their radio. Edit these files, not the Luau ones made from them:
 
-    python3 -I tools/content.py          # writes scripts/lib/lfr/data/{offenses,personalities,stop_lines}.luau
+    python3 -I tools/content.py          # writes scripts/lib/lfr/data/{offenses,personalities,stop_lines,callouts,radio_lines,callout_scenes}.luau
     python3 -I tools/content.py --check  # what CI runs: the content is sound and the Luau files are up to date
 
 - **IDs are permanent.** Code and, later, saved records point at them. Never rename one or use it again for something else. Text, numbers and the count of rows may change freely.
@@ -11,5 +11,7 @@ The offenses, the driver personalities and the lines spoken at a traffic stop. E
 - `flee_chance`, `resist_chance` and `honesty` are carried over but not used yet: every driver stops.
 - `memory` becomes `scripts/lib/lfr/records/memory.luau`: how a stop changes the way a driver meets you again. `arrest` counts once they are booked. `rude_stop` waits for a way to be rude.
 - A line of the stage `lying` needs a `topic`: `presence` (I was not there), `paperwork`, `payment`, `property` (not mine), `vehicle` (somebody else's car), or `general`, which fits any question. The mod only picks one that fits what was asked. No driver lies yet.
-- `requires` in a line and `situation_modifiers` are for later steps, and so are the callouts in `callouts.json` and the radio in `radio-lines.json` (`{unit}`, `{plate}`, `{location}`, `{offense}`): they are checked here, but the game does not get them.
+- `requires` in a line and `situation_modifiers` are for later steps: they are checked here, but the game does not get them.
+- A callout in `callouts.json` can be played once it has a row in `callout-scenes.json`: what each person says for each outcome, and what the officer knows after hearing everybody. The kind of place needs rows in `scripts/lib/lfr/data/callout_places.luau` too. The others wait.
+- `radio-lines.json` may use `{unit}`, `{plate}`, `{location}` and `{offense}`.
 - The statute references are not checked against the law. They stay here and do not go into the game.

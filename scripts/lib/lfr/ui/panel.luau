@@ -7,6 +7,7 @@
 local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
+local Keybinds = require("lfr/core/keybinds")
 local Log = require("lfr/core/log")
 local Settings = require("lfr/core/settings")
 local Store = require("lfr/core/store")
@@ -142,22 +143,30 @@ local function radar(): Hud.Radar?
     return { limit = if worst ~= nil then worst.limit else r.limit, posted = if worst ~= nil then worst.posted else r.posted, front = radar_car(front), rear = radar_car(rear) }
 end
 
+local function call_stage(call: string?): string?
+    return if call == nil then nil elseif now.call.talking then t("panel.call.talking")
+        elseif call == "offered" then t("panel.call.offered", { key = Keybinds.label("accept", now.pad) })
+        elseif call == "en_route" then t("panel.call.en_route") else t("panel.call.on_scene")
+end
+
 local function snapshot(): Hud.Snapshot?
     if not (Settings.get("hud") and now.duty.on and now.player.visible and now.player.ped ~= nil) then
         return nil
     end
     local agency = Agencies.get(now.duty.agency)
     local stage = facts.stage
+    local call = now.call.stage -- a traffic stop on the way to one comes first
     return {
         visible = true,
         vehicle = facts.lights,
         unit = if agency ~= nil then agency.short else "LFR",
-        status = t(if stage ~= nil then "panel.busy" else "panel.on_duty"),
+        status = t(if stage ~= nil then "panel.busy" elseif call ~= nil and call ~= "offered" then "panel.on_call" else "panel.on_duty"),
         lights = if now.lights.red_blue then "on" else "off",
         siren = if now.lights.siren then "on" else "off",
         direction = SIDES[now.lights.yellow],
-        stopActive = stage ~= nil,
-        stopStage = if stage == nil then nil elseif Talk.is_on() then t("panel.stage.talking")
+        stopActive = stage ~= nil or call ~= nil,
+        stopTitle = if stage == nil and call ~= nil then t("panel.call") else nil,
+        stopStage = if stage == nil then call_stage(call) elseif Talk.is_on() then t("panel.stage.talking")
             elseif stage == "parked" then t("panel.stage.parked")
             elseif stage == "arrest" then t("panel.stage.arrest")
             elseif stage == "transport" then t("panel.stage.transport") else t("panel.stage.pulling_over"),
@@ -179,7 +188,7 @@ local function open()
     elseif is_open() then
         Kit.close(k)
         return
-    elseif not now.player.visible or now.player.ped == nil or Native.is_dead(now.player.ped) or Talk.is_on()
+    elseif not now.player.visible or now.player.ped == nil or Native.is_dead(now.player.ped) or Talk.is_on() or now.call.talking
         or now.clock - vise_menu_at < VISE_MENU_S then
         return -- another menu has the buttons, or there is nobody to play
     end
@@ -200,8 +209,8 @@ local function must_close(): string?
         return "dead"
     elseif now.clock - vise_menu_at < VISE_MENU_S then
         return "VISE's menu is open"
-    elseif Talk.is_on() then
-        return "the talk at the window is open"
+    elseif Talk.is_on() or now.call.talking then
+        return "a talk is open"
     elseif now.clock - drawn_at > UNSEEN_S then
         return "it is not drawn"
     end

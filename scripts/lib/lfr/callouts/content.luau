@@ -8,6 +8,9 @@ export type Outcome = {id: string, description: string, record_updates: {Update}
 export type Callout = {id: string, title: string, priority: string, location_type: string,
     dispatch_line: string, setup: string, people_involved: {PersonSlot}, outcomes: {Outcome}}
 export type Line = {id: string, speaker: string, situation: string, text_en: string}
+-- What people say at a callout, content/callout-scenes.json. Not looked at here: tools/content.py checks it.
+export type Statement = {person_id: string, outcome_id: string, text_en: {string}}
+export type Scene = {id: string, subject: string, titles: {[string]: string}, statements: {Statement}, summary: {[string]: string}}
 export type Index = {calls: {Callout}, byId: {[string]: Callout}, radio: {[string]: {Line}}}
 export type Step = () -> (Index?, string)
 export type Input = {callouts: any, radio_lines: any, offenses: any, personalities: any}

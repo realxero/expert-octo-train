@@ -134,6 +134,22 @@ local function fill_stop(page: Menu.Page)
     })
 end
 
+local function fill_radio(page: Menu.Page)
+    local call = State.now.call
+    row(page, "call_request", "button", t("panel.radio.request"), t("panel.radio.request.help"), {
+        enabled = function(facts: Facts) return State.now.duty.on and facts.stage == nil and call.stage == nil and Settings.get("callouts") end,
+        act = emit("call.request"), closes = true,
+    })
+    row(page, "call_accept", "button", t("panel.radio.accept"), t("panel.radio.accept.help", keys("accept")), {
+        enabled = function() return call.stage == "offered" end, act = emit("key.accept"), closes = true,
+    })
+    row(page, "call_decline", "button", t("panel.radio.decline"), t("panel.radio.decline.help", keys("decline")), {
+        enabled = function() return call.stage ~= nil end, act = emit("key.decline"), closes = true,
+    })
+    setting(page, "callouts")
+    later(page, "radio_backup", t("panel.radio.backup"))
+end
+
 -- reset_hud: puts the parts of the HUD back where they were at first.
 function Rows.pages(reset_hud: () -> ()): Menu.Pages
     table.clear(actions)
@@ -151,8 +167,7 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
     fill_lights(add("lights_page", t("panel.lights"), t("page.lights.help")))
     fill_stop(add("stop_page", t("panel.stop"), t("panel.stop.help")))
     local radio = add("radio_page", t("panel.radio"), t("panel.radio.help"))
-    later(radio, "radio_backup", t("panel.radio.backup"))
-    later(radio, "radio_accept", t("panel.radio.accept"))
+    fill_radio(radio)
     add(Records.ROOT, t("panel.records"), t("panel.records.help")) -- filled by panel_records while it is open
 
     local options = add("settings_page", t("panel.settings"), t("page.settings.help"))
@@ -167,7 +182,7 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
             act = function() Keybinds.next_key(id) end,
         })
     end
-    local elsewhere: { [string]: boolean } = { patrol_car = true, any_car = true, glow = true }
+    local elsewhere: { [string]: boolean } = { patrol_car = true, any_car = true, glow = true, callouts = true }
     for _, s in List do
         if not elsewhere[s.id] then
             setting(options, s.id)

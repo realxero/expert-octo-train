@@ -38,7 +38,7 @@ local screen = {
 }
 
 local got = {}
-for _, name in { "duty.toggle", "key.lights", "key.code3", "key.siren", "key.stop", "car.bring", "key.hazards", "bar.swap", "notice", "key.duty" } do
+for _, name in { "duty.toggle", "key.lights", "key.code3", "key.siren", "key.stop", "car.bring", "key.hazards", "bar.swap", "notice", "key.duty", "call.request", "key.accept", "key.decline" } do
     Events.on(name, function(e) table.insert(got, if name == "notice" then e.id else name) end)
 end
 
@@ -303,6 +303,50 @@ T.test("panel: another screen size", function()
     w, h = 3440, 1440
     run(0.2)
     T.truthy(menu_is_open())
+end)
+
+T.test("panel: a call has its own card, a traffic stop comes first, and the menu closes for a talk", function()
+    fresh()
+    T.equal(sees(Text.t("panel.call")), false)
+    now.call.stage = "offered" run(0.2)
+    T.truthy(sees(Text.t("panel.call")) and sees(Text.t("panel.call.offered", { key = Keybinds.label("accept", now.pad) })))
+    T.truthy(sees(Text.t("panel.on_duty")))
+    now.call.stage = "en_route" run(0.2)
+    T.truthy(sees(Text.t("panel.call.en_route")) and sees(Text.t("panel.on_call")))
+    Events.emit("stop.stage", "parked") run(0.2)
+    T.equal(sees(Text.t("panel.call")), false)
+    T.truthy(sees(Text.t("panel.stage.parked")))
+    Events.emit("stop.stage", nil) run(0.2)
+    now.call.stage = "on_scene" run(0.2)
+    T.truthy(sees(Text.t("panel.call.on_scene")))
+    open()
+    T.truthy(menu_is_open())
+    now.call.talking = true run(0.3)
+    T.equal(menu_is_open(), false)
+    T.truthy(sees(Text.t("panel.call.talking")))
+    open()
+    T.equal(menu_is_open(), false)
+    now.call.stage, now.call.talking = nil, false run(0.2)
+    T.equal(sees(Text.t("panel.call")), false)
+end)
+
+T.test("panel: the radio page asks for a call, takes it and turns it down", function()
+    local function radio_page()
+        fresh()
+        open()
+        for _ = 1, 4 do key("DOWN") end
+        key("RETURN")
+        T.truthy(sees(Text.t("panel.radio.request")))
+    end
+    radio_page() key("RETURN")
+    T.equal(got, { "call.request" })
+    T.equal(menu_is_open(), false)
+    now.call.stage = "offered"
+    radio_page() key("DOWN") key("RETURN")
+    T.equal(got, { "key.accept" })
+    radio_page() key("DOWN") key("DOWN") key("RETURN")
+    T.equal(got, { "key.decline" })
+    now.call.stage = nil
 end)
 
 T.test("panel: talk and menu are never open together", function()

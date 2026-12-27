@@ -24,6 +24,7 @@
 --   stop.stage          "pulling_over", "parked", "chase", "arrest", "transport" or nil: how far the traffic stop is
 --   stop.ended          { warned: boolean, citations: { { id: string, fine: number } } }: you let a driver go
 --   stop.booked         { charges: { string } }: the driver was arrested and is at the station
+--   case.closed         CaseFile.Closed: citations or an arrest went on record and go to court
 --   call.request        the player asks dispatch for a call now
 --   backup.request      somebody wants another unit: the menu, the key or a chase
 --   backup.dismiss      all units can go

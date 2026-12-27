@@ -6,6 +6,7 @@
 -- The stop itself never waits for the records and never fails because of them: without them it goes on as before.
 local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Store = require("lfr/core/store")
 local Native = require("lfr/world/native")
@@ -30,11 +31,16 @@ export type Known = {
     returned: { car: string, registration: string, insurance: string }?, -- what came back when you ran the plate of that car
 }
 
-type Book = typeof(Records.new(Store, vise.time.now, math.random))
+export type Book = typeof(Records.new(Store, vise.time.now, math.random))
 -- The car of this stop before you have talked: nothing is written yet, but its plate can be checked.
 type Ahead = { case: Talk.Case, known: Known, model: string, car: string, parked: boolean, made_up: string? }
 -- A car as the records have it, or as they will.
 export type Car = { id: string?, plate: string, owner_name: string?, registration: string, insurance: string, stolen: string }
+-- What goes to court. proof: how you know of each offense, as court/court names it. checks: with what the tests and searches found
+export type Closed = {
+    person: string, name: string, citations: { { id: string, fine: number } }, charges: { string },
+    proof: { [string]: { string } }, checks: Checks.Checks?,
+}
 type Open = { stop: string, case: Talk.Case, person: string, car: string? }
 
 local book: Book? = nil
@@ -278,6 +284,12 @@ end
 
 export type Contact = { person: string, stop: string }
 
+local function to_court(c: Closed)
+    if #c.citations + #c.charges > 0 then
+        Events.emit("case.closed", c)
+    end
+end
+
 -- Somebody you dealt with at a callout, on foot. It goes on record at once, so open and close it in the same tick: the
 -- records know one contact at a time. nil: not recorded.
 function CaseFile.open_contact(p: Types.Person): Contact?
@@ -306,6 +318,15 @@ function CaseFile.close_contact(c: Contact, citations: { { id: string, fine: num
     local ok, saved, why = pcall(b.finish, c.stop, o, completed)
     if not ok or not saved then
         Log.info("records: contact not closed: " .. tostring(if ok then why else saved))
+        return
+    end
+    local p = b.getPerson(c.person)
+    local proof: { [string]: { string } } = {}
+    for _, x in citations do
+        proof[x.id] = { "witness", "admission" } -- in every scene with an offense both of them say so
+    end
+    if p ~= nil then
+        to_court({ person = p.id, name = p.name, citations = citations, charges = {}, proof = proof, checks = nil })
     end
 end
 
@@ -335,10 +356,22 @@ function CaseFile.close(case: Talk.Case, completed: boolean)
         return
     end
     open = nil
-    local ok, saved, why = pcall(b.finish, o.stop, outcome(case), completed)
+    local result = outcome(case)
+    local p = b.getPerson(o.person)
+    local warrant = if case.booked and p ~= nil and p.warrant.status == "active" then p.warrant else nil
+    if warrant ~= nil then
+        result.warrant_arrest = b.setWarrant(o.person, warrant) -- the records want it confirmed during this stop
+    end
+    local ok, saved, why = pcall(b.finish, o.stop, result, completed)
     if not ok or not saved then
         Log.info("records: not closed: " .. tostring(if ok then why else saved))
+        return
     end
+    if warrant ~= nil then
+        b.setWarrant(o.person, { status = "cleared", reference = warrant.reference })
+    end
+    to_court({ person = o.person, name = case.person.name, citations = result.citations, charges = result.charges, proof = case.proof,
+        checks = case.checks })
 end
 
 return CaseFile

@@ -140,7 +140,7 @@ local function answer(j: Job)
     elseif p ~= nil then
         Lookup.person = p
         if j.case ~= nil and j.case == current then
-            Talk.checked(j.case, "name", { p.license })
+            Talk.checked(j.case, "name", { p.license, "warrant." .. p.warrant })
         end
         parts = answer_name(p)
     end

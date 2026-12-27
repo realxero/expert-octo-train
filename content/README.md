@@ -14,5 +14,6 @@ The offenses, the driver personalities, the lines spoken at a traffic stop, what
 - `requires` in a line and `situation_modifiers` are for later steps: they are checked here, but the game does not get them.
 - A callout in `callouts.json` can be played once it has a row in `callout-scenes.json`: what each person says for each outcome, and what the officer knows after hearing everybody. The kind of place needs rows in `scripts/lib/lfr/data/callout_places.luau` too. The others wait. What lies or stands there besides the people is in `scripts/lib/lfr/data/callout_things.luau`.
 - `evidence.json` has what drivers have had or carry, how often they show it, agree or refuse, and what is said at tests and searches. After a change run `python3 -I tests/evidence-content.py` too: the tests have a copy.
+- `court.json` has how strong each kind of evidence is, the odds, the sentences and what the court says. After a change raise `rules_version` and run `python3 -I tests/court-content.py`, which writes `scripts/lib/lfr/court/data.luau`. The codes of the offenses are in the save file: never change or reuse one.
 - `radio-lines.json` may use `{unit}`, `{plate}`, `{location}` and `{offense}`.
 - The statute references are not checked against the law. They stay here and do not go into the game.

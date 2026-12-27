@@ -1073,6 +1073,56 @@ T.test("arrest: the next time you see on file that they were arrested", function
     CaseFile.close(case, true)
 end)
 
+-- to court -----------------------------------------------------------------------------------------------------------------
+
+local closed = {}
+Events.on("case.closed", function(c) table.insert(closed, c) end)
+
+T.test("court: a citation goes there with how you know of it: seen, or measured, and seen as well when they still race", function()
+    for i, x in { { 29, "observation" }, { 5, "measurement", 60, 35 }, { 30, "measurement", 66, 35, "observation" } } do
+        no_records(); clean_driver(); key(); run(4)
+        local of = Radar.of
+        if x[3] then Radar.of = function() return { car = CAR, mph = x[3], limit = x[4], line = x[4], over = true, at = 0 } end end
+        new_driver(); things[CAR].v = x[1]; key(); Radar.of = of
+        run(12); walk_up(); prompt.press(); run(0.2)
+        table.clear(closed)
+        if i == 1 then pick("reason for the stop"); pick("Speeding") end
+        pick("Write a citation"); pick("Speeding"); pick("Let the driver go")
+        T.equal(#closed, 1); T.equal(closed[1].citations[1].id, "lfr.offense.speeding"); T.equal(closed[1].charges, {})
+        T.equal(closed[1].proof["lfr.offense.speeding"], { x[2], x[5] })
+        T.equal(closed[1].person, people()[1].id); T.equal(closed[1].name, people()[1].name)
+        run(4)
+    end
+end)
+
+T.test("court: a warning or nothing does not go there, an arrest does once they are booked, with the check as evidence", function()
+    table.clear(closed)
+    clean_driver(); pick("Give a warning"); pick("Let the driver go"); run(4)
+    cuffed(); key(); key(); run(5)
+    T.equal(closed, {})
+    aboard(); drive_to(Places.list[1].x, Places.list[1].y); step_up(); prompt.press(); run(3)
+    T.equal(#closed, 1); T.equal(closed[1].charges, { SUSPENDED }); T.equal(closed[1].proof[SUSPENDED], { "record" })
+end)
+
+T.test("court: a warrant comes back with the name, is enough for an arrest, and is served by the booking", function()
+    no_records()
+    local make = Person.make
+    Person.make = function() return make(function() return 0.999999 end) end
+    new_driver(); key(); run(8); walk_up(); prompt.press(); run(0.2)
+    Person.make = make
+    CaseFile.book().setWarrant(people()[1].id, { status = "active", reference = "c-000000007" })
+    pick("license and registration"); T.equal(row("Arrest the driver").enabled, false)
+    run_name(); T.equal(shown["talk.can_arrest"].offense, "Active warrant")
+    table.clear(closed)
+    pick("Arrest the driver"); pick("Active warrant"); run(1)
+    step_up(); prompt.press(); run(0.5); get_behind_wheel(); run(2)
+    drive_to(Places.list[1].x, Places.list[1].y); step_up(); prompt.press(); run(3)
+    T.equal(told[#told], "arrest.booked"); T.equal(shown["arrest.booked"].charges, "Active warrant")
+    local p = people()[1]
+    T.equal(p.warrant, { status = "cleared", reference = "c-000000007" })
+    T.equal(p.history[1].outcome.warrant_arrest, true); T.equal(p.history[1].outcome.charges, {}); T.equal(closed, {})
+end)
+
 -- the animation of the cuffing --------------------------------------------------------------------------------------------
 
 local function pressed(setup) -- the game has the clips, and CUFF was just pressed

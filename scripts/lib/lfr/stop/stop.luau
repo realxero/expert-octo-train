@@ -43,6 +43,7 @@ local Stop: Types.Module = { name = "stop" }
 local MPH = 2.23694
 local SPEEDING_MPH = 85 -- too fast on any road there is; for a car the radar has no limit for
 local SPEEDING = "lfr.offense.speeding"
+local PACE_MPH = 10 -- so far above the limit you see it yourself, without the radar
 local TALK_M = 5
 local RESIST = "lfr.offense.resist_nonviolent" -- for somebody who ran, when nothing else could be made out
 local WALK_BACK_S = 60 -- to get to somebody who gave up far from you
@@ -259,6 +260,7 @@ local function begin(me: string)
         return
     end
     local mph = math.floor(Driving.speed(found.car) * MPH + 0.5)
+    local pace = mph -- of the car in front of you, now
     local reading = Radar.of(found.car)
     local limit = if reading ~= nil and reading.over then reading.limit else nil
     if reading ~= nil and limit ~= nil then
@@ -273,6 +275,12 @@ local function begin(me: string)
     Plates.ask(taken.car)
     local who = Known.of(taken.driver, taken.driver_model, taken.car_model)
     local case = Talk.new_case(who.person, if limit ~= nil or mph >= SPEEDING_MPH then { SPEEDING } else {})
+    if limit ~= nil then
+        Talk.prove(case, SPEEDING, "measurement")
+    end
+    if pace >= (if limit ~= nil then limit + PACE_MPH else SPEEDING_MPH) then
+        Talk.prove(case, SPEEDING, "observation")
+    end
     case.on_meet = function()
         CaseFile.meet(case, who, taken.car_model, Plates.of(taken.car))
     end
@@ -415,8 +423,8 @@ local function offer_talk(s: Current, me: string, far: number?, dt: number)
     end, function() return Window.spot(s.taken.car, s.taken.driver, s.taken.car_model) end)
 end
 
-local function names_of(ids: { string }): string
-    local names = {}
+local function names_of(ids: { string }, wanted: boolean?): string
+    local names = if wanted then { t("talk.warrant") } else {}
     for _, id in ids do
         local offense = Person.offense(id)
         table.insert(names, if offense ~= nil then offense.name else id)
@@ -425,8 +433,8 @@ local function names_of(ids: { string }): string
 end
 
 local function booked(s: Current, c: Custody.Custody)
-    s.case.charges = c.charges
-    finish("arrest.booked", { name = c.name, charges = names_of(c.charges) }, nil, true)
+    s.case.charges, s.case.booked = c.charges, true
+    finish("arrest.booked", { name = c.name, charges = names_of(c.charges, s.case.wanted) }, nil, true)
     Events.emit("stop.booked", { charges = c.charges })
 end
 

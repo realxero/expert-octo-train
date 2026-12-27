@@ -58,6 +58,7 @@ Runner.add(require("lfr/stop/stop"))
 Runner.add(require("lfr/stop/lookup"))
 Runner.add(require("lfr/calls/calls"))
 Runner.add(require("lfr/backup/backup"))
+Runner.add(require("lfr/court/office")) -- after the stop and the calls, whose cases it gets
 Runner.add(require("lfr/ui/f4_menu"))
 Runner.add(Panel)
 Runner.add(Cad) -- after the menu, which can open it

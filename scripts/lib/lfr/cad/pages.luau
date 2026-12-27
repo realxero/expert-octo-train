@@ -6,6 +6,8 @@ local Events = require("lfr/core/events")
 local Settings = require("lfr/core/settings")
 local Text = require("lfr/core/text")
 local Agencies = require("lfr/data/agencies")
+local Docket = require("lfr/court/docket")
+local Office = require("lfr/court/office")
 local Schema = require("lfr/records/schema")
 local CaseFile = require("lfr/stop/case_file")
 local Lookup = require("lfr/stop/lookup")
@@ -20,7 +22,7 @@ local Pages = {}
 export type Row = { kind: string, label: string, value: string?, tone: string?, to: string?, act: (() -> ())?, enabled: boolean? }
 export type View = { title: string, rows: { Row } }
 
-Pages.TABS = { "calls", "plate", "name", "history" }
+Pages.TABS = { "calls", "plate", "name", "history", "court" }
 
 -- What the records say, in a word, and how bad it is.
 local WORDS: { [string]: { string } } = {
@@ -46,7 +48,7 @@ local PROBLEMS: { [string]: string } = {
     loading = "cad.records.loading", unreadable = "cad.records.unreadable", stopped = "cad.records.stopped",
 }
 
-type Book = typeof(assert(CaseFile.book()))
+type Book = CaseFile.Book
 
 local function add(rows: { Row }, kind: string, label: string, value: string?, tone: string?)
     table.insert(rows, { kind = kind, label = label, value = value, tone = tone, to = nil, act = nil, enabled = nil })
@@ -239,6 +241,135 @@ local function stop_rows(rows: { Row }, stop: Schema.Stop, latest: boolean)
     end
 end
 
+local OUTCOMES: { [string]: { string } } = { -- good for your case, or bad
+    paid = { "cad.court.paid", "good" }, guilty_plea = { "cad.court.guilty_plea", "good" }, plea_deal = { "cad.court.plea_deal", "warn" },
+    guilty = { "cad.court.guilty", "good" }, not_guilty = { "cad.court.not_guilty", "bad" }, dismissed = { "cad.court.dismissed", "bad" },
+}
+
+local function days(n: number): string
+    return if n == 1 then t("cad.court.for_one") else t("cad.court.for_days", { days = n })
+end
+
+local function hearing(o: Office.Open): string
+    return if o.days == 0 then t("cad.court.today") elseif o.days == 1 then t("cad.court.tomorrow") else t("cad.court.days", { days = o.days })
+end
+
+local function open_link(rows: { Row }, label: string, o: Office.Open)
+    link(rows, label, hearing(o), "case." .. o.view.id)
+end
+
+local function verdict_link(rows: { Row }, label: string, v: Docket.Verdict)
+    local won = 0
+    for _, c in v.charges do
+        won += if OUTCOMES[c.outcome][2] == "bad" then 0 else 1
+    end
+    if #v.charges == 1 then
+        local word = OUTCOMES[v.charges[1].outcome]
+        link(rows, label, t(word[1]), "verdict." .. v.id, word[2])
+    else
+        link(rows, label, t("cad.court.some", { won = won, count = #v.charges }), "verdict." .. v.id,
+            if won == 0 then "bad" elseif won < #v.charges then "warn" else "good")
+    end
+end
+
+local function court_page(): View
+    local rows: { Row } = {}
+    local state = Office.status()
+    if state ~= "ready" then
+        add(rows, "note", t(if state == "loading" then "cad.court.loading" else "cad.court.unreadable"))
+        return { title = t("cad.tab.court"), rows = rows }
+    end
+    add(rows, "head", t("cad.court.open"))
+    local open = Office.open()
+    for _, o in open do
+        open_link(rows, o.name, o)
+    end
+    if #open == 0 then
+        add(rows, "note", t("cad.court.open.none"))
+    end
+    add(rows, "head", t("cad.court.decided"))
+    local verdicts = Office.verdicts()
+    for i = #verdicts, 1, -1 do
+        verdict_link(rows, verdicts[i].name, verdicts[i])
+    end
+    if #verdicts == 0 then
+        add(rows, "note", t("cad.court.decided.none"))
+    end
+    return { title = t("cad.tab.court"), rows = rows }
+end
+
+local function court_case_page(id: string): View
+    local rows: { Row } = {}
+    for _, o in Office.open() do
+        if o.view.id == id then
+            add(rows, "field", t("cad.court.kind"), t(if o.view.source == "arrest" then "cad.court.arrest" else "cad.court.citation"))
+            add(rows, "field", t("cad.court.hearing"), hearing(o))
+            add(rows, "head", t("cad.court.evidence"))
+            for _, c in o.view.charges do
+                local word, tone = "cad.court.evidence.strong", "good"
+                if c.score == 0 then
+                    word, tone = "cad.court.evidence.none", "bad"
+                elseif c.score <= 3 then
+                    word, tone = "cad.court.evidence.thin", "warn"
+                elseif c.score <= 6 then
+                    word = "cad.court.evidence.good"
+                end
+                add(rows, "field", offense(c.offense_id), t(word), tone)
+                if c.excluded then
+                    add(rows, "note", t("cad.court.excluded"))
+                end
+            end
+            return { title = o.name, rows = rows }
+        end
+    end
+    add(rows, "note", t("cad.gone")) -- it was decided meanwhile
+    return { title = t("cad.tab.court"), rows = rows }
+end
+
+local function verdict_page(id: string): View
+    local rows: { Row } = {}
+    for _, v in Office.verdicts() do
+        if v.id == id then
+            if v.warrant then
+                add(rows, "alert", t("cad.court.warrant"))
+            end
+            add(rows, "field", t("cad.court.kind"), t(if v.source == "arrest" then "cad.court.arrest" else "cad.court.citation"))
+            if v.missed then
+                add(rows, "field", t("cad.court.missed"))
+            end
+            for _, c in v.charges do
+                local word = OUTCOMES[c.outcome]
+                add(rows, "head", offense(c.offense), t(word[1]))
+                if c.instead ~= nil then
+                    add(rows, "field", t("cad.court.instead"), offense(c.instead))
+                end
+                if c.fine > 0 then
+                    add(rows, "field", t("cad.court.fine"), t("cad.fine", { fine = c.fine }))
+                end
+                if c.points > 0 then
+                    add(rows, "field", t("cad.court.points"), tostring(c.points))
+                end
+                if c.jail > 0 then
+                    add(rows, "field", t("cad.court.jail"), days(c.jail))
+                end
+                if c.probation > 0 then
+                    add(rows, "field", t("cad.court.probation"), days(c.probation))
+                end
+                if c.suspension > 0 then
+                    add(rows, "field", t("cad.court.suspension"), days(c.suspension))
+                end
+            end
+            add(rows, "head", t("cad.court.note"))
+            for sentence in string.gmatch(v.note, "[^%.!%?]+[%.!%?]+") do
+                add(rows, "note", (string.gsub(sentence, "^%s+", "")))
+            end
+            return { title = v.name, rows = rows }
+        end
+    end
+    add(rows, "note", t("cad.gone"))
+    return { title = t("cad.tab.court"), rows = rows }
+end
+
 local function person_page(book: Book, id: string): View
     local rows: { Row } = {}
     local p = book.getPerson(id)
@@ -250,6 +381,20 @@ local function person_page(book: Book, id: string): View
     add(rows, "field", t("cad.age"), tostring(p.age))
     status(rows, t("cad.license"), p.license)
     status(rows, t("cad.warrant"), "warrant." .. p.warrant.status)
+    add(rows, "field", t("cad.convictions"), tostring(Office.convictions(id)))
+    if Office.in_jail(id) then
+        add(rows, "field", t("cad.in_jail"), t("cad.yes"), "warn")
+    end
+    for _, o in Office.open() do
+        if o.view.person_id == id then
+            open_link(rows, t("cad.court.hearing"), o)
+        end
+    end
+    for _, v in Office.verdicts() do
+        if v.person == id then
+            verdict_link(rows, t("cad.tab.court"), v)
+        end
+    end
     local last = p.history[#p.history]
     local car = if last ~= nil and last.vehicle_id ~= nil then book.getVehicle(last.vehicle_id) else nil
     if car ~= nil then
@@ -278,6 +423,14 @@ function Pages.view(tab: string, path: string?): View
         return calls_page()
     elseif path == nil and tab == "plate" then
         return plate_page()
+    elseif path == nil and tab == "court" then
+        return court_page()
+    end
+    local kind, id = string.match(path or "", "^(%a+)%.(.+)$")
+    if kind == "case" and id ~= nil then
+        return court_case_page(id)
+    elseif kind == "verdict" and id ~= nil then
+        return verdict_page(id)
     end
     local book = CaseFile.book()
     if path == nil and tab == "name" then
@@ -289,7 +442,6 @@ function Pages.view(tab: string, path: string?): View
         add(rows, "note", t(PROBLEMS[why or "loading"]))
         return { title = t("cad.tab.history"), rows = rows }
     end
-    local kind, id = string.match(path or "", "^(%a+)%.(.+)$")
     if kind == "person" and id ~= nil then
         return person_page(book, id)
     elseif kind == "car" and id ~= nil then

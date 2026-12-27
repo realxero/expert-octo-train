@@ -97,6 +97,11 @@ function Checks.found(k: Checks): { string }
     return ids
 end
 
+-- For the court: the same with how each was found.
+function Checks.findings(k: Checks): { Evidence.Finding }
+    return k.case.findings()
+end
+
 -- For stop/chase alone: what makes them more likely to run.
 function Checks.risk(k: Checks): { impaired: boolean, illegal_item: boolean }
     return k.case.risk()

@@ -93,9 +93,9 @@ local function met(name)
     CaseFile.meet(c, known, "0xE", nil)
     return c
 end
-local function go_to(tab) -- 1 calls, 2 plate, 3 name, 4 history, then onto the page
+local function go_to(tab) -- 1 calls, 2 plate, 3 name, 4 history, 5 court, then onto the page
     for _ = 1, 4 do key("BACK") if not is_open() then press() end end
-    for _ = 1, 3 do key("UP") end
+    for _ = 1, 4 do key("UP") end
     for _ = 2, tab do key("DOWN") end
     key("RIGHT")
 end
@@ -206,11 +206,16 @@ T.test("cad: what you did at a stop, down to the fine, and the car they drove", 
     T.truthy(row_is("Ana Test", t("cad.cited") .. "   >"))
     key("RETURN")
     T.truthy(row_is(Offenses[1].name, t("cad.warned")) and row_is(Offenses[2].name, "$120") and row_is(t("cad.stop.latest"), t("cad.let_go")))
-    for _ = 1, 4 do key("DOWN") end
+    for _ = 1, 5 do key("DOWN") end
     key("RETURN")
     T.truthy(row_is(t("cad.owner"), "Ana Test"))
     key("BACK") key("LEFT")
     T.truthy(row_is("Ana Test", t("cad.cited") .. "   >"))
+end)
+
+T.test("cad: the court page is there, also with nothing on it", function()
+    fresh() go_to(5)
+    T.truthy(sees(t("cad.court.loading")) or sees(t("cad.court.open.none")))
 end)
 
 T.test("cad: a full list, newest first, and somebody who has made room meanwhile", function()

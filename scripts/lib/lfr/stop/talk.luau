@@ -36,6 +36,9 @@ export type Case = {
     warned_for: string?, -- the offense the warning was about, nil for a general one
     cited: { { id: string, fine: number } },
     charges: { string }, -- the offenses they were booked for
+    proof: { [string]: { string } }, -- how you know of an offense, for the court: "observation", "record", "measurement"
+    wanted: boolean, -- a check showed a warrant
+    booked: boolean,
     said: number, -- how often you spoke, and how often of these in the friendly tone
     friendly: number,
     again: string?, -- "good" or "bad": they remember you
@@ -64,13 +67,23 @@ local at = 1 -- the row to stand on
 
 function Talk.new_case(person: Types.Person, seen: { string }): Case
     return { person = person, reason = seen[1], chosen = nil, found = table.clone(seen), met = false, papers = false, warned = false,
-        warned_for = nil, cited = {}, charges = {}, said = 0, friendly = 0, again = nil, before = nil, on_meet = nil, on_act = nil,
+        warned_for = nil, cited = {}, charges = {}, proof = {}, wanted = false, booked = false, said = 0, friendly = 0, again = nil, before = nil, on_meet = nil, on_act = nil,
         on_arrest = nil, checks = nil, out = false, on_out = nil, ran = {}, resume = nil, play = nil, acting = false,
         can_calm = nil, on_calm = nil }
 end
 
-local function learn(c: Case, ids: { string })
+-- How you know of an offense. What the tests and searches find has its own, see stop/checks.
+function Talk.prove(c: Case, id: string, how: string)
+    local list = c.proof[id] or {}
+    c.proof[id] = list
+    if table.find(list, how) == nil then
+        table.insert(list, how)
+    end
+end
+
+local function learn(c: Case, ids: { string }, how: string)
     for _, id in ids do
+        Talk.prove(c, id, how)
         if table.find(c.found, id) == nil then
             table.insert(c.found, id)
         end
@@ -160,6 +173,9 @@ local function choose(c: Case, id: string)
     c.chosen = if i == nil or old == id then id else nil
     table.insert(c.found, 1, id)
     c.reason = id
+    if c.proof[id] == nil then -- saying so adds nothing to what the radar measured
+        Talk.prove(c, id, "observation")
+    end
     Log.info("stop: the reason is " .. id)
 end
 
@@ -194,7 +210,7 @@ end
 
 -- What they did in front of you. Added to these charges as far as the records take it.
 function Talk.charge(c: Case, charges: { string }, ids: { string })
-    learn(c, ids)
+    learn(c, ids, "observation")
     for _, id in ids do
         local offense = Person.offense(id)
         if offense ~= nil and offense.arrest and table.find(charges, id) == nil and #charges < room(c) then
@@ -241,7 +257,7 @@ local function arrest(c: Case, offenses: { Types.Offense })
     for _, offense in offenses do
         table.insert(ids, offense.id)
     end
-    say(c, "arrest", offenses[1].name)
+    say(c, "arrest", if offenses[1] ~= nil then offenses[1].name else t("talk.warrant"))
     Talk.close()
     if c.on_arrest ~= nil then
         c.on_arrest(ids)
@@ -275,7 +291,7 @@ local function ask_papers(c: Case)
     for _, says in { if no_license then "license.not_carried" else "", p.registration, if no_insurance then "insurance.no_proof" else "" } do
         local id = Person.proves(says)
         if id ~= nil and not has_worse(c, id) then
-            learn(c, { id })
+            learn(c, { id }, "record")
         end
     end
 end
@@ -285,8 +301,15 @@ function Talk.checked(c: Case, what: string, says: { string })
     c.ran[what] = true
     local new = false
     for _, s in says do
+        if s == "warrant.active" and not c.wanted then
+            c.wanted, new = true, true
+            notice("talk.can_arrest", { offense = t("talk.warrant") })
+        end
         local id = if s == "license.not_carried" or s == "insurance.no_proof" then nil else Person.proves(s) -- on file it is in order
         local offense = Person.offense(id or "")
+        if id ~= nil then
+            Talk.prove(c, id, "record")
+        end
         if id ~= nil and offense ~= nil and table.find(c.found, id) == nil then
             local less = LESS[id]
             local i = table.find(c.found, less or "")
@@ -338,7 +361,7 @@ local function main_rows(c: Case): { Row }
         end },
         { text = t("talk.row.citation"), enabled = #citable(c) > 0, act = function() page, at = "citation", 1 end },
         { text = t("talk.row.checks"), enabled = c.checks ~= nil, act = function() page, at = "checks", 1 end },
-        { text = t("talk.row.arrest"), enabled = c.on_arrest ~= nil and #chargeable(c) > 0,
+        { text = t("talk.row.arrest"), enabled = c.on_arrest ~= nil and (c.wanted or #chargeable(c) > 0),
             act = function() page, at = "arrest", 1 end },
         { text = t("talk.row.radio"), enabled = true, act = function() page, at = "radio", 1 end },
         { text = t(TONE_ROWS[tone]), enabled = true, act = function() tone = tone % #TONES + 1 end },
@@ -373,6 +396,9 @@ end
 local function arrest_rows(c: Case): { Row }
     local rows: { Row } = {}
     local list = chargeable(c)
+    if c.wanted then -- it is served whatever you book them for
+        table.insert(rows, { text = t("talk.warrant"), enabled = true, act = function(x: Case) arrest(x, {}) end })
+    end
     if #list > 1 then
         table.insert(rows, { text = t("talk.row.arrest.all"), enabled = true, act = function(x: Case) arrest(x, list) end })
     end
@@ -490,7 +516,7 @@ end
 function Talk.start(c: Case, done: () -> ()): boolean
     case, finish, page, at, wait = c, done, c.resume or "main", 1, nil
     c.resume = nil
-    learn(c, c.person.visible)
+    learn(c, c.person.visible, "observation")
     local signs: { string }, things: { string } = {}, {}
     if c.checks ~= nil then
         signs, things = Checks.look(c.checks)

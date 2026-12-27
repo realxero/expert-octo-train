@@ -45,6 +45,8 @@
     "scripts/lib/lfr/court/content.luau",
     "scripts/lib/lfr/court/court.luau",
     "scripts/lib/lfr/court/data.luau",
+    "scripts/lib/lfr/court/docket.luau",
+    "scripts/lib/lfr/court/office.luau",
     "scripts/lib/lfr/data/agencies.luau",
     "scripts/lib/lfr/data/backup_officers.luau",
     "scripts/lib/lfr/data/callout_places.luau",

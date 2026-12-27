@@ -44,7 +44,8 @@ local CLIMB_S = 6
 local CLIMB_FLAGS = 1 + 256 -- in the older games 256 leaves the door open. Not known for this one; it is shut for them anyway
 local STILL_MPS = 1
 local STATION_M = 40 -- as far as the prompt for the shift reaches
-local BOOKING_S, BOOKING_MAX_S = 0.5, 3
+local BOOKING_S, STEP_OUT_S = 0.5, 1 -- how long they still stand there: on foot, and after getting out of your car
+local PUT_OUT_S, BOOKING_MAX_S = 5, 7
 local BACK_M = 40 -- somebody set free walks back to their car from this far
 
 export type Custody = {
@@ -62,7 +63,7 @@ export type Custody = {
     spot: CarDoor.Spot?, -- where they wait at the door, seen by the car
     open: number?, -- the door open for them
     opened: number?, -- when that was, in this step
-    climbs: number?, -- when they were told to get in
+    climbs: number?, -- when they were told to get in, or out at the station
     put: number?, -- and when they were put in
     hand: CarDoor.CarDoor?, -- you are doing it, on foot
     used: string?, -- the last car you sat in at the wheel
@@ -152,14 +153,53 @@ local function cuff(c: Custody, me: string)
     end
 end
 
+local function open_door(c: Custody, car: string)
+    local door = DOORS[SEATS[c.seat]].id
+    if CarDoor.open(car, door) then
+        c.open = door
+    end
+end
+
 local function book(c: Custody)
     if (c.step ~= "aboard" and c.step ~= "follows") or Custody.lost(c) then
         return
     end
-    if Native.vehicle(c.taken.driver) ~= nil then
-        put_out(c.taken.driver)
-    end
     go(c, "booking")
+    local car = c.car
+    if car ~= nil and Native.vehicle(c.taken.driver) == car then
+        open_door(c, car)
+    end
+end
+
+-- Out through the door, with their arms held back, and into the station. True when that is done.
+local function booked(c: Custody): boolean
+    local ped, car = c.taken.driver, c.car
+    if Native.vehicle(ped) ~= nil then
+        if c.climbs == nil and c.time >= OPEN_S then
+            c.climbs = c.time
+            if car ~= nil and c.open ~= nil then
+                CarDoor.ensure(car, c.open)
+            end
+            Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", ped, 0, 0)
+            Log.info("arrest: told to get out at the station, arms held back: " .. tostring(Cuffing.keep_arms(ped)))
+        elseif c.time >= PUT_OUT_S and not c.warped then
+            c.warped = true
+            Log.info("arrest: did not get out at the station, putting them out")
+            put_out(ped)
+        end
+        if c.time < BOOKING_MAX_S then
+            return false
+        end
+        end_boarding(c)
+        return true -- the game takes them back, see release
+    end
+    c.put = c.put or c.time
+    if c.time < (c.put :: number) + (if c.climbs ~= nil then STEP_OUT_S else BOOKING_S) then
+        return false
+    end
+    end_boarding(c)
+    Native.delete(ped) -- into the station. Ours since the stop began
+    return true
 end
 
 -- The car you sit in at the wheel, if a prisoner may ride in it.
@@ -225,15 +265,11 @@ local function off_spot(ped: string, car: string, spot: CarDoor.Spot): number
     return math.sqrt((u - spot.x) ^ 2 + (v - spot.y) ^ 2)
 end
 
-local function open_door(c: Custody, car: string)
-    local door = DOORS[SEATS[c.seat]].id
-    if CarDoor.open(car, door) then
-        c.open = door
-    end
-end
-
 local function climb(c: Custody, car: string)
     c.climbs = c.time
+    if c.open ~= nil then
+        CarDoor.ensure(car, c.open)
+    end
     Native.call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", c.taken.driver, car, CLIMB_S * 1000, SEATS[c.seat], 1.0, CLIMB_FLAGS)
     Log.info("arrest: told to climb in, arms held back: " .. tostring(Cuffing.keep_arms(c.taken.driver)))
 end
@@ -444,13 +480,8 @@ function Custody.tick(c: Custody, me: string, far: number, dt: number): string?
         else
             offer_booking(c, me, far, dt)
         end
-    elseif c.step == "booking" and c.time >= BOOKING_S then
-        if Native.vehicle(ped) == nil then
-            Native.delete(ped) -- into the station. Ours since the stop began
-            return "booked"
-        elseif c.time >= BOOKING_MAX_S then
-            return "booked" -- the game takes them back, see release
-        end
+    elseif c.step == "booking" and booked(c) then
+        return "booked"
     end
     return nil
 end

@@ -12,6 +12,7 @@ local Cuffing = require("lfr/stop/cuffing")
 local CarDoor = {}
 
 local OPEN_S, OPEN_RATIO = 6, 0.5 -- walking there and opening it; then it is open far enough
+local SHUT_RATIO = 0.1
 local LET_GO_S = 0.5 -- the gentle way to stop getting in has this long
 local ASIDE_S = 1.6
 local ASIDE_M, WAIT_OUT_M, WAIT_BACK_M = 1.1, 0.7, 1.7 -- where you stand then, and where the prisoner waits: from the door to the back
@@ -45,6 +46,18 @@ end
 function CarDoor.open(car: string, door: number): boolean
     local ok, there = Native.call("VEHICLE::_DOES_VEHICLE_HAVE_DOOR", "h,i32->b", car, door)
     return ok and there == true and Native.call("VEHICLE::SET_VEHICLE_DOOR_OPEN", "h,i32,b,b->", car, door, false, false)
+end
+
+-- A moment after CarDoor.open. In the game on 2026-12-27 a back door told to swing open stayed shut, so then it is opened at once.
+function CarDoor.ensure(car: string, door: number)
+    local ok, ratio = Native.call("VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO", "h,i32->f32", car, door)
+    if not ok or type(ratio) ~= "number" then
+        return
+    end
+    Log.info(string.format("arrest: the door is %.2f open%s", ratio, if ratio < SHUT_RATIO then ", opened at once" else ""))
+    if ratio < SHUT_RATIO then
+        Native.call("VEHICLE::SET_VEHICLE_DOOR_OPEN", "h,i32,b,b->", car, door, false, true)
+    end
 end
 
 function CarDoor.begin(me: string, ped: string, car: string, seat: number, door: number, spot: Spot): CarDoor

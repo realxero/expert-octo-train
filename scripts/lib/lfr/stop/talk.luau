@@ -1,6 +1,7 @@
 --!strict
 -- The talk at the window: the game's own list menu, and what each row does. One talk at a time.
 local Types = require("lfr/core/types")
+local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Text = require("lfr/core/text")
@@ -247,7 +248,7 @@ function Talk.checked(c: Case, what: string, says: { string })
             end
             table.insert(c.found, id)
             new = true
-            if offense.arrest then
+            if offense.arrest and not State.now.custody.on then
                 notice("talk.can_arrest", { offense = offense.name })
             end
         end

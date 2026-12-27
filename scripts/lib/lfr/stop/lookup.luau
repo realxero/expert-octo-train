@@ -55,11 +55,11 @@ function Lookup.hold(person: Types.Person?)
     held = person
 end
 
--- Whose license you have.
+-- Whose license you have. Of somebody under arrest you have it too, whether you asked for it before or not.
 function Lookup.holds(): Types.Person?
     local case = CaseFile.case()
     if case ~= nil then
-        return if case.papers then case.person else nil
+        return if case.papers or State.now.custody.on then case.person else nil
     end
     return held
 end

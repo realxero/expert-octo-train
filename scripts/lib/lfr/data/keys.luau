@@ -20,8 +20,8 @@ local list: { Types.Binding } = {
     { id = "duty", key = "F3", pad = "LB+DPAD_DOWN", ready = true },
     -- step 2: traffic stop
     { id = "stop", key = "Alt+R", pad = "LB+DPAD_UP", ready = true },
-    -- With your gun in hand. Alt+Z: the left hand reaches it, and the game does not use the letter.
-    { id = "order", key = "Alt+Z", pad = "RB+DPAD_UP", ready = true },
+    -- With your gun in hand. The left hand reaches it, and the game does not use the letter. Not Alt+Z: NVIDIA's overlay opens with it.
+    { id = "order", key = "Alt+T", pad = "RB+DPAD_UP", ready = true },
     { id = "computer", key = "Alt+C", pad = nil, ready = false },
     -- L3 is the horn; in a police car on duty it works the lights instead (duty/lights keeps the game off it).
     { id = "lights", key = "Q", pad = "L3", ready = true },
@@ -34,7 +34,7 @@ local list: { Types.Binding } = {
     -- The game's own blinkers are on D-pad left and right, and the light bar follows them. Both sides at once:
     { id = "hazards", key = nil, pad = "double DPAD_DOWN", ready = true },
     -- step 3: arrest
-    { id = "transport", key = "Alt+T", pad = "RB+DPAD_RIGHT", ready = false },
+    { id = "transport", key = nil, pad = "RB+DPAD_RIGHT", ready = false },
     -- step 5: callouts
     { id = "accept", key = "Alt+Y", pad = "LB+DPAD_RIGHT", ready = true },
     { id = "decline", key = "Alt+N", pad = "LB+DPAD_LEFT", ready = true }, -- also gives up a call you took, pressed twice

@@ -50,6 +50,8 @@ local WALK_BACK_S = 60 -- to get to somebody who gave up far from you
 local ORDER_M = 15 -- they hear you shout, with your gun drawn
 local GUN = 4 -- the game's kinds of weapons: anything that shoots
 local CALM_S = 1.5 -- the gun is away this long before they lower their hands
+local RAISE_S = 3 -- they put them up first, whatever you hold meanwhile: the buttons for the order can change your weapon
+local AIM_S = 1 -- your gun is out again this long: hands up again
 local LEFT_M, LEFT_S = 150, 8 -- you drove off without letting them go
 local CHECK_S = 0.25
 local MARK_S = 0.5
@@ -70,6 +72,7 @@ type Current = {
     away: number,
     armed: boolean, -- your gun is in your hand
     calm: number, -- how long it has been away
+    aimed: number, -- how long it has been out
     hinted: boolean, -- you were told what the key does
     seeks: boolean, -- you were told why it drives on
     at_gun: boolean, -- they were ordered out at gunpoint
@@ -195,6 +198,7 @@ local function order()
         Talk.close()
         Prompt.drop(s.prompt)
         Talk.order(s.case, "hands_up")
+        s.calm = -RAISE_S
         Hands.up(s.taken.driver)
         tell("stop.hands_up", { name = who_is(s) })
     end
@@ -204,12 +208,17 @@ end
 local function look_at_gun(s: Current, me: string, far: number?, dt: number)
     local ok, armed = Native.call("WEAPON::IS_PED_ARMED", "h,i32->b", me, GUN)
     s.armed = ok and armed == true and Native.vehicle(me) == nil
-    s.calm = if s.armed then 0 else s.calm + dt
+    s.calm = if s.armed then math.min(s.calm, 0) + dt * (if s.calm < 0 then 1 else 0) else s.calm + dt
+    s.aimed = if s.armed then s.aimed + dt else 0
     if s.armed and not s.hinted and s.outside == nil and far ~= nil and far <= ORDER_M then
         s.hinted = true
         tell("stop.gun", { key = Keybinds.label("order", State.now.pad) })
     elseif s.calm >= CALM_S and not Acting.is_on() and Hands.are_up(s.taken.driver) then
         Hands.down()
+    elseif s.aimed >= AIM_S and s.at_gun and s.outside ~= nil and s.outside.stands and not Hands.are_up(s.taken.driver)
+        and not Acting.is_on() and not Talk.is_on() and s.runs == nil and not s.resists then
+        s.calm = -RAISE_S
+        Hands.up(s.taken.driver)
     end
 end
 
@@ -299,7 +308,7 @@ local function begin(me: string)
         case.reason = case.reason or case.found[1]
     end
     now = { taken = taken, case = case, parked = false, marker = nil, prompt = Prompt.new(), outside = nil, custody = nil, sure = 0,
-        check = CHECK_S, mark = 0, away = 0, armed = false, calm = 0, hinted = false, seeks = false, at_gun = false,
+        check = CHECK_S, mark = 0, away = 0, armed = false, calm = 0, aimed = 0, hinted = false, seeks = false, at_gun = false,
         chase = Chase.new(taken, who.person, who.checks), runs = nil, resists = false, approached = false, out_again = false, hands = false }
     local s = now :: Current
     local ch = s.chase
@@ -478,6 +487,7 @@ local function gets_out(s: Current, dt: number): boolean
     if result == "stands" then
         s.case.out = true
         if s.at_gun then
+            s.calm = -RAISE_S
             Hands.up(s.taken.driver)
         end
         tell(if s.at_gun then "stop.hands_up" else "stop.stepped_out", { name = who_is(s) })

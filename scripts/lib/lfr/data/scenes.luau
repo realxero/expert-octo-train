@@ -4,16 +4,20 @@
 -- (Florinida FR) and taken over for the others. The names and lengths of the clips are from ragetools/vi-data.
 export type Clip = { dict: number, clip: number, from: number? }
 -- walk: what you go to first: "driver", "door" or "trunk" of their car. near: this close to the driver, metres.
--- facing: which way the driver turns: "you", "away" from you, or "along" the car.
+-- out: the driver goes this far out from the side of the car first, metres, to have room or to lean on it.
+-- facing: which way the driver turns: "you", "away" from you, "along" the car, or to the "car" with you right behind.
 export type Step = {
     walk: string,
     near: number?,
+    out: number?,
     facing: string?,
     hands: boolean?, -- the driver holds the hands up
     prop: string?, -- in your right hand
     you: Clip?,
     driver: Clip?, -- only when they stand outside
     seconds: number,
+    again: boolean?, -- your clip starts over when it ends early
+    other: string?, -- the scene to play when this one is not there (only in the first step)
 }
 
 local OFFICER, DRIVER = 0x615E042D, 0xE2C086F4 -- action_ped_00, action_ped_01
@@ -23,6 +27,10 @@ local BREATH, ONE_LEG, WALK_TURN = 0x678251AA, 0xC5BB0F4A, 0x7482FDC8 -- breatha
 local REACH: Clip = { dict = 0xF52FB58A, clip = 0x49F4AC81 } -- single_rf_base
 local REACH_LOW: Clip = { dict = 0x0344EACF, clip = 0x49F4AC81 }
 
+-- The pat-down the game's officers do in the street, scripted@interactive_events@ie_cpdwn@ig2_patdown_tough_male_wall and
+-- @ig6_patdown_tough_female_wall@arrest: idle, 26 s. How far the two stand apart is a guess until it was seen in the game.
+local FRISK_MAN, FRISK_WOMAN, FRISKS, MAN, WOMAN = 0xAE1C83B5, 0x8CB5130C, 0x4F31CC5B, 0x64D80740, 0xBDFF2DB9
+
 local TESTER = "0x1D6A46E6DAD581D1" -- vise-validate: model-hash; prop_am_breathalyser_01a
 local PEN = "0x16DB610BFB31634C" -- vise-validate: model-hash; prop_am_ped_pen_01a
 
@@ -31,21 +39,26 @@ local scenes: { [string]: { Step } } = {
     eye = { { walk = "driver", near = 1.1, facing = "you", prop = PEN, you = { dict = BREATH, clip = OFFICER, from = 0.2 }, seconds = 7 } },
     breath = { { walk = "driver", near = 1.1, facing = "you", prop = TESTER, you = { dict = BREATH, clip = OFFICER },
         driver = { dict = BREATH, clip = DRIVER }, seconds = 18.667 } },
-    walk_turn = { { walk = "driver", near = 2, facing = "along", you = { dict = WALK_TURN, clip = OFFICER },
+    walk_turn = { { walk = "driver", near = 2, out = 1.3, facing = "along", you = { dict = WALK_TURN, clip = OFFICER },
         driver = { dict = WALK_TURN, clip = DRIVER }, seconds = 28.333 } },
     one_leg = { { walk = "driver", near = 1.8, facing = "you", you = { dict = ONE_LEG, clip = OFFICER },
         driver = { dict = ONE_LEG, clip = DRIVER }, seconds = 23.333 } },
-    person = {
-        { walk = "driver", near = 0.8, facing = "away", hands = true, you = REACH, seconds = 3.833 },
-        { walk = "driver", near = 0.8, hands = true, you = REACH_LOW, seconds = 3.4 },
+    person = { { walk = "driver", near = 0.6, out = 0.5, facing = "car", you = { dict = FRISK_MAN, clip = FRISKS },
+        driver = { dict = FRISK_MAN, clip = MAN }, seconds = 12, other = "person_hands" } },
+    person_woman = { { walk = "driver", near = 0.6, out = 0.5, facing = "car", you = { dict = FRISK_WOMAN, clip = FRISKS },
+        driver = { dict = FRISK_WOMAN, clip = WOMAN }, seconds = 12, other = "person_hands" } },
+    -- in the game the reaching clips ended after about 1.5 s
+    person_hands = {
+        { walk = "driver", near = 0.8, facing = "away", hands = true, you = REACH, seconds = 3.833, again = true },
+        { walk = "driver", near = 0.8, hands = true, you = REACH_LOW, seconds = 3.4, again = true },
     },
     prisoner = {
-        { walk = "driver", near = 0.8, facing = "away", you = REACH, seconds = 3.833 },
-        { walk = "driver", near = 0.8, you = REACH_LOW, seconds = 3.4 },
+        { walk = "driver", near = 0.8, facing = "away", you = REACH, seconds = 3.833, again = true },
+        { walk = "driver", near = 0.8, you = REACH_LOW, seconds = 3.4, again = true },
     },
     vehicle = {
-        { walk = "door", you = REACH, seconds = 3.833 },
-        { walk = "trunk", you = REACH_LOW, seconds = 3.4 },
+        { walk = "door", you = REACH, seconds = 3.833, again = true },
+        { walk = "trunk", you = REACH_LOW, seconds = 3.4, again = true },
     },
 }
 

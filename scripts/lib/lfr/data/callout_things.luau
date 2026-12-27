@@ -1,7 +1,8 @@
 --!strict
--- What lies, stands or crawls at a callout besides its people. The hashes are from VISE's catalogs of animals, vehicles and
--- objects (MIT).
---   animal: near the people. object: at the feet of `beside`. crash: two of these cars, one runs into the back of the other.
+-- What lies, stands or crawls at a callout besides its people. The hashes of cars and objects are from VISE's catalogs (MIT),
+-- those of animals are made from the names in ragetools' vi-data. VISE's own name for the alligator, a_c_alligator_01, is not
+-- in the game: it never loaded (Nate's log, 2026-12-27).
+--   animal: near the people. The next model is tried when one does not load. object: at the feet of `beside`. crash: two of these cars, one runs into the back of the other.
 --   only: just when this outcome is the true one, so that what you see fits what they say.
 export type Thing = { kind: "animal" | "object" | "crash", models: { string }, beside: string?, only: string? }
 
@@ -9,7 +10,10 @@ local BAG = "0x54D3A6BA1BF1A5F2" -- vise-validate: model-hash; prop_am_beach_bag
 
 local things: { [string]: { Thing } } = {
     ["lfr.callout.gator_queue"] = {
-        { kind = "animal", models = { "0xE16499EB1B7A6734" } }, -- vise-validate: model-hash; a_c_alligator_01
+        { kind = "animal", models = {
+            "0xD824844D21A18524", "0x2BAC3FDB15AB81A9", "0xCC163C23E5B4C53A", -- vise-validate: model-hash; crr_alligator_american_m_00 to 02
+            "0x4F1EA219DAA1FD01", -- vise-validate: model-hash; crr_crocodile_american_m_00
+        } },
     },
     ["lfr.callout.beach_bag"] = {
         { kind = "object", models = { BAG }, beside = "holder" },

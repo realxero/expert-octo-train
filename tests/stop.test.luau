@@ -1710,3 +1710,19 @@ T.test("lookup: nobody ahead, a plate that is not read, off duty, and forgotten 
     State.now.duty.on = false; Lookup.run("plate", "radio"); T.equal(told[#told], "car.off_duty")
     State.now.duty.on = true
 end)
+
+T.test("lookup: the name of a prisoner whose papers you never asked for", function()
+    local done = carries({ license = "license.suspended" })
+    key(); run(8); walk_up(); prompt.press(); run(0.2); done()
+    pick("Pick the reason"); pick("Reckless driving")
+    Lookup.run("name", "computer"); T.equal(told[#told], "lookup.no_name")
+    pick("Arrest the driver"); pick("Reckless driving"); run(1); step_up(); prompt.press(); run(0.5); get_behind_wheel(); run(2)
+    T.equal(told[#told], "arrest.aboard")
+    local name = people()[1].name
+    table.clear(told)
+    Lookup.run("name", "computer"); run(2)
+    T.equal(Lookup.person.name, name); T.equal(Lookup.person.license, "license.suspended"); T.truthy(has("lfr.offense.suspended_license"))
+    T.equal(table.find(told, "talk.can_arrest"), nil) -- they are under arrest already
+    key(); key(); run(6)
+    T.equal(Lookup.holds(), nil)
+end)

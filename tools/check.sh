@@ -32,6 +32,7 @@ echo "== Game content"
 python3 -I tools/content.py --check || fail=1
 python3 -I tests/callouts-content.py --check || fail=1
 python3 -I tests/evidence-content.py --check || fail=1
+python3 -I tests/court-content.py --check || fail=1
 
 echo "== Words dispatch says"
 python3 -I tools/voice-words.py --check || fail=1

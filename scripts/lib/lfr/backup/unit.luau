@@ -391,7 +391,10 @@ function Unit.tick(u: Unit, me: string?, dt: number): string?
     if me == nil then
         return nil
     end
-    local over = done(u, me, dt)
+    if done(u, me, dt) then -- also when it is still on its way
+        Unit.leave(u)
+        return "done"
+    end
     if u.step == "en_route" then
         local problem = drive(u, t, me, dt)
         if problem ~= nil then
@@ -411,10 +414,6 @@ function Unit.tick(u: Unit, me: string?, dt: number): string?
             return "on_scene"
         end
     elseif u.step == "walking" or u.step == "on_scene" then
-        if over then
-            Unit.leave(u)
-            return "done"
-        end
         local what = nil :: string?
         if u.step == "walking" then
             what = walk(u, t, me, dt)

@@ -421,6 +421,21 @@ T.test("backup: goes back by itself once it is over and you sit in your car, and
     end
 end)
 
+T.test("backup: turns back on its way when it is over before it is there", function()
+    fresh()
+    now.stop.driver = MINE
+    Backup.request()
+    run_until(stage("en_route"), 20)
+    world.wall = true
+    run(1)
+    now.stop.driver, world.car = nil, MINE
+    run(4)
+    T.truthy(was("backup.done"))
+    world.wall = false
+    run(20)
+    clean()
+end)
+
 T.test("backup: does not stand in front of your car, but stays with a stopped driver", function()
     for _, what in { "nothing", "custody", "stop" } do
         arrived()

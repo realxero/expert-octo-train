@@ -3,6 +3,7 @@
 --
 --   out -> stands -> cuffing -> follows <-> boards -> aboard -> booking
 --
+-- When they resist or run (stop/chase) it waits in the step "held", and goes on from `resume`.
 -- The traffic stop (stop/stop) owns the one arrest there is and ends it; `release` gives everything back from any step.
 -- How the prisoner walks and is seated, and the numbers for it, are from Leonida First Responder, after Leonida Dispatch by
 -- Fritix. The game's own way into a car frees both hands for the door (seen in game, 2026-12-27). So you open it for them
@@ -72,6 +73,7 @@ export type Custody = {
     prompt: Prompt.Prompt,
     pair: Cuffing.Pair?, -- the animation of the cuffing
     search: (() -> ())?, -- until they have been searched
+    moment: ((string) -> ())?, -- told "step_out", "cuffing" and "transport" as they begin
 }
 
 local shared = State.now.custody
@@ -115,16 +117,41 @@ local function put_out(ped: string)
     Native.call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", ped)
 end
 
-function Custody.begin(taken: Driving.Taken, name: string, charges: { string }, search: (() -> ())?): Custody
+function Custody.begin(taken: Driving.Taken, name: string, charges: { string }, search: (() -> ())?,
+    moment: ((string) -> ())?): Custody
     local c: Custody = { taken = taken, name = name, charges = charges, step = "out", time = 0, check = 0, warped = false,
         cuffed = false, task = 0, car = nil, seat = 1, spot = nil, open = nil, opened = nil, climbs = nil, put = nil,
-        hand = nil, used = nil, full = nil, at_station = false, prompt = Prompt.new(), pair = nil, search = search }
+        hand = nil, used = nil, full = nil, at_station = false, prompt = Prompt.new(), pair = nil, search = search, moment = moment }
     shared.on = true
     if Native.vehicle(taken.driver) ~= nil then
         local ok = Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", taken.driver, 0, 0)
         Log.info("arrest: told to get out: " .. tostring(ok))
     end
+    if moment ~= nil then
+        moment("step_out")
+    end
     return c
+end
+
+-- They resist or run: nothing goes on until `resume`.
+function Custody.hold(c: Custody)
+    go(c, "held")
+    if c.pair ~= nil then
+        Cuffing.stop(c.pair)
+        c.pair = nil
+    end
+end
+
+-- From next to you, or from their own car, and with the cuffs on if they were.
+function Custody.resume(c: Custody)
+    if c.cuffed then
+        go(c, "follows")
+        return
+    end
+    go(c, "out")
+    if Native.vehicle(c.taken.driver) ~= nil then
+        Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", c.taken.driver, 0, 0)
+    end
 end
 
 -- Every tick, before anything else asks about the prisoner.
@@ -143,13 +170,20 @@ local function put_cuffs(c: Custody)
     Cuffing.load_arms()
     go(c, "follows")
     tell(c, "arrest.cuffed")
+    if c.moment ~= nil then
+        c.moment("transport")
+    end
 end
 
 local function cuff(c: Custody, me: string)
     local pair = c.pair
     if c.step ~= "stands" or Custody.lost(c) then
         return
-    elseif pair ~= nil and Cuffing.start(pair, me) then
+    end
+    if c.moment ~= nil then
+        c.moment("cuffing")
+    end
+    if pair ~= nil and Cuffing.start(pair, me) then
         go(c, "cuffing")
     else
         put_cuffs(c)

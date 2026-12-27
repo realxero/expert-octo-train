@@ -174,6 +174,7 @@ local function snapshot(): Hud.Snapshot?
         stopTitle = if stage == nil and call ~= nil then t("panel.call") else nil,
         stopStage = if stage == nil then call_stage(call) elseif Talk.is_on() then t("panel.stage.talking")
             elseif stage == "parked" then t("panel.stage.parked")
+            elseif stage == "chase" then t("panel.stage.chase")
             elseif stage == "arrest" then t("panel.stage.arrest")
             elseif stage == "transport" then t("panel.stage.transport") else t("panel.stage.pulling_over"),
         radar = radar(),

@@ -238,6 +238,22 @@ def evidence(personality_ids):
             "local data: { [string]: any } = {\n" + body + "}\n\nreturn data\n")
 
 
+def pursuits(personality_ids):
+    """Who runs or resists. lfr/pursuit/content looks at every number when the mod starts, and the tests run it."""
+    data = json.loads(pathlib.Path("content", "pursuits.json").read_text(encoding="utf-8"))
+    for name in ("signs", "lines"):
+        for x in load("pursuits.json", name):
+            need(text(x.get("text_en")) and len(x["text_en"]) <= MAX_LINE, x, f"no text, or longer than {MAX_LINE}")
+    if {p.get("personality_id") for p in data["personalities"]} != personality_ids:
+        errors.append("content/pursuits.json: personalities do not match driver-personalities.json")
+    if errors:
+        return ""
+    body = "".join(f"    {k} = {{\n" + "".join(f"        {value(r)},\n" for r in v) + "    },\n" if isinstance(v, list)
+                   else f"    {k} = {value(v)},\n" for k, v in data.items() if k != "notes")
+    return ("--!strict\n-- Made from content/pursuits.json by tools/content.py. Change that file, not this one.\n"
+            "local data: { [string]: any } = {\n" + body + "}\n\nreturn data\n")
+
+
 made = {"offenses": offenses()}
 made["personalities"], known_ids = personalities()
 made["stop_lines"] = lines(known_ids)
@@ -246,6 +262,7 @@ made["callouts"], calls = callouts(known_ids)
 made["radio_lines"] = radio()
 made["callout_scenes"] = scenes(calls)
 made["evidence"] = evidence(known_ids)
+made["pursuits"] = pursuits(known_ids)
 if not errors:
     files = {f"scripts/lib/lfr/data/{name}.luau": body for name, body in made.items()}
     files["scripts/lib/lfr/records/memory.luau"] = remembered

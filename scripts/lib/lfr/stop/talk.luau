@@ -50,6 +50,8 @@ export type Case = {
     resume: string?, -- the page to open the next talk on
     play: ((scene: string, done: () -> ()) -> ())?, -- acts a test or a search out
     acting: boolean, -- one is being acted out: the list waits
+    can_calm: (() -> boolean)?, -- they look as if they might run, see stop/chase
+    on_calm: (() -> ())?,
 }
 
 local tone = 1
@@ -63,7 +65,8 @@ local at = 1 -- the row to stand on
 function Talk.new_case(person: Types.Person, seen: { string }): Case
     return { person = person, reason = seen[1], chosen = nil, found = table.clone(seen), met = false, papers = false, warned = false,
         warned_for = nil, cited = {}, charges = {}, said = 0, friendly = 0, again = nil, before = nil, on_meet = nil, on_act = nil,
-        on_arrest = nil, checks = nil, out = false, on_out = nil, ran = {}, resume = nil, play = nil, acting = false }
+        on_arrest = nil, checks = nil, out = false, on_out = nil, ran = {}, resume = nil, play = nil, acting = false,
+        can_calm = nil, on_calm = nil }
 end
 
 local function learn(c: Case, ids: { string })
@@ -189,6 +192,18 @@ local function chargeable(c: Case): { Types.Offense }
     return list
 end
 
+-- What they did in front of you. Added to these charges as far as the records take it.
+function Talk.charge(c: Case, charges: { string }, ids: { string })
+    learn(c, ids)
+    for _, id in ids do
+        local offense = Person.offense(id)
+        if offense ~= nil and offense.arrest and table.find(charges, id) == nil and #charges < room(c) then
+            table.insert(charges, id)
+            Log.info("arrest: also for " .. id)
+        end
+    end
+end
+
 -- What the tests and searches brought to light. The answer: what you did not know yet.
 local function learn_checks(c: Case): { Types.Offense }
     local new: { Types.Offense } = {}
@@ -307,7 +322,7 @@ type Row = { text: string, enabled: boolean, act: (Case) -> () }
 
 local function main_rows(c: Case): { Row }
     local reason = Person.offense(c.reason or "")
-    return {
+    local rows: { Row } = {
         { text = t("talk.row.papers"), enabled = not c.papers, act = ask_papers },
         { text = t("talk.row.question"), enabled = true, act = function(x: Case) say(x, "questioning") end },
         { text = if reason ~= nil then t("talk.row.reason", { offense = reason.name }) else t("talk.row.reason.none"), enabled = true,
@@ -336,6 +351,11 @@ local function main_rows(c: Case): { Row }
             end
         end },
     }
+    local calm = c.on_calm
+    if calm ~= nil and c.can_calm ~= nil and c.can_calm() then
+        table.insert(rows, #rows, { text = t("chase.row.calm"), enabled = true, act = function() calm() end })
+    end
+    return rows
 end
 
 local function citation_rows(c: Case): { Row }
@@ -456,6 +476,16 @@ function Talk.is_on(): boolean
     return case ~= nil
 end
 
+-- They are on record from now on.
+function Talk.meet(c: Case)
+    if not c.met then
+        c.met = true
+        if c.on_meet ~= nil then
+            c.on_meet()
+        end
+    end
+end
+
 -- done: called once when you let the driver go. False when the game did not open the list.
 function Talk.start(c: Case, done: () -> ()): boolean
     case, finish, page, at, wait = c, done, c.resume or "main", 1, nil
@@ -471,10 +501,7 @@ function Talk.start(c: Case, done: () -> ()): boolean
         return false
     end
     if not c.met then
-        c.met = true
-        if c.on_meet ~= nil then
-            c.on_meet()
-        end
+        Talk.meet(c)
         say(c, if c.again ~= nil then "repeat_encounter" else "approach")
         local names = {}
         for _, id in c.person.visible do

@@ -93,6 +93,35 @@ local function lock(car: string)
     Driving.handbrake(car, true)
 end
 
+-- It stands, for good.
+function Driving.lock(t: Taken)
+    lock(t.car)
+end
+
+-- Runs from you as fast as mps. Mission 8, its driving style and that it is given your car, or you on foot, are from Florinida
+-- FR by ItsMK1 (GPL-3.0), where drivers fled like that in the game.
+local ESCAPE, ESCAPE_STYLE = 8, 0x00100014
+
+function Driving.flee(t: Taken, me: string, mps: number): boolean
+    t.pull, t.braked = nil, false
+    Driving.handbrake(t.car, false)
+    Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
+    Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
+    obey(t.driver, true)
+    local mine = Native.vehicle(me)
+    if mine ~= nil and mine ~= t.car then
+        return (Native.call("TASK::TASK_VEHICLE_MISSION", "h,h,h,i32,f32,u32,f32,f32,b->", t.driver, t.car, mine, ESCAPE, mps,
+            ESCAPE_STYLE, -1.0, -1.0, true))
+    end
+    return (Native.call("TASK::TASK_VEHICLE_MISSION_PED_TARGET", "h,h,h,i32,f32,u32,f32,f32,b->", t.driver, t.car, me, ESCAPE, mps,
+        ESCAPE_STYLE, -1.0, -1.0, true))
+end
+
+-- Brakes from whatever speed, within a length that fits it.
+function Driving.halt(t: Taken)
+    Native.call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", t.car, math.clamp(Driving.speed(t.car) * 1.6, 5, 45), 5, false, false)
+end
+
 local function brake(t: Taken)
     t.braked = true
     Native.call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", t.car, 10.0, 5, false, false)

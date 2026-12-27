@@ -23,6 +23,7 @@ local Records = require("lfr/records/records")
 local Store = require("lfr/core/store")
 local Checks = require("lfr/stop/checks")
 local Data = require("lfr/data/evidence")
+local Chase = require("lfr/stop/chase")
 
 local ME, MINE, CAR, DRIVER, OTHER, OTHER_DRIVER = T.handle(1), T.handle(2), T.handle(3), T.handle(4), T.handle(5), T.handle(6)
 local THING = T.handle(99) -- made by us, in your hand
@@ -244,6 +245,7 @@ Checks.random = function()
 end
 local new_checks = Checks.new
 Checks.new = function(personality) drawn = 0; return new_checks(personality) end
+Chase.random = function() return 0.999 end -- nobody runs here, see chase.test
 Stop.start()
 Lookup.start()
 

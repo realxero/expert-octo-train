@@ -2,13 +2,13 @@
 
 The offenses, the driver personalities, the lines spoken at a traffic stop, what comes up at sobriety tests and searches, and the callouts with their radio. Edit these files, not the Luau ones made from them:
 
-    python3 -I tools/content.py          # writes scripts/lib/lfr/data/{offenses,personalities,stop_lines,callouts,radio_lines,callout_scenes,evidence}.luau
+    python3 -I tools/content.py          # writes scripts/lib/lfr/data/{offenses,personalities,stop_lines,callouts,radio_lines,callout_scenes,evidence,pursuits}.luau
     python3 -I tools/content.py --check  # what CI runs: the content is sound and the Luau files are up to date
 
 - **IDs are permanent.** Code and, later, saved records point at them. Never rename one or use it again for something else. Text, numbers and the count of rows may change freely.
 - A line belongs to a `speaker` (`driver` or `officer`) and a `stage`. The mod asks for a stage by name, so lines for a stage it does not know yet do no harm.
 - `{offense}` in a line becomes the name of the offense in question. A line with it is only used when there is one.
-- `flee_chance`, `resist_chance` and `honesty` are carried over but not used yet: every driver stops.
+- `flee_chance` and `resist_chance` of the personalities are not used: who runs or resists, how often and for how long is in `pursuits.json`. After a change run `python3 -I tests/pursuit-content.py` too: the tests have a copy. `honesty` is not used yet.
 - `memory` becomes `scripts/lib/lfr/records/memory.luau`: how a stop changes the way a driver meets you again. `arrest` counts once they are booked. `rude_stop` waits for a way to be rude.
 - A line of the stage `lying` needs a `topic`: `presence` (I was not there), `paperwork`, `payment`, `property` (not mine), `vehicle` (somebody else's car), or `general`, which fits any question. The mod only picks one that fits what was asked. No driver lies yet.
 - `requires` in a line and `situation_modifiers` are for later steps: they are checked here, but the game does not get them.

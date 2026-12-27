@@ -73,9 +73,14 @@ end
 
 -- "requested", "en_route" or "on_scene": how far the one is that got furthest.
 local function update()
-    local rank = { making = 1, en_route = 2, stopping = 2, getting_out = 2, on_scene = 3 } :: { [string]: number }
+    local rank = { making = 1, en_route = 2, stopping = 2, getting_out = 2, boarding = 2, on_scene = 3 } :: { [string]: number }
     local best, n = 0, 0
+    table.clear(shared.officers)
     for _, s in sent do
+        local officer = Unit.officer(s.unit)
+        if officer ~= nil then
+            table.insert(shared.officers, officer)
+        end
         local r = rank[s.unit.step]
         if r ~= nil then
             n += 1

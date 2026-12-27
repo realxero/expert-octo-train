@@ -97,6 +97,11 @@ function Checks.found(k: Checks): { string }
     return ids
 end
 
+-- For stop/chase alone: what makes them more likely to run.
+function Checks.risk(k: Checks): { impaired: boolean, illegal_item: boolean }
+    return k.case.risk()
+end
+
 -- For the log. Nothing in it that you have not found.
 function Checks.summary(k: Checks): string
     return k.case.summary()

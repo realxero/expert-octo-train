@@ -21,7 +21,7 @@
 --   notice              { topic: string, id: string, values: table?, slow: boolean? }: show this line of text, slow = give time to read
 --   speech              { title: string, body: string }: what somebody says, as it is.
 --                       voice/voice adds voices: { [number]: Spoken }, for each line of body that somebody is heard saying
---   stop.stage          "pulling_over", "parked", "arrest", "transport" or nil: how far the traffic stop is
+--   stop.stage          "pulling_over", "parked", "chase", "arrest", "transport" or nil: how far the traffic stop is
 --   stop.ended          { warned: boolean, citations: { { id: string, fine: number } } }: you let a driver go
 --   stop.booked         { charges: { string } }: the driver was arrested and is at the station
 --   call.request        the player asks dispatch for a call now

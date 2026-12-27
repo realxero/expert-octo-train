@@ -62,7 +62,7 @@ local DATA={
         {["id"]="medium",["weight"]=0.22,["vehicle_seconds"]={29,55},["foot_seconds"]={13,24}},
         {["id"]="long",["weight"]=0.06,["vehicle_seconds"]={56,85},["foot_seconds"]={25,40}},
     },
-    behavior={["risk_chance"]=0.18,["bail_chance"]=0.2,["hide_chance"]=0.15,["initial_delay_min"]=4,["initial_delay_max"]=7,["resistance_compliance_seconds"]=6,["stop_speed"]=1.0,["bail_damage"]=0.78,["lost_distance"]=90,["lost_visibility_seconds"]=7,["risk_relative_speed"]=3,["risk_distance"]=35,["stationary_seconds"]=3,["invalid_frame_grace_seconds"]=5},
+    behavior={["risk_chance"]=0.18,["bail_chance"]=0.2,["hide_chance"]=0.15,["initial_delay_min"]=4,["initial_delay_max"]=7,["resistance_compliance_seconds"]=6,["stop_speed"]=1.0,["bail_damage"]=0.78,["lost_distance"]=90,["lost_visibility_seconds"]=7,["risk_relative_speed"]=3,["risk_distance"]=35,["stationary_seconds"]=5,["invalid_frame_grace_seconds"]=5},
     state_limits={["pending"]=14,["resisting"]=15,["vehicle_fleeing"]=90,["vehicle_slowing"]=18,["vehicle_stopped"]=12,["vehicle_bailing"]=14,["foot_running"]=45,["foot_tiring"]=8,["foot_hiding"]=15,["foot_giving_up"]=12},
     max_chase_seconds=160,
     offense_ids={["vehicle_flight"]="lfr.offense.fleeing",["obstruction"]="lfr.offense.resist_nonviolent"},

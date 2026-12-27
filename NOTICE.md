@@ -72,6 +72,10 @@ Added with the backup:
 
 - how a unit looks for a start on roads out of your sight (`backup/roads.luau`), the orders to its driver, how an arriving car is braked, and lights without the siren at the scene (`backup/unit.luau`) follow Florinida FR by ItsMK1 and contributors (GPL-3.0), rewritten in Luau
 
+Added with the chases:
+
+- how a driver flees by car and on foot, when they are told again (`stop/driving.luau`, `stop/chase.luau`) and how a unit of the backup chases a car (`backup/unit.luau`) follow Florinida FR by ItsMK1 and contributors (GPL-3.0), rewritten in Luau
+
 The siren recordings that VIbrant ships are not included, see `scripts/lfr/sirens/README.md`.
 
 Some station positions are from the GTA VI Landmarks Data by [gtadb.org](https://map.gtadb.org) and contributors (CC BY 4.0), by way of Kerosene.

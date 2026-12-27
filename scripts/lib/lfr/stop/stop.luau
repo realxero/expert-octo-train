@@ -70,6 +70,7 @@ type Current = {
     armed: boolean, -- your gun is in your hand
     calm: number, -- how long it has been away
     hinted: boolean, -- you were told what the key does
+    seeks: boolean, -- you were told why it drives on
     at_gun: boolean, -- they were ordered out at gunpoint
     chase: Chase.Chase?, -- what they are up to. nil: they do as you say
     runs: string?, -- "vehicle" or "foot" while they do
@@ -290,7 +291,7 @@ local function begin(me: string)
         case.reason = case.reason or case.found[1]
     end
     now = { taken = taken, case = case, parked = false, marker = nil, prompt = Prompt.new(), outside = nil, custody = nil, sure = 0,
-        check = CHECK_S, mark = 0, away = 0, armed = false, calm = 0, hinted = false, at_gun = false,
+        check = CHECK_S, mark = 0, away = 0, armed = false, calm = 0, hinted = false, seeks = false, at_gun = false,
         chase = Chase.new(taken, who.person, who.checks), runs = nil, resists = false, approached = false, out_again = false, hands = false }
     local s = now :: Current
     local ch = s.chase
@@ -717,6 +718,9 @@ function Stop.tick(dt: number)
         tell("stop.parked")
     elseif result == "failed" then
         finish("stop.failed")
+    elseif not s.seeks and Driving.seeks(s.taken) then
+        s.seeks = true
+        tell("stop.seeks")
     end
 end
 

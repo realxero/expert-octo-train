@@ -50,7 +50,7 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 
 ## Traffic stop
 
-1. On duty and at the wheel, get right behind a car, closer than 150 feet, and press Alt+R. A blue marker shows which car it is. It drives to the right and stops.
+1. On duty and at the wheel, get right behind a car, closer than 150 feet, and press Alt+R. A blue marker shows which car it is. It drives to the right and stops. In a crossing, in a turn or at a red light it first drives on to the next place at the side of the road (new, not tried in the game yet).
 2. Get out, walk up to the driver, who lowers the window, and press TALK. On a truck the button is outside the driver's door, within reach from the road (new, not tried in the game yet). In the list you ask for the papers, ask what happened, pick the reason for the stop, such as speeding or reckless driving, give a warning, write a citation for that reason or for anything you found, open the sobriety tests and searches, and choose your tone.
 3. *Let the driver go* ends the stop. Alt+R does so at any moment, and so do the end of your shift and driving far away.
 

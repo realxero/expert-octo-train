@@ -64,6 +64,7 @@ Native.position = function(h)
 end
 Native.let_go = function(h) things[h].mission = false; table.insert(calls, { "let_go", h }) end
 Nearby.vehicles = function() local out = {} for h, o in things do if o.fx and h ~= MINE then table.insert(out, h) end end return out end
+local SEAT_DOOR = { [0] = 2, [1] = 1, [2] = 3 } -- how this game counts the doors
 Native.call = function(name, _, ...)
     local a = { ... }
     table.insert(calls, { name, ... })
@@ -88,7 +89,7 @@ Native.call = function(name, _, ...)
     elseif name == "TASK::STOP_ANIM_TASK" then if o.clip == a[3] then o.clip = nil end; if o.arms == a[3] then o.arms = nil end
     elseif name == "VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO" then return true, if o.door == a[2] then 1 else 0
     elseif name == "TASK::CLEAR_PED_TASKS_IMMEDIATELY" then if o.entering then get_out(a[1]); o.entering = nil end
-    elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then return true, o.clip == a[3]
+    elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then return true, o.clip == a[3] or o.arms == a[3]
     elseif name == "TASK::_CUFF_PED" then o.pose = true
     elseif name == "TASK::UNCUFF_PED" then o.pose = nil
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, o.v
@@ -122,11 +123,11 @@ Native.call = function(name, _, ...)
     elseif name == "VEHICLE::SET_VEHICLE_DOOR_SHUT" then if o.door == a[2] then o.door = nil end
     elseif name == "TASK::TASK_ENTER_VEHICLE" then o.after = nil
         if a[1] == ME then
-            if not o.barred then things[a[2]].door = a[4] + 1 end
+            if not o.barred then things[a[2]].door = things[ME].other_door or SEAT_DOOR[a[4]] end
             if o.eager then get_in(ME, a[2], a[4]); o.entering = true end
             return true
         end
-        T.truthy(not o.cuffs or things[a[2]].door == a[4] + 1 or things[a[2]].doorless, "opens the door with cuffs on")
+        T.truthy(not o.cuffs or things[a[2]].door == SEAT_DOOR[a[4]] or things[a[2]].door == things[ME].other_door or things[a[2]].doorless, "opens the door with cuffs on")
         if not o.clumsy then get_in(a[1], a[2], a[4]) end
     elseif name == "PED::SET_PED_INTO_VEHICLE" then if not (o.unseatable and a[3] == 1) then get_in(a[1], a[2], a[3]) end
     elseif name == "VEHICLE::IS_VEHICLE_SEAT_FREE" then return true, a[2] < (o.places or 3) and (o.riders or {})[a[2]] == nil
@@ -804,7 +805,7 @@ T.test("arrest: out of the car, cuffed, into yours, booked at a station, and on 
     T.truthy(prompt.gone)
     things[MINE].v = 0; step_up()
     T.truthy(not prompt.gone); prompt.press(); run(0.5)
-    T.equal(things[DRIVER].seat, MINE); T.equal(things[MINE].door, 2) -- the door first
+    T.equal(things[DRIVER].seat, MINE); T.equal(things[MINE].door, 1) -- the door first
     run(0.8); T.equal(things[DRIVER].seat, nil); run(1.7)
     T.equal(things[MINE].door, nil); T.equal(things[DRIVER], nil); T.equal(count("delete"), 1)
     T.equal(told[#told], "arrest.booked"); T.equal(booked[#booked], { SUSPENDED })
@@ -850,15 +851,15 @@ T.test("arrest: they walk to the door, it opens for them and shuts again, and th
     for _, bones in { false, -0.9, 0.9 } do -- the last is on the wrong side: not believed
         cuffed(function() things[MINE].bones = bones or nil end); get_behind_wheel(); run(0.4)
         local them, car = things[DRIVER], things[MINE]
-        T.equal(them.seat, nil); T.equal(car.door, 2); T.equal(them.pose, true)
+        T.equal(them.seat, nil); T.equal(car.door, 1); T.equal(them.pose, true)
         T.truthy(math.abs(them.x - car.x - (if bones == -0.9 then -1.7 else -1.9)) < 0.001)
         run(1.4); T.equal(car.riders[1], DRIVER); T.equal(car.door, nil); T.equal(them.cuffs, true); T.equal(them.pose, true)
         key(); key(); run(1); free()
     end
-    cuffed(); get_behind_wheel(); run(0.4); T.equal(things[MINE].door, 2)
+    cuffed(); get_behind_wheel(); run(0.4); T.equal(things[MINE].door, 1)
     things[ME].seat = nil; things[MINE].driver = nil; run(0.4) -- you get out again meanwhile
     T.equal(things[MINE].door, nil); T.equal(things[DRIVER].seat, nil)
-    get_behind_wheel(); run(0.4); T.equal(things[MINE].door, 2); key(); key(); run(20); free()
+    get_behind_wheel(); run(0.4); T.equal(things[MINE].door, 1); key(); key(); run(20); free()
     aboard(function() things[MINE].stiff = true end); T.equal(things[MINE].riders[1], DRIVER) -- a door that does not swing by itself
     key(); key(); run(1); free()
     aboard(function() things[MINE].doorless = true end); T.equal(things[MINE].riders[1], DRIVER)
@@ -880,14 +881,15 @@ T.test("arrest: you open the back door, they climb in with their arms held back,
     at_back_door(); T.truthy(not prompt.gone)
     local them, car, me = things[DRIVER], things[MINE], things[ME]
     prompt.press(); T.truthy(prompt.gone); T.equal(them.seat, nil)
-    run(1); T.equal(car.door, 2); T.equal(them.seat, nil); T.truthy(count("PAD::DISABLE_CONTROL_ACTION") > 0)
+    T.equal(them.arms, 0x71C21326) -- from the start, also while they wait
+    run(1); T.equal(car.door, 1); T.equal(them.seat, nil); T.truthy(count("PAD::DISABLE_CONTROL_ACTION") > 0)
     local before = #calls
     run(1)
     local arms = {}
     for i = before + 1, #calls do
         if calls[i][1] == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" then arms[calls[i][2]] = buffer.readu32(calls[i][3], 0x0C) end
     end
-    T.equal(arms, { [DRIVER] = 0x71C21326, [ME] = OFFICER_CLIP }) -- your hand is on them
+    T.equal(arms, { [ME] = OFFICER_CLIP }) -- your hand is on them
     run(0.5); T.equal(car.riders[1], DRIVER); T.equal(told[#told], "arrest.aboard"); T.equal(car.door, nil)
     T.equal(them.arms, nil); T.equal(me.arms, nil); T.equal(me.seat, nil); T.equal(them.cuffs, true)
     local blocked = count("PAD::DISABLE_CONTROL_ACTION"); run(1); T.equal(count("PAD::DISABLE_CONTROL_ACTION"), blocked)
@@ -906,7 +908,9 @@ end)
 T.test("arrest: whatever goes wrong at the back door, they get in all the same", function()
     local cases = {
         { function() things[ME].barred = true end, 9 }, -- you do not get it open
-        { function() things[ME].eager = true end, 4 }, -- you get in yourself
+        { function() things[ME].other_door = 3 end, 4 }, -- another number than thought
+        { function() things[ME].eager = true end, 6 }, -- you get in yourself
+        { function() things[ME].eager, things[ME].stuck = true, true end, 9 }, -- and do not get out again
         { function() anim.loaded = false end, 4 },
         { function() things[MINE].doorless = true; things[ME].barred = true end, 9 },
         { function() refuse["TASK::PLAY_ENTITY_SCRIPTED_ANIM"] = true end, 4 },
@@ -918,6 +922,9 @@ T.test("arrest: whatever goes wrong at the back door, they get in all the same",
         T.equal(things[MINE].riders[1], DRIVER); T.equal(things[ME].seat, nil); T.equal(things[MINE].door, nil)
         T.equal(told[#told], "arrest.aboard"); key(); key(); run(1); free()
     end
+    at_back_door(); things[DRIVER].clumsy = true; prompt.press(); run(3); things[DRIVER].clumsy = nil; things[DRIVER].y -= 6
+    T.equal(things[DRIVER].seat, nil); run(2.5); T.equal(things[MINE].riders[1], DRIVER) -- told a second time
+    T.equal(count("PED::SET_PED_INTO_VEHICLE"), 0); key(); key(); run(1); free()
     at_back_door(); things[DRIVER].clumsy, things[DRIVER].unseatable = true, true; prompt.press(); run(12) -- a seat that does not work
     T.equal(things[DRIVER].seat, nil); T.equal(things[MINE].door, nil); T.truthy(not prompt.gone); key(); key(); run(20); free()
     at_back_door(); things[MINE].riders = { OTHER_DRIVER }; run(0.5); T.truthy(prompt.gone or prompt.at == nil); key(); key(); run(20); free() -- taken

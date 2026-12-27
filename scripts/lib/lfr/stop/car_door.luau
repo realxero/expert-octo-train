@@ -14,6 +14,7 @@ local CarDoor = {}
 local OPEN_S, OPEN_RATIO = 6, 0.5 -- walking there and opening it; then it is open far enough
 local SHUT_RATIO = 0.1
 local LET_GO_S = 0.5 -- the gentle way to stop getting in has this long
+local LEAVE_S = 4 -- and getting out again this long
 local ASIDE_S = 1.6
 local ASIDE_M, WAIT_OUT_M, WAIT_BACK_M = 1.1, 0.7, 1.7 -- where you stand then, and where the prisoner waits: from the door to the back
 local WALK = 1.0
@@ -26,15 +27,23 @@ export type CarDoor = {
     car: string,
     seat: number,
     door: number,
+    shut: { number }, -- the doors that were shut when you began
     spot: Spot,
     step: string,
     time: number,
-    forced: boolean,
+    forced: boolean, -- told to step aside
+    leaves: boolean,
+    warped: boolean,
     held: boolean,
 }
 
 local function go(d: CarDoor, step: string)
     d.step, d.time = step, 0
+end
+
+local function is_open(car: string, door: number): boolean
+    local ok, ratio = Native.call("VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO", "h,i32->f32", car, door)
+    return ok and type(ratio) == "number" and ratio >= OPEN_RATIO
 end
 
 function CarDoor.walk_to(ped: string, car: string, x: number, y: number, speed: number)
@@ -54,15 +63,20 @@ function CarDoor.ensure(car: string, door: number)
     if not ok or type(ratio) ~= "number" then
         return
     end
-    Log.info(string.format("arrest: the door is %.2f open%s", ratio, if ratio < SHUT_RATIO then ", opened at once" else ""))
+    Log.info(string.format("arrest: door %d is %.2f open%s", door, ratio, if ratio < SHUT_RATIO then ", opened at once" else ""))
     if ratio < SHUT_RATIO then
         Native.call("VEHICLE::SET_VEHICLE_DOOR_OPEN", "h,i32,b,b->", car, door, false, true)
     end
 end
 
 function CarDoor.begin(me: string, ped: string, car: string, seat: number, door: number, spot: Spot): CarDoor
-    local d: CarDoor = { me = me, ped = ped, car = car, seat = seat, door = door, spot = spot, step = "opens", time = 0,
-        forced = false, held = false }
+    local d: CarDoor = { me = me, ped = ped, car = car, seat = seat, door = door, shut = {}, spot = spot, step = "opens", time = 0,
+        forced = false, leaves = false, warped = false, held = false }
+    for id = 0, 3 do
+        if not is_open(car, id) then
+            table.insert(d.shut, id)
+        end
+    end
     Cuffing.put_weapon_away(me)
     local out = if spot.x < 0 then -WAIT_OUT_M else WAIT_OUT_M
     CarDoor.walk_to(ped, car, spot.x + out, spot.y - WAIT_BACK_M, WALK)
@@ -110,8 +124,14 @@ function CarDoor.tick(d: CarDoor, now: string?, dt: number): string?
     Cuffing.hold_controls()
     Native.call("ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", me, d.ped, true) -- for this tick: it is narrow there
     if d.step == "opens" then
-        local ok, ratio = Native.call("VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO", "h,i32->f32", car, d.door)
-        local open = ok and type(ratio) == "number" and ratio >= OPEN_RATIO
+        local open = is_open(car, d.door)
+        for _, id in d.shut do -- whichever you open is the one, whatever its number
+            if id ~= d.door and is_open(car, id) then
+                Log.info(string.format("arrest: you opened door %d, not %d", id, d.door))
+                d.door, open = id, true
+                break
+            end
+        end
         local inside = Native.in_seat(car, d.seat) == me
         if open or inside or d.time >= OPEN_S then
             Log.info(string.format("arrest: door %s after %.1f s%s", if open then "opened by you" else "not opened by you", d.time,
@@ -121,14 +141,24 @@ function CarDoor.tick(d: CarDoor, now: string?, dt: number): string?
             go(d, "aside")
         end
     elseif d.step == "aside" then
-        if not d.forced then
-            if Native.vehicle(me) ~= nil then
-                if d.time < LET_GO_S then
-                    return nil
-                end
-                Log.info("arrest: still getting in, stopped the hard way")
-                Native.call("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b->", me, false, false)
+        if Native.vehicle(me) ~= nil then -- got in after all, and the prisoner cannot have a seat that you sit in
+            if d.forced then
+                d.forced, d.time = false, 0
             end
+            if d.time < LET_GO_S then
+                return nil
+            elseif not d.leaves then
+                d.leaves = true
+                Log.info("arrest: you got in, out again")
+                Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", me, 0, 0)
+            elseif d.time >= LEAVE_S and not d.warped then
+                d.warped = true
+                Log.info("arrest: still in the car, put out")
+                Native.call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", me)
+            elseif d.time >= LEAVE_S + 1 then
+                return "off"
+            end
+        elseif not d.forced then
             d.forced = true
             d.time = 0
             CarDoor.walk_to(me, car, d.spot.x, d.spot.y - ASIDE_M, WALK)

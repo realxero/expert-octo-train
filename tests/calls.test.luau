@@ -42,9 +42,18 @@ Native.call = function(name, _, ...)
     table.insert(calls, { name, ... })
     local o = get(a[1])
     if name == "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then
-        buffer.writef32(a[4], 0, world.ground)
+        buffer.writef32(a[4], 0, world.ground + (if world.slope then a[1] * 0.3 % 1.9 else 0))
         return true, true
     elseif name == "PATH::IS_POINT_ON_ROAD" then return true, world.road
+    elseif name == "INTERIOR::GET_INTERIOR_AT_COORDS" then return true, if world.room ~= nil and world.room(a[1], a[2]) then 7 else 0
+    elseif name == "INTERIOR::IS_COLLISION_MARKED_OUTSIDE" then return true, false
+    elseif name == "PATH::GET_SAFE_COORD_FOR_PED" then
+        if world.stand == nil then return true, false end
+        local x, y = world.stand(a[1], a[2])
+        buffer.writef32(a[5], 0, x); buffer.writef32(a[5], 4, y); buffer.writef32(a[5], 8, a[3])
+        return true, true
+    elseif name == "VEHICLE::IS_VEHICLE_ON_ALL_WHEELS" then return true, not o.tilted
+    elseif name == "ENTITY::SET_ENTITY_ROTATION" then o.tilted = false
     elseif name == "GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD" then return true, false
     elseif name == "STREAMING::HAS_MODEL_LOADED" then return true, a[1] ~= world.absent
     elseif name == "ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY" then return true, world.collision
@@ -76,6 +85,7 @@ Native.call = function(name, _, ...)
     elseif name == "VEHICLE::SET_VEHICLE_FORWARD_SPEED" then
         if world.physics and not o.frozen and not o.speed then -- rolls into the one in front
             o.x, o.y = o.x - math.sin(o.h) * 2, o.y + math.cos(o.h) * 2
+            o.tilted = world.tilt
         elseif not world.physics then
             o.z = 2.4 -- sinks in
         end
@@ -136,6 +146,7 @@ Calls.start()
 local real = table.clone(Places)
 local function offer(kind)
     table.clear(told); table.clear(spoken); table.clear(world.people); table.clear(world.things); prompt = nil
+    world.room, world.stand, world.slope, world.tilt = nil, nil, false, false
     world.wall, world.no_things, world.physics, world.absent, world.collision = false, false, true, nil, true
     world.car, world.dead, world.road, world.busy, world.never, world.ground = CAR, false, false, 0, false, 3
     table.clear(Places)
@@ -322,6 +333,47 @@ T.test("calls: when the push moves nothing and a car sinks in, both are put righ
     T.equal(front.broken, 5); T.equal(back.broken, 4)
     Calls.stop("reload")
     clean()
+end)
+
+T.test("calls: nobody and nothing is put into a room", function()
+    local place = offer("shopping_center")
+    world.room = function(x) return x > place.x + 7 end -- the side you come from
+    arrive(place)
+    for _, o in world.people do T.truthy(o.x <= place.x + 7) end
+    run(10)
+    T.equal(#things("car"), 2)
+    for _, o in things("car") do T.truthy(o.x <= place.x + 7) end
+    Calls.stop("reload")
+end)
+
+T.test("calls: people stand where the game lets them, next to each other", function()
+    local place = offer("shopping_center")
+    world.stand = function(x) return x, place.y + 4 end -- a sidewalk
+    arrive(place)
+    local seen = {}
+    for _, o in world.people do T.near(o.y, place.y + 4, 0.01); table.insert(seen, o.x) end
+    T.equal(#seen, 2)
+    T.near(math.abs(seen[1] - seen[2]), 2.2, 0.75)
+    Calls.stop("reload")
+end)
+
+T.test("calls: no crash on a slope, and a car on its nose is put on its wheels", function()
+    local place = offer("shopping_center")
+    arrive(place)
+    Calls.stop("reload")
+    place = offer("shopping_center")
+    world.tilt = true
+    arrive(place)
+    run(10)
+    T.equal(#things("car"), 2)
+    for _, o in things("car") do T.truthy(not o.tilted) end
+    Calls.stop("reload")
+    place = offer("shopping_center")
+    world.slope = true
+    arrive(place)
+    run(10)
+    T.equal(#things("car"), 0)
+    Calls.stop("reload")
 end)
 
 T.test("calls: a second bag only when it was a mix-up, standing on the ground", function()

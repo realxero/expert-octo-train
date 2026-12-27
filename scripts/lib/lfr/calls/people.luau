@@ -20,7 +20,8 @@ local NEAR_M = 60 -- you, to the point
 local BESIDE_M = 2.2
 local FEET_M = 0.8 -- from the ground to the middle of a body, which is where the game has it
 local SAME_M = 0.5
-local SPOT_EVERY_S, SPOT_S = 0.5, 20
+local ASIDE_M = 0.7 -- as far may the second one be moved to a place to stand on
+local SPOT_EVERY_S, SPOT_S = 0.1, 20
 local LOAD_S, FIND_S, SETTLE_S = 10, 6, 0.4
 local FOUND_M = 12
 local OFF_M = 5 -- who stands further from their spot did not arrive
@@ -28,7 +29,7 @@ local OFF_M = 5 -- who stands further from their spot did not arrive
 type Spot = { x: number, y: number, z: number }
 export type Somebody = { slot: string, model: string, ped: string?, spot: Spot? }
 export type Group = { x: number, y: number, list: { Somebody }, step: string, at: number, time: number, check: number,
-    known: { [string]: boolean } }
+    known: { [string]: boolean }, try: number }
 
 function People.new(x: number, y: number, slots: { string }, random: () -> number): Group
     local left = table.clone(Models) :: { string }
@@ -37,7 +38,7 @@ function People.new(x: number, y: number, slots: { string }, random: () -> numbe
         local model = table.remove(left, math.min(#left, math.floor(random() * #left) + 1)) :: string
         table.insert(list, { slot = slot, model = model, ped = nil, spot = nil })
     end
-    return { x = x, y = y, list = list, step = "spot", at = 1, time = 0, check = 0, known = {} }
+    return { x = x, y = y, list = list, step = "spot", at = 1, time = 0, check = 0, known = {}, try = 0 }
 end
 
 local function go(g: Group, step: string)
@@ -50,13 +51,29 @@ local function good(x: number, y: number, street: number, px: number, py: number
         return nil
     end
     local z = Ground.at(x, y, street)
-    if z == nil or Ground.on_road(x, y, z) or (far < SEEN_M and Ground.in_view(x, y, z + 1)) then
+    if z == nil or Ground.on_road(x, y, z) or Ground.indoors(x, y, z + 1) or (far < SEEN_M and Ground.in_view(x, y, z + 1)) then
         return nil
     end
     return { x = x, y = y, z = z + FEET_M }
 end
 
--- A place for all of them in a row.
+-- Next to somebody, where the game lets people stand.
+local function next_to(one: Spot, street: number, px: number, py: number): Spot?
+    for i = 0, 7 do
+        local a = i * math.pi / 4
+        local x, y = one.x + math.cos(a) * BESIDE_M, one.y + math.sin(a) * BESIDE_M
+        local sx, sy = Ground.standing(x, y, street)
+        if sx ~= nil and sy ~= nil and (sx - x) ^ 2 + (sy - y) ^ 2 <= ASIDE_M ^ 2 then
+            local s = good(sx, sy, street, px, py)
+            if s ~= nil and math.abs(s.z - one.z) <= SAME_M then
+                return s
+            end
+        end
+    end
+    return nil
+end
+
+-- A place for all of them in a row. One ring at a time: first all rings with places the game knows, then any free ground.
 local function find_spots(g: Group, me: string): boolean
     local px, py, pz = Native.position(me)
     if px == nil or py == nil or pz == nil then
@@ -64,24 +81,32 @@ local function find_spots(g: Group, me: string): boolean
     end
     local street = Ground.at(px, py, pz - 1) or pz - 1
     local from = math.atan2(py - g.y, px - g.x)
-    for _, r in RINGS do
-        for _, turn in TURNS do
-            local a = from + turn * math.pi / 4
-            local x, y = g.x + math.cos(a) * r, g.y + math.sin(a) * r
-            local spots: { Spot } = {}
-            for i in g.list do
-                local s = good(x - math.sin(a) * BESIDE_M * (i - 1), y + math.cos(a) * BESIDE_M * (i - 1), street, px, py)
-                if s == nil or (i > 1 and math.abs(s.z - spots[1].z) > SAME_M) then
-                    break
-                end
-                table.insert(spots, s)
+    local r, known = RINGS[g.try % #RINGS + 1], g.try % (2 * #RINGS) < #RINGS
+    g.try += 1
+    for _, turn in TURNS do
+        local a = from + turn * math.pi / 4
+        local x, y = g.x + math.cos(a) * r, g.y + math.sin(a) * r
+        local spots: { Spot } = {}
+        for i in g.list do
+            local s: Spot? = nil
+            if not known then
+                s = good(x - math.sin(a) * BESIDE_M * (i - 1), y + math.cos(a) * BESIDE_M * (i - 1), street, px, py)
+            elseif i == 1 then
+                local sx, sy = Ground.standing(x, y, street)
+                s = if sx ~= nil and sy ~= nil then good(sx, sy, street, px, py) else nil
+            else
+                s = next_to(spots[i - 1], street, px, py)
             end
-            if #spots == #g.list then
-                for i, somebody in g.list do
-                    somebody.spot = spots[i]
-                end
-                return true
+            if s == nil or (i > 1 and math.abs(s.z - spots[1].z) > SAME_M) then
+                break
             end
+            table.insert(spots, s)
+        end
+        if #spots == #g.list then
+            for i, somebody in g.list do
+                somebody.spot = spots[i]
+            end
+            return true
         end
     end
     return false

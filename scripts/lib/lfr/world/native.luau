@@ -89,7 +89,7 @@ end
 
 local UNDER_M = 60
 
--- Deletes a person or vehicle we made, or a prisoner who was booked, never another one of the game's own. Once: what is deleted must not be touched again.
+-- Deletes a person, vehicle or thing we made, or a prisoner who was booked, never another one of the game's own. Once: what is deleted must not be touched again.
 -- A vehicle goes out of sight first and gets the one delete that VISE's trainer uses for its own cars. The usual
 -- DELETE_VEHICLE before it left the car standing (seen in game, 2026-12-24).
 function Native.delete(entity: string)
@@ -98,8 +98,8 @@ function Native.delete(entity: string)
     end
     Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", entity, true, true)
     local ok, kind = Native.call("ENTITY::GET_ENTITY_TYPE", "h->i32", entity)
-    if ok and kind == 1 then
-        for _, name in { "PED::DELETE_PED", "ENTITY::DELETE_ENTITY" } do
+    if ok and (kind == 1 or kind == 3) then
+        for _, name in { if kind == 1 then "PED::DELETE_PED" else "OBJECT::DELETE_OBJECT", "ENTITY::DELETE_ENTITY" } do
             local b = boxed(entity)
             if Native.call(name, "buf->", b) and buffer.readstring(b, 0, 16) == string.rep("\0", 16) then
                 deleted[entity] = true

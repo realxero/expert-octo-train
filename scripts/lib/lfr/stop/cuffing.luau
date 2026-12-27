@@ -2,7 +2,7 @@
 -- The arrest the game's own officers play: both of you move together while the cuffs go on. Whenever anything is not as the
 -- game needs it, this is over at once and the arrest goes on without the animation.
 --
---   ready -> loads -> settles -> plays -> over
+--   ready -> loads -> placed -> plays -> over
 --
 -- The clips, the place and turn they start from, their data block and the controls to switch off are from Leonida First
 -- Responder and Florinida FR by ItsMK1. The log says what the game did, in lines with "arrest:".
@@ -20,9 +20,13 @@ local RIGHT_M, AHEAD_M, TURN = -0.16349, 0.16430, 1.5949
 local SPAN_M = math.sqrt(RIGHT_M ^ 2 + AHEAD_M ^ 2)
 local HEIGHT_M = 0.5 -- more than this between you: a wall, stairs or a roof
 local LOAD_S = 2
-local SETTLE_S = 0.5 -- the weapon goes away. A turn made as the clip starts did not stick (from Leonida First Responder)
-local OFF_M, OFF_COS = 0.1, 0.96 -- as far as the two may be off their places, about 16 degrees
-local PLACINGS = 2
+local HOLSTER_S = 0.5 -- the weapon goes away, before anybody is moved
+-- As far as the two may be off their places. Half a second after they were put there the game had moved them by up to 0.17 m
+-- and 28 degrees (seen in game, 2026-12-27). So the clips begin as soon as both stand right, after a few tries also when they
+-- are about right, and not at all when they are further off.
+local OFF_M, OFF_COS = 0.05, 0.98
+local ABOUT_M, ABOUT_COS = 0.25, 0.8
+local AGAIN_S, PLACINGS = 0.1, 3
 local LOOK_S = 0.5 -- how often to look whether both still play. The end blends out, so not in the last
 local BLEND_OUT = 0.0625
 local CONTROLS = {
@@ -72,6 +76,13 @@ function Cuffing.stop(p: Pair)
     end
 end
 
+local function put_weapon_away(me: string)
+    local ok, none = Native.call("WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH", "h->u32", me)
+    if ok and type(none) == "number" and none ~= 0 then
+        Native.call("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", me, none, true, 0, false, false, 0)
+    end
+end
+
 -- False when there is no animation to play.
 function Cuffing.start(p: Pair, me: string): boolean
     if p.step ~= "ready" or not p.held then
@@ -79,6 +90,7 @@ function Cuffing.start(p: Pair, me: string): boolean
         return false
     end
     p.me = me
+    put_weapon_away(me)
     go(p, "loads")
     return true
 end
@@ -130,27 +142,18 @@ local function place(p: Pair, me: string): boolean
     return face(me, fx, fy) and face(p.ped, turned(fx, fy))
 end
 
--- Do both stand as the clips need it?
-local function in_place(p: Pair, me: string): boolean
+-- How far the prisoner is from where the clips need them, and the cosine of how far they are turned from it.
+local function off_place(p: Pair, me: string): (number, number)
     local x, y = Native.position(me)
     local u, v = Native.position(p.ped)
     local fx, fy = facing(me)
     local gx, gy = facing(p.ped)
     if x == nil or y == nil or u == nil or v == nil or fx == nil or fy == nil or gx == nil or gy == nil then
-        return false
+        return math.huge, -1
     end
     local tx, ty = turned(fx, fy)
     local off = math.sqrt((x + RIGHT_M * fy + AHEAD_M * fx - u) ^ 2 + (y - RIGHT_M * fx + AHEAD_M * fy - v) ^ 2)
-    local cos = tx * gx + ty * gy
-    Log.info(string.format("arrest: %.2f m off the start of the animation, facing %.2f", off, cos))
-    return off <= OFF_M and cos >= OFF_COS
-end
-
-local function put_weapon_away(me: string)
-    local ok, none = Native.call("WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH", "h->u32", me)
-    if ok and type(none) == "number" and none ~= 0 then
-        Native.call("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", me, none, true, 0, false, false, 0)
-    end
+    return off, tx * gx + ty * gy
 end
 
 local function play(ped: string, clip: number): boolean
@@ -196,17 +199,22 @@ function Cuffing.tick(p: Pair, now: string, dt: number): boolean
     end
     if p.step == "loads" then
         local ok, loaded = Native.call("STREAMING::HAS_ANIM_DICT_LOADED", "u32->b", DICT)
-        if ok and loaded == true then
-            put_weapon_away(me)
+        if ok and loaded == true and p.time >= HOLSTER_S then
             if not place(p, me) then
                 return over(p, "not possible here")
             end
-            go(p, "settles")
+            go(p, "placed")
         elseif not ok or p.time >= LOAD_S then
             return over(p, "did not load")
         end
-    elseif p.step == "settles" and p.time >= SETTLE_S then
-        if in_place(p, me) then
+    elseif p.step == "placed" then -- from the next tick on: a turn made as the clip starts did not stick
+        local off, cos = off_place(p, me)
+        local right = off <= OFF_M and cos >= OFF_COS
+        if not right and p.time < AGAIN_S then
+            return false
+        end
+        Log.info(string.format("arrest: %.2f m off the start of the animation, facing %.2f, try %d", off, cos, p.placed))
+        if right or (p.placed >= PLACINGS and off <= ABOUT_M and cos >= ABOUT_COS) then
             go(p, "plays")
             if not play(p.ped, PRISONER) or not play(me, OFFICER) then
                 return over(p, "refused by the game")
@@ -214,7 +222,7 @@ function Cuffing.tick(p: Pair, now: string, dt: number): boolean
         elseif p.placed >= PLACINGS or not place(p, me) then
             return over(p, "not possible, the two do not stand right")
         else
-            go(p, "settles")
+            go(p, "placed")
         end
     elseif p.step == "plays" then
         if p.time >= LENGTH_S then

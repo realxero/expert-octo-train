@@ -3,11 +3,12 @@
 -- It runs by itself in a car whose lights are yours, on duty. In front it reads the car the stop key would take (the same
 -- score as stop/target), behind you the same the other way round. It reaches as far as the game's list of cars, 45 m.
 --
--- The limit is what the last signs on the street say (world/signs). Until one was seen it is the game's number for its traffic,
--- which is often too high: then somebody may be missed, and the HUD says EST.
+-- The limit is what the last signs on the street say (world/signs). Until one was seen it is what signs mostly say where the game
+-- has such a number for its traffic (Street.usual), and the HUD says EST.
 --
--- The game's traffic does not go by the signs: it does 28 to 38 mph, 41 at most, where they say 25 or 30 (video, 2026-12-25). So a
--- car is speeding only when it is clearly faster than the sign and than the traffic there (`line`). How much is over is counted
+-- The game's traffic does not go by the signs: it does 28 to 38 mph, 41 at most, where they say 25 or 30, and up
+-- to 61 where they say 55 (videos, 2026-12-25 and 26). So a car is speeding only when it is clearly faster than the sign and than
+-- the traffic there (`line`). How much is over is counted
 -- from the limit.
 --
 -- The HUD shows State.now.radar. For the traffic stop there is Radar.of(car): the worst reading of that car in the last two
@@ -27,7 +28,8 @@ local Radar = { name = "radar", start = nil :: any, tick = nil :: any, stop = ni
 local CHECK_S = 0.25
 local OVER_MPH = 5 -- so much above the line is speeding. Below that it may as well be the rounding
 local TRAFFIC_MPH = 40 -- what traffic does in town, also where the game's own number is 50
-local SIGNS_S = 0.5
+local HIGHWAY_MPH = 50 -- under a limit like this traffic does drive up to the game's number
+local STILL_MS = 0.5
 local SURE = 4 -- looks in a row that say the same street: on a crossing the name jumps
 local SAME_WAY = 0.8 -- cosine: a car that drives along your street
 local HOLD_S = 3 -- the limit of your own street stays this long when the game has no answer, on a crossing for one
@@ -39,7 +41,6 @@ local now = State.now
 local radar = now.radar
 local wait = 0.0
 local limit_at = -math.huge
-local signs_wait = 0.0
 local street: number?, heard: number?, times = nil, nil, 0
 local logged_at, logged_limit = -math.huge, nil :: number?
 
@@ -106,8 +107,12 @@ local function hear(x: number, y: number, z: number)
     end
 end
 
+local function game_says(car: string, x: number, y: number, z: number, fx: number, fy: number): number?
+    return Street.of_car(car) or Street.limit(x, y, z, fx, fy)
+end
+
 -- fx, fy: where you look. Whoever drives along your street has your limit.
-local function limit_for(hit: Hit, fx: number, fy: number): (number?, boolean)
+local function limit_for(hit: Hit, game: number?, fx: number, fy: number): (number?, boolean)
     if math.abs(fx * hit.fx + fy * hit.fy) >= SAME_WAY then
         return radar.limit, radar.posted
     end
@@ -115,16 +120,17 @@ local function limit_for(hit: Hit, fx: number, fy: number): (number?, boolean)
     if posted ~= nil then
         return posted, true
     end
-    return Street.of_car(hit.car) or Street.limit(hit.x, hit.y, hit.z, hit.fx, hit.fy), false
+    return Street.usual(game), false
 end
 
--- The sign or the traffic, whichever is faster. Without a sign the limit is the traffic's number already.
-local function line_for(hit: Hit, limit: number?, posted: boolean): number?
-    if limit == nil or not posted or limit >= TRAFFIC_MPH then
-        return limit
+-- The limit or the traffic, whichever is faster. game: its number for that car.
+local function line_for(limit: number?, game: number?): number?
+    if limit == nil then
+        return nil
+    elseif limit >= HIGHWAY_MPH then
+        return math.max(limit, game or limit)
     end
-    local traffic = Street.of_car(hit.car) or Street.limit(hit.x, hit.y, hit.z, hit.fx, hit.fy) or TRAFFIC_MPH
-    return math.max(limit, math.min(traffic, TRAFFIC_MPH))
+    return math.max(limit, math.min(game or TRAFFIC_MPH, TRAFFIC_MPH))
 end
 
 local function read(hit: Hit?, side: string, fx: number, fy: number): Types.RadarReading?
@@ -132,8 +138,9 @@ local function read(hit: Hit?, side: string, fx: number, fy: number): Types.Rada
         return nil
     end
     local mph = math.floor(Driving.speed(hit.car) * Street.MPH + 0.5)
-    local limit, posted = limit_for(hit, fx, fy)
-    local line = line_for(hit, limit, posted)
+    local game = game_says(hit.car, hit.x, hit.y, hit.z, hit.fx, hit.fy)
+    local limit, posted = limit_for(hit, game, fx, fy)
+    local line = line_for(limit, game)
     local r: Types.RadarReading = { car = hit.car, side = side, mph = mph, limit = limit, posted = posted,
         line = line, over = line ~= nil and mph >= line + OVER_MPH, at = now.clock }
     keep(r)
@@ -168,13 +175,9 @@ local function look(me: string, mine: string)
         end
     end
     hear(x, y, z)
-    signs_wait -= CHECK_S
-    if signs_wait <= 0 and street ~= nil and street == heard then
-        signs_wait = SIGNS_S
-        Signs.look(x, y, z, fx, fy, street)
-    end
+    Signs.look(x, y, z, fx, fy, Driving.speed(mine) < STILL_MS)
     local posted = Signs.limit(x, y, street)
-    local limit = posted or Street.of_car(mine) or Street.limit(x, y, z, fx, fy)
+    local limit = posted or Street.usual(game_says(mine, x, y, z, fx, fy))
     if limit ~= nil then
         radar.limit, radar.posted, limit_at = limit, posted ~= nil, now.clock
     elseif now.clock - limit_at > HOLD_S then
@@ -183,9 +186,9 @@ local function look(me: string, mine: string)
     radar.on, radar.front, radar.rear = true, read(front, "front", fx, fy), read(rear, "rear", fx, fy)
     if radar.limit ~= logged_limit and now.clock - logged_at > LOG_S then
         logged_at, logged_limit = now.clock, radar.limit
-        Log.info(string.format("radar: the limit here is %s, by %s; the game says %s for the car and %s for the road, at %.0f, %.0f",
+        Log.info(string.format("radar: the limit here is %s, by %s; the game says %s for the car and %s for the road, at %.0f, %.0f, street %08X",
             tostring(radar.limit), if radar.posted then "a sign" else "the game", tostring(Street.of_car(mine)),
-            tostring(Street.limit(x, y, z, fx, fy)), x, y))
+            tostring(Street.limit(x, y, z, fx, fy)), x, y, street or 0))
     end
 end
 

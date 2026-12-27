@@ -17,25 +17,29 @@ local Calls = require("lfr/calls/calls")
 
 local ME, CAR = T.handle(1), T.handle(2)
 local now = State.now
-local world = { me = { x = 0, y = 0, z = 4 }, car = nil, dead = false, people = {}, road = false, busy = 0, never = false, ground = 3, made = 0 }
+local world = { me = { x = 0, y = 0, z = 4 }, car = nil, dead = false, people = {}, road = false, busy = 0, never = false, ground = 3, made = 0, things = {}, wall = false, no_things = false, late = nil }
 local calls, told, spoken, list, prompt, blips, routes = {}, {}, {}, nil, nil, {}, 0
 
-Native.exists = function(h) return h == ME or world.people[h] ~= nil end
+local GATOR = "0xE16499EB1B7A6734" -- vise-validate: model-hash
+local function get(h) return world.people[h] or world.things[h] end
+Native.exists = function(h) return h == ME or get(h) ~= nil end
+Native.delete = function(h) world.people[h] = nil; world.things[h] = nil end
 Native.is_dead = function(h) return if h == ME then world.dead else world.people[h].dead == true end
-Native.model = function(h) return world.people[h] and world.people[h].model end
+Native.model = function(h) return get(h) and get(h).model end
 Native.vehicle = function() return world.car end
 Native.position = function(h)
-    local o = if h == ME then world.me else world.people[h]
+    local o = if h == ME then world.me else get(h)
     if o == nil then return nil, nil, nil end
     return o.x, o.y, o.z
 end
 Native.place = function(h, x, y, z) local o = world.people[h]; o.x, o.y, o.z = x, y, z end
-Native.let_go = function(h) world.people[h].ours = false end
+Native.let_go = function(h) get(h).ours = false end
 Nearby.people = function() local out = {} for h in world.people do table.insert(out, h) end return out end
+Nearby.vehicles = function() local out = {} for h, o in world.things do if o.kind == "car" then table.insert(out, h) end end return out end
 Native.call = function(name, _, ...)
     local a = { ... }
     table.insert(calls, { name, ... })
-    local o = world.people[a[1]]
+    local o = get(a[1])
     if name == "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then
         buffer.writef32(a[4], 0, world.ground)
         return true, true
@@ -47,9 +51,26 @@ Native.call = function(name, _, ...)
         if world.busy > 0 then world.busy -= 1 return true, 0 end
         if not world.never then
             world.made += 1
-            world.people[T.handle(100 + world.made)] = { x = a[2] + 1, y = a[3], z = a[4], model = a[1] }
+            world.people[T.handle(100 + world.made)] = { x = a[2] + 1, y = a[3], z = a[4], model = a[1], gator = a[1] == GATOR }
         end
         return true, 1
+    elseif name == "VISE::_CREATE_VEHICLE" or name == "VISE::_CREATE_OBJECT" then
+        if world.no_things then return true, if name == "VISE::_CREATE_OBJECT" then 0 else 2 end
+        world.made += 1
+        local where = world.late or world.things -- late: the game takes its time
+        where[T.handle(100 + world.made)] = { x = a[2], y = a[3], z = a[4], h = a[5], model = a[1],
+            kind = if name == "VISE::_CREATE_VEHICLE" then "car" else "object" }
+        return true, 1
+    elseif name == "OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then
+        for h, x in world.things do
+            if x.kind == "object" and x.model == a[5] and math.abs(x.x - a[1]) + math.abs(x.y - a[2]) < a[4] then return true, h end
+        end
+        return true, nil
+    elseif name == "MISC::GET_MODEL_DIMENSIONS" then buffer.writef32(a[2], 8, -0.2)
+    elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, false
+    elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD" then return true, not world.wall
+    elseif name == "VEHICLE::SET_VEHICLE_FORWARD_SPEED" then o.speed = a[2]
+    elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then o.brake = a[2]
     elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.ours = true
     elseif name == "ENTITY::SET_ENTITY_VISIBLE" then o.visible = a[2]
     elseif name == "VISE::_START_GPS_ROUTE" then routes += 1 return true, 1
@@ -78,7 +99,14 @@ local function run(s)
         if i % 20 == 0 then T.wait(1) end
     end
 end
-local function ours() local n = 0 for _, o in world.people do if o.ours then n += 1 end end return n end
+local function anybody() for h, o in world.people do if not o.gator then return h, o end end return nil, nil end
+local function ours() local n = 0 for _, o in world.people do if o.ours and not o.gator then n += 1 end end return n end
+local function things(kind)
+    local out = {}
+    for _, o in world.people do if o.gator and kind == "gator" then table.insert(out, o) end end
+    for _, o in world.things do if o.kind == kind then table.insert(out, o) end end
+    return out
+end
 local function marks() local n = 0 for _, b in blips do if b then n += 1 end end return n end
 local function was(id) return table.find(told, id) ~= nil end
 local function pick(i) local l = list; list = nil; T.truthy(l.rows[i].enabled); l.opts.on_select(i) end
@@ -97,7 +125,8 @@ Calls.start()
 -- Asks for a call at a certain kind of place: you stand 500 m from the first one, and nothing else is near.
 local real = table.clone(Places)
 local function offer(kind)
-    table.clear(told); table.clear(spoken); table.clear(world.people); prompt = nil
+    table.clear(told); table.clear(spoken); table.clear(world.people); table.clear(world.things); prompt = nil
+    world.wall, world.no_things = false, false
     world.car, world.dead, world.road, world.busy, world.never, world.ground = CAR, false, false, 0, false, 3
     table.clear(Places)
     local place
@@ -113,7 +142,7 @@ local function arrive(place)
     T.equal(now.call.stage, "en_route")
     world.me = { x = place.x + 45, y = place.y, z = 4 }
     run(5)
-    local _, one = next(world.people)
+    local _, one = anybody()
     world.me = { x = one.x + 20, y = one.y, z = 4 }
     run(0.5)
     T.equal(now.call.stage, "on_scene")
@@ -121,7 +150,7 @@ end
 local function walk_to(text)
     world.car = nil
     for _, o in world.people do
-        if o.ours then
+        if o.ours and not o.gator then
             world.me = { x = o.x + 0.5, y = o.y, z = 4 }
             run(0.6)
             if prompt ~= nil and not prompt.gone and prompt.text == text then return end
@@ -201,6 +230,98 @@ for _, scene in Scenes do
         end)
     end
 end
+
+T.test("calls: the alligator lies there, bites nobody, and goes once you are far away", function()
+    local place = offer("drive_through")
+    arrive(place)
+    run(3)
+    local gators = things("gator")
+    T.equal(#gators, 1)
+    T.truthy(gators[1].ours and gators[1].visible)
+    for _, o in world.people do
+        if not o.gator then T.truthy(math.sqrt((o.x - gators[1].x) ^ 2 + (o.y - gators[1].y) ^ 2) >= 3) end
+    end
+    gators[1].dead = true -- somebody shot it: the call goes on
+    run(1)
+    T.equal(now.call.stage, "on_scene")
+    Events.emit("key.decline"); Events.emit("key.decline")
+    clean()
+    run(3)
+    T.equal(#things("gator"), 1) -- not before your eyes
+    world.me = { x = place.x + 300, y = place.y, z = 4 }
+    run(1.2)
+    T.equal(#things("gator"), 0)
+end)
+
+T.test("calls: two cars, one runs into the back of the other", function()
+    local place = offer("shopping_center")
+    arrive(place)
+    run(8)
+    local cars = things("car")
+    T.equal(#cars, 2)
+    T.truthy(cars[1].model ~= cars[2].model and cars[1].brake and cars[2].brake)
+    local front, back = cars[1], cars[2]
+    if front.speed ~= nil then front, back = back, front end
+    T.equal(front.speed, nil); T.equal(back.speed, 8)
+    -- in one line, the one behind facing the other
+    local dx, dy = front.x - back.x, front.y - back.y
+    T.near(math.sqrt(dx * dx + dy * dy), 7.3, 0.01)
+    T.near(-math.sin(back.h) * 7.3, dx, 0.01); T.near(math.cos(back.h) * 7.3, dy, 0.01)
+    Calls.stop("reload")
+    T.equal(#things("car"), 0) -- a reload forgets them, so they go at once
+    clean()
+end)
+
+T.test("calls: a second bag only when it was a mix-up, standing on the ground", function()
+    local new_case = Interview.new_case
+    for truth = 1, 2 do
+        local place = offer("beach_parking")
+        Interview.new_case = function(c, s)
+            local case = new_case(c, s, math.random)
+            case.truth = c.outcomes[truth].id
+            return case
+        end
+        arrive(place)
+        Interview.new_case = new_case
+        run(3)
+        local bags = things("object")
+        T.equal(#bags, 3 - truth)
+        T.near(bags[1].z, 3.2, 0.01)
+        Calls.stop("reload")
+        T.equal(#things("object"), 0)
+    end
+end)
+
+T.test("calls: a car that comes only after the call is over does not stay behind", function()
+    local place = offer("shopping_center")
+    world.late = {}
+    arrive(place)
+    run(2)
+    local h, car = next(world.late)
+    T.truthy(car ~= nil)
+    Events.emit("key.decline"); Events.emit("key.decline")
+    clean()
+    world.things[h] = car
+    world.late = nil
+    run(2)
+    T.equal(#things("car"), 1)
+    world.me = { x = place.x + 300, y = place.y, z = 4 }
+    run(1.2)
+    T.equal(#things("car"), 0)
+end)
+
+T.test("calls: without a free place or when the game makes none, the call goes on without its things", function()
+    for _, wrong in { "wall", "no_things" } do
+        local place = offer("shopping_center")
+        world[wrong] = true
+        arrive(place)
+        run(30)
+        T.equal(#things("car"), 0)
+        walk_to("TALK: Driver")
+        Calls.stop("reload")
+        clean()
+    end
+end)
 
 T.test("calls: turned down, missed, and given up only at the second press", function()
     offer("drive_through")
@@ -307,11 +428,11 @@ end)
 
 T.test("calls: somebody dies or vanishes, you die, the shift ends", function()
     local place = offer("drive_through"); arrive(place)
-    local _, one = next(world.people); one.dead = true
+    local _, one = anybody(); one.dead = true
     run(0.1); T.truthy(was("call.lost")); clean()
 
     place = offer("drive_through"); arrive(place)
-    world.people[next(world.people)] = nil
+    world.people[anybody()] = nil
     run(0.1); T.truthy(was("call.lost")); clean()
 
     place = offer("drive_through"); arrive(place)

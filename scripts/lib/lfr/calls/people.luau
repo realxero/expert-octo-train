@@ -2,9 +2,10 @@
 -- Puts the people of a callout next to each other near a point, once you are close, and gives them back to the game.
 --
 -- The game makes somebody some time after it is asked and does not say who it is: they are found by their model among the
--- people around you. That, the order of the calls, and how a spot at street level is found (never on the roof above, nor on
--- the road) are from Leonida First Responder's own suspects (suspects/suspect.luau), where they worked in the game.
+-- people around you. That and the order of the calls are from Leonida First Responder's own suspects
+-- (suspects/suspect.luau), where they worked in the game.
 local Log = require("lfr/core/log")
+local Ground = require("lfr/calls/ground")
 local Models = require("lfr/data/people_models")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
@@ -18,7 +19,7 @@ local REACH_M = 45 -- the game's list of people around you ends at about 50
 local NEAR_M = 60 -- you, to the point
 local BESIDE_M = 2.2
 local FEET_M = 0.8 -- from the ground to the middle of a body, which is where the game has it
-local LEVEL_M, SAME_M = 2, 0.5
+local SAME_M = 0.5
 local SPOT_EVERY_S, SPOT_S = 0.5, 20
 local LOAD_S, FIND_S, SETTLE_S = 10, 6, 0.4
 local FOUND_M = 12
@@ -28,9 +29,6 @@ type Spot = { x: number, y: number, z: number }
 export type Somebody = { slot: string, model: string, ped: string?, spot: Spot? }
 export type Group = { x: number, y: number, list: { Somebody }, step: string, at: number, time: number, check: number,
     known: { [string]: boolean } }
-
-local ground, normal = buffer.create(16), buffer.create(32)
-local view_x, view_y = buffer.create(16), buffer.create(16)
 
 function People.new(x: number, y: number, slots: { string }, random: () -> number): Group
     local left = table.clone(Models) :: { string }
@@ -46,35 +44,13 @@ local function go(g: Group, step: string)
     g.step, g.time = step, 0
 end
 
--- The ground a little above or below the street, looked for from just above it.
-local function ground_at(x: number, y: number, street: number): number?
-    buffer.fill(ground, 0, 0)
-    local ok, hit = Native.call("MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD", "v3,buf,buf->b", x, y, street + 1.1, ground, normal)
-    local z = buffer.readf32(ground, 0)
-    return if ok and hit == true and z == z and math.abs(z - street) <= LEVEL_M then z else nil
-end
-
-local function on_road(x: number, y: number, z: number): boolean
-    local ok, road = Native.call("PATH::IS_POINT_ON_ROAD", "v3->b", x, y, z)
-    return not ok or road ~= false
-end
-
-local function in_view(x: number, y: number, z: number): boolean
-    local ok, seen = Native.call("GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD", "v3,buf,buf->b", x, y, z, view_x, view_y)
-    if not ok or seen ~= true then
-        return false
-    end
-    local sx, sy = buffer.readf32(view_x, 0), buffer.readf32(view_y, 0)
-    return sx >= 0 and sx <= 1 and sy >= 0 and sy <= 1
-end
-
 local function good(x: number, y: number, street: number, px: number, py: number): Spot?
     local far = math.sqrt((x - px) ^ 2 + (y - py) ^ 2)
     if far < FROM_ME_M or far > REACH_M then
         return nil
     end
-    local z = ground_at(x, y, street)
-    if z == nil or on_road(x, y, z) or (far < SEEN_M and in_view(x, y, z + 1)) then
+    local z = Ground.at(x, y, street)
+    if z == nil or Ground.on_road(x, y, z) or (far < SEEN_M and Ground.in_view(x, y, z + 1)) then
         return nil
     end
     return { x = x, y = y, z = z + FEET_M }
@@ -86,7 +62,7 @@ local function find_spots(g: Group, me: string): boolean
     if px == nil or py == nil or pz == nil then
         return false
     end
-    local street = ground_at(px, py, pz - 1) or pz - 1
+    local street = Ground.at(px, py, pz - 1) or pz - 1
     local from = math.atan2(py - g.y, px - g.x)
     for _, r in RINGS do
         for _, turn in TURNS do

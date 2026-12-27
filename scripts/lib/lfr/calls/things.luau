@@ -35,6 +35,7 @@ local SUNK_M = 0.25 -- so far from where its wheels belong
 local LONG_M, LOW_M = 2.45, 0.6 -- half a car, and from its wheels to its middle, when the game does not say
 local BONNET, BOOT = 4, 5
 local LINE = { 5.8, 2, -2, -6.4 } -- has to be free, along that line
+local EVEN_M, WHEEL_M = 0.35, 0.8 -- along that line and to its sides: no bank, no slope
 local CAR_FREE_M, PERSON_FREE_M = 2.2, 4
 local PUSH_MS, PUSH_S, BRAKE_S, CRASH_S = 8, 0.3, 0.7, 3
 local GONE_M, OLD_EVERY_S = 80, 1
@@ -109,7 +110,7 @@ local function free(s: Set, me: string, x: number, y: number, street: number, m:
         return nil
     end
     local z = Ground.at(x, y, street)
-    if z == nil or math.abs(z - street) > FLAT_M or (not road and Ground.on_road(x, y, z)) then
+    if z == nil or math.abs(z - street) > FLAT_M or (not road and Ground.on_road(x, y, z)) or Ground.indoors(x, y, z + 1) then
         return nil
     end
     for _, somebody in s.group.list do
@@ -121,8 +122,8 @@ local function free(s: Set, me: string, x: number, y: number, street: number, m:
     if Ground.taken(x, y, z + 0.5, m, me) then
         return nil
     end
-    -- the first passes keep out of your sight
-    if s.pass <= 2 and far < SEEN_M and Ground.in_view(x, y, z + 0.5) then
+    -- every other pass keeps out of your sight
+    if s.pass % 2 == 1 and far < SEEN_M and Ground.in_view(x, y, z + 0.5) then
         return nil
     end
     local ped = s.group.list[1].ped
@@ -156,10 +157,18 @@ local function try_spot(s: Set, me: string, thing: List.Thing): boolean
     for turn = 0, 1 do -- across the view of the people, or along it
         local h = a + turn * math.pi / 2
         local fx, fy = -math.sin(h), math.cos(h)
-        local z: number? = nil
+        local z: number?, least, most = nil, math.huge, -math.huge
         for _, m in LINE do
-            z = free(s, me, x + fx * m, y + fy * m, street, CAR_FREE_M, s.pass % 2 == 0)
+            local cx, cy = x + fx * m, y + fy * m
+            z = free(s, me, cx, cy, street, CAR_FREE_M, s.pass > 2)
             if z == nil then
+                break
+            end
+            local left = Ground.at(cx + fy * WHEEL_M, cy - fx * WHEEL_M, street) or math.huge
+            local right = Ground.at(cx - fy * WHEEL_M, cy + fx * WHEEL_M, street) or math.huge
+            least, most = math.min(least, z, left, right), math.max(most, z, left, right)
+            if most - least > EVEN_M then
+                z = nil
                 break
             end
         end
@@ -229,7 +238,7 @@ local function look_for_spot(s: Set, me: string, thing: List.Thing, dt: number)
         if s.try >= tries then
             s.try = 0
             s.pass += 1
-            if s.pass > 4 then -- off the road and unseen, unseen, off the road, anywhere
+            if s.pass > 4 then -- off the road and unseen, off the road, unseen, anywhere
                 s.pass, s.pause = 1, AGAIN_S
                 if s.time > SPOT_S then
                     miss(s, "no free ground")
@@ -344,7 +353,9 @@ local function visible(h: string, on: boolean)
     Native.call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", h, on)
 end
 
+-- Upright, whatever it did before.
 local function put(h: string, spot: Spot)
+    Native.call("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", h, 0, 0, spot.heading, 2, true)
     Native.place(h, spot.x, spot.y, spot.z)
     Native.call("ENTITY::SET_ENTITY_HEADING", "h,f32->", h, spot.heading)
 end
@@ -435,12 +446,14 @@ local function lift(m: Made, j: Job): boolean
         return false
     end
     local want = (Ground.at(x, y, j.ground) or j.ground) - j.low
-    if math.abs(z - want) <= SUNK_M then
+    local ok, stands = Native.call("VEHICLE::IS_VEHICLE_ON_ALL_WHEELS", "h->b", m.entity)
+    if math.abs(z - want) <= SUNK_M and (not ok or stands ~= false) then
         return false
     end
-    Log.info(string.format("calls: a car stood %.2f m off the ground, put right", z - want))
-    Native.freeze(m.entity, true)
+    Log.info(string.format("calls: a car stood %.2f m off the ground, on its wheels: %s, put right", z - want, tostring(stands)))
     put(m.entity, { x = x, y = y, z = want, heading = j.spot.heading })
+    Native.call("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", m.entity, false, 0, false)
+    Native.freeze(m.entity, true)
     return true
 end
 

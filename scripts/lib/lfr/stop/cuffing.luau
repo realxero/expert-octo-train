@@ -35,6 +35,13 @@ local CONTROLS = {
     0xDB096B85, 0xB2F377E8, 0x215BD5F2, 0x72C288E6, -- crouch, melee, light and heavy attack
 }
 
+-- One moment of the officer's clip, with the right hand on the prisoner's arm, for that arm alone. And how prisoners stand with
+-- cuffs on, for both arms alone. The clips, the moment and the filter of the one arm are from Florinida FR.
+local HOLD_PHASE, ONE_ARM = 0.4641, 0x72BC0F25 -- rightarm_nospine_filter
+local CUFFED_DICT, CUFFED = 0xF672DE2B, 0x71C21326 -- gameplay@locomotion@male_type@arrest@handcuffs@back@idle@stance_left, idle
+local BOTH_ARMS = 0x16F1D420 -- botharms_filter
+local ARMS_BLEND = 0.2
+
 export type Pair = {
     ped: string,
     me: string?, -- once it has begun
@@ -76,10 +83,17 @@ function Cuffing.stop(p: Pair)
     end
 end
 
-local function put_weapon_away(me: string)
+function Cuffing.put_weapon_away(me: string)
     local ok, none = Native.call("WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH", "h->u32", me)
     if ok and type(none) == "number" and none ~= 0 then
         Native.call("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", me, none, true, 0, false, false, 0)
+    end
+end
+
+-- You stand where you are. For this tick only, so nothing has to be given back.
+function Cuffing.hold_controls()
+    for _, control in CONTROLS do
+        Native.call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, control, true)
     end
 end
 
@@ -90,7 +104,7 @@ function Cuffing.start(p: Pair, me: string): boolean
         return false
     end
     p.me = me
-    put_weapon_away(me)
+    Cuffing.put_weapon_away(me)
     go(p, "loads")
     return true
 end
@@ -169,6 +183,67 @@ local function play(ped: string, clip: number): boolean
     return (Native.call("TASK::PLAY_ENTITY_SCRIPTED_ANIM", "h,sbuf->", ped, b))
 end
 
+-- The clips for the arms, from the cuffs on to the end of the arrest.
+local arms_held = false
+
+function Cuffing.load_arms()
+    if not arms_held then
+        arms_held = true
+        for _, dict in { DICT, CUFFED_DICT } do
+            Native.call("STREAMING::REQUEST_ANIM_DICT", "u32->", dict)
+        end
+    end
+end
+
+function Cuffing.drop_arms()
+    if arms_held then
+        arms_held = false
+        for _, dict in { DICT, CUFFED_DICT } do
+            Native.call("STREAMING::REMOVE_ANIM_DICT", "u32->", dict)
+        end
+    end
+end
+
+-- A clip on the arms alone, over whatever the rest of the body does, until it is stopped.
+local function arms(ped: string, dict: number, clip: number, phase: number, rate: number, filter: number): boolean
+    local ok, loaded = Native.call("STREAMING::HAS_ANIM_DICT_LOADED", "u32->b", dict)
+    if not ok or loaded ~= true then
+        return false
+    end
+    local b = buffer.create(0x90)
+    buffer.writeu32(b, 0x08, dict)
+    buffer.writeu32(b, 0x0C, clip)
+    buffer.writef32(b, 0x10, phase)
+    buffer.writef32(b, 0x14, rate)
+    buffer.writef32(b, 0x18, 1)
+    buffer.writeu32(b, 0x1C, filter)
+    buffer.writef32(b, 0x20, ARMS_BLEND)
+    buffer.writef32(b, 0x24, ARMS_BLEND)
+    buffer.writei32(b, 0x28, -1)
+    buffer.writeu32(b, 0x38, 49) -- again and again, the upper body, next to what else they do
+    buffer.writeu32(b, 0x40, 1)
+    buffer.writef32(b, 0x50, -1)
+    return (Native.call("TASK::PLAY_ENTITY_SCRIPTED_ANIM", "h,sbuf->", ped, b))
+end
+
+-- Your right hand on their arm.
+function Cuffing.hold(me: string): boolean
+    return arms(me, DICT, OFFICER, HOLD_PHASE, 0, ONE_ARM)
+end
+
+function Cuffing.let_go(me: string)
+    Native.call("TASK::STOP_ANIM_TASK", "h,u32,u32,f32->", me, DICT, OFFICER, ARMS_BLEND)
+end
+
+-- Their hands stay behind the back, whatever the game lets the rest of them do.
+function Cuffing.keep_arms(ped: string): boolean
+    return arms(ped, CUFFED_DICT, CUFFED, 0, 1, BOTH_ARMS)
+end
+
+function Cuffing.free_arms(ped: string)
+    Native.call("TASK::STOP_ANIM_TASK", "h,u32,u32,f32->", ped, CUFFED_DICT, CUFFED, ARMS_BLEND)
+end
+
 local function plays(ped: string, clip: number): boolean
     local ok, on = Native.call("ENTITY::IS_ENTITY_PLAYING_ANIM", "h,u32,u32,i32->b", ped, DICT, clip, 1)
     return ok and on == true
@@ -191,9 +266,7 @@ function Cuffing.tick(p: Pair, now: string, dt: number): boolean
     if me ~= now or Native.vehicle(me) ~= nil or Native.vehicle(p.ped) ~= nil then
         return over(p, "not possible here")
     end
-    for _, control in CONTROLS do -- for this tick only, so nothing has to be given back
-        Native.call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, control, true)
-    end
+    Cuffing.hold_controls()
     if p.placed > 0 then
         Native.call("ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", me, p.ped, true) -- for this tick too
     end

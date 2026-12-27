@@ -288,13 +288,19 @@
       "id": "lfr.offense.reckless_driving",
       "code": 22,
       "lesser": "lfr.offense.careless_driving",
-      "advice": "traffic"
+      "advice": "traffic",
+      "weights": {
+        "observation": 4
+      }
     },
     {
       "id": "lfr.offense.street_racing",
       "code": 23,
       "lesser": "lfr.offense.careless_driving",
-      "advice": "traffic"
+      "advice": "traffic",
+      "weights": {
+        "observation": 4
+      }
     },
     {
       "id": "lfr.offense.dui",
@@ -322,7 +328,10 @@
     {
       "id": "lfr.offense.hit_run_property",
       "code": 27,
-      "advice": "traffic"
+      "advice": "traffic",
+      "weights": {
+        "observation": 4
+      }
     },
     {
       "id": "lfr.offense.hit_run_injury",

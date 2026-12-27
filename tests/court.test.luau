@@ -82,6 +82,9 @@ T.test("court content validates all offense codes, ranges and permanent complete
     for _, o in ipairs(OFFENSES) do
         T.truthy(m.by_id[o.id])
         T.equal(m.by_code[m.by_id[o.id].code].id, o.id)
+        if o.citation and (o.category == "moving" or o.category == "equipment") then
+            T.equal(m.chances[m.by_id[o.id].weights.observation + 1], 0.70)
+        end
     end
     for group, lines in pairs(m.lines) do
         T.truthy(#lines >= 4)

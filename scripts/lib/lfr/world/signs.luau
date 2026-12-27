@@ -2,59 +2,53 @@
 -- The speed limit signs at the roadside. The game's own numbers are for its traffic and say 40 mph on streets whose signs say
 -- 25 or 30 (seen in Nate's videos, 2026-12-25 and 26). But each sign is an object, and its model says what is written on it.
 --
--- The radar looks for them around the patrol car while you drive. A sign once seen is remembered until the mod is reloaded, for
--- the street the game names where it stands: there the closest one counts.
+-- The radar looks for them around the patrol car while you drive, by going through all objects there with the game's own item
+-- set, as Florinida FR does (GPL-3.0). That found 26 signs in one session (log, 2026-12-27); asking for the closest object of a
+-- model found none. A sign seems to point along the way of those it is for: 18 pointed the car's way, and of the 8 others 6
+-- stood on its left (same log).
 --
--- Asking only for the closest object of a model found none in the game, not even 3 m from a sign (log and video, 2026-12-26). So
--- now all objects around are gone through, with the game's own item set, as Florinida FR does (GPL-3.0). The old way is still
--- asked too, with both values of its last argument. Which way a sign faces is only logged: nobody knows yet which way its model
--- points. To find out what else is there, the models around the car are logged a few times when it stands still.
--- Model names: Kerosene's list of objects (MIT), as it comes with VISE.
+-- A sign is remembered until the mod is reloaded, for the street the game names where it stands, or for yours if it stands right
+-- at your road. Highways have no name, and signs there count too: `beside` needs none.
 local Log = require("lfr/core/log")
 local Native = require("lfr/world/native")
 
 local Signs = {}
 
--- There may be more, for other limits: these are the ones in the list.
-local MODELS: { { mph: number, model: string } } = {
-    { mph = 25, model = "0x7ED1182BF834E011" }, -- vise-validate: model-hash
-    { mph = 30, model = "0x9DBF2D817311CEC5" }, -- vise-validate: model-hash
-    { mph = 35, model = "0xFEBC893A8F31DC9A" }, -- vise-validate: model-hash
-    { mph = 40, model = "0xA85D8011DAF4D660" }, -- vise-validate: model-hash
-    { mph = 40, model = "0x287D3861164B0332" }, -- vise-validate: model-hash
-    { mph = 55, model = "0xECA3DE7234280686" }, -- vise-validate: model-hash
-    { mph = 15, model = "0x750BD0CE0E428C1B" }, -- vise-validate: model-hash
-    { mph = 10, model = "0x3E16F51249CE902F" }, -- vise-validate: model-hash
-    { mph = 5, model = "0x241FA2B71C7A43A4" }, -- vise-validate: model-hash
-}
-
+-- The names in Kerosene's list of objects (MIT, comes with VISE) are 05, 10, 15, 25, 30, 35, 40 and 55, with _01a and one _01b.
+-- The game knows a model by a number made from its name, so names that do not exist do no harm: they match nothing.
 local MPH: { [string]: number } = {}
-for _, m in MODELS do
-    MPH[m.model] = m.mph
+for mph = 5, 80, 5 do
+    for number = 1, 3 do
+        for _, letter in { "a", "b", "c" } do
+            MPH["0x" .. string.upper(string.sub(vise.mm3_64(string.format("prop_am_sign_reg_speed_%02d_%02d%s", mph, number, letter)), 3))] = mph
+        end
+    end
 end
 
-local REACH_M = 40
 local HEIGHT_M = 8
-local COUNTS_M = 1000 -- a sign counts so far along its street
+local SAME_WAY = 0.7 -- cosine
+local BESIDE_M, WIDE_M = 10, 22 -- so far to the side a sign is surely for your road, or may be
+local REACHED_M, BEHIND_M = 6, 15 -- a sign counts from this close ahead of you
+local COUNTS_M = 2500 -- so far along its street
+local AHEAD_COST, OTHER_WAY_COST = 2500, 5000
 local SAME_M = 3 -- closer than this it is the same sign
 local MAX = 200
 local OBJECTS = 3 -- the kind of entity, for the item set
 local AHEAD_M, LIST_M = 10, 22 -- the circle whose objects are gone through. Small, as a street is full of them
-local PER_LOOK = 80 -- objects gone through in one look, the others in the next ones
-local ASK = 2 -- models asked for in one look
-local NEAR_M, APART_M, MAX_LISTS, MAX_LISTED = 12, 30, 8, 30 -- the lists in the log
+local PER_LOOK = 120 -- objects gone through in one look, the others in the next ones
+local CAR_M, NEAR_M, APART_M, MAX_LISTS, MAX_LISTED, PER_LINE = 3.5, 12, 30, 8, 40, 7 -- the lists in the log
 
-type Sign = { x: number, y: number, mph: number, street: number }
+type Sign = { x: number, y: number, z: number, fx: number, fy: number, mph: number, street: number? }
 local seen: { Sign } = {}
 
-local turn, from = 0, 0
+local from = 0
 local told: { [string]: boolean } = {}
 local lists: { { x: number, y: number } } = {}
 local around: { [string]: number }? = nil -- models near the car, for the log
 
 local name, crossing = buffer.create(16), buffer.create(16)
 
--- The name of the street there, as a number. nil: the game does not say.
+-- The name of the street there, as a number. nil: it has none, like a highway, or the game does not say.
 function Signs.street(x: number, y: number, z: number): number?
     buffer.fill(name, 0, 0)
     local ok = Native.call("PATH::GET_STREET_NAME_AT_COORD", "v3,buf,buf->", x, y, z, name, crossing)
@@ -62,21 +56,23 @@ function Signs.street(x: number, y: number, z: number): number?
     return if ok and hash ~= 0 then hash else nil
 end
 
-local function remember(x: number, y: number, mph: number, street: number): boolean
+local function known(x: number, y: number): boolean
     for _, s in seen do
         if math.abs(s.x - x) < SAME_M and math.abs(s.y - y) < SAME_M then
-            return false
+            return true
         end
     end
-    table.insert(seen, { x = x, y = y, mph = mph, street = street })
-    if #seen > MAX then
-        table.remove(seen, 1)
-    end
-    return true
+    return false
+end
+
+-- How far the sign is ahead of (x, y), how far to the right, and whether it is for those who drive along (fx, fy).
+local function place(s: Sign, x: number, y: number, fx: number, fy: number): (number, number, boolean)
+    local dx, dy = s.x - x, s.y - y
+    return dx * fx + dy * fy, dx * fy - dy * fx, fx * s.fx + fy * s.fy >= SAME_WAY
 end
 
 -- One object of the game's: remembers it if it is a sign.
-local function check(object: any, x: number, y: number, z: number, fx: number, fy: number, how: string)
+local function check(object: any, x: number, y: number, z: number, fx: number, fy: number, mine: number?)
     if type(object) ~= "string" or not vise.native.handle_valid(object) or not Native.exists(object) then
         return
     end
@@ -91,29 +87,32 @@ local function check(object: any, x: number, y: number, z: number, fx: number, f
     end
     if around ~= nil then
         local d = math.sqrt((sx - x) ^ 2 + (sy - y) ^ 2)
-        if d <= NEAR_M and d < (around[model] or math.huge) then
+        if d >= CAR_M and d <= NEAR_M and d < (around[model] or math.huge) then
             around[model] = d
         end
     end
-    if mph == nil or math.abs(sz - z) > HEIGHT_M then
+    if mph == nil or math.abs(sz - z) > HEIGHT_M or known(sx, sy) then
         return
     end
-    local street = Signs.street(sx, sy, sz)
-    if street == nil then
-        if not told["street"] then
-            told["street"] = true
-            Log.info(string.format("signs: %d mph at %.0f, %.0f, but the game names no street there", mph, sx, sy))
-        end
-    elseif remember(sx, sy, mph, street) then
-        local _, gx, gy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", object)
-        Log.info(string.format("signs: %d mph at %.0f, %.0f, %.0f m to the right, facing %.1f, street %08X, by %s", mph, sx, sy,
-            (sx - x) * fy - (sy - y) * fx, if type(gx) == "number" and type(gy) == "number" then fx * gx + fy * gy else 0,
-            street, how))
+    local ok, gx, gy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", object)
+    if not ok or type(gx) ~= "number" or type(gy) ~= "number" then
+        return
     end
+    local sign: Sign = { x = sx, y = sy, z = sz, fx = gx, fy = gy, mph = mph, street = Signs.street(sx, sy, sz) }
+    local ahead, right, for_you = place(sign, x, y, fx, fy)
+    if mine ~= nil and for_you and math.abs(right) <= BESIDE_M then
+        sign.street = mine -- at a corner the game may name the other street
+    end
+    table.insert(seen, sign)
+    if #seen > MAX then
+        table.remove(seen, 1)
+    end
+    Log.info(string.format("signs: %d mph at %.0f, %.0f, %.0f m ahead, %.0f m to the right, facing %.1f, street %08X, you on %08X", mph,
+        sx, sy, ahead, right, fx * gx + fy * gy, sign.street or 0, mine or 0))
 end
 
 -- Goes through the game's objects around that place, all within this tick: what a list holds may be gone by the next one.
-local function go_through(x: number, y: number, z: number, fx: number, fy: number)
+local function go_through(x: number, y: number, z: number, fx: number, fy: number, mine: number?)
     local ok, set = Native.call("ITEMSETS::CREATE_ITEMSET", "b->i32", true)
     if not ok or type(set) ~= "number" then
         return
@@ -134,7 +133,7 @@ local function go_through(x: number, y: number, z: number, fx: number, fy: numbe
         if ok_i and type(item) == "number" then
             local ok_e, object = Native.call("MISC::_GET_ENTITY_FROM_ITEM", "i32->h", item)
             if ok_e then
-                check(object, x, y, z, fx, fy, "the list")
+                check(object, x, y, z, fx, fy, mine)
             end
         end
     end
@@ -159,39 +158,51 @@ local function tell_around(x: number, y: number)
     end
     around = nil
     table.sort(names)
-    Log.info(string.format("signs: standing at %.0f, %.0f, around: %s", x, y, table.concat(names, ", ")))
+    for i = 1, math.max(#names, 1), PER_LINE do -- VISE cuts a line at 256 letters
+        Log.info(string.format("signs: around %.0f, %.0f: %s", x, y, table.concat(names, ", ", i, math.min(i + PER_LINE - 1, #names))))
+    end
 end
 
--- Looks for signs around a car that faces (fx, fy). Call it a few times a second. still: the car stands.
-function Signs.look(x: number, y: number, z: number, fx: number, fy: number, still: boolean)
+-- Looks for signs around a car that faces (fx, fy). street: the one it is on, nil when that is not sure. Call it a few times a second. still: the car stands.
+function Signs.look(x: number, y: number, z: number, fx: number, fy: number, street: number?, still: boolean)
     local last = lists[#lists]
     if still and #lists < MAX_LISTS and (last == nil or (last.x - x) ^ 2 + (last.y - y) ^ 2 > APART_M ^ 2) then
         table.insert(lists, { x = x, y = y })
         around = {}
         from = 0
     end
-    go_through(x, y, z, fx, fy)
+    go_through(x, y, z, fx, fy, street)
     tell_around(x, y)
-    for _ = 1, ASK do
-        turn = turn % #MODELS + 1
-        for _, flag in { false, true } do
-            local ok, object = Native.call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", x, y, z, REACH_M,
-                MODELS[turn].model, 0, flag)
-            if ok then
-                check(object, x, y, z, fx, fy, "its model")
-            end
-        end
-    end
 end
 
--- What the closest sign seen on that street says. nil: none seen yet.
-function Signs.limit(x: number, y: number, street: number?): number?
-    local best: number?, best_d = nil, COUNTS_M * COUNTS_M
+-- The sign you are just passing on that street. nil: none.
+function Signs.beside(x: number, y: number, z: number, fx: number, fy: number, street: number?): number?
+    local best: number?, best_d = nil, math.huge
     for _, s in seen do
-        if s.street == street then
-            local d = (s.x - x) ^ 2 + (s.y - y) ^ 2
-            if d < best_d then
-                best, best_d = s.mph, d
+        local ahead, right, for_you = place(s, x, y, fx, fy)
+        local aside = math.abs(right)
+        if for_you and ahead <= REACHED_M and ahead >= -BEHIND_M and math.abs(s.z - z) <= HEIGHT_M and aside < best_d
+            and (aside <= BESIDE_M or (aside <= WIDE_M and s.street == street)) then
+            best, best_d = s.mph, aside
+        end
+    end
+    return best
+end
+
+-- What the signs seen on that street say for who drives there along (fx, fy): the closest one behind them, else one further on,
+-- else one for the other direction. nil: none seen yet, or the street has no name.
+function Signs.limit(x: number, y: number, fx: number, fy: number, street: number?): number?
+    if street == nil then
+        return nil
+    end
+    local best: number?, best_cost = nil, math.huge
+    for _, s in seen do
+        local d = math.sqrt((s.x - x) ^ 2 + (s.y - y) ^ 2)
+        if s.street == street and d <= COUNTS_M then
+            local ahead, _, for_you = place(s, x, y, fx, fy)
+            local cost = d + (if ahead > REACHED_M then AHEAD_COST else 0) + (if for_you then 0 else OTHER_WAY_COST)
+            if cost < best_cost then
+                best, best_cost = s.mph, cost
             end
         end
     end
@@ -202,6 +213,7 @@ function Signs.forget()
     table.clear(seen)
     table.clear(told)
     table.clear(lists)
+    around, from = nil, 0
 end
 
 return Signs

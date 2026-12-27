@@ -3,7 +3,8 @@
 -- It runs by itself in a car whose lights are yours, on duty. In front it reads the car the stop key would take (the same
 -- score as stop/target), behind you the same the other way round. It reaches as far as the game's list of cars, 45 m.
 --
--- The limit is what the last signs on the street say (world/signs). Until one was seen it is what signs mostly say where the game
+-- The limit is what the last sign you drove past says (world/signs), until you turn into another street. There the signs seen on
+-- it before count. Until one was seen it is what signs mostly say where the game
 -- has such a number for its traffic (Street.usual), and the HUD says EST.
 --
 -- The game's traffic does not go by the signs: it does 28 to 38 mph, 41 at most, where they say 25 or 30, and up
@@ -30,6 +31,7 @@ local OVER_MPH = 5 -- so much above the line is speeding. Below that it may as w
 local TRAFFIC_MPH = 40 -- what traffic does in town, also where the game's own number is 50
 local HIGHWAY_MPH = 50 -- under a limit like this traffic does drive up to the game's number
 local STILL_MS = 0.5
+local LAST_M = 3000 -- so far the last sign counts
 local SURE = 4 -- looks in a row that say the same street: on a crossing the name jumps
 local SAME_WAY = 0.8 -- cosine: a car that drives along your street
 local HOLD_S = 3 -- the limit of your own street stays this long when the game has no answer, on a crossing for one
@@ -42,6 +44,7 @@ local radar = now.radar
 local wait = 0.0
 local limit_at = -math.huge
 local street: number?, heard: number?, times = nil, nil, 0
+local passed: { mph: number, x: number, y: number, street: number? }? = nil -- the last sign you drove past
 local logged_at, logged_limit = -math.huge, nil :: number?
 
 type Kept = { reading: Types.RadarReading, model: string? }
@@ -95,6 +98,20 @@ local function off()
     street, heard, times = nil, nil, 0
 end
 
+-- The limit by the signs for the street you are on.
+local function by_signs(x: number, y: number, z: number, fx: number, fy: number): number?
+    local beside = Signs.beside(x, y, z, fx, fy, street)
+    if beside ~= nil then
+        passed = { mph = beside, x = x, y = y, street = street }
+    end
+    local last = passed
+    if last ~= nil and last.street == street and (last.x - x) ^ 2 + (last.y - y) ^ 2 <= LAST_M * LAST_M then
+        return last.mph
+    end
+    passed = nil
+    return Signs.limit(x, y, fx, fy, street)
+end
+
 type Hit = { car: string, x: number, y: number, z: number, fx: number, fy: number, score: number }
 
 -- The street you are on, once the game has said the same one a few times.
@@ -116,7 +133,7 @@ local function limit_for(hit: Hit, game: number?, fx: number, fy: number): (numb
     if math.abs(fx * hit.fx + fy * hit.fy) >= SAME_WAY then
         return radar.limit, radar.posted
     end
-    local posted = Signs.limit(hit.x, hit.y, Signs.street(hit.x, hit.y, hit.z))
+    local posted = Signs.limit(hit.x, hit.y, hit.fx, hit.fy, Signs.street(hit.x, hit.y, hit.z))
     if posted ~= nil then
         return posted, true
     end
@@ -175,8 +192,8 @@ local function look(me: string, mine: string)
         end
     end
     hear(x, y, z)
-    Signs.look(x, y, z, fx, fy, Driving.speed(mine) < STILL_MS)
-    local posted = Signs.limit(x, y, street)
+    Signs.look(x, y, z, fx, fy, if street == heard then street else nil, Driving.speed(mine) < STILL_MS)
+    local posted = by_signs(x, y, z, fx, fy)
     local limit = posted or Street.usual(game_says(mine, x, y, z, fx, fy))
     if limit ~= nil then
         radar.limit, radar.posted, limit_at = limit, posted ~= nil, now.clock
@@ -210,6 +227,7 @@ end
 
 function Radar.stop()
     off()
+    passed = nil
     table.clear(kept)
 end
 

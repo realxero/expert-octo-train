@@ -63,13 +63,16 @@ not written.
   the road, 60 on ramps and 10 in car parks, but twice 10 in the middle of a highway of 65. (log, 2026-12-26)
 - On that highway the signs say 55, and traffic drove up to 61. (video, 2026-12-26)
 - The signs are objects, `prop_am_sign_reg_speed_25_01a` and so on: 5, 10, 15, 25, 30, 35, 40 (two) and 55 are in Kerosene's list.
-- `GET_CLOSEST_OBJECT_OF_TYPE(at, 40 m, model, 0, false)` found none in a whole session, though the car stood 3 m from a sign for 25.
-  (log and video, 2026-12-26) Why is not known: the log did not tell nothing found from something left out by our own test of the
-  way the sign faces. That test is gone.
-- `world/signs` now goes through all objects near the car: `CREATE_ITEMSET`, `_GET_ENTITIES_NEAR_POINT(at, radius, set, 3)`,
-  `GET_INDEXED_ITEM_IN_ITEMSET`, `_GET_ENTITY_FROM_ITEM`. Florinida FR finds objects in a car's trunk like that and calls it proven in
-  game; whether it lists signs is not tried. The log says how many objects there are, each sign found, and which models are around
-  when the car stands still (`signs:`).
+- `GET_CLOSEST_OBJECT_OF_TYPE(at, 40 m, model, 0, flag)` found none of them in a whole session, though the car stood 3 m from one.
+- Going through all objects does find them: `CREATE_ITEMSET`, `_GET_ENTITIES_NEAR_POINT(at, radius, set, 3)`,
+  `GET_INDEXED_ITEM_IN_ITEMSET`, `_GET_ENTITY_FROM_ITEM`. 167 objects within 22 m in a car park; 26 signs for 30, 35 and 40 in a
+  session. (log, 2026-12-27)
+- A sign's forward vector seems to point the way of those it is for: in that log 18 of 26 pointed the car's way, also on the median.
+  Of the 8 others 6 stood 7 to 17 m to the left, for the other direction; two on the right are not explained.
+- `GET_STREET_NAME_AT_COORD` gives 0 on highways, ramps and in car parks. A sign for 30 was dropped for that. (log, 2026-12-27)
+- A model's number is the lower half of MurmurHash3 of its name (`vise.mm3_64`), so `world/signs` also knows names nobody has listed,
+  like `prop_am_sign_reg_speed_45_01a`, if they exist.
+- VISE cuts a line in its log at 256 letters.
 - The PS5 trigger's "reasonable speed for the road": what it goes by is not known, no function for it is.
 
 ## Light bars

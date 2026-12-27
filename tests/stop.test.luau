@@ -1578,10 +1578,10 @@ end)
 
 T.test("acting: a prisoner is searched in cuffs, does not walk off meanwhile, and the find is charged after it", function()
     game_has(false); arrest_of("possession"); step_up(); game_has(true); local before = count("TASK::TASK_GO_TO_ENTITY")
-    prompt.press(); run(3); T.equal(things[ME].clip, REACHES); T.truthy(prompt.gone); T.truthy(told[#told] ~= "arrest.added")
+    prompt.press(); run(3); T.equal(things[ME].clip, REACHES); T.truthy(prompt.gone); T.truthy(told[#told] ~= "arrest.added"); things[DRIVER].pose = nil
     T.truthy(string.find(spoken[#spoken], "You", 1, true)); T.truthy(count("TASK::TASK_GO_TO_ENTITY") <= before + 1)
     run(8); T.truthy(table.find(told, "arrest.added")); T.equal(anim.held, 2); anim.held -= 2; calm(); anim.held += 2 -- the two for the arms
-    T.equal(things[DRIVER].cuffs, true)
+    T.equal(things[DRIVER].cuffs, true); T.equal(things[DRIVER].pose, true)
     key(); key(); run(20); free(); game_has(false)
 end)
 

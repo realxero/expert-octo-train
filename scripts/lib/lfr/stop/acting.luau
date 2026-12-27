@@ -111,6 +111,9 @@ local function over(s: Scene, why: string)
     if s.steps[1].hands then
         Hands.down()
     end
+    if s.name == "prisoner" then
+        Native.call("TASK::_CUFF_PED", "h->", s.driver) -- in the game on 2026-12-27 their arms hung in front afterwards
+    end
     s.done()
 end
 

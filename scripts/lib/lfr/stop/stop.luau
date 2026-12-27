@@ -20,6 +20,7 @@ local Plates = require("lfr/stop/plates")
 local Radar = require("lfr/stop/radar")
 local Talk = require("lfr/stop/talk")
 local Target = require("lfr/stop/target")
+local Window = require("lfr/stop/window")
 local Yield = require("lfr/stop/yield")
 local GameUI = require("game_ui")
 
@@ -218,7 +219,7 @@ local function mark(s: Current, dt: number)
     end
 end
 
--- TALK over the driver, while you stand next to them on foot. They open the window when you come up.
+-- TALK over the driver, or at the door of a truck, while you stand next to them on foot. They open the window when you come up.
 local function offer_talk(s: Current, me: string, far: number?, dt: number)
     s.prompt_wait = math.max(0, s.prompt_wait - dt)
     if Talk.is_on() or far == nil or far > TALK_M or Native.vehicle(me) ~= nil then
@@ -230,11 +231,18 @@ local function offer_talk(s: Current, me: string, far: number?, dt: number)
     end
     drop_prompt(s)
     Driving.window(s.taken, true)
-    local handle, err = GameUI.prompt_on(s.taken.driver, t("stop.talk"), { x = 0, y = 0, z = 1 }, function()
+    local function press()
         if now == s and not Talk.is_on() then
             Talk.start(s.case, let_go)
         end
-    end)
+    end
+    local x, y, z = Window.spot(s.taken.car, s.taken.driver, s.taken.car_model)
+    local handle, err = nil :: any, nil :: string?
+    if x ~= nil and y ~= nil and z ~= nil then
+        handle, err = GameUI.prompt_at(x, y, z, t("stop.talk"), press)
+    else
+        handle, err = GameUI.prompt_on(s.taken.driver, t("stop.talk"), { x = 0, y = 0, z = 1 }, press)
+    end
     if handle == nil then
         s.prompt_wait = PROMPT_AGAIN_S
         Log.once("stop.prompt", "stop: no prompt at the driver: " .. tostring(err))

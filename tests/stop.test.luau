@@ -223,6 +223,9 @@ T.test("window: TALK is over the driver of a car, and outside the door of a truc
     world(); things[CAR].model = "0xEE"; things[DRIVER].sx, things[DRIVER].sy, things[DRIVER].sz = -0.5, 2, 0.9
     key(); run(12); walk_up()
     T.truthy(prompt.at)
+    local seat = things[DRIVER].seat -- stepped out: over them again
+    things[DRIVER].seat, things[DRIVER].x, things[DRIVER].y, things[DRIVER].z = nil, 0, 0, 5
+    T.equal(Window.spot(CAR, DRIVER, "0xEE"), nil); things[DRIVER].seat = seat
     T.near(prompt.at[1], things[CAR].x - 1.55, 0.01); T.near(prompt.at[2], things[CAR].y + 2, 0.01); T.near(prompt.at[3], 0.2, 0.01)
     prompt.press(); run(0.2); T.equal(#spoken, 1); pick("Let the driver go"); run(4)
     world(); things[CAR].model = "0xEE"; things[DRIVER].sz = 0.9; refuse["MISC::GET_MODEL_DIMENSIONS"] = true -- not known: as before

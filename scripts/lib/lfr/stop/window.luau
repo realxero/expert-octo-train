@@ -21,8 +21,11 @@ function Window.beside(cx: number, cy: number, dx: number, dy: number, ground: n
     return dx + fy * out, dy - fx * out, ground + CHEST_M
 end
 
--- nil: over the driver, as in any car. Also when the game does not tell enough. The car has to stand.
+-- nil: over the driver, as in any car. Also when they are not in it, and when the game does not tell enough. The car has to stand.
 function Window.spot(car: string, driver: string, model: string): (number?, number?, number?)
+    if Native.vehicle(driver) == nil then
+        return nil, nil, nil
+    end
     local cx, cy, cz = Native.position(car)
     local dx, dy, dz = Native.position(driver)
     if cx == nil or cy == nil or cz == nil or dx == nil or dy == nil or dz == nil then

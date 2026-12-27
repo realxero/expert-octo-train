@@ -48,7 +48,7 @@ function Facts.generate(model: Content.Model, personality: Content.Personality, 
         local relevant = (clue.condition == "alcohol" and bac > 0) or (clue.condition == "impairment" and impaired)
         local chance = clue.false_chance
         if relevant then chance = clue.true_chance
-        elseif clue.personality_sensitive then chance = math.min(1, chance + personality.innocent_clue_bonus) end
+        elseif clue.personality_sensitive then chance = math.min(1, chance + personality.innocent_clue_bonus * clue.personality_bonus_scale) end
         if draw(random) < chance then table.insert(hidden.clues, clue) end
     end
     for _, target in ipairs({ "person", "vehicle" }) do
@@ -61,7 +61,7 @@ function Facts.generate(model: Content.Model, personality: Content.Personality, 
         hidden.failed[test.id] = draw(random) < chance
     end
     hidden.refused.breath = draw(random) < personality.test_refusal
-    -- Fixed order and one variant per situation: replay is independent of UI action order.
+    -- Fixed order and initial variant per situation: dialogue rotation consumes no more RNG.
     local groups: { string } = {}
     for group in pairs(model.lines) do table.insert(groups, group) end
     table.sort(groups)

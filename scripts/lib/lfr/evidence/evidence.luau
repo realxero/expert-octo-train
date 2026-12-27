@@ -11,7 +11,7 @@ export type Authority = {
 }
 export type Permission = { allowed: boolean, reason: string, scope: string }
 export type ItemView = {
-    slot: string, label: string, location: string, check: string, source: string, improper: boolean, reason: string,
+    slot: string, label: string, location: string, check: string, source: string, improper: boolean, reason: string, opened_alcohol: boolean,
 }
 export type ClueView = { id: string, label: string }
 export type Observation = { clues: { ClueView }, items: { ItemView } }
@@ -20,7 +20,11 @@ export type Finding = { offense_id: string, evidence: string, source: string, im
 export type SearchResult = { permission: Permission, items: { ItemView }, improper: boolean, already_done: boolean }
 export type ConsentResult = { target: string, status: string, permission: Permission }
 export type Inspection = { slot: string, check: string, detail: string, offense_id: string?, improper: boolean, source: string }
+export type Grounds = {
+    person_probable_cause: boolean, vehicle_probable_cause: boolean, dui_suspected: boolean, reasons: { string },
+}
 export type Case = {
+    grounds: () -> Grounds,
     observe: (boolean) -> (Observation?, string?),
     permission: (string, Authority, string?) -> Permission,
     askConsent: (string, Authority) -> (ConsentResult?, string?),
@@ -51,7 +55,11 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
     local visibleSlots: { [string]: boolean } = {}
     local publicByHidden: { [string]: string } = {}
     local hiddenByPublic: { [string]: string } = {}
-    local badRecovery: { [string]: string } = {}
+    local observedClues: { ClueView } = {}
+    local visibleOpenAlcohol = false
+    local recovered: { [string]: boolean } = {}
+    local itemFindings: { [string]: Finding } = {}
+    local lineCursor = table.clone(hidden.line_variant)
     local discoveredCount = 0
     local bySlot: { [string]: Facts.HiddenItem } = {}
     local slotOrder: { string } = {}
@@ -66,10 +74,83 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
     local inspections: { [string]: Inspection } = {}
     local findings: { Finding } = {}
     local improper = false
+    local duiFinding: Finding? = nil
     local case = {}
 
-    local function addFinding(id: string, evidence: string, source: string, bad: boolean)
-        table.insert(findings, { offense_id = id, evidence = evidence, source = source, improper = bad, conviction = false })
+    local function addFinding(id: string, evidence: string, source: string, bad: boolean): Finding
+        local finding: Finding = { offense_id = id, evidence = evidence, source = source, improper = bad, conviction = false }
+        table.insert(findings, finding)
+        return finding
+    end
+
+    -- All grounds derive from public observations/results, never the hidden scenario.
+    local function roadsideClues(): { string }
+        local failed: { string } = {}
+        for _, id in ipairs({ "eye", "walk_turn", "one_leg" }) do
+            local result = tests[id]
+            if result ~= nil and result.status == "completed" and result.result == "clues_present" then
+                table.insert(failed, id)
+            end
+        end
+        return failed
+    end
+
+    local function duiBasis(failed: { string }): (boolean, boolean)
+        local breath = tests.breath
+        return drivingObserved and #failed >= model.dui_min_roadside_tests and #observedClues >= model.dui_min_observed_clues,
+            drivingObserved and breath ~= nil and breath.status == "completed" and breath.over_limit == true
+    end
+
+    local function refreshDui()
+        local failed = roadsideClues()
+        local roadside, breathHigh = duiBasis(failed)
+        if not roadside and not breathHigh then return end
+        local evidence: { string } = { "Driving observed by host" }
+        if #observedClues > 0 then
+            local labels: { string } = {}
+            for _, clue in ipairs(observedClues) do table.insert(labels, clue.label) end
+            table.insert(evidence, "Observed: " .. table.concat(labels, ", "))
+        end
+        if #failed > 0 then table.insert(evidence, "Roadside clues: " .. table.concat(failed, ", ")) end
+        local breath = tests.breath
+        if breath ~= nil then
+            if breath.status == "completed" and breath.bac ~= nil then
+                table.insert(evidence, string.format("Breath BAC %.3f (%s limit)", breath.bac, breath.over_limit and "at/above" or "below"))
+            elseif breath.status == "refused" then
+                table.insert(evidence, "Breath test refused (not independent grounds)")
+            end
+        end
+        local source = if roadside then "roadside" else "breath"
+        local detail = table.concat(evidence, "; ") .. "."
+        local prior = duiFinding
+        if prior ~= nil then
+            prior.evidence = detail
+            prior.source = source
+        else
+            duiFinding = addFinding(model.dui_offense_id, detail, source, false)
+        end
+    end
+
+    function case.grounds(): Grounds
+        local roadside, breathHigh = duiBasis(roadsideClues())
+        local suspected = roadside or breathHigh
+        local result: Grounds = {
+            person_probable_cause = suspected, vehicle_probable_cause = suspected or visibleOpenAlcohol,
+            dui_suspected = suspected, reasons = {},
+        }
+        if roadside then table.insert(result.reasons, "dui_roadside") end
+        if breathHigh then table.insert(result.reasons, "dui_breath") end
+        if visibleOpenAlcohol then table.insert(result.reasons, "visible_open_container") end
+        for i = 1, discoveredCount do
+            local slot = "item." .. tostring(i)
+            local checked = inspections[slot]
+            if recovered[slot] and checked ~= nil and checked.offense_id ~= nil and not checked.improper then
+                result.person_probable_cause = true
+                result.vehicle_probable_cause = true
+                table.insert(result.reasons, "confirmed_illegal_item:" .. slot)
+            end
+        end
+        return result
     end
 
     local function discover(slot: string, source: string, permission: Permission): ItemView
@@ -82,7 +163,7 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
         local def = bySlot[slot].definition
         local view: ItemView = {
             slot = publicSlot, label = def.label, location = def.location, check = def.check,
-            source = source, improper = not permission.allowed, reason = permission.reason,
+            source = source, improper = not permission.allowed, reason = permission.reason, opened_alcohol = def.opened_alcohol,
         }
         seenItems[publicSlot] = view
         return table.clone(view)
@@ -92,17 +173,22 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
     function case.observe(lawfulView: boolean): (Observation?, string?)
         if closed then return nil, "closed" end
         if lawfulView ~= true then return nil, "no_lawful_view" end
-        observed = true
+        if not observed then
+            observed = true
+            for _, clue in ipairs(hidden.clues) do table.insert(observedClues, { id = clue.id, label = clue.label }) end
+        end
         local out: Observation = { clues = {}, items = {} }
-        for _, clue in ipairs(hidden.clues) do table.insert(out.clues, { id = clue.id, label = clue.label }) end
+        for _, clue in ipairs(observedClues) do table.insert(out.clues, table.clone(clue)) end
         for _, slot in ipairs(slotOrder) do
             local item = bySlot[slot]
             if item.visible then
                 local view = discover(slot, "observation", permit(true, "plain_view", item.definition.location))
                 visibleSlots[view.slot] = true
+                if view.opened_alcohol and not view.improper then visibleOpenAlcohol = true end
                 table.insert(out.items, view)
             end
         end
+        refreshDui()
         return out, nil
     end
 
@@ -127,8 +213,9 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
         if auth.lawful_arrest == true and (scope == "person" or auth.vehicle_incident_to_arrest == true) then
             return permit(true, "after_arrest", scope)
         end
-        if (scope == "person" and auth.person_probable_cause == true)
-            or (scope == "vehicle" and auth.vehicle_probable_cause == true) then
+        local grounds = case.grounds()
+        if (scope == "person" and (auth.person_probable_cause == true or grounds.person_probable_cause))
+            or (scope == "vehicle" and (auth.vehicle_probable_cause == true or grounds.vehicle_probable_cause)) then
             return permit(true, "probable_cause", scope)
         end
         if action == "pat_down" and auth.protective_frisk == true then return permit(true, "safety_concern", scope) end
@@ -163,15 +250,13 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
         elseif testId == "breath" then
             result.bac = hidden.bac
             result.over_limit = hidden.bac >= 0.08
-            if result.over_limit and drivingObserved then
-                addFinding(model.dui_offense_id, string.format("Breath BAC %.3f; driving observed by host.", hidden.bac), "breath", false)
-            end
         elseif hidden.failed[testId] then
             result.result = "clues_present"
         else
             result.result = "no_clues"
         end
         tests[testId] = result
+        refreshDui()
         return table.clone(result), nil
     end
 
@@ -206,7 +291,27 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
                 or (action == "plain_view" and slot ~= nil and itemSlot == hiddenByPublic[slot])
             if matches then
                 local view = discover(itemSlot, action, permission)
-                if result.improper and badRecovery[view.slot] == nil then badRecovery[view.slot] = action end
+                -- Observation is not a recovery. The FIRST recovery fixes provenance.
+                -- A later search has its own permission and cannot contaminate or launder it.
+                if not recovered[view.slot] then
+                    recovered[view.slot] = true
+                    view.source = action
+                    view.improper = result.improper
+                    view.reason = permission.reason
+                    seenItems[view.slot] = table.clone(view)
+                    -- An inspection of a merely observed item may precede recovery.
+                    -- Update its provenance once, to the actual first recovery.
+                    local checked = inspections[view.slot]
+                    if checked ~= nil then
+                        checked.source = action .. ":" .. view.slot
+                        checked.improper = view.improper
+                        local finding = itemFindings[view.slot]
+                        if finding ~= nil then
+                            finding.source = checked.source
+                            finding.improper = checked.improper
+                        end
+                    end
+                end
                 table.insert(result.items, view)
             end
         end
@@ -227,14 +332,12 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
         local prior = inspections[slot]
         if prior ~= nil then return table.clone(prior), nil end
         local source = view.source .. ":" .. slot
-        local badSource = badRecovery[slot]
-        if badSource ~= nil and badSource ~= view.source then source = source .. "/" .. badSource end
         local result: Inspection = {
             slot = slot, check = def.check, detail = def.verification, source = source,
-            offense_id = def.offense_id, improper = view.improper or badSource ~= nil,
+            offense_id = def.offense_id, improper = view.improper,
         }
         if def.offense_id ~= nil then
-            addFinding(def.offense_id, def.verification, result.source, result.improper)
+            itemFindings[slot] = addFinding(def.offense_id, def.verification, result.source, result.improper)
         end
         inspections[slot] = result
         return table.clone(result), nil
@@ -246,11 +349,12 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
         return out
     end
 
-    -- This stable line selection does not consume RNG or change evidence.
+    -- Rotate from the seeded initial choice, separately per situation, without RNG.
     function case.line(situation: string): (Content.Line?, string?)
         local variants = model.lines[situation]
-        local n = hidden.line_variant[situation]
+        local n = lineCursor[situation]
         if variants == nil or n == nil then return nil, "unknown_situation" end
+        lineCursor[situation] = n % #variants + 1
         return table.clone(variants[n]), nil
     end
 
@@ -258,7 +362,7 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
         -- Bounded, ASCII, versioned, no unseen item IDs, no character names.
         local parts: { string } = { "e1" }
         if observed then
-            table.insert(parts, "clues=" .. tostring(#hidden.clues))
+            table.insert(parts, "clues=" .. tostring(#observedClues))
             local count = 0
             for _ in pairs(visibleSlots) do count = count + 1 end
             table.insert(parts, "view=" .. tostring(count))

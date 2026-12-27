@@ -12,30 +12,38 @@ local DATA={
         "Item chance is independent legal-item probability; zero-chance items only appear as a required profile item. Duplicate check/location/label alternatives are mutually exclusive.",
         "Personality changes innocuous behavior and willingness only, not actual guilt; refusal alone does not establish authority.",
         "Stolen property is not linked to theft without independent evidence of taking and intent; no receiving-stolen-property ID exists.",
+        "Roadside grounds require observed driving, two completed clue-present roadside tests and one observed clue. Breath refusal alone is never grounds; a low breath result does not rule out other impairment.",
+        "Innocent personality bonuses are scaled by clue. Open alcohol appearance is observable; packets and handguns require verification.",
     },
     profiles={
         {["id"]="lfr.evidence.profile.sober",["weight"]=0.81,["clean"]=true,["bac_milli_min"]=0,["bac_milli_max"]=0,["drug_impairment_chance"]=0},
         {["id"]="lfr.evidence.profile.light_alcohol",["weight"]=0.04,["clean"]=true,["bac_milli_min"]=5,["bac_milli_max"]=35,["drug_impairment_chance"]=0},
         {["id"]="lfr.evidence.profile.alcohol_over_limit",["weight"]=0.075,["clean"]=false,["bac_milli_min"]=80,["bac_milli_max"]=220,["drug_impairment_chance"]=0},
-        {["id"]="lfr.evidence.profile.possession",["weight"]=0.035,["clean"]=false,["bac_milli_min"]=0,["bac_milli_max"]=0,["drug_impairment_chance"]=0.2,["required_item"]="lfr.evidence.item.controlled_packet"},
+        {["id"]="lfr.evidence.profile.possession",["weight"]=0.0175,["clean"]=false,["bac_milli_min"]=0,["bac_milli_max"]=0,["drug_impairment_chance"]=0.2,["required_item"]="lfr.evidence.item.controlled_packet"},
         {["id"]="lfr.evidence.profile.open_container",["weight"]=0.02,["clean"]=false,["bac_milli_min"]=0,["bac_milli_max"]=25,["drug_impairment_chance"]=0,["required_item"]="lfr.evidence.item.open_beer"},
         {["id"]="lfr.evidence.profile.stolen_property",["weight"]=0.012,["clean"]=false,["bac_milli_min"]=0,["bac_milli_max"]=0,["drug_impairment_chance"]=0,["required_item"]="lfr.evidence.item.stolen_speaker"},
-        {["id"]="lfr.evidence.profile.prohibited_carry",["weight"]=0.008,["clean"]=false,["bac_milli_min"]=0,["bac_milli_max"]=0,["drug_impairment_chance"]=0,["required_item"]="lfr.evidence.item.prohibited_firearm"},
+        {["id"]="lfr.evidence.profile.prohibited_carry",["weight"]=0.004,["clean"]=false,["bac_milli_min"]=0,["bac_milli_max"]=0,["drug_impairment_chance"]=0,["required_item"]="lfr.evidence.item.prohibited_firearm"},
+        {["id"]="lfr.evidence.profile.possession_vehicle",["weight"]=0.0175,["clean"]=false,["bac_milli_min"]=0,["bac_milli_max"]=0,["drug_impairment_chance"]=0.2,["required_item"]="lfr.evidence.item.controlled_packet_vehicle"},
+        {["id"]="lfr.evidence.profile.prohibited_carry_vehicle",["weight"]=0.004,["clean"]=false,["bac_milli_min"]=0,["bac_milli_max"]=0,["drug_impairment_chance"]=0,["required_item"]="lfr.evidence.item.prohibited_firearm_vehicle"},
     },
     items={
-        {["id"]="lfr.evidence.item.wallet",["label"]="Wallet",["category"]="legal",["location"]="person",["chance"]=0.7,["plain_view_chance"]=0,["friskable"]=false,["check"]="none",["verification"]=""},
-        {["id"]="lfr.evidence.item.phone",["label"]="Phone",["category"]="legal",["location"]="person",["chance"]=0.82,["plain_view_chance"]=0,["friskable"]=false,["check"]="none",["verification"]=""},
-        {["id"]="lfr.evidence.item.snacks",["label"]="Bag of chips",["category"]="legal",["location"]="vehicle",["chance"]=0.46,["plain_view_chance"]=0.55,["friskable"]=false,["check"]="none",["verification"]=""},
-        {["id"]="lfr.evidence.item.sunscreen",["label"]="Sunscreen",["category"]="legal",["location"]="vehicle",["chance"]=0.32,["plain_view_chance"]=0.55,["friskable"]=false,["check"]="none",["verification"]=""},
-        {["id"]="lfr.evidence.item.sealed_beer",["label"]="Sealed beer can",["category"]="legal",["location"]="vehicle",["chance"]=0.07,["plain_view_chance"]=0.35,["friskable"]=false,["check"]="none",["verification"]=""},
-        {["id"]="lfr.evidence.item.medicine",["label"]="Small unmarked packet",["category"]="legal",["location"]="person",["chance"]=0.05,["plain_view_chance"]=0,["friskable"]=false,["check"]="substance",["verification"]="Verified lawful medication or harmless contents."},
-        {["id"]="lfr.evidence.item.tool",["label"]="Folding utility tool",["category"]="legal",["location"]="person",["chance"]=0.08,["plain_view_chance"]=0,["friskable"]=true,["check"]="none",["verification"]=""},
-        {["id"]="lfr.evidence.item.lawful_firearm",["label"]="Concealed handgun",["category"]="weapon",["location"]="person",["chance"]=0.055,["plain_view_chance"]=0,["friskable"]=true,["check"]="carry",["verification"]="Carry eligibility confirmed; no prohibited carry established."},
-        {["id"]="lfr.evidence.item.speaker",["label"]="Portable speaker",["category"]="legal",["location"]="vehicle",["chance"]=0.12,["plain_view_chance"]=0.25,["friskable"]=false,["check"]="ownership",["verification"]="Ownership check clear."},
-        {["id"]="lfr.evidence.item.open_beer",["label"]="Opened beer can",["category"]="open_alcohol",["location"]="vehicle",["chance"]=0,["plain_view_chance"]=0.55,["friskable"]=false,["check"]="container",["verification"]="Open beverage; verified alcohol, occupant control and applicable location; exceptions checked.",["offense_id"]="lfr.offense.open_container"},
-        {["id"]="lfr.evidence.item.controlled_packet",["label"]="Small unmarked packet",["category"]="drugs",["location"]="person",["chance"]=0,["plain_view_chance"]=0,["friskable"]=false,["check"]="substance",["verification"]="Controlled substance identified; qualifying quantity, knowing possession and lack of authorization verified.",["offense_id"]="lfr.offense.drug_possession"},
-        {["id"]="lfr.evidence.item.stolen_speaker",["label"]="Portable speaker",["category"]="stolen_goods",["location"]="vehicle",["chance"]=0,["plain_view_chance"]=0.2,["friskable"]=false,["check"]="ownership",["verification"]="Item matches a confirmed stolen property report; possession alone does not establish theft."},
-        {["id"]="lfr.evidence.item.prohibited_firearm",["label"]="Concealed handgun",["category"]="weapon",["location"]="person",["chance"]=0,["plain_view_chance"]=0,["friskable"]=true,["check"]="carry",["verification"]="Concealed knowing carry and ineligibility verified; applicable exceptions checked.",["offense_id"]="lfr.offense.unlawful_concealed_firearm"},
+        {["id"]="lfr.evidence.item.wallet",["label"]="Wallet",["category"]="legal",["location"]="person",["chance"]=0.7,["plain_view_chance"]=0,["friskable"]=false,["check"]="none",["verification"]="",["opened_alcohol"]=false},
+        {["id"]="lfr.evidence.item.phone",["label"]="Phone",["category"]="legal",["location"]="person",["chance"]=0.82,["plain_view_chance"]=0,["friskable"]=false,["check"]="none",["verification"]="",["opened_alcohol"]=false},
+        {["id"]="lfr.evidence.item.snacks",["label"]="Bag of chips",["category"]="legal",["location"]="vehicle",["chance"]=0.46,["plain_view_chance"]=0.55,["friskable"]=false,["check"]="none",["verification"]="",["opened_alcohol"]=false},
+        {["id"]="lfr.evidence.item.sunscreen",["label"]="Sunscreen",["category"]="legal",["location"]="vehicle",["chance"]=0.32,["plain_view_chance"]=0.55,["friskable"]=false,["check"]="none",["verification"]="",["opened_alcohol"]=false},
+        {["id"]="lfr.evidence.item.sealed_beer",["label"]="Sealed beer can",["category"]="legal",["location"]="vehicle",["chance"]=0.07,["plain_view_chance"]=0.35,["friskable"]=false,["check"]="none",["verification"]="",["opened_alcohol"]=false},
+        {["id"]="lfr.evidence.item.medicine",["label"]="Small unmarked packet",["category"]="legal",["location"]="person",["chance"]=0.05,["plain_view_chance"]=0,["friskable"]=false,["check"]="substance",["verification"]="Verified lawful medication or harmless contents.",["opened_alcohol"]=false},
+        {["id"]="lfr.evidence.item.tool",["label"]="Folding utility tool",["category"]="legal",["location"]="person",["chance"]=0.08,["plain_view_chance"]=0,["friskable"]=true,["check"]="none",["verification"]="",["opened_alcohol"]=false},
+        {["id"]="lfr.evidence.item.lawful_firearm",["label"]="Concealed handgun",["category"]="weapon",["location"]="person",["chance"]=0.055,["plain_view_chance"]=0,["friskable"]=true,["check"]="carry",["verification"]="Carry eligibility confirmed; no prohibited carry established.",["opened_alcohol"]=false},
+        {["id"]="lfr.evidence.item.speaker",["label"]="Portable speaker",["category"]="legal",["location"]="vehicle",["chance"]=0.12,["plain_view_chance"]=0.25,["friskable"]=false,["check"]="ownership",["verification"]="Ownership check clear.",["opened_alcohol"]=false},
+        {["id"]="lfr.evidence.item.open_beer",["label"]="Opened beer can",["category"]="open_alcohol",["location"]="vehicle",["chance"]=0,["plain_view_chance"]=0.55,["friskable"]=false,["check"]="container",["verification"]="Open beverage; verified alcohol, occupant control and applicable location; exceptions checked.",["offense_id"]="lfr.offense.open_container",["opened_alcohol"]=true},
+        {["id"]="lfr.evidence.item.controlled_packet",["label"]="Small unmarked packet",["category"]="drugs",["location"]="person",["chance"]=0,["plain_view_chance"]=0,["friskable"]=false,["check"]="substance",["verification"]="Controlled substance identified; qualifying quantity, knowing possession and lack of authorization verified.",["offense_id"]="lfr.offense.drug_possession",["opened_alcohol"]=false},
+        {["id"]="lfr.evidence.item.stolen_speaker",["label"]="Portable speaker",["category"]="stolen_goods",["location"]="vehicle",["chance"]=0,["plain_view_chance"]=0.2,["friskable"]=false,["check"]="ownership",["verification"]="Item matches a confirmed stolen property report; possession alone does not establish theft.",["opened_alcohol"]=false},
+        {["id"]="lfr.evidence.item.prohibited_firearm",["label"]="Concealed handgun",["category"]="weapon",["location"]="person",["chance"]=0,["plain_view_chance"]=0,["friskable"]=true,["check"]="carry",["verification"]="Concealed knowing carry and ineligibility verified; applicable exceptions checked.",["offense_id"]="lfr.offense.unlawful_concealed_firearm",["opened_alcohol"]=false},
+        {["id"]="lfr.evidence.item.medicine_vehicle",["label"]="Small unmarked packet",["category"]="legal",["location"]="vehicle",["chance"]=0.025,["plain_view_chance"]=0.15,["friskable"]=false,["check"]="substance",["verification"]="Verified lawful medication or harmless contents.",["opened_alcohol"]=false},
+        {["id"]="lfr.evidence.item.controlled_packet_vehicle",["label"]="Small unmarked packet",["category"]="drugs",["location"]="vehicle",["chance"]=0,["plain_view_chance"]=0.15,["friskable"]=false,["check"]="substance",["verification"]="Controlled substance identified; qualifying quantity, knowing possession and lack of authorization verified.",["offense_id"]="lfr.offense.drug_possession",["opened_alcohol"]=false},
+        {["id"]="lfr.evidence.item.lawful_firearm_vehicle",["label"]="Handgun",["category"]="weapon",["location"]="vehicle",["chance"]=0.02,["plain_view_chance"]=0.1,["friskable"]=false,["check"]="carry",["verification"]="Carry eligibility confirmed; no prohibited carry established.",["opened_alcohol"]=false},
+        {["id"]="lfr.evidence.item.prohibited_firearm_vehicle",["label"]="Handgun",["category"]="weapon",["location"]="vehicle",["chance"]=0,["plain_view_chance"]=0.1,["friskable"]=false,["check"]="carry",["verification"]="Concealed knowing carry and ineligibility verified; applicable exceptions checked.",["offense_id"]="lfr.offense.unlawful_concealed_firearm",["opened_alcohol"]=false},
     },
     personalities={
         {["personality_id"]="lfr.personality.friendly",["innocent_clue_bonus"]=0.02,["consent_refusal"]=0.08,["test_refusal"]=0.06},
@@ -48,11 +56,11 @@ local DATA={
         {["personality_id"]="lfr.personality.by_the_book",["innocent_clue_bonus"]=0.01,["consent_refusal"]=0.37,["test_refusal"]=0.23},
     },
     clues={
-        {["id"]="lfr.evidence.clue.alcohol_odor",["label"]="Smell of alcohol",["condition"]="alcohol",["true_chance"]=0.72,["false_chance"]=0.035,["personality_sensitive"]=false},
-        {["id"]="lfr.evidence.clue.slurred_speech",["label"]="Slurred speech",["condition"]="impairment",["true_chance"]=0.56,["false_chance"]=0.035,["personality_sensitive"]=true},
-        {["id"]="lfr.evidence.clue.red_eyes",["label"]="Red or watery eyes",["condition"]="impairment",["true_chance"]=0.62,["false_chance"]=0.12,["personality_sensitive"]=true},
-        {["id"]="lfr.evidence.clue.shaking_hands",["label"]="Shaking hands",["condition"]="impairment",["true_chance"]=0.36,["false_chance"]=0.055,["personality_sensitive"]=true},
-        {["id"]="lfr.evidence.clue.slow_responses",["label"]="Slow responses",["condition"]="impairment",["true_chance"]=0.48,["false_chance"]=0.06,["personality_sensitive"]=true},
+        {["id"]="lfr.evidence.clue.alcohol_odor",["label"]="Smell of alcohol",["condition"]="alcohol",["true_chance"]=0.72,["false_chance"]=0.035,["personality_sensitive"]=false,["personality_bonus_scale"]=0},
+        {["id"]="lfr.evidence.clue.slurred_speech",["label"]="Slurred speech",["condition"]="impairment",["true_chance"]=0.56,["false_chance"]=0.035,["personality_sensitive"]=true,["personality_bonus_scale"]=0.03},
+        {["id"]="lfr.evidence.clue.red_eyes",["label"]="Red or watery eyes",["condition"]="impairment",["true_chance"]=0.62,["false_chance"]=0.12,["personality_sensitive"]=true,["personality_bonus_scale"]=0.03},
+        {["id"]="lfr.evidence.clue.shaking_hands",["label"]="Shaking hands",["condition"]="impairment",["true_chance"]=0.36,["false_chance"]=0.055,["personality_sensitive"]=true,["personality_bonus_scale"]=1},
+        {["id"]="lfr.evidence.clue.slow_responses",["label"]="Slow responses",["condition"]="impairment",["true_chance"]=0.48,["false_chance"]=0.06,["personality_sensitive"]=true,["personality_bonus_scale"]=0.12},
     },
     roadside_tests={
         {["id"]="eye",["impaired_fail_chance"]=0.71,["sober_fail_chance"]=0.07},
@@ -116,6 +124,8 @@ local DATA={
         {["id"]="lfr.evidence.line.breath_driver.02",["speaker"]="driver",["situation"]="breath_driver",["text_en"]="Okay, I'll provide a sample."},
         {["id"]="lfr.evidence.line.breath_driver.03",["speaker"]="driver",["situation"]="breath_driver",["text_en"]="Let's get this done."},
     },
+    dui_min_roadside_tests=2,
+    dui_min_observed_clues=1,
 }
 local OFFENSES={{["id"]="lfr.offense.speeding"},{["id"]="lfr.offense.red_light"},{["id"]="lfr.offense.stop_sign"},{["id"]="lfr.offense.careless_driving"},{["id"]="lfr.offense.unsafe_lane_change"},{["id"]="lfr.offense.no_signal"},{["id"]="lfr.offense.following_close"},{["id"]="lfr.offense.wrong_way"},{["id"]="lfr.offense.failure_yield"},{["id"]="lfr.offense.pedestrian_yield"},{["id"]="lfr.offense.move_over"},{["id"]="lfr.offense.school_bus"},{["id"]="lfr.offense.seat_belt"},{["id"]="lfr.offense.texting"},{["id"]="lfr.offense.headlights"},{["id"]="lfr.offense.defective_lamps"},{["id"]="lfr.offense.illegal_parking"},{["id"]="lfr.offense.open_container"},{["id"]="lfr.offense.expired_registration"},{["id"]="lfr.offense.license_not_carried"},{["id"]="lfr.offense.no_insurance_proof"},{["id"]="lfr.offense.reckless_driving"},{["id"]="lfr.offense.street_racing"},{["id"]="lfr.offense.dui"},{["id"]="lfr.offense.no_license"},{["id"]="lfr.offense.suspended_license"},{["id"]="lfr.offense.hit_run_property"},{["id"]="lfr.offense.hit_run_injury"},{["id"]="lfr.offense.fleeing"},{["id"]="lfr.offense.assault"},{["id"]="lfr.offense.battery"},{["id"]="lfr.offense.aggravated_battery"},{["id"]="lfr.offense.petit_theft"},{["id"]="lfr.offense.vehicle_theft"},{["id"]="lfr.offense.burglary"},{["id"]="lfr.offense.trespass"},{["id"]="lfr.offense.criminal_mischief"},{["id"]="lfr.offense.resist_nonviolent"},{["id"]="lfr.offense.resist_violent"},{["id"]="lfr.offense.disorderly"},{["id"]="lfr.offense.drug_possession"},{["id"]="lfr.offense.unlawful_concealed_firearm"},{["id"]="lfr.offense.false_name"},{["id"]="lfr.offense.no_insurance_coverage"},{["id"]="lfr.offense.suspended_license_unaware"}}
 local PERSONALITIES={{["id"]="lfr.personality.friendly"},{["id"]="lfr.personality.nervous"},{["id"]="lfr.personality.hostile"},{["id"]="lfr.personality.reserved"},{["id"]="lfr.personality.hurried"},{["id"]="lfr.personality.confused"},{["id"]="lfr.personality.charming"},{["id"]="lfr.personality.by_the_book"}}
@@ -189,7 +199,7 @@ T.test("evidence validates real content and dialogue IDs", function()
         local chosen = case.line(line.situation)
         T.equal(chosen.situation, line.situation)
         T.equal(chosen.speaker, line.speaker)
-        T.truthy(same(chosen, case.line(line.situation)))
+        T.truthy(chosen.id ~= case.line(line.situation).id)
     end
 end)
 
@@ -217,6 +227,11 @@ T.test("bad content rejected with errors and no crash", function()
         function(d) d.lines[2].id = d.lines[1].id end,
         function(d) d.lines[1] = nil end,
         function(d) d.dui_offense_id = "lfr.offense.not_real" end,
+        function(d) d.dui_min_roadside_tests = 0 end,
+        function(d) d.dui_min_roadside_tests = 2.5 end,
+        function(d) d.dui_min_observed_clues = 6 end,
+        function(d) d.clues[2].personality_bonus_scale = 1.1 end,
+        function(d) d.items[1].opened_alcohol = true end,
     }
     for _, corrupt in ipairs(corruptions) do
         local d = copy(DATA); corrupt(d)
@@ -361,7 +376,8 @@ T.test("authorization matrix: consent, probable cause, arrest, safety, plain vie
     T.equal(open.permission("plain_view", auth, item.slot).reason, "plain_view")
     local result = open.search("plain_view", auth, item.slot)
     T.equal(#result.items, 1); T.equal(result.improper, false)
-    T.equal(open.permission("search_vehicle", auth).allowed, false)
+    T.equal(open.permission("search_vehicle", auth).reason, "probable_cause")
+    T.equal(open.permission("search_person", auth).allowed, false)
     T.equal(open.permission("plain_view", CONTACT, item.slot).allowed, false)
     T.equal(open.askConsent("unknown", CONTACT), nil)
     T.equal(open.askConsent("person", {}), nil)
@@ -473,5 +489,265 @@ T.test("10000 seeded stops match configured clean distribution and stay bounded"
     end
     T.truthy(math.abs(clean / 10000 - m.clean_weight) < 0.012)
     T.truthy(soberWithClues > 0 and impairedWithoutClues > 0)
-    T.equal(clean, 8500, "deterministic seed distribution")
+    T.equal(clean, 8556, "deterministic seed distribution")
+end)
+
+-- Draw-controlled scenarios: all facts originate from the real generator. Only
+-- named draws are overridden; all other draws default to 0.99.
+local function controlled(profile, opts, data, driving, personality)
+    opts = opts or {}
+    data = data or DATA
+    local first = fixed(profile, 0.99)
+    local draws = {first(), opts.bac or 0.5, opts.drug or 0.99}
+    for _, item in ipairs(data.items) do
+        local short = string.sub(item.id, #"lfr.evidence.item." + 1)
+        table.insert(draws, opts.items and opts.items[short] and 0 or 0.99)
+        table.insert(draws, opts.visible and opts.visible[short] and 0 or 0.99)
+    end
+    for _, clue in ipairs(data.clues) do
+        local short = string.sub(clue.id, #"lfr.evidence.clue." + 1)
+        table.insert(draws, opts.clues and opts.clues[short] or 0.99)
+    end
+    table.insert(draws, 0.99); table.insert(draws, 0.99)
+    for _, test in ipairs(data.roadside_tests) do
+        table.insert(draws, opts.refuse and opts.refuse[test.id] and 0 or 0.99)
+        table.insert(draws, opts.fail and opts.fail[test.id] and 0 or 0.99)
+    end
+    table.insert(draws, opts.refuse and opts.refuse.breath and 0 or 0.99)
+    local n = 0
+    local e = engine(function() n = n + 1; return draws[n] or 0.5 end, data)
+    if driving == nil then driving = true end
+    return assert(e.begin(personality or FRIENDLY, driving))
+end
+local function noGrounds(c)
+    local g = c.grounds()
+    T.equal(g.person_probable_cause, false)
+    T.equal(g.vehicle_probable_cause, false)
+    T.equal(g.dui_suspected, false)
+    T.equal(#g.reasons, 0)
+end
+local function bothGrounds(c, dui)
+    local g = c.grounds()
+    T.truthy(g.person_probable_cause and g.vehicle_probable_cause)
+    T.equal(g.dui_suspected, dui)
+    T.truthy(#g.reasons > 0)
+    T.equal(c.permission("search_person", CONTACT).reason, "probable_cause")
+    T.equal(c.permission("search_vehicle", CONTACT).reason, "probable_cause")
+    T.equal(c.permission("search_person", {}).allowed, false)
+end
+
+T.test("roadside grounds: refused breath, drug impairment and unlucky sober driver", function()
+    for _, profile in ipairs({"alcohol_over_limit", "possession_vehicle", "sober"}) do
+        local c = controlled(profile, {
+            drug = 0, clues = {red_eyes = 0}, fail = {eye = true, walk_turn = true},
+            refuse = {breath = profile == "alcohol_over_limit"},
+        })
+        noGrounds(c) -- hidden impairment, clues, objects alone do not give grounds
+        local breath = c.test("breath")
+        if profile == "alcohol_over_limit" then T.equal(breath.status, "refused")
+        else T.equal(breath.bac, 0) end
+        noGrounds(c)
+        T.equal(c.test("eye").result, "clues_present")
+        T.equal(c.test("walk_turn").result, "clues_present")
+        noGrounds(c) -- no observation yet
+        T.equal(#c.findings(), 0)
+        local obs = c.observe(true)
+        T.equal(#obs.clues, 1)
+        obs.clues[1].label = "tampered"
+        bothGrounds(c, true)
+        local f = c.findings()
+        T.equal(#f, 1)
+        T.equal(f[1].source, "roadside")
+        T.equal(f[1].offense_id, "lfr.offense.dui")
+        T.equal(f[1].conviction, false)
+        T.truthy(string.find(f[1].evidence, "eye, walk_turn", 1, true))
+        T.truthy(string.find(f[1].evidence, "Red or watery eyes", 1, true))
+        T.truthy(string.find(f[1].evidence, profile == "alcohol_over_limit" and "refused" or "0.000", 1, true))
+        T.equal(c.search("search_vehicle", CONTACT).improper, false)
+        T.equal(c.search("search_person", CONTACT).improper, false)
+        T.wait(0)
+    end
+end)
+
+T.test("grounds thresholds, order, refusals and one DUI finding", function()
+    local full = {clues = {red_eyes = 0}, fail = {eye = true, walk_turn = true}}
+    local c = controlled("alcohol_over_limit", full)
+    c.observe(true); c.test("eye"); c.test("eye")
+    noGrounds(c) -- one distinct roadside test, even after repeating it
+    c.test("walk_turn")
+    bothGrounds(c, true)
+    T.equal(c.findings()[1].source, "roadside")
+    c.test("breath")
+    T.equal(#c.findings(), 1)
+    T.truthy(string.find(c.findings()[1].evidence, "at/above", 1, true))
+    T.wait(0)
+    local reversed = controlled("alcohol_over_limit", full)
+    reversed.test("breath")
+    T.equal(reversed.findings()[1].source, "breath")
+    bothGrounds(reversed, true)
+    reversed.test("eye"); reversed.test("walk_turn"); reversed.observe(true)
+    T.truthy(same(c.findings(), reversed.findings()))
+    T.equal(#c.findings(), 1)
+    T.wait(0)
+    local low = controlled("sober", full)
+    low.observe(true); low.test("eye"); low.test("walk_turn")
+    low.test("breath")
+    T.equal(#low.findings(), 1)
+    T.truthy(string.find(low.findings()[1].evidence, "below", 1, true))
+    for _, row in ipairs({
+        {opts = {fail = full.fail}}, -- zero observed clues
+        {opts = full, driving = false}, -- driving not observed
+        {opts = {clues = full.clues, fail = full.fail, refuse = {walk_turn = true}}},
+        {opts = {refuse = {eye = true, walk_turn = true, one_leg = true, breath = true}}},
+    }) do
+        T.wait(0)
+        local missing = controlled("alcohol_over_limit", row.opts, nil, row.driving)
+        missing.observe(true)
+        missing.test("eye"); missing.test("walk_turn"); missing.test("one_leg")
+        if row.opts.refuse and row.opts.refuse.breath then missing.test("breath") end
+        noGrounds(missing)
+        T.equal(#missing.findings(), 0)
+    end
+    -- Both cutoffs really come from content rather than hardcoded numbers.
+    T.wait(0)
+    local cfg = copy(DATA)
+    cfg.dui_min_roadside_tests = 3; cfg.dui_min_observed_clues = 2
+    local stricter = controlled("sober", full, cfg)
+    stricter.observe(true); stricter.test("eye"); stricter.test("walk_turn")
+    noGrounds(stricter)
+    T.wait(0)
+    local enough = controlled("sober", {clues = {red_eyes = 0, shaking_hands = 0},
+        fail = {eye = true, walk_turn = true, one_leg = true}}, cfg)
+    enough.observe(true); enough.test("eye"); enough.test("walk_turn")
+    noGrounds(enough)
+    enough.test("one_leg"); bothGrounds(enough, true)
+end)
+
+T.test("only visible open alcohol or properly recovered confirmed illegal items establish item grounds", function()
+    local visible = controlled("open_container", {visible = {open_beer = true}})
+    noGrounds(visible)
+    visible.observe(true)
+    T.truthy(visible.grounds().vehicle_probable_cause)
+    T.equal(visible.grounds().person_probable_cause, false)
+    T.equal(visible.permission("search_vehicle", CONTACT).reason, "probable_cause")
+    T.wait(0)
+    local sealed = controlled("sober", {items = {sealed_beer = true}, visible = {sealed_beer = true}})
+    sealed.observe(true); noGrounds(sealed)
+    T.wait(0)
+    local unseen = controlled("open_container")
+    unseen.observe(true); noGrounds(unseen)
+    T.wait(0)
+    local illegal = controlled("possession")
+    local item = itemByCheck(illegal.search("search_person", PC).items, "substance")
+    noGrounds(illegal)
+    T.equal(illegal.inspect(item.slot, false), nil)
+    noGrounds(illegal)
+    T.equal(illegal.inspect(item.slot, true).offense_id, "lfr.offense.drug_possession")
+    bothGrounds(illegal, false)
+    T.wait(0)
+    local bad = controlled("possession")
+    local badItem = itemByCheck(bad.search("search_person", CONTACT).items, "substance")
+    T.truthy(bad.inspect(badItem.slot, true).improper)
+    noGrounds(bad)
+    T.wait(0)
+    local legal = controlled("sober", {items = {lawful_firearm = true}})
+    local gun = itemByCheck(legal.search("pat_down", PC).items, "carry")
+    T.equal(legal.inspect(gun.slot, true).offense_id, nil)
+    noGrounds(legal)
+end)
+
+T.test("first actual recovery fixes provenance independent of subsequent search and inspection order", function()
+    for _, inspectFirst in ipairs({true, false}) do
+        local c = controlled("prohibited_carry")
+        local first = itemByCheck(c.search("pat_down", PC).items, "carry")
+        T.equal(first.improper, false)
+        if inspectFirst then
+            T.equal(c.inspect(first.slot, true).improper, false)
+            bothGrounds(c, false) -- lawfully contacted search would now be authorized
+        end
+        local second = c.search("search_person", inspectFirst and {} or CONTACT)
+        T.truthy(second.improper)
+        local again = itemByCheck(second.items, "carry")
+        T.equal(again.slot, first.slot)
+        T.equal(again.improper, false)
+        T.equal(again.source, "pat_down")
+        T.equal(c.inspect(first.slot, true).improper, false)
+        T.equal(c.findings()[1].improper, false)
+        T.truthy(string.find(c.summary(), "improper=1", 1, true))
+        T.wait(0)
+        local bad = controlled("prohibited_carry")
+        local badGun = itemByCheck(bad.search("pat_down", CONTACT).items, "carry")
+        if inspectFirst then T.truthy(bad.inspect(badGun.slot, true).improper) end
+        local properSearch = bad.search("search_person", PC)
+        T.equal(properSearch.improper, false)
+        T.truthy(itemByCheck(properSearch.items, "carry").improper)
+        T.truthy(bad.inspect(badGun.slot, true).improper)
+        noGrounds(bad)
+        T.wait(0)
+        local window = controlled("possession_vehicle", {visible = {controlled_packet_vehicle = true}})
+        local seen = itemByCheck(window.observe(true).items, "substance")
+        noGrounds(window)
+        if inspectFirst then window.inspect(seen.slot, true); noGrounds(window) end
+        T.truthy(window.search("plain_view", CONTACT, seen.slot).improper)
+        T.truthy(window.inspect(seen.slot, true).improper)
+        T.truthy(window.findings()[1].improper)
+        T.equal(#window.findings(), 1)
+        noGrounds(window)
+        T.wait(0)
+    end
+end)
+
+T.test("vehicle alternatives share labels, vary legality, visibility and correct scopes", function()
+    for _, row in ipairs({
+        {profile = "possession_vehicle", illegal = "controlled_packet_vehicle", legal = "medicine_vehicle",
+            check = "substance", offense = "lfr.offense.drug_possession"},
+        {profile = "prohibited_carry_vehicle", illegal = "prohibited_firearm_vehicle", legal = "lawful_firearm_vehicle",
+            check = "carry", offense = "lfr.offense.unlawful_concealed_firearm"},
+    }) do
+        local a = controlled(row.profile, {items = {[row.legal] = true}, visible = {[row.illegal] = true}})
+        T.wait(0)
+        local b = controlled("sober", {items = {[row.legal] = true}, visible = {[row.legal] = true}})
+        local illegal = itemByCheck(a.observe(true).items, row.check)
+        local legal = itemByCheck(b.observe(true).items, row.check)
+        T.truthy(same(illegal, legal)) -- public item views indistinguishable
+        noGrounds(a); noGrounds(b)
+        T.equal(#a.search("pat_down", PC).items, 0)
+        T.equal(#a.search("search_person", PC).items, 0)
+        local av = a.search("search_vehicle", PC)
+        local bv = b.search("search_vehicle", PC)
+        T.equal(#av.items, 1); T.equal(#bv.items, 1)
+        T.equal(a.inspect(illegal.slot, true).offense_id, row.offense)
+        bothGrounds(a, false)
+        T.equal(b.inspect(legal.slot, true).offense_id, nil)
+        noGrounds(b)
+        T.wait(0)
+        local hidden = controlled(row.profile)
+        T.equal(#hidden.observe(true).items, 0)
+        T.equal(#hidden.search("search_vehicle", PC).items, 1)
+        T.wait(0)
+    end
+end)
+
+T.test("dialogue rotates seeded variants independently without further RNG", function()
+    local random, locked = seeded(722), false
+    local c = engine(function() assert(not locked, "RNG after begin"); return random() end).begin(FRIENDLY, true)
+    local twin = engine(seeded(722)).begin(FRIENDLY, true)
+    locked = true
+    local first = c.line("test_agree")
+    T.equal(first.id, twin.line("test_agree").id)
+    local other = c.line("test_refuse")
+    local second = c.line("test_agree")
+    local third = c.line("test_agree")
+    T.truthy(first.id ~= second.id and second.id ~= third.id and first.id ~= third.id)
+    T.equal(c.line("test_agree").id, first.id)
+    T.truthy(c.line("test_refuse").id ~= other.id)
+    T.equal(c.summary(), "e1")
+end)
+
+T.test("nervous innocent bonus mainly affects hands, not slurred speech or eyes", function()
+    local opts = {clues = {slurred_speech = 0.08, red_eyes = 0.17, shaking_hands = 0.19, slow_responses = 0.15}}
+    local nervous = controlled("sober", opts, nil, true, NERVOUS).observe(true).clues
+    local friendly = controlled("sober", opts, nil, true, FRIENDLY).observe(true).clues
+    T.equal(#nervous, 1); T.equal(nervous[1].id, "lfr.evidence.clue.shaking_hands")
+    T.equal(#friendly, 0)
 end)

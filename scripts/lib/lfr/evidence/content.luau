@@ -4,20 +4,21 @@ local Content = {}
 
 export type Item = {
     id: string, label: string, category: string, location: string, chance: number,
-    plain_view_chance: number, friskable: boolean, check: string, verification: string, offense_id: string?,
+    plain_view_chance: number, friskable: boolean, opened_alcohol: boolean, check: string, verification: string, offense_id: string?,
 }
 export type Profile = {
     id: string, weight: number, clean: boolean, bac_milli_min: number, bac_milli_max: number,
     drug_impairment_chance: number, required_item: string?,
 }
 export type Personality = { personality_id: string, innocent_clue_bonus: number, consent_refusal: number, test_refusal: number }
-export type Clue = { id: string, label: string, condition: string, true_chance: number, false_chance: number, personality_sensitive: boolean }
+export type Clue = { id: string, label: string, condition: string, true_chance: number, false_chance: number, personality_sensitive: boolean, personality_bonus_scale: number }
 export type RoadTest = { id: string, impaired_fail_chance: number, sober_fail_chance: number }
 export type Line = { id: string, speaker: string, situation: string, text_en: string }
 export type Model = {
     profiles: { Profile }, items: { Item }, by_item: { [string]: Item },
     personalities: { [string]: Personality }, clues: { Clue }, roadside_tests: { RoadTest },
     lines: { [string]: { Line } }, dui_offense_id: string, clean_weight: number,
+    dui_min_roadside_tests: number, dui_min_observed_clues: number,
 }
 
 local function validText(v: any, max: number): boolean
@@ -76,9 +77,14 @@ local function build(data: any, offenseRows: any, personalityRows: any): Model
     local offenses = catalog(offenseRows, 128, "lfr.offense.")
     local personalities = catalog(personalityRows, 32, "lfr.personality.")
     assert(data.dui_offense_id == "lfr.offense.dui" and offenses[data.dui_offense_id], "evidence: missing DUI offense")
+    assert(type(data.dui_min_roadside_tests) == "number" and data.dui_min_roadside_tests % 1 == 0
+        and data.dui_min_roadside_tests >= 1 and data.dui_min_roadside_tests <= 3, "evidence: invalid roadside threshold")
+    assert(type(data.dui_min_observed_clues) == "number" and data.dui_min_observed_clues % 1 == 0
+        and data.dui_min_observed_clues >= 1 and data.dui_min_observed_clues <= 12, "evidence: invalid clue threshold")
     local result: Model = {
         profiles = {}, items = {}, by_item = {}, personalities = {}, clues = {}, roadside_tests = {},
         lines = {}, dui_offense_id = data.dui_offense_id, clean_weight = 0,
+        dui_min_roadside_tests = data.dui_min_roadside_tests, dui_min_observed_clues = data.dui_min_observed_clues,
     }
     local categories: { [string]: boolean } = { legal = true, open_alcohol = true, drugs = true, stolen_goods = true, weapon = true }
     local checks: { [string]: boolean } = { none = true, container = true, substance = true, ownership = true, carry = true }
@@ -101,9 +107,11 @@ local function build(data: any, offenseRows: any, personalityRows: any): Model
         end
         assert(r.category == "legal" or r.category == "weapon" or (r.chance == 0
             and (r.category == "stolen_goods" or r.offense_id ~= nil)), r.id .. ": invalid illegal item")
+        assert(type(r.opened_alcohol) == "boolean" and r.opened_alcohol == (r.category == "open_alcohol")
+            and (not r.opened_alcohol or r.location == "vehicle"), r.id .. ": invalid opened alcohol appearance")
         local item: Item = {
             id = r.id, label = r.label, category = r.category, location = r.location, chance = r.chance,
-            plain_view_chance = r.plain_view_chance, friskable = r.friskable, check = r.check,
+            plain_view_chance = r.plain_view_chance, friskable = r.friskable, opened_alcohol = r.opened_alcohol, check = r.check,
             verification = r.verification, offense_id = r.offense_id,
         }
         result.by_item[item.id] = item
@@ -160,13 +168,15 @@ local function build(data: any, offenseRows: any, personalityRows: any): Model
         assert(id(r.id, "lfr.evidence.clue.") and not seen[r.id] and validText(r.label, 80)
             and (r.condition == "alcohol" or r.condition == "impairment")
             and probability(r.true_chance) and probability(r.false_chance)
-            and type(r.personality_sensitive) == "boolean", "clues: invalid/duplicate row")
+            and type(r.personality_sensitive) == "boolean" and probability(r.personality_bonus_scale)
+            and (r.personality_sensitive or r.personality_bonus_scale == 0), "clues: invalid/duplicate row")
         seen[r.id] = true
         table.insert(result.clues, {
             id = r.id, label = r.label, condition = r.condition :: string, true_chance = r.true_chance,
-            false_chance = r.false_chance, personality_sensitive = r.personality_sensitive,
+            false_chance = r.false_chance, personality_sensitive = r.personality_sensitive, personality_bonus_scale = r.personality_bonus_scale,
         })
     end
+    assert(result.dui_min_observed_clues <= #result.clues, "evidence: unreachable clue threshold")
     local roadIds: { [string]: boolean } = { eye = true, walk_turn = true, one_leg = true }
     for _, r in ipairs(rows(data.roadside_tests, 3, "roadside_tests")) do
         assert(type(r.id) == "string" and roadIds[r.id] and probability(r.impaired_fail_chance)

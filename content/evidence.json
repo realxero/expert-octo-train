@@ -5,7 +5,9 @@
     "Clean means no modeled illicit item, no drug impairment and BAC below 0.08; unrelated traffic/paperwork offenses excluded. Profile weights sum to 1; clean share 0.85. All draws happen once.",
     "Item chance is independent legal-item probability; zero-chance items only appear as a required profile item. Duplicate check/location/label alternatives are mutually exclusive.",
     "Personality changes innocuous behavior and willingness only, not actual guilt; refusal alone does not establish authority.",
-    "Stolen property is not linked to theft without independent evidence of taking and intent; no receiving-stolen-property ID exists."
+    "Stolen property is not linked to theft without independent evidence of taking and intent; no receiving-stolen-property ID exists.",
+    "Roadside grounds require observed driving, two completed clue-present roadside tests and one observed clue. Breath refusal alone is never grounds; a low breath result does not rule out other impairment.",
+    "Innocent personality bonuses are scaled by clue. Open alcohol appearance is observable; packets and handguns require verification."
   ],
   "profiles": [
     {
@@ -34,7 +36,7 @@
     },
     {
       "id": "lfr.evidence.profile.possession",
-      "weight": 0.035,
+      "weight": 0.0175,
       "clean": false,
       "bac_milli_min": 0,
       "bac_milli_max": 0,
@@ -61,12 +63,30 @@
     },
     {
       "id": "lfr.evidence.profile.prohibited_carry",
-      "weight": 0.008,
+      "weight": 0.004,
       "clean": false,
       "bac_milli_min": 0,
       "bac_milli_max": 0,
       "drug_impairment_chance": 0,
       "required_item": "lfr.evidence.item.prohibited_firearm"
+    },
+    {
+      "id": "lfr.evidence.profile.possession_vehicle",
+      "weight": 0.0175,
+      "clean": false,
+      "bac_milli_min": 0,
+      "bac_milli_max": 0,
+      "drug_impairment_chance": 0.2,
+      "required_item": "lfr.evidence.item.controlled_packet_vehicle"
+    },
+    {
+      "id": "lfr.evidence.profile.prohibited_carry_vehicle",
+      "weight": 0.004,
+      "clean": false,
+      "bac_milli_min": 0,
+      "bac_milli_max": 0,
+      "drug_impairment_chance": 0,
+      "required_item": "lfr.evidence.item.prohibited_firearm_vehicle"
     }
   ],
   "items": [
@@ -79,7 +99,8 @@
       "plain_view_chance": 0,
       "friskable": false,
       "check": "none",
-      "verification": ""
+      "verification": "",
+      "opened_alcohol": false
     },
     {
       "id": "lfr.evidence.item.phone",
@@ -90,7 +111,8 @@
       "plain_view_chance": 0,
       "friskable": false,
       "check": "none",
-      "verification": ""
+      "verification": "",
+      "opened_alcohol": false
     },
     {
       "id": "lfr.evidence.item.snacks",
@@ -101,7 +123,8 @@
       "plain_view_chance": 0.55,
       "friskable": false,
       "check": "none",
-      "verification": ""
+      "verification": "",
+      "opened_alcohol": false
     },
     {
       "id": "lfr.evidence.item.sunscreen",
@@ -112,7 +135,8 @@
       "plain_view_chance": 0.55,
       "friskable": false,
       "check": "none",
-      "verification": ""
+      "verification": "",
+      "opened_alcohol": false
     },
     {
       "id": "lfr.evidence.item.sealed_beer",
@@ -123,7 +147,8 @@
       "plain_view_chance": 0.35,
       "friskable": false,
       "check": "none",
-      "verification": ""
+      "verification": "",
+      "opened_alcohol": false
     },
     {
       "id": "lfr.evidence.item.medicine",
@@ -134,7 +159,8 @@
       "plain_view_chance": 0,
       "friskable": false,
       "check": "substance",
-      "verification": "Verified lawful medication or harmless contents."
+      "verification": "Verified lawful medication or harmless contents.",
+      "opened_alcohol": false
     },
     {
       "id": "lfr.evidence.item.tool",
@@ -145,7 +171,8 @@
       "plain_view_chance": 0,
       "friskable": true,
       "check": "none",
-      "verification": ""
+      "verification": "",
+      "opened_alcohol": false
     },
     {
       "id": "lfr.evidence.item.lawful_firearm",
@@ -156,7 +183,8 @@
       "plain_view_chance": 0,
       "friskable": true,
       "check": "carry",
-      "verification": "Carry eligibility confirmed; no prohibited carry established."
+      "verification": "Carry eligibility confirmed; no prohibited carry established.",
+      "opened_alcohol": false
     },
     {
       "id": "lfr.evidence.item.speaker",
@@ -167,7 +195,8 @@
       "plain_view_chance": 0.25,
       "friskable": false,
       "check": "ownership",
-      "verification": "Ownership check clear."
+      "verification": "Ownership check clear.",
+      "opened_alcohol": false
     },
     {
       "id": "lfr.evidence.item.open_beer",
@@ -179,7 +208,8 @@
       "friskable": false,
       "check": "container",
       "verification": "Open beverage; verified alcohol, occupant control and applicable location; exceptions checked.",
-      "offense_id": "lfr.offense.open_container"
+      "offense_id": "lfr.offense.open_container",
+      "opened_alcohol": true
     },
     {
       "id": "lfr.evidence.item.controlled_packet",
@@ -191,7 +221,8 @@
       "friskable": false,
       "check": "substance",
       "verification": "Controlled substance identified; qualifying quantity, knowing possession and lack of authorization verified.",
-      "offense_id": "lfr.offense.drug_possession"
+      "offense_id": "lfr.offense.drug_possession",
+      "opened_alcohol": false
     },
     {
       "id": "lfr.evidence.item.stolen_speaker",
@@ -202,7 +233,8 @@
       "plain_view_chance": 0.2,
       "friskable": false,
       "check": "ownership",
-      "verification": "Item matches a confirmed stolen property report; possession alone does not establish theft."
+      "verification": "Item matches a confirmed stolen property report; possession alone does not establish theft.",
+      "opened_alcohol": false
     },
     {
       "id": "lfr.evidence.item.prohibited_firearm",
@@ -214,7 +246,58 @@
       "friskable": true,
       "check": "carry",
       "verification": "Concealed knowing carry and ineligibility verified; applicable exceptions checked.",
-      "offense_id": "lfr.offense.unlawful_concealed_firearm"
+      "offense_id": "lfr.offense.unlawful_concealed_firearm",
+      "opened_alcohol": false
+    },
+    {
+      "id": "lfr.evidence.item.medicine_vehicle",
+      "label": "Small unmarked packet",
+      "category": "legal",
+      "location": "vehicle",
+      "chance": 0.025,
+      "plain_view_chance": 0.15,
+      "friskable": false,
+      "check": "substance",
+      "verification": "Verified lawful medication or harmless contents.",
+      "opened_alcohol": false
+    },
+    {
+      "id": "lfr.evidence.item.controlled_packet_vehicle",
+      "label": "Small unmarked packet",
+      "category": "drugs",
+      "location": "vehicle",
+      "chance": 0,
+      "plain_view_chance": 0.15,
+      "friskable": false,
+      "check": "substance",
+      "verification": "Controlled substance identified; qualifying quantity, knowing possession and lack of authorization verified.",
+      "offense_id": "lfr.offense.drug_possession",
+      "opened_alcohol": false
+    },
+    {
+      "id": "lfr.evidence.item.lawful_firearm_vehicle",
+      "label": "Handgun",
+      "category": "weapon",
+      "location": "vehicle",
+      "chance": 0.02,
+      "plain_view_chance": 0.1,
+      "friskable": false,
+      "check": "carry",
+      "verification": "Carry eligibility confirmed; no prohibited carry established.",
+      "opened_alcohol": false
+    },
+    {
+      "id": "lfr.evidence.item.prohibited_firearm_vehicle",
+      "label": "Handgun",
+      "category": "weapon",
+      "location": "vehicle",
+      "chance": 0,
+      "plain_view_chance": 0.1,
+      "friskable": false,
+      "check": "carry",
+      "verification": "Concealed knowing carry and ineligibility verified; applicable exceptions checked.",
+      "offense_id": "lfr.offense.unlawful_concealed_firearm",
+      "opened_alcohol": false
     }
   ],
   "personalities": [
@@ -274,7 +357,8 @@
       "condition": "alcohol",
       "true_chance": 0.72,
       "false_chance": 0.035,
-      "personality_sensitive": false
+      "personality_sensitive": false,
+      "personality_bonus_scale": 0
     },
     {
       "id": "lfr.evidence.clue.slurred_speech",
@@ -282,7 +366,8 @@
       "condition": "impairment",
       "true_chance": 0.56,
       "false_chance": 0.035,
-      "personality_sensitive": true
+      "personality_sensitive": true,
+      "personality_bonus_scale": 0.03
     },
     {
       "id": "lfr.evidence.clue.red_eyes",
@@ -290,7 +375,8 @@
       "condition": "impairment",
       "true_chance": 0.62,
       "false_chance": 0.12,
-      "personality_sensitive": true
+      "personality_sensitive": true,
+      "personality_bonus_scale": 0.03
     },
     {
       "id": "lfr.evidence.clue.shaking_hands",
@@ -298,7 +384,8 @@
       "condition": "impairment",
       "true_chance": 0.36,
       "false_chance": 0.055,
-      "personality_sensitive": true
+      "personality_sensitive": true,
+      "personality_bonus_scale": 1
     },
     {
       "id": "lfr.evidence.clue.slow_responses",
@@ -306,7 +393,8 @@
       "condition": "impairment",
       "true_chance": 0.48,
       "false_chance": 0.06,
-      "personality_sensitive": true
+      "personality_sensitive": true,
+      "personality_bonus_scale": 0.12
     }
   ],
   "roadside_tests": [
@@ -652,5 +740,7 @@
       "situation": "breath_driver",
       "text_en": "Let's get this done."
     }
-  ]
+  ],
+  "dui_min_roadside_tests": 2,
+  "dui_min_observed_clues": 1
 }

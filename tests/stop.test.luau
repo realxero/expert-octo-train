@@ -27,7 +27,7 @@ local ME, MINE, CAR, DRIVER, OTHER, OTHER_DRIVER = T.handle(1), T.handle(2), T.h
 local THING = T.handle(99) -- made by us, in your hand
 
 -- the world: things[h] = { x, y, z, model, fx, fy, v, driver, seat, mission, cop, dead, brake, engine, task, blocked }
-local anim = { there = false, loaded = false, held = 0, stiff = false, push = 0 }
+local anim = { lacks = 0, there = false, loaded = false, held = 0, stiff = false, push = 0 }
 -- the game has the arrest clips, they are here, asked for, nobody can be turned, and it moves who was put somewhere
 local things, calls, refuse, told, spoken, ended, list, prompt, blips = {}, {}, {}, {}, {}, {}, nil, nil, {}
 local function count(name, of)
@@ -74,7 +74,7 @@ Native.call = function(name, _, ...)
     local o = things[a[1]]
     if name == "VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE" then return true, if o.bar and a[2] == 0x3DF45510 then 0xB7EC0DD7 else 0 end
     if name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, o.fx or o.hx or 0, o.fy or o.hy or 1, 0
-    elseif name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, anim.there
+    elseif name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, anim.there and a[1] ~= anim.lacks
     elseif name == "STREAMING::REQUEST_ANIM_DICT" then anim.held += 1
     elseif name == "STREAMING::REMOVE_ANIM_DICT" then anim.held -= 1
     elseif name == "STREAMING::HAS_ANIM_DICT_LOADED" then return true, anim.loaded
@@ -122,7 +122,7 @@ Native.call = function(name, _, ...)
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" then return true, a[2] - o.x, a[3] - o.y, 0
     elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, if o.bones then 7 else -1
     elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" then return true, o.x + o.bones, o.y - 0.3, 0
-    elseif name == "VEHICLE::_DOES_VEHICLE_HAVE_DOOR" then return true, not o.doorless
+    elseif name == "VEHICLE::_DOES_VEHICLE_HAVE_DOOR" then return true, not o.doorless and a[2] ~= o.lacks
     elseif name == "VEHICLE::SET_VEHICLE_DOOR_OPEN" then if a[4] or not o.stiff then o.door = a[2] end
     elseif name == "VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO" then return true, if o.door == a[2] then 1 else 0
     elseif name == "VEHICLE::SET_VEHICLE_DOOR_SHUT" then if o.door == a[2] then o.door = nil end
@@ -1297,18 +1297,80 @@ T.test("acting: walking away cuts it short with the result, the stick you held a
     anim.stick = 0; run(0.6); T.truthy(row("Breath test: 0.000")); pick("Back"); pick("Let the driver go"); run(5); clean(); game_has(false)
 end)
 
-T.test("acting: a search of the driver, turned away with the hands up, and of the car at its doors", function()
-    game_has(true); out_there("possession_vehicle"); pick("Ask to search the car"); pick("Ask to search the driver")
-    tap("Search the driver"); run(1); T.equal(things[DRIVER].clip, HANDS_IN); run(2.9)
-    T.equal(things[DRIVER].clip, HANDS_LOOP); T.equal(things[ME].clip, REACHES)
-    local me, them = things[ME], things[DRIVER]
-    T.near(me.hx * them.hx + me.hy * them.hy, 1, 0.01) -- both look the same way: you are behind them
-    run(8); T.equal(them.clip, HANDS_OUT); run(3); calm()
-    tap("Search the car"); run(0.8); T.equal(things[CAR].door, 1); T.near(me.x - things[CAR].x, 1.3, 0.01)
-    T.equal(table.find(told, "check.list"), nil)
-    run(4.2); T.equal(things[CAR].door, 5); T.near(me.y - things[CAR].y, -2.75, 0.01); run(4)
-    T.truthy(table.find(told, "check.list")); T.equal(told[#told], "talk.can_arrest"); calm()
+local FRISK_MAN, FRISK_WOMAN, FRISKS, MAN, WOMAN = 0xAE1C83B5, 0x8CB5130C, 0x4F31CC5B, 0x64D80740, 0xBDFF2DB9
+
+T.test("acting: the pat-down has them at their car, you behind them, on the side they stand, for men and women", function()
+    for _, woman in { false, true } do
+        for _, side in { -1, 1 } do
+            game_has(true); out_there("sober"); local me, them, car = things[ME], things[DRIVER], things[CAR]
+            them.woman = woman; them.x = car.x + side * 2; pick("Ask to search the driver"); tap("Search the driver"); run(3)
+            T.equal(them.clip, if woman then WOMAN else MAN); T.equal(me.clip, FRISKS)
+            T.near(them.x - car.x, side * 1.45, 0.01); T.near(me.x - car.x, side * 2.05, 0.01); T.near(me.y, them.y, 0.01)
+            T.near(them.hx, -side, 0.01); T.near(me.hx, -side, 0.01) -- both look at the car
+            T.equal(list, nil); run(12); T.truthy(list); calm()
+            pick("Back"); pick("Let the driver go"); run(6); clean()
+        end
+    end
+    game_has(false)
+end)
+
+T.test("acting: without the pat-down, or too far from the car, they are turned away with the hands up", function()
+    local cases = {
+        function() anim.lacks = FRISK_MAN end,
+        function() things[DRIVER].x = things[CAR].x - 5.5; things[ME].x = things[CAR].x - 4 end,
+        function() things[DRIVER].clumsy = true; things[DRIVER].x -= 1 end, -- they do not get to the car
+    }
+    for i, case in cases do
+        game_has(true); out_there("sober"); pick("Ask to search the driver"); case(); tap("Search the driver")
+        run(if i == 3 then 5.6 else 1); T.equal(things[DRIVER].clip, if i == 3 then HANDS_LOOP else HANDS_IN, "case " .. i); run(3)
+        T.equal(things[DRIVER].clip, HANDS_LOOP); T.equal(things[ME].clip, REACHES)
+        local me, them = things[ME], things[DRIVER]
+        T.near(me.hx * them.hx + me.hy * them.hy, 1, 0.01) -- both look the same way: you are behind them
+        T.equal(list, nil); run(12); anim.lacks, them.clumsy = 0, nil; T.truthy(list); calm()
+        pick("Back"); pick("Let the driver go"); run(6); clean()
+    end
+    game_has(false)
+end)
+
+T.test("acting: the car is searched from the side you are on, at a door it has, and at the trunk", function()
+    -- where you are, a door the car lacks, the door that opens, how far along the car
+    for _, case in { { 1, nil, 2, 0.2 }, { -1, nil, 1, -0.7 }, { -1, 1, 0, 0.2 }, { 1, 2, 3, -0.7 } } :: { { any } } do
+        game_has(true); out_there("possession_vehicle"); local me, car = things[ME], things[CAR]
+        me.x = car.x + case[1] * 1.6; car.lacks = case[2]; pick("Ask to search the car"); tap("Search the car"); run(0.8)
+        T.equal(car.door, case[3]); T.near(me.x - car.x, case[1] * 1.3, 0.01); T.near(me.y - car.y, case[4], 0.01)
+        T.near(me.hx, -case[1], 0.01); T.equal(table.find(told, "check.list"), nil)
+        run(4.2); T.equal(car.door, 5); T.near(me.y - car.y, -2.75, 0.01); T.near(me.hy, 1, 0.01); run(4)
+        T.truthy(table.find(told, "check.list")); T.equal(told[#told], "talk.can_arrest"); calm()
+        pick("Back"); pick("Let the driver go"); run(6); clean()
+    end
+    game_has(false)
+end)
+
+T.test("acting: a reaching clip that ends early starts over, one that never plays does not hold you up", function()
+    game_has(true); out_there("sober"); pick("Ask to search the car"); tap("Search the car"); run(2)
+    T.equal(things[ME].clip, REACHES); things[ME].clip = nil; run(0.7); T.equal(things[ME].clip, REACHES)
+    T.equal(list, nil); run(8); T.truthy(list); calm()
+    refuse["TASK::PLAY_ENTITY_SCRIPTED_ANIM"] = true; pick("Ask to search the driver"); tap("Search the driver"); run(6)
+    T.truthy(list); table.clear(refuse); run(4); calm()
     pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
+end)
+
+T.test("acting: somebody who cannot get there is not waited for long", function()
+    game_has(true); out_there("sober"); things[ME].clumsy = true; pick("Ask to search the car"); tap("Search the car")
+    run(1.5); T.equal(things[ME].clip, nil); run(1.2); T.equal(things[ME].clip, REACHES); things[ME].clumsy = nil; run(12); calm()
+    pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
+end)
+
+T.test("acting: before the walking test they step out from the car, and you stand clear of their way", function()
+    for _, side in { -1, 1 } do
+        game_has(true); out_there("sober"); local me, them, car = things[ME], things[DRIVER], things[CAR]
+        them.x, them.y = car.x + side * 1.1, car.y; me.x, me.y = car.x + side * 1.1, car.y - 1
+        tap("Walk and turn"); run(3); T.equal(them.clip, DRIVER_ACTS)
+        T.near(them.x - car.x, side * 2.25, 0.01); T.near(me.x, them.x, 0.01); T.near(them.y - me.y, 2, 0.01)
+        T.near(them.hy, 1, 0.01); T.near(me.hy, 1, 0.01) -- along the car, away from you, and you look at them
+        run(28); calm(); pick("Back"); pick("Let the driver go"); run(6); clean()
+    end
+    game_has(false)
 end)
 
 T.test("acting: a car door that does not swing open is opened at once", function()
@@ -1377,6 +1439,15 @@ T.test("gunpoint: the key orders them out, hands up until your gun is away, and 
     anim.gun = true; run(0.2); Events.emit("key.order"); T.equal(#spoken, said + 1); run(4); T.equal(things[DRIVER].clip, HANDS_LOOP)
     step_up(); prompt.press(); run(0.2); T.truthy(list) -- TALK also with their hands up
     key(); T.equal(things[DRIVER].clip, nil); T.equal(anim.held, 0); run(10); clean(); game_has(false)
+end)
+
+T.test("gunpoint: the hands go up although the order put your gun away, and again when you draw it again", function()
+    game_has(true); no_records(); world(); key(); run(8); things[ME].seat = nil; things[ME].x, things[ME].y = things[CAR].x + 1, things[CAR].y - 10
+    things[DRIVER].stuck = true; anim.gun = true; run(0.2); Events.emit("key.order"); anim.gun = false; run(2.5) -- they take their time
+    things[DRIVER].stuck = nil; get_out(DRIVER); run(0.5); T.equal(told[#told], "stop.hands_up"); T.equal(things[DRIVER].clip, HANDS_IN)
+    run(3); T.equal(things[DRIVER].clip, HANDS_LOOP); run(1.6); T.equal(things[DRIVER].clip, HANDS_OUT); run(3); calm()
+    anim.gun = true; run(0.5); T.equal(things[DRIVER].clip, nil); run(1); T.equal(things[DRIVER].clip, HANDS_IN)
+    key(); run(20); clean(); calm(); game_has(false)
 end)
 
 T.test("gunpoint: close by the button gives the order, not from the list, a car or too far away", function()

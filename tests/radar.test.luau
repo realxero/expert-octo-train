@@ -12,7 +12,7 @@ local set = {}
 local ME, MINE, A, B, DA, DB = T.handle(1), T.handle(2), T.handle(3), T.handle(4), T.handle(5), T.handle(6)
 local now = State.now
 local things, nodes, refuse, asked = {}, {}, {}, 0
-local listed, sets, by_model, calls = true, 0, true, 0 -- how the game lets its objects be found
+local listed, sets, calls = true, 0, 0 -- how the game lets its objects be found
 local signs, street_of, segment = {}, nil, nil -- signs[handle] = { x, y, z, fx, fy, model }
 
 Native.exists = function(h) return things[h] ~= nil or signs[h] ~= nil end
@@ -38,12 +38,6 @@ Native.call = function(name, _, ...)
         return true, n.id
     elseif name == "VEHICLE::_GET_SEGMENT_SPEED_LIMIT_FOR_VEHICLE" then return true, segment
     elseif name == "PATH::GET_STREET_NAME_AT_COORD" then buffer.writeu32(a[4], 0, if street_of then street_of(a[1], a[2]) else 0)
-    elseif name == "OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then
-        if not by_model then return true, T.handle(0) end
-        for h, s in signs do
-            if s.model == a[5] and (s.x - a[1]) ^ 2 + (s.y - a[2]) ^ 2 <= a[4] ^ 2 then return true, h end
-        end
-        return true, T.handle(0)
     elseif name == "ITEMSETS::CREATE_ITEMSET" then sets += 1 return true, 7
     elseif name == "ITEMSETS::DESTROY_ITEMSET" then sets -= 1
     elseif name == "ITEMSETS::IS_ITEMSET_VALID" then return true, true
@@ -77,7 +71,7 @@ local function world() -- you drive north at 40 mph where 40 are allowed, one ca
     Radar.stop()
     table.clear(things) table.clear(nodes) table.clear(refuse) table.clear(signs)
     Signs.forget()
-    street_of, segment, listed, by_model = nil, nil, true, true
+    street_of, segment, listed = nil, nil, true
     now.duty.on, now.player.ped, now.player.visible, now.lights.car = true, ME, true, MINE
     things[ME] = { seat = MINE }
     things[MINE] = { x = 0, y = 0, fx = 0, fy = 1, mph = 40, driver = ME, model = "0xC" }
@@ -192,7 +186,7 @@ end)
 
 local SIGN, OTHER = T.handle(20), T.handle(21)
 local S25, S30, S55 = "0x7ED1182BF834E011", "0x9DBF2D817311CEC5", "0xECA3DE7234280686"
-local function sign(h, model, x, y, fx, fy, z) signs[h] = { model = model, x = x, y = y, z = z or 0, fx = fx or 0, fy = fy or -1 } end
+local function sign(h, model, x, y, fx, fy, z) signs[h] = { model = model, x = x, y = y, z = z or 0, fx = fx or 0, fy = fy or 1 } end -- facing the way of those it is for
 
 T.test("signs: a sign beats what the game says, for you and for the cars on your street", function()
     world()
@@ -215,38 +209,71 @@ T.test("signs: a sign beats what the game says, for you and for the cars on your
     T.equal({ now.radar.limit, now.radar.posted }, { 30, false })
 end)
 
-T.test("signs: the closest one on the street counts", function()
+T.test("signs: the last one you drove past counts, not one further on or one for the other direction", function()
     world()
     street_of = function() return 7 end
+    local function at(y) things[MINE].y, things[A].y = y, y + 20 run(1.25) end
     sign(SIGN, S25, 6, 25)
-    run(2)
+    at(0) at(25)
     sign(OTHER, S30, 6, 230)
-    things[MINE].y = 200
-    run(1)
+    sign(T.handle(22), S55, -9, 150, 0, -1)
+    at(150)
+    T.equal(now.radar.limit, 25)
+    at(210) -- seen, not reached
+    T.equal(now.radar.limit, 25)
+    at(228)
+    T.equal(now.radar.limit, 30)
+    at(1500)
     T.equal(now.radar.limit, 30)
 end)
 
-T.test("signs: either way of finding them is enough, however they face", function()
-    for _, c in { { true, false }, { false, true } } do
-        world()
-        street_of = function() return 7 end
-        listed, by_model = c[1], c[2]
-        sign(SIGN, S25, 3, 2, 1, 0) -- parked next to it
-        things[MINE].mph = 0
-        run(3)
-        T.equal({ now.radar.limit, now.radar.posted, sets }, { 25, true, 0 })
-    end
+T.test("signs: a highway without a name has signs too, until you leave it", function()
     world()
+    segment = 29
+    sign(SIGN, S55, 8, 5)
+    run(0.5)
+    T.equal({ now.radar.limit, now.radar.posted }, { 55, true })
+    segment = 18
+    things[MINE].y, things[A].y = 900, 920
+    run(1)
+    T.equal({ now.radar.limit, now.radar.posted }, { 55, true })
     street_of = function() return 7 end
-    listed, by_model = false, false
-    sign(SIGN, S25, 3, 2)
-    run(3)
+    run(2)
     T.equal({ now.radar.limit, now.radar.posted }, { 30, false })
 end)
 
-T.test("signs: on another street, on another level or where no street has a name they do not count", function()
-    for _, put in { function() sign(SIGN, S25, 20, 5) street_of = function(x) return if x > 15 then 8 else 7 end end,
-        function() sign(SIGN, S25, 6, 15, 0, -1, 15) end, function() sign(SIGN, S25, 6, 15) street_of = nil end } do
+T.test("signs: one right at your road is yours, whatever street the game names there", function()
+    world()
+    street_of = function(x) return if x > 4 then 8 else 7 end
+    run(1)
+    sign(SIGN, S25, 6, 5)
+    run(1)
+    T.equal(now.radar.limit, 25)
+    things[MINE].y, things[A].y = 600, 620
+    run(1)
+    T.equal(now.radar.limit, 25)
+end)
+
+T.test("signs: the game may know more of them than the list, like 45", function()
+    world()
+    street_of = function() return 7 end
+    sign(SIGN, "0x" .. string.upper(string.sub(vise.mm3_64("prop_am_sign_reg_speed_45_01a"), 3)), 6, 5)
+    run(2)
+    T.equal(now.radar.limit, 45)
+end)
+
+T.test("signs: without the game's list there is the estimate", function()
+    world()
+    street_of = function() return 7 end
+    listed = false
+    sign(SIGN, S25, 3, 2)
+    run(3)
+    T.equal({ now.radar.limit, now.radar.posted, sets }, { 30, false, 0 })
+end)
+
+T.test("signs: on another street or on another level they do not count", function()
+    for _, put in { function() sign(SIGN, S25, 18, 5) street_of = function(x) return if x > 15 then 8 else 7 end end,
+        function() sign(SIGN, S25, 6, 15, 0, 1, 15) end } do
         world()
         street_of = function() return 7 end
         put()
@@ -258,14 +285,13 @@ end)
 T.test("signs: among very many objects one is found, a bounded number at a time", function()
     world()
     street_of = function() return 7 end
-    by_model = false
     sign(SIGN, S25, 6, 15)
     for i = 1, 150 do sign(T.handle(100 + i), "0x1", i % 10, i % 12) end
     calls = 0
     run(0.25)
-    T.equal({ calls, sets }, { 80, 0 })
+    T.equal({ calls, sets }, { 120, 0 })
     run(0.75)
-    T.equal(Signs.limit(0, 0, 7), 25)
+    T.equal(Signs.limit(0, 0, 0, 1, 7), 25)
 end)
 
 T.test("signs: the street's name jumping on a crossing changes nothing", function()
@@ -290,7 +316,7 @@ T.test("radar: a car on a street across has the limit of that street", function(
     street_of = function(_, y) return if y > 10 then 8 else 7 end
     things[A].fx, things[A].fy = 1, 0
     things[MINE].y, things[MINE].fx, things[MINE].fy = 30, 1, 0
-    sign(SIGN, S25, 5, 36, -1, 0)
+    sign(SIGN, S25, 5, 36, 1, 0)
     run(2) -- the sign of street 8 is seen
     things[MINE].y, things[MINE].fx, things[MINE].fy = 0, 0, 1
     run(2)

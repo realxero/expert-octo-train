@@ -36,6 +36,7 @@ type Action = {
 local Rows = {}
 
 local SIDES = { [0] = "arrow.off", "arrow.left", "arrow.right", "arrow.both" }
+local BACKUP: { [string]: string } = { requested = "backup.stage.requested", en_route = "backup.stage.en_route", on_scene = "backup.stage.on_scene" }
 local actions: { [string]: Action } = {}
 
 local function keys(id: string): { [string]: string }
@@ -147,7 +148,14 @@ local function fill_radio(page: Menu.Page)
         enabled = function() return call.stage ~= nil end, act = emit("key.decline"), closes = true,
     })
     setting(page, "callouts")
-    later(page, "radio_backup", t("panel.radio.backup"))
+    local backup = State.now.backup
+    row(page, "backup_request", "button", t("panel.radio.backup"), t("panel.radio.backup.help", keys("backup")), {
+        text = function() return if backup.stage ~= nil then t(BACKUP[backup.stage]) else "" end,
+        enabled = on_duty, act = emit("backup.request"), closes = true,
+    })
+    row(page, "backup_dismiss", "button", t("panel.radio.dismiss"), t("panel.radio.dismiss.help"), {
+        enabled = function() return backup.units > 0 end, act = emit("backup.dismiss"), closes = true,
+    })
 end
 
 -- reset_hud: puts the parts of the HUD back where they were at first.

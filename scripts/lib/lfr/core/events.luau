@@ -25,6 +25,9 @@
 --   stop.ended          { warned: boolean, citations: { { id: string, fine: number } } }: you let a driver go
 --   stop.booked         { charges: { string } }: the driver was arrested and is at the station
 --   call.request        the player asks dispatch for a call now
+--   backup.request      somebody wants another unit: the menu, the key or a chase
+--   backup.dismiss      all units can go
+--   backup.stage        { stage: string?, units: number }: State.now.backup changed
 --   setting.changed     { id: string, value: boolean }
 --   keys.changed        the player picked another key
 --   module.failed       the name of a module that was switched off after repeated errors

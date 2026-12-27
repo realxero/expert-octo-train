@@ -13,6 +13,7 @@ local state: Types.State = {
     custody = { on = false, car = nil },
     stop = { driver = nil },
     call = { stage = nil, title = nil, talking = false, with = nil },
+    backup = { stage = nil, units = 0 },
     subtitles = false,
     kit = { changing = false, body = nil, dressed = nil, own_look = nil, armed = nil, given = {}, car = nil, car_real = false, car_id = nil },
 }

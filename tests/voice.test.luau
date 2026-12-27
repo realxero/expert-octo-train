@@ -7,6 +7,7 @@ local Settings = require("lfr/core/settings")
 local Native = require("lfr/world/native")
 local Cast = require("lfr/data/voices")
 local Voice = require("lfr/voice/voice")
+local Log = require("lfr/core/log")
 
 local ME, HIM, HER, OTHER = T.handle(1), T.handle(2), T.handle(3), T.handle(4)
 local at, dead, women = {}, {}, {}
@@ -186,6 +187,27 @@ T.test("voice: a line that cannot be made, or takes too long, lets the next one 
     answer("somebody-else 1 1 0000000000000001.wav 1000") answer("nonsense") answer(5) -- none of ours
     run(0.1)
     T.equal(#heard, 1)
+end)
+
+T.test("voice: the log tells how long a line took, and why one was not heard", function()
+    fresh()
+    local info, lines = Log.info, {}
+    Log.info = function(m) table.insert(lines, m) end
+    local function logged(part) for _, l in lines do if string.find(l, part, 1, true) then return true end end return false end
+    say("You: One.\nDriver: Two.\nYou: Three.")
+    run(1) made(1) run(0.5)
+    local timed = logged("officer heard after 1.0 s, made in 1.0 s") or logged("officer heard after 1.1 s, made in 1.0 s")
+    answer(asked[2].id .. " failed")
+    local cut = logged("person cut short, the helper made 0 of its pieces")
+    for _ = 1, 6 do say("You: More.") end
+    local full = logged("officer only read, too many lines wait")
+    State.now.player.visible = false run(0.1)
+    local dropped = logged("waiting or playing dropped")
+    State.now.player.visible, State.now.stop.driver = true, nil
+    say("Driver: Hi.")
+    local nobody = logged("person only read, nobody there to say it")
+    Log.info = info
+    T.truthy(timed) T.truthy(cut) T.truthy(full) T.truthy(dropped) T.truthy(nobody)
 end)
 
 T.test("voice: who dies or goes away falls silent, and a loading screen ends it all", function()

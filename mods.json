@@ -124,6 +124,7 @@
     "scripts/lib/lfr/stop/plates.luau",
     "scripts/lib/lfr/stop/prompt.luau",
     "scripts/lib/lfr/stop/radar.luau",
+    "scripts/lib/lfr/stop/roadside.luau",
     "scripts/lib/lfr/stop/stop.luau",
     "scripts/lib/lfr/stop/talk.luau",
     "scripts/lib/lfr/stop/target.luau",

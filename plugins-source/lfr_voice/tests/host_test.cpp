@@ -91,7 +91,7 @@ int main(int argc, char **argv)
         CHECK(!answers.empty() && answers[0] == "ready");
         answers.clear();
         const ULONGLONG from = GetTickCount64();
-        ask("say 1 s5 98 There was a gator between me and my fries. Nobody told me to leave.");
+        ask("say 1 s5 98 There was a gator between me and my fries. Nobody ever told me to leave.");
         ask("say 2 k0 105 Copy, VCPD 12. That call is yours.");
         ask("say 3 s0 100 It\\u2019s in my pocket, officer.");
         ask("say 4 q9 100 There is no such voice.");

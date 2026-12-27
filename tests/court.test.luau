@@ -265,20 +265,28 @@ T.test("court bounds 40 open cases and 160-byte rows; bad rows do not erase othe
     T.equal(#rows, 40)
     for _, row in ipairs(rows) do T.truthy(#row + 2 <= 160) end
     T.equal(e.file(input(1, SPEED, STRONG)), nil)
+    T.wait(0)
     local b = engine(time)
+    T.wait(0)
     T.equal(b.restore(rows).accepted, 40)
+    T.wait(0)
     T.truthy(same(rows, b.save()))
+    T.wait(0)
     T.equal(b.restore({}), nil)
     local broken = engine(time)
     rows[2] = rows[1] -- duplicate, never overwrite the first
     rows[3] = string.sub(rows[3], 1, -2) .. "!"
     rows[4] = string.rep("x", 161)
     rows[5] = {fake = true}
+    rows[6] = nil -- sparse corruption, preserve the subsequent rows
     rows[41] = rows[1]
+    T.wait(0)
     local report = assert(broken.restore(rows))
-    T.equal(report.accepted, 36); T.equal(#report.rejected, 4)
+    T.wait(0)
+    T.equal(report.accepted, 35); T.equal(#report.rejected, 5)
     T.truthy(report.invalid_keys)
-    T.equal(#broken.save(), 36)
+    T.equal(#broken.save(), 35)
+    T.wait(0)
     T.equal(engine(time).restore("bad"), nil)
     local changed = copy(DATA); changed.rules_version += 1
     local incompatible = engine(time, nil, changed)
@@ -289,12 +297,13 @@ T.test("court adding admissible evidence never lowers same-seed conviction; dupl
     local time = {day = 0}
     local rng = seeded(117)
     local counts = {0, 0, 0, 0, 0}
+    local seed = 0
+    local e = engine(time, function() return seed end)
     local sourceSets = {{}, {"observation"}, {"observation", "record"}, {"observation", "record", "measurement"}, STRONG}
     for i = 1, 200 do
-        local seed = rng()
+        seed = rng()
         local previously = false
         for j, sources in ipairs(sourceSets) do
-            local e = engine(time, function() return seed end)
             local r = finish(e, time, input(i, SPEED, sources)).charges[1]
             local won = convicted(r.outcome)
             T.truthy(not previously or won)
@@ -305,7 +314,6 @@ T.test("court adding admissible evidence never lowers same-seed conviction; dupl
     end
     T.equal(counts[1], 0)
     T.truthy(counts[2] < counts[5])
-    local e = engine(time)
     local r = finish(e, time, input(1, SPEED, {"observation", "observation", "observation"}))
     T.equal(r.charges[1].score, DATA.evidence_weights.observation)
 end)
@@ -316,11 +324,12 @@ T.test("court repeat sentences stay in bounds and warrant is a records result, n
     local time = {day = 0}
     local rng = seeded(77)
     local positive = false
+    local seed = 0
+    local a = engine(time, function() return seed end, d)
+    local b = engine(time, function() return seed end, d)
     for i = 1, 30 do
-        local seed = rng()
-        local a = engine(time, function() return seed end, d)
+        seed = rng()
         local low = finish(a, time, input(i, FLEE, STRONG, "arrest"))
-        local b = engine(time, function() return seed end, d)
         local high = finish(b, time, input(i, FLEE, STRONG, "arrest", 9))
         T.equal(low.charges[1].outcome, high.charges[1].outcome)
         T.truthy(high.missed)
@@ -394,4 +403,19 @@ T.test("10000 court cases match content-derived outcome and warrant shares", fun
         T.truthy(math.abs(actual[name] / 10000 - p) <= tolerance,
             string.format("%s: actual %.4f, expected %.4f", name, actual[name]/10000, p))
     end
+end)
+
+T.test("a combined public DUI finding cannot lose strength when roadside evidence is added", function()
+    local time = {day = 0}
+    local e = engine(time)
+    local dui = "lfr.offense.dui"
+    local breath = input(1, dui, {"breath"}, "arrest")
+    local base = finish(e, time, breath).charges[1]
+    -- Evidence.refreshDui reports roadside when both roadside and breath
+    -- bases are present, replacing the single charge-linked finding.
+    local combined = input(2, dui, {"roadside"}, "arrest")
+    combined.charges[1].evidence[1].evidence = "Driving observed by host; Roadside clues: eye, walk_turn; Breath BAC 0.120 (at/above limit)."
+    local enhanced = finish(e, time, combined).charges[1]
+    T.truthy(enhanced.score >= base.score)
+    T.truthy(not convicted(base.outcome) or convicted(enhanced.outcome))
 end)

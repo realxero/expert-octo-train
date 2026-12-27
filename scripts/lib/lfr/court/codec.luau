@@ -36,15 +36,19 @@ local function checksum(body: string): string
     return tostring(h)
 end
 
-function Codec.encode(model: Content.Model, c: Case): string
+local function encodeBody(model: Content.Model, c: Case): string
     local charges: {string} = {}
     for _, charge in ipairs(c.charges) do
         table.insert(charges, string.format("%02x%d%d", charge.code, charge.score, if charge.excluded then 1 else 0))
     end
-    local body = table.concat({"C1", tostring(model.revision), c.id, c.person_id,
+    return table.concat({"C1", tostring(model.revision), c.id, c.person_id,
         if c.source == "citation" then "C" else "A", tostring(c.filed_day), tostring(c.court_day),
         tostring(c.seed), tostring(c.priors), if c.improper then "1" else "0", if c.ready then "1" else "0",
         table.concat(charges)}, "|")
+end
+
+function Codec.encode(model: Content.Model, c: Case): string
+    local body = encodeBody(model, c)
     local row = body .. "|" .. checksum(body)
     assert(#row <= Codec.MAX_BYTES - 2, "court row exceeds JSON string budget")
     return row
@@ -84,7 +88,7 @@ function Codec.decode(model: Content.Model, row: any): Case?
         filed_day = filed, court_day = due, seed = seed, priors = priors,
         improper = fields[10] == "1", ready = fields[11] == "1", charges = charges}
     -- Reject alternate numeric spellings, leading zeroes and other noncanonical rows.
-    if Codec.encode(model, c) ~= row then return nil end
+    if encodeBody(model, c) ~= body then return nil end
     return c
 end
 

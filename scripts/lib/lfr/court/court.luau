@@ -54,16 +54,16 @@ local function summarize(model: Content.Model, id: string, evidence: any, improp
             or string.find(item.evidence, "%c") ~= nil or type(item.improper) ~= "boolean"
             or type(item.source) ~= "string" or #item.source > 64 then return nil end
         local base, suffix = string.match(item.source, "^([a-z_]+):([a-zA-Z0-9_.%-]+)$")
-        if base == nil then base = item.source end
-        local weight = model.weights[base]
+        local kind: string = base or item.source
+        local weight = model.weights[kind]
         if weight == nil then return nil end
-        local key = base
+        local key = kind
         -- First recovery owns an item in Evidence; contradictory provenance
         -- for the very same slot fails closed instead of laundering it.
         if suffix ~= nil and string.match(suffix, "^item%.%d+$") ~= nil then
             key = suffix
         end
-        local excluded = item.improper or (improper and searchSources[base] == true)
+        local excluded = item.improper or (improper and searchSources[kind] == true)
         local prior = buckets[key]
         if prior == nil then
             buckets[key] = {weight = weight, excluded = excluded}
@@ -269,16 +269,17 @@ function Court.new(clock: Clock, random: Random, data: any, offenses: any): (Eng
             if not Content.integer(k, 1, Codec.MAX_CASES) then report.invalid_keys = true end
             if keys > Codec.MAX_CASES then report.invalid_keys = true; break end
         end
+        local highest = 0
         for i = 1, Codec.MAX_CASES do
-            local row = rawget(rows, i)
-            if row ~= nil then
-                local c = Codec.decode(model, row)
-                if c == nil or seen[c.id] then table.insert(report.rejected, i)
-                else
-                    seen[c.id] = true
-                    table.insert(cases, c)
-                    report.accepted += 1
-                end
+            if rawget(rows, i) ~= nil then highest = i end
+        end
+        for i = 1, highest do
+            local c = Codec.decode(model, rawget(rows, i))
+            if c == nil or seen[c.id] then table.insert(report.rejected, i)
+            else
+                seen[c.id] = true
+                table.insert(cases, c)
+                report.accepted += 1
             end
         end
         return report, nil

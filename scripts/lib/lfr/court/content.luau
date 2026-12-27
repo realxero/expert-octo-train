@@ -104,6 +104,7 @@ local function build(data: any, offenseRows: any): Model
         assert(Content.integer(weight, 1, 8), "invalid weight: " .. source)
         model.weights[source] = weight
     end
+    assert(model.weights.roadside >= model.weights.breath, "aggregate DUI finding must not lose strength")
     local n = 0
     for key in pairs(data.evidence_weights) do
         n += 1
@@ -142,7 +143,8 @@ local function build(data: any, offenseRows: any): Model
         local lesser = o.lesser
         if lesser ~= nil then
             local target = model.by_id[lesser]
-            assert(target ~= nil and ranks[target.severity] < ranks[o.severity], "invalid lesser offense: " .. o.id)
+            assert(target ~= nil and ranks[target.severity] < ranks[o.severity]
+                and catalog[target.id].category == catalog[o.id].category, "invalid lesser offense: " .. o.id)
         end
     end
     for _, group in ipairs(groups) do model.lines[group] = {} end

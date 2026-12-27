@@ -7,6 +7,7 @@ local data = {
         "Original fictional gameplay balance, not real laws or penalties.",
         "Codes are permanent. Never recycle codes; increment rules_version when balance changes. Clock is absolute game days.",
         "A case is adjudicated on the collected evidence. Absence is simulated separately and never increases guilt.",
+        "The evidence engine may replace a breath finding's source with roadside when both bases exist; their equal weights avoid lowering the score when that aggregate finding grows. Verified item findings include the officer's independent context check.",
     },
     ["court_delay_days"] = {["min"]=2,["max"]=7},
     ["conviction_chance"] = {
@@ -20,7 +21,7 @@ local data = {
         0.92,
         0.97,
     },
-    ["evidence_weights"] = {["observation"]=1,["record"]=2,["measurement"]=3,["witness"]=2,["photo"]=2,["admission"]=2,["roadside"]=2,["breath"]=4,["pat_down"]=3,["search_person"]=3,["search_vehicle"]=3,["plain_view"]=3},
+    ["evidence_weights"] = {["observation"]=1,["record"]=2,["measurement"]=3,["witness"]=2,["photo"]=2,["admission"]=2,["roadside"]=4,["breath"]=4,["pat_down"]=5,["search_person"]=5,["search_vehicle"]=5,["plain_view"]=5},
     ["disposition"] = {["paid"]=0.45,["guilty_plea"]=0.25,["plea_deal"]=0.3},
     ["miss_chance"] = 0.12,
     ["warrant_chance"] = 0.75,

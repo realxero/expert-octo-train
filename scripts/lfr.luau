@@ -53,6 +53,7 @@ Runner.add(require("lfr/stop/yield"))
 Runner.add(require("lfr/stop/radar"))
 Runner.add(require("lfr/stop/stop"))
 Runner.add(require("lfr/calls/calls"))
+Runner.add(require("lfr/backup/backup"))
 Runner.add(require("lfr/ui/f4_menu"))
 Runner.add(Panel)
 Runner.add({ name = "keybinds", tick = function(dt: number) -- last, so every module already listens

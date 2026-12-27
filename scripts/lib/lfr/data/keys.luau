@@ -40,7 +40,7 @@ local list: { Types.Binding } = {
     { id = "decline", key = "Alt+N", pad = "LB+DPAD_LEFT", ready = true }, -- also gives up a call you took, pressed twice
     -- step 6: backup and services
     { id = "radio", key = "F6", pad = nil, ready = false },
-    { id = "backup", key = "Alt+B", pad = nil, ready = false },
+    { id = "backup", key = "Alt+B", pad = nil, ready = true },
     -- step 8: HUD
     -- Alt does not keep the game from seeing the letter: M opens its map and pauses it, H is the headlights in a car.
     { id = "hud", key = "Alt+U", pad = nil, ready = true },

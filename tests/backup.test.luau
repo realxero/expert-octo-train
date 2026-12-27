@@ -1,0 +1,402 @@
+--!nonstrict
+-- Backup in a stand-in for the game: units that are made in the air, drive to you, get stuck, get killed, and always go back.
+local T = require("vise_test")
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Native = require("lfr/world/native")
+local Nearby = require("lfr/world/nearby")
+local Keys = require("lfr/data/keys")
+local Officers = require("lfr/data/backup_officers")
+local OfficerAgency = require("lfr/data/officer_agencies")
+local Agencies = require("lfr/data/agencies")
+local Garage = require("lfr/duty/garage")
+local Places = require("lfr/duty/places")
+local Parts = require("lfr/world/car_parts")
+local Driving = require("lfr/stop/driving")
+local GameUI = require("game_ui")
+local Roads = require("lfr/backup/roads")
+local Backup = require("lfr/backup/backup")
+
+local ME, MINE = T.handle(1), T.handle(2)
+local now = State.now
+local STEP = 0.05
+local world, things, blips, told, spoken, stages, orders
+local made = 0
+
+local function reset()
+    world = { x = 0, y = 0, z = 4, dead = false, car = nil, speed = 0, no_car = false, no_ped = false, busy = 0, no_road = false,
+        solid = true, wall = false, refuses_out = false, seen = false, loads = true, no_seat = false }
+    things, blips, told, spoken, stages, orders = {}, {}, {}, {}, {}, 0
+    -- your patrol car stands at the road, facing north
+    things[MINE] = { kind = "car", x = 2, y = 5, z = 4, h = 0, model = "0x1", speed = 0 }
+end
+reset()
+
+Native.exists = function(h) return h == ME or things[h] ~= nil end
+Native.delete = function(h) things[h] = nil end
+Native.is_dead = function(h) return if h == ME then world.dead else things[h] ~= nil and things[h].dead == true end
+Native.model = function(h) return things[h] and things[h].model end
+Native.vehicle = function(h) return if h == ME then world.car else things[h] and things[h].car end
+Native.driver = function(h)
+    for ped, o in things do if o.car == h then return ped end end
+    return nil
+end
+Native.position = function(h)
+    if h == ME then return world.x, world.y, world.z end
+    local o = things[h]
+    if o == nil then return nil, nil, nil end
+    if o.car ~= nil then o = things[o.car] end
+    return o.x, o.y, o.z
+end
+Native.place = function(h, x, y, z) local o = things[h]; o.x, o.y, o.z = x, y, z end
+Native.freeze = function(h, on) things[h].frozen = on end
+Native.let_go = function(h) if things[h] ~= nil then things[h].ours = false end end
+local function near(kind)
+    local out = {}
+    for h, o in things do
+        local x, y = Native.position(h)
+        if o.kind == kind and (x - world.x) ^ 2 + (y - world.y) ^ 2 < 50 ^ 2 then table.insert(out, h) end
+    end
+    return out
+end
+Nearby.people = function() return near("ped") end
+Nearby.vehicles = function() return near("car") end
+Parts.all = function() return {} end
+Parts.livery = function() return nil end
+Parts.missing_lights = function() return {} end
+
+Native.call = function(name, _, ...)
+    local a = { ... }
+    local o = things[a[1]]
+    if name == "STREAMING::HAS_MODEL_LOADED" then return true, world.loads
+    elseif name == "VISE::_CREATE_VEHICLE" or name == "VISE::_CREATE_PED" then
+        if world.busy > 0 then world.busy -= 1 return true, 0 end
+        local car = name == "VISE::_CREATE_VEHICLE"
+        if not (if car then world.no_car else world.no_ped) then
+            made += 1
+            things[T.handle(100 + made)] = { kind = if car then "car" else "ped", x = a[2], y = a[3], z = a[4], h = 0, model = a[1], speed = 0 }
+        end
+        return true, 1
+    elseif name == "PED::SET_PED_INTO_VEHICLE" then if not world.no_seat then o.car = a[2] end
+    elseif name == "PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING" then -- one long road to the north, at x = 0
+        if world.no_road then return true, false end
+        buffer.writef32(a[4], 0, 0); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[4], 8, 4)
+        buffer.writef32(a[5], 0, 0)
+        return true, true
+    elseif name == "PATH::GET_POSITION_BY_SIDE_OF_ROAD" then
+        buffer.writef32(a[5], 0, a[1] + 3); buffer.writef32(a[5], 4, a[2]); buffer.writef32(a[5], 8, a[3])
+        return true, true
+    elseif name == "CAMERA::IS_SPHERE_VISIBLE" then return true, world.seen
+    elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, false
+    elseif name == "ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY" then return true, world.solid
+    elseif name == "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then return true, false
+    elseif name == "ENTITY::SET_ENTITY_HEADING" then o.h = a[2]
+    elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, -math.sin(o.h), math.cos(o.h), 0
+    elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, if a[1] == world.car then world.speed else o.speed
+    elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.ours = true
+    elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then
+        orders += 1
+        things[a[2]].goal = { x = a[3], y = a[4], v = a[6] }
+    elseif name == "VEHICLE::BRING_VEHICLE_TO_HALT" then o.goal = nil; o.speed = 0
+    elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then things[a[2]].goal = nil; things[a[2]].speed = 12; o.wanders = true
+    elseif name == "TASK::TASK_LEAVE_ANY_VEHICLE" then
+        if not world.refuses_out then local c = things[o.car]; o.x, o.y, o.z, o.car = c.x + 2, c.y, c.z, nil end
+    elseif name == "PED::_WARP_PED_OUT_OF_VEHICLE" then local c = things[o.car]; o.x, o.y, o.z, o.car = c.x + 2, c.y, c.z, nil
+    elseif name == "TASK::TASK_GO_TO_ENTITY" then o.to, o.stops = a[2], a[4]
+    elseif name == "TASK::TASK_TURN_PED_TO_FACE_ENTITY" then o.faces = a[2]
+    elseif name == "TASK::TASK_ENTER_VEHICLE" then o.car, o.to = a[2], nil
+    elseif name == "VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS" then o.muted = a[2]
+    elseif name == "VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS" then o.lights = a[2]
+    elseif name == "VEHICLE::IS_VEHICLE_SIREN_ON" then return true, o.lights == true
+    elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then o.brake = a[2]
+    elseif name == "MAP::SET_BLIP_COORDS" then T.truthy(blips[a[1]]) end
+    return true, nil
+end
+GameUI.map = { sprite = function() return 1 end, style = function() return 1 end }
+GameUI.blip = function() table.insert(blips, true) return #blips end
+GameUI.remove_blip = function(id) blips[id] = false return true end
+Events.on("notice", function(e) table.insert(told, e.id) end)
+Events.on("speech", function(e) table.insert(spoken, e.body) end)
+Events.on("backup.stage", function(e) table.insert(stages, e.stage or "none") end)
+
+local function move()
+    for _, o in things do
+        local g, s, x, y = nil, 0, nil, nil
+        if o.kind == "car" and o.goal ~= nil and not world.wall then
+            g, s = o.goal, o.goal.v
+        elseif o.kind == "ped" and o.to ~= nil and o.car == nil then
+            x, y = Native.position(o.to)
+            if x ~= nil and (x - o.x) ^ 2 + (y - o.y) ^ 2 > o.stops ^ 2 then g, s = { x = x, y = y }, 2 end
+        end
+        if o.kind == "car" and o.goal ~= nil then o.speed = s end
+        if g ~= nil then
+            local d = math.sqrt((g.x - o.x) ^ 2 + (g.y - o.y) ^ 2)
+            local step = math.min(d, s * STEP)
+            if d > 0 then o.x += (g.x - o.x) / d * step; o.y += (g.y - o.y) / d * step end
+        end
+    end
+end
+local function run(s)
+    for i = 1, math.ceil(s / STEP) do
+        now.clock += STEP
+        move()
+        Driving.tick(STEP)
+        Backup.tick(STEP)
+        if i % 100 == 0 then T.wait(1) end
+    end
+end
+local function run_until(what, most)
+    local t = 0
+    while not what() do
+        if t > most then error("it did not happen in " .. most .. " s, stage " .. tostring(now.backup.stage)) end
+        run(0.1); t += 0.1
+    end
+end
+local function units(kind)
+    local out = {}
+    for h, o in things do if h ~= MINE and o.kind == kind then table.insert(out, { h = h, o = o }) end end
+    return out
+end
+local function marks() local n = 0 for _, b in blips do if b then n += 1 end end return n end
+local function was(id) return table.find(told, id) ~= nil end
+local function stage(s) return function() return now.backup.stage == s end end
+-- nothing of ours is left: no marker, no car or officer that the game may not take back
+local function clean()
+    T.equal(now.backup.stage, nil); T.equal(now.backup.units, 0); T.equal(marks(), 0)
+    for h, o in things do T.truthy(h == MINE or not o.ours) end
+end
+local function fresh()
+    Backup.stop("reload"); Driving.stop()
+    reset()
+    now.player.ped, now.player.visible = ME, true
+    now.duty.on, now.duty.agency, now.kit.car = true, "vcpd", MINE
+    now.stop.driver, now.call.with = nil, nil
+    run(2)
+    table.clear(stages)
+end
+local function arrived()
+    fresh()
+    Events.emit("backup.request")
+    T.equal(now.backup.stage, "requested")
+    run_until(stage("on_scene"), 60)
+end
+
+Backup.start()
+
+T.test("backup: the lists fit together", function()
+    for id, models in Officers do
+        T.truthy(Agencies.get(id) ~= nil)
+        T.truthy(#models > 0)
+        for _, model in models do T.equal(OfficerAgency[model], id) end
+    end
+    for _, k in Keys do if k.id == "backup" then T.equal(k.ready, true) end end
+end)
+
+T.test("backup: comes with lights and siren, stands by without the siren, and leaves", function()
+    fresh()
+    Events.emit("key.backup")
+    T.equal(now.backup.stage, "requested")
+    T.equal(#spoken, 1)
+    run_until(stage("en_route"), 20)
+    local car, cop = units("car")[1], units("ped")[1]
+    T.equal(#units("car"), 1); T.equal(#units("ped"), 1)
+    T.truthy(math.sqrt(car.o.x ^ 2 + car.o.y ^ 2) >= 65)
+    T.equal(car.o.frozen, false); T.equal(car.o.lights, true); T.equal(car.o.muted, false)
+    T.truthy(was("backup.en_route") or was("backup.en_route.other"))
+    run(1)
+    T.equal(marks(), 1)
+    run_until(stage("on_scene"), 60)
+    T.equal(marks(), 0)
+    T.equal(car.o.muted, true); T.equal(car.o.lights, true); T.equal(car.o.brake, true)
+    T.truthy((car.o.x - 2) ^ 2 + (car.o.y - 5) ^ 2 > 4 ^ 2) -- not into your car
+    run(20)
+    T.equal(cop.o.car, nil)
+    T.truthy((cop.o.x - world.x) ^ 2 + (cop.o.y - world.y) ^ 2 < 5 ^ 2)
+    T.equal(cop.o.faces, ME)
+    now.stop.driver = MINE -- stands in for whoever is stopped
+    run(4)
+    T.equal(cop.o.faces, MINE)
+    local officer = OfficerAgency[cop.o.model]
+    T.truthy(officer ~= nil)
+    table.clear(told)
+    Events.emit("backup.dismiss")
+    T.equal(now.backup.stage, nil)
+    run(60)
+    T.equal(cop.o.car, car.h); T.equal(cop.o.wanders, true)
+    T.equal(car.o.lights, false); T.equal(car.o.brake, false)
+    T.equal(table.concat(stages, " "), "requested en_route on_scene none")
+    clean()
+end)
+
+T.test("backup: the closest department first, then another one, and never more than two", function()
+    fresh()
+    local list = Backup.departments(world.x, world.y)
+    T.truthy(#list >= 2)
+    T.truthy(table.find(list, "vcpd") <= 2)
+    T.equal(Backup.request(), true)
+    T.equal(Backup.request(), false)
+    run(1.6)
+    if now.backup.stage == "requested" then
+        T.equal(Backup.request(), false)
+        T.truthy(was("backup.busy"))
+    end
+    run_until(stage("on_scene"), 60)
+    T.equal(Backup.request(), true)
+    T.equal(now.backup.units, 2)
+    run_until(function() local n = 0 for _, u in units("ped") do if u.o.car == nil then n += 1 end end return n == 2 end, 80)
+    local cops, cars = units("ped"), units("car")
+    T.truthy(OfficerAgency[cops[1].o.model] ~= OfficerAgency[cops[2].o.model])
+    T.truthy((cars[1].o.x - cars[2].o.x) ^ 2 + (cars[1].o.y - cars[2].o.y) ^ 2 > 5 ^ 2)
+    run(2)
+    T.equal(Backup.request(), false)
+    T.truthy(was("backup.max"))
+    Events.emit("backup.dismiss")
+    run(60)
+    clean()
+end)
+
+T.test("backup: out of its area the local department comes first, your own second", function()
+    local tried = 0
+    for _, p in Places.list do
+        if p.agency ~= "vcpd" and p.agency ~= "uscg" and Officers[p.agency] ~= nil and select(2, Garage.chosen(p.agency)) then
+            fresh()
+            local list = Backup.departments(p.x, p.y)
+            T.equal(list[1], p.agency); T.truthy(table.find(list, "vcpd") <= 2)
+            T.equal(table.find(list, "uscg"), nil)
+            tried += 1
+        end
+    end
+    T.truthy(tried > 0)
+end)
+
+T.test("backup: the game is slow, or does not make one", function()
+    fresh()
+    world.busy = 20
+    Backup.request()
+    run_until(stage("en_route"), 30)
+    for _, wrong in { "no_car", "no_ped", "no_road", "no_seat" } do
+        fresh()
+        world[wrong] = true
+        Backup.request()
+        run(40)
+        T.equal(#units("car"), 0); T.equal(#units("ped"), 0)
+        T.equal(#spoken, 2) -- asked, and nobody is free
+        clean()
+    end
+    for _, wrong in { "solid", "loads" } do
+        fresh()
+        world[wrong] = false
+        Backup.request()
+        run(40)
+        T.equal(#units("car"), 0); T.equal(#units("ped"), 0)
+        clean()
+    end
+end)
+
+T.test("backup: in sight only when there is no other place", function()
+    fresh()
+    world.seen = true
+    local s = Roads.search(0, 0, 4)
+    while not Roads.step(s, ME) do end
+    T.truthy(#s.found > 0 and s.found[1].cost >= 400)
+    for _, f in s.found do T.truthy(f.spot.x ^ 2 + f.spot.y ^ 2 >= 70 ^ 2) end
+end)
+
+T.test("backup: follows you while you drive, and is no trouble when it cannot get through", function()
+    fresh()
+    Backup.request()
+    run_until(stage("en_route"), 20)
+    world.car, world.speed = MINE, 15
+    local before = orders
+    for _ = 1, 100 do world.y += 1.5; things[MINE].y = world.y; run(0.1) end
+    T.truthy(orders > before and orders - before < 8)
+    T.equal(now.backup.stage, "en_route")
+    world.speed, world.car = 0, nil
+    run_until(stage("on_scene"), 60)
+    -- a wall far from you
+    fresh()
+    Backup.request()
+    run_until(stage("en_route"), 20)
+    world.wall = true
+    run_until(function() return was("backup.blocked") end, 100)
+    world.wall = false
+    run(20)
+    clean()
+end)
+
+T.test("backup: an officer who does not get out is put out", function()
+    fresh()
+    world.refuses_out = true
+    Backup.request()
+    run_until(stage("on_scene"), 90)
+end)
+
+T.test("backup: the officer dies, or the car is gone", function()
+    for _, what in { "dead", "car" } do
+        for _, at in { "en_route", "on_scene" } do
+            fresh()
+            Backup.request()
+            run_until(stage(at), 60)
+            local cop, car = units("ped")[1], units("car")[1]
+            if what == "dead" then cop.o.dead = true else cop.o.car = nil; things[car.h] = nil end
+            run(1)
+            T.truthy(was("backup.lost"))
+            clean()
+        end
+    end
+end)
+
+T.test("backup: you drive off, you die, or your shift ends", function()
+    arrived()
+    world.y = 400
+    run(15)
+    T.truthy(was("backup.left"))
+    run(60)
+    clean()
+    arrived()
+    world.dead = true
+    run(60)
+    clean()
+    arrived()
+    now.duty.on = false
+    Events.emit("duty.changed", { on = false })
+    run(60)
+    clean()
+    T.equal(Backup.request(), false)
+    T.truthy(was("car.off_duty"))
+end)
+
+T.test("backup: sent away at every step", function()
+    for wait = 0, 30, 1.5 do
+        fresh()
+        Backup.request()
+        run(wait)
+        Events.emit("backup.dismiss")
+        T.equal(now.backup.stage, nil)
+        run(60)
+        clean()
+        if #units("ped") > 0 then T.equal(units("ped")[1].o.wanders, true) end
+        table.clear(told)
+        Events.emit("backup.dismiss")
+        T.truthy(was("backup.none"))
+    end
+end)
+
+T.test("backup: a reload at every step leaves nothing behind", function()
+    for wait = 0, 30, 1.5 do
+        fresh()
+        Backup.request()
+        run(wait)
+        Backup.stop("reload")
+        clean()
+    end
+end)
+
+T.test("backup: when the traffic stop's part fails, everything goes back and nobody is sent any more", function()
+    arrived()
+    Events.emit("module.failed", "stop")
+    clean()
+    run(2)
+    T.equal(Backup.request(), false)
+    clean()
+end)

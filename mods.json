@@ -120,6 +120,7 @@
     "scripts/lib/lfr/stop/lines.luau",
     "scripts/lib/lfr/stop/lookup.luau",
     "scripts/lib/lfr/stop/outside.luau",
+    "scripts/lib/lfr/stop/measure.luau",
     "scripts/lib/lfr/stop/person.luau",
     "scripts/lib/lfr/stop/plates.luau",
     "scripts/lib/lfr/stop/prompt.luau",

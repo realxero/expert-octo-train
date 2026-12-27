@@ -21,6 +21,7 @@ local Prompt = require("lfr/stop/prompt")
 local Cuffing = require("lfr/stop/cuffing")
 local CarDoor = require("lfr/stop/car_door")
 local WalkIn = require("lfr/stop/walk_in")
+local Measure = require("lfr/stop/measure")
 
 local t = Text.t
 
@@ -79,6 +80,7 @@ export type Custody = {
     pair: Cuffing.Pair?, -- the animation of the cuffing
     search: (() -> ())?, -- until they have been searched
     moment: ((string) -> ())?, -- told "step_out", "cuffing" and "transport" as they begin
+    measure: Measure.Measure?, -- a test, see stop/measure
 }
 
 local shared = State.now.custody
@@ -142,7 +144,7 @@ function Custody.begin(taken: Driving.Taken, name: string, charges: { string }, 
     moment: ((string) -> ())?): Custody
     local c: Custody = { taken = taken, name = name, charges = charges, step = "out", time = 0, check = 0, warped = false,
         cuffed = false, arms = false, again = false, task = 0, car = nil, seat = 1, spot = nil, open = nil, opened = nil, climbs = nil, put = nil,
-        hand = nil, used = nil, full = nil, at_station = false, prompt = Prompt.new(), pair = nil, search = search, moment = moment }
+        hand = nil, used = nil, full = nil, at_station = false, prompt = Prompt.new(), pair = nil, measure = nil, search = search, moment = moment }
     shared.on = true
     if Native.vehicle(taken.driver) ~= nil then
         local ok = Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", taken.driver, 0, 0)
@@ -219,6 +221,19 @@ local function search(c: Custody)
     c.search = nil
     Prompt.drop(c.prompt)
     look()
+end
+
+-- The test from the F4 menu. False when this is not the moment.
+function Custody.begin_measure(c: Custody, me: string, far: number): boolean
+    if c.step ~= "follows" or far > WITH_M or Custody.lost(c) or Native.vehicle(me) ~= nil or Native.vehicle(c.taken.driver) ~= nil then
+        return false
+    end
+    c.measure = Measure.begin(me, c.taken.driver)
+    if c.measure ~= nil then
+        free_arms(c)
+        go(c, "measures")
+    end
+    return c.measure ~= nil
 end
 
 local function open_door(c: Custody, car: string)
@@ -516,6 +531,13 @@ function Custody.tick(c: Custody, me: string, far: number, dt: number): string?
         end
         return nil
     end
+    if c.step == "measures" then
+        if c.measure == nil or Measure.tick(c.measure, me, dt) then
+            c.measure = nil
+            put_cuffs(c)
+        end
+        return nil
+    end
     if c.step == "boards" and c.hand ~= nil then
         by_hand(c, c.hand, me, dt)
     end
@@ -588,6 +610,10 @@ function Custody.cancel(c: Custody)
     Cuffing.drop_arms()
     if c.pair ~= nil then
         Cuffing.stop(c.pair)
+    end
+    if c.measure ~= nil then
+        Measure.stop(c.measure)
+        c.measure = nil
     end
 end
 

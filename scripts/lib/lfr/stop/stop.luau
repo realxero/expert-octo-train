@@ -659,6 +659,15 @@ function Stop.start()
     Chase.start()
     Events.on("key.stop", on_key)
     Events.on("key.order", order)
+    Events.on("arrest.measure", function()
+        local s, me = now, player.ped
+        local c = if s ~= nil then s.custody else nil
+        if s == nil or c == nil or me == nil or not Custody.begin_measure(c, me, distance(me, s.taken.driver) or math.huge) then
+            tell("arrest.no_measure")
+        else
+            tell("arrest.measure")
+        end
+    end)
     Events.on("duty.changed", function(e: any)
         if not e.on then
             finish("stop.let_go")

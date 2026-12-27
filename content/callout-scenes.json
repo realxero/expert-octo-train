@@ -20,7 +20,7 @@
           "person_id": "customer",
           "outcome_id": "lfr.callout.gator_queue.outcome.01",
           "text_en": [
-            "There was a gator between me and my fries. Yes, I yelled. It's gone now, and so am I. Nobody told me to leave.",
+            "There's a gator between me and my fries. Yes, I yelled at it. Nobody told me to leave, but I'm going. It can have my lunch.",
             "I honked at an alligator, officer. It didn't care. I'll get my tacos somewhere else, no problem."
           ]
         },
@@ -28,7 +28,7 @@
           "person_id": "customer",
           "outcome_id": "lfr.callout.gator_queue.outcome.02",
           "text_en": [
-            "They told me to leave three times. I'm not going anywhere until I get my order. The gator got better service than I did!",
+            "They told me to leave three times. I'm not going anywhere until I get my order. The gator gets better service than I do!",
             "Sure, they asked me to go. I paid for a combo, so I live here now."
           ]
         },
@@ -36,15 +36,15 @@
           "person_id": "manager",
           "outcome_id": "lfr.callout.gator_queue.outcome.01",
           "text_en": [
-            "Wildlife already took the gator. That customer was loud, but I never asked anybody to leave. I just want my line moving.",
-            "The alligator went back to the canal. The customer only yelled a bit. Honestly, so did I."
+            "Wildlife is on the way for the gator. That customer was loud, but I never asked anybody to leave. I just want my line moving.",
+            "The alligator came up from the canal. The customer only yelled a bit. Honestly, so did I."
           ]
         },
         {
           "person_id": "manager",
           "outcome_id": "lfr.callout.gator_queue.outcome.02",
           "text_en": [
-            "The gator left when wildlife asked. The customer didn't. I said it three times, in front of my whole crew, and it's on camera.",
+            "The gator is a job for wildlife. The customer is yours. I said it three times, in front of my whole crew, and it's on camera.",
             "I asked them to leave the property, clearly, more than once. They sat down on the curb and asked for extra sauce."
           ]
         }

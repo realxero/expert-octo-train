@@ -23,8 +23,10 @@ function Prompt.drop(p: Prompt)
     end
 end
 
--- Call it as long as the prompt is to be there.
-function Prompt.offer(p: Prompt, ped: string, text: string, dt: number, press: () -> ())
+-- Call it as long as the prompt is to be there. at: a place for it instead of over the person, asked for each time it is made;
+-- nil from there means over them.
+function Prompt.offer(p: Prompt, ped: string, text: string, dt: number, press: () -> (),
+    at: (() -> (number?, number?, number?))?)
     p.wait = math.max(0, p.wait - dt)
     if p.on ~= nil and p.on ~= text then
         Prompt.drop(p)
@@ -33,7 +35,16 @@ function Prompt.offer(p: Prompt, ped: string, text: string, dt: number, press: (
         return
     end
     Prompt.drop(p)
-    local handle, err = GameUI.prompt_on(ped, text, { x = 0, y = 0, z = 1 }, press)
+    local x: number?, y: number?, z: number? = nil, nil, nil
+    if at ~= nil then
+        x, y, z = at()
+    end
+    local handle, err = nil :: any, nil :: string?
+    if x ~= nil and y ~= nil and z ~= nil then
+        handle, err = GameUI.prompt_at(x, y, z, text, press)
+    else
+        handle, err = GameUI.prompt_on(ped, text, { x = 0, y = 0, z = 1 }, press)
+    end
     if handle == nil then
         p.wait = AGAIN_S
         Log.once("stop.prompt", "stop: no prompt at the driver: " .. tostring(err))

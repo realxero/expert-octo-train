@@ -16,6 +16,7 @@ local GameUI = require("game_ui")
 local Stop = require("lfr/stop/stop")
 local Settings = require("lfr/core/settings")
 local Radar = require("lfr/stop/radar")
+local Window = require("lfr/stop/window")
 local CaseFile = require("lfr/stop/case_file")
 local Records = require("lfr/records/records")
 local Store = require("lfr/core/store")
@@ -59,7 +60,7 @@ Native.vehicle = function(h) return things[h] and things[h].seat end
 Native.position = function(h)
     local o = things[h]
     if o == nil then return nil, nil, nil end
-    if o.seat then o = things[o.seat] end
+    if o.seat then local c = things[o.seat] return c.x + (o.sx or 0), c.y + (o.sy or 0), (c.z or 0) + (o.sz or 0) end
     return o.x, o.y, o.z or 0
 end
 Native.let_go = function(h) things[h].mission = false; table.insert(calls, { "let_go", h }) end
@@ -90,6 +91,10 @@ Native.call = function(name, _, ...)
     elseif name == "ENTITY::IS_ENTITY_A_MISSION_ENTITY" then return true, o.mission == true
     elseif name == "VEHICLE::IS_THIS_MODEL_A_BICYCLE" then return true, a[1] == "0xB1"
     elseif name == "VEHICLE::IS_THIS_MODEL_A_BIKE" then return true, a[1] == "0xB2"
+    elseif name == "MISC::GET_MODEL_DIMENSIONS" then
+        local wide, up = 0.95, 0.6
+        if a[1] == "0xEE" then wide, up = 1.3, 1.2 end
+        buffer.writef32(a[2], 0, -wide); buffer.writef32(a[2], 8, -up); buffer.writef32(a[3], 0, wide)
     elseif name == "VEHICLE::ROLL_DOWN_WINDOW" then T.equal(a[2], 0); o.window = true
     elseif name == "VEHICLE::ROLL_UP_WINDOW" then T.equal(a[2], 0); o.window = false
     elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.mission = true
@@ -116,6 +121,11 @@ GameUI.prompt_on = function(_, _, _, press)
     p.exists = function() return not p.gone end
     p.remove = function() p.gone = true end
     prompt = p
+    return p
+end
+GameUI.prompt_at = function(x, y, z, _, press)
+    local p = GameUI.prompt_on(nil, nil, nil, press)
+    p.at = { x, y, z }
     return p
 end
 GameUI.blip = function() table.insert(blips, true) return #blips end
@@ -258,6 +268,27 @@ T.test("stop: the driver lowers the window when you walk up, once, and closes it
     T.equal(count("VEHICLE::ROLL_DOWN_WINDOW"), 0)
     world(); key(); run(12); walk_up(); things[CAR] = nil; things[DRIVER] = nil; run(1)
     T.equal(count("VEHICLE::ROLL_UP_WINDOW"), 0)
+end)
+
+T.test("window: TALK is over the driver of a car, and outside the door of a truck, where you reach it from the road", function()
+    world(); things[DRIVER].sx, things[DRIVER].sz = -0.4, 0.3; key(); run(12); walk_up()
+    T.equal(prompt.at, nil)
+    key(); run(4)
+    world(); things[CAR].model = "0xEE"; things[DRIVER].sx, things[DRIVER].sy, things[DRIVER].sz = -0.5, 2, 0.9
+    key(); run(12); walk_up()
+    T.truthy(prompt.at)
+    local seat = things[DRIVER].seat -- stepped out: over them again
+    things[DRIVER].seat, things[DRIVER].x, things[DRIVER].y, things[DRIVER].z = nil, 0, 0, 5
+    T.equal(Window.spot(CAR, DRIVER, "0xEE"), nil); things[DRIVER].seat = seat
+    T.near(prompt.at[1], things[CAR].x - 1.55, 0.01); T.near(prompt.at[2], things[CAR].y + 2, 0.01); T.near(prompt.at[3], 0.2, 0.01)
+    prompt.press(); run(0.2); T.equal(#spoken, 1); pick("Let the driver go"); run(4)
+    world(); things[CAR].model = "0xEE"; things[DRIVER].sz = 0.9; refuse["MISC::GET_MODEL_DIMENSIONS"] = true -- not known: as before
+    key(); run(12); walk_up(); T.equal(prompt.at, nil); key(); run(4)
+    -- whichever way it points, and with the wheel on the right
+    local x, y, z = Window.beside(0, 0, 2, 0.5, 10, 1, 0, 1.3)
+    T.near(x, 2, 0.01); T.near(y, 1.55, 0.01); T.near(z, 11.4, 0.01)
+    x, y = Window.beside(0, 0, 2, -0.5, 10, 1, 0, 1.3); T.near(y, -1.55, 0.01)
+    x = Window.beside(0, 0, -0.5, 0, 0, 0, 1, 3); T.near(x, -1.8, 0.01)
 end)
 
 T.test("target: ahead and near, not beside, behind, far, or on the bridge above", function()

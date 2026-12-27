@@ -5,69 +5,73 @@
     "Absolute base probabilities per personality; mutually exclusive flee/resist draws; risk multipliers stack, then combined chance is capped.",
     "Calibration contexts describe the synthetic test population only; the host provides actual facts per stop.",
     "Every chance and duration is selected at contact start. Actions may delay, trigger or suppress that intent but cannot redraw it.",
-    "Seconds, metres, metres per second and normalized vehicle damage (0 intact, 1 unusable)."
+    "Seconds, metres, metres per second and normalized vehicle damage (0 intact, 1 unusable).",
+    "Every moment has the same seeded 4\u20137 second response window; warning at a planned trigger is also noticed at the previous moment when that moment occurs. A successful calming choice there can avert the intent.",
+    "At cuffing or transport, flight is always on foot. Vehicle context means the driver is at the wheel of their own car.",
+    "Idle contact is untimed; active response and chase states retain content limits. Visible surrender timeouts resolve as surrendered, not lost. A bad-frame grace period does not reset deadlines.",
+    "Radio templates require every blank to be usable; otherwise rotate to a complete sentence with no blanks."
   ],
   "personalities": [
     {
       "personality_id": "lfr.personality.friendly",
-      "flee_chance": 0.003,
-      "resist_chance": 0.006
+      "flee_chance": 0.004,
+      "resist_chance": 0.005
     },
     {
       "personality_id": "lfr.personality.nervous",
-      "flee_chance": 0.012,
+      "flee_chance": 0.018,
       "resist_chance": 0.018
     },
     {
       "personality_id": "lfr.personality.hostile",
-      "flee_chance": 0.045,
+      "flee_chance": 0.055,
       "resist_chance": 0.055
     },
     {
       "personality_id": "lfr.personality.reserved",
-      "flee_chance": 0.004,
+      "flee_chance": 0.006,
       "resist_chance": 0.008
     },
     {
       "personality_id": "lfr.personality.hurried",
-      "flee_chance": 0.016,
+      "flee_chance": 0.023,
       "resist_chance": 0.025
     },
     {
       "personality_id": "lfr.personality.confused",
-      "flee_chance": 0.006,
+      "flee_chance": 0.009,
       "resist_chance": 0.014
     },
     {
       "personality_id": "lfr.personality.charming",
-      "flee_chance": 0.006,
+      "flee_chance": 0.009,
       "resist_chance": 0.01
     },
     {
       "personality_id": "lfr.personality.by_the_book",
-      "flee_chance": 0.002,
+      "flee_chance": 0.003,
       "resist_chance": 0.004
     }
   ],
   "risk_factors": [
     {
       "fact": "active_warrant",
-      "flee_multiplier": 6,
+      "flee_multiplier": 18,
       "resist_multiplier": 3
     },
     {
       "fact": "suspended_license",
-      "flee_multiplier": 2,
+      "flee_multiplier": 9,
       "resist_multiplier": 1.6
     },
     {
       "fact": "impaired",
-      "flee_multiplier": 3,
+      "flee_multiplier": 14,
       "resist_multiplier": 2.3
     },
     {
       "fact": "illegal_item",
-      "flee_multiplier": 4,
+      "flee_multiplier": 15,
       "resist_multiplier": 2.5
     }
   ],
@@ -75,31 +79,31 @@
   "moments": [
     {
       "id": "lights",
-      "flee_weight": 0.34,
+      "flee_weight": 0.39,
       "resist_weight": 0,
       "sign": "lfr.pursuit.sign.mirror"
     },
     {
       "id": "approach",
-      "flee_weight": 0.26,
+      "flee_weight": 0.34,
       "resist_weight": 0,
       "sign": "lfr.pursuit.sign.gear"
     },
     {
       "id": "step_out",
-      "flee_weight": 0.22,
+      "flee_weight": 0.16,
       "resist_weight": 0.45,
       "sign": "lfr.pursuit.sign.silence"
     },
     {
       "id": "cuffing",
-      "flee_weight": 0.12,
+      "flee_weight": 0.08,
       "resist_weight": 0.4,
       "sign": "lfr.pursuit.sign.tense"
     },
     {
       "id": "transport",
-      "flee_weight": 0.06,
+      "flee_weight": 0.03,
       "resist_weight": 0.15,
       "sign": "lfr.pursuit.sign.glance"
     }
@@ -202,19 +206,20 @@
     "risk_chance": 0.18,
     "bail_chance": 0.2,
     "hide_chance": 0.15,
-    "initial_delay_min": 1.5,
-    "initial_delay_max": 3.5,
+    "initial_delay_min": 4,
+    "initial_delay_max": 7,
     "resistance_compliance_seconds": 6,
     "stop_speed": 1.0,
     "bail_damage": 0.78,
     "lost_distance": 90,
     "lost_visibility_seconds": 7,
     "risk_relative_speed": 3,
-    "risk_distance": 35
+    "risk_distance": 35,
+    "stationary_seconds": 3,
+    "invalid_frame_grace_seconds": 5
   },
   "state_limits": {
-    "contact": 900,
-    "pending": 7,
+    "pending": 14,
     "resisting": 15,
     "vehicle_fleeing": 90,
     "vehicle_slowing": 18,
@@ -643,13 +648,48 @@
       "speaker": "radio",
       "situation": "called_off",
       "text_en": "Pursuit terminated. Stand by for details."
+    },
+    {
+      "id": "lfr.pursuit.line.start.radio.04",
+      "speaker": "radio",
+      "situation": "start",
+      "text_en": "Pursuit in progress. Stand by."
+    },
+    {
+      "id": "lfr.pursuit.line.start.radio.05",
+      "speaker": "radio",
+      "situation": "start",
+      "text_en": "Driver is fleeing. Units, be advised."
+    },
+    {
+      "id": "lfr.pursuit.line.direction.radio.04",
+      "speaker": "radio",
+      "situation": "direction",
+      "text_en": "Pursuit remains active."
+    },
+    {
+      "id": "lfr.pursuit.line.direction.radio.05",
+      "speaker": "radio",
+      "situation": "direction",
+      "text_en": "Continuing pursuit. Location update pending."
+    },
+    {
+      "id": "lfr.pursuit.line.lost.radio.04",
+      "speaker": "radio",
+      "situation": "lost",
+      "text_en": "Suspect no longer in sight."
+    },
+    {
+      "id": "lfr.pursuit.line.lost.radio.05",
+      "speaker": "radio",
+      "situation": "lost",
+      "text_en": "Lost visual contact."
+    },
+    {
+      "id": "lfr.pursuit.line.called_off.radio.04",
+      "speaker": "radio",
+      "situation": "called_off",
+      "text_en": "Unit ending pursuit."
     }
-  ],
-  "calibration_expected": {
-    "flee": 0.015589,
-    "resist": 0.01977149,
-    "clean_flee": 0.00917,
-    "clean_resist": 0.01457,
-    "comply": 0.96463951
-  }
+  ]
 }

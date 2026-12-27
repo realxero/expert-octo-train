@@ -6,7 +6,7 @@ local Pursuit = {}
 
 export type Frame = {
     distance: number, driver_speed: number, officer_speed: number, visible: boolean,
-    damage: number, in_vehicle: boolean,
+    damage: number, in_vehicle: boolean, -- at the wheel of the driver's own vehicle, not a passenger
     caught: boolean?, surrendered: boolean?, flight_observed: boolean?, obstruction_observed: boolean?,
     lawful_order: boolean?, aware: boolean?, vehicle_eluding_context: boolean?, lawful_duty: boolean?, identity_confirmed: boolean?,
 }
@@ -35,7 +35,6 @@ local TERMINAL: { [string]: boolean } = {ended=true, vehicle_lost=true, foot_los
 local CLOSE_REASONS: { [string]: boolean } = {called_off=true, off_duty=true, death=true, reload=true, ownership_lost=true, stop_complete=true}
 local FRAME_FLAGS = {"caught", "surrendered", "flight_observed", "obstruction_observed", "lawful_order",
     "aware", "vehicle_eluding_context", "lawful_duty", "identity_confirmed"}
-local FALLBACK: { [string]: string } = {street="the area", direction="an unknown direction", vehicle="a vehicle"}
 
 local function finite(v: any, hi: number): boolean
     return type(v) == "number" and v >= 0 and v <= hi
@@ -53,8 +52,9 @@ end
 local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, started: number): Case
     local state, action = "contact", "cooperate"
     local lastClock = started
-    local deadline = started + model.limits.contact
+    local deadline = started -- idle contact has no time limit
     local moment = 0
+    local stageWheel = false
     local consumed = false
     local pendingUntil = 0
     local pendingIntent = false
@@ -65,16 +65,18 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
     local incidentMoment: string? = nil
     local incidentMode: string? = nil
     local unseenSince: number? = nil
+    local stationarySince: number? = nil
+    local badSince: number? = nil
     local usedChoices: { [string]: boolean } = {}
     local found: { Finding } = {}
     local foundIds: { [string]: boolean } = {}
     local cursors = table.clone(plan.variants)
+    local lastLines: { [string]: number } = {}
     local case = {}
 
     local function enter(nextState: string, nextAction: string, now: number)
         state, action = nextState, nextAction
         deadline = now + (model.limits[nextState] or 0)
-        if nextState == "contact" then deadline = math.min(deadline, started + model.limits.contact) end
         if nextState == "vehicle_fleeing" then deadline = math.min(deadline, now + plan.vehicle_seconds) end
         if nextState == "foot_running" then deadline = math.min(deadline, now + plan.foot_seconds) end
         if nextState == "resisting" then deadline = math.min(deadline, now + model.behavior.resistance_compliance_seconds) end
@@ -106,8 +108,15 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
     local function isFoot(): boolean
         return string.sub(state, 1, 5) == "foot_"
     end
-    local function lose(now: number, reason: string)
+    local function lose(frame: Frame, now: number, reason: string)
+        -- Timeout/loss is never allowed to turn known visual contact into "lost".
+        if frame.visible then finish(reason, now, nil); return end
         finish(reason, now, if isVehicle() then "vehicle_lost" elseif isFoot() then "foot_lost" else "ended")
+    end
+
+    local function surrenderTimeout(frame: Frame, now: number, reason: string)
+        if frame.visible then finish("surrendered", now, nil)
+        else lose(frame, now, reason) end
     end
 
     function case.status(): Snapshot
@@ -121,12 +130,15 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
                     table.insert(choices, {id=choice.id, possible=possible})
                 end
             end
+        elseif not TERMINAL[state] and (isVehicle() or isFoot()) then
+            table.insert(choices, {id="call_backup", possible={"request_backup"}})
+            table.insert(choices, {id="call_off", possible={"called_off"}})
         end
         local momentName: string? = nil
         if moment > 0 then momentName = model.moments[moment].id end
         local terminal = TERMINAL[state] == true
         return {state=state, moment=momentName, action=action, resistance=resistance, outcome=outcome,
-            state_deadline=if terminal then nil else deadline, choices=choices, terminal=terminal}
+            state_deadline=if terminal or state == "contact" then nil else deadline, choices=choices, terminal=terminal}
     end
 
     -- The host enters stages when they actually happen, not when a menu row is selected.
@@ -140,13 +152,13 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
             if moment > 0 and model.moments[moment].id == stage then return case.status(), nil end
             return nil, "busy"
         end
-        if now >= deadline then finish("contact_timeout", now, nil); return case.status(), nil end
         local index = 0
         for i, m in ipairs(model.moments) do if m.id == stage then index = i; break end end
         if index == 0 then return nil, "unknown_moment" end
         if index < moment then return nil, "stale_moment" end
         if index == moment then return case.status(), nil end
         moment = index
+        stageWheel = inVehicle
         -- Every stage has the same ordinary response window, so status itself
         -- cannot disclose the hidden plan before actual behavior.
         pendingIntent = not consumed and plan.moment == moment
@@ -171,6 +183,15 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
     -- Choices use fixed per-choice rolls; no reroll, no repeated deadline extension.
     -- "call_backup" is a request for the host to dispatch backup, not proof it arrived.
     function case.choose(choiceId: string): (Snapshot?, string?)
+        if not TERMINAL[state] and (isVehicle() or isFoot()) then
+            if choiceId ~= "call_backup" and choiceId ~= "call_off" then return nil, "no_choice" end
+            local now = time()
+            if now == nil then return nil, "invalid_clock" end
+            if choiceId == "call_off" then finish("called_off", now, nil)
+            elseif now >= deadline then return nil, "tick_required" end
+            -- Host handles the actual backup request; no state or deadline change.
+            return case.status(), nil
+        end
         if state ~= "pending" and state ~= "resisting" then return nil, "no_choice" end
         local now = time()
         if now == nil then return nil, "invalid_clock" end
@@ -183,6 +204,9 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
         if plan.responses[choiceId] < selected.calm then
             outcome = "complied"
             if state == "resisting" then incidentOutcome = "complied" end
+            -- A warning can be noticed at the preceding moment. A successful
+            -- calming choice there suppresses the future intent without moving it.
+            if not consumed and plan.moment == moment + 1 and plan.signs[moment] then consumed = true end
             pendingIntent = false
             resistance = nil
             enter("contact", "cooperate", now)
@@ -222,8 +246,12 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
             enter("resisting", behavior, now)
         else
             chaseStart = now
-            incidentMode = if frame.in_vehicle then "vehicle" else "foot"
-            if frame.in_vehicle then enter("vehicle_fleeing", "drive_off", now)
+            -- Even a misreported prisoner-in-car frame cannot start a drive-off at custody stages.
+            local atWheel = moment <= 3 and stageWheel and frame.in_vehicle
+            incidentMode = if atWheel then "vehicle" else "foot"
+            if atWheel then
+                enter("vehicle_fleeing", "drive_off", now)
+                if frame.driver_speed <= model.behavior.stop_speed then stationarySince = now end
             else enter("foot_running", "run", now) end
         end
     end
@@ -232,12 +260,22 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
         if TERMINAL[state] then return case.status(), nil end
         local now = time()
         if now == nil then return case.status(), "invalid_clock" end
-        if not validFrame(frame) then finish("invalid_frame", now, nil); return case.status(), "invalid_frame" end
         local b = model.behavior
-        if state == "contact" then
-            if now >= deadline then finish("contact_timeout", now, nil) end
-            return case.status(), nil
+        if not validFrame(frame) then
+            local firstBad = badSince
+            if firstBad == nil then badSince = now
+            elseif now - firstBad >= b.invalid_frame_grace_seconds then finish("invalid_frame", now, nil) end
+            -- Bad telemetry cannot establish loss, surrender, stationary time
+            -- or conduct. Deadlines remain absolute; the next valid tick applies
+            -- an expired state deadline. The chase-wide cap applies even here.
+            unseenSince = nil
+            stationarySince = nil
+            local begin = chaseStart
+            if begin ~= nil and now >= begin + model.max_chase then finish("chase_timeout", now, nil) end
+            return case.status(), "invalid_frame"
         end
+        badSince = nil
+        if state == "contact" then return case.status(), nil end
         if state == "pending" then
             if now >= pendingUntil or now >= deadline then
                 if pendingIntent then
@@ -252,7 +290,8 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
         end
 
         observeConduct(frame)
-        -- Capture/surrender are explicit host observations, never inferred from distance.
+        -- Host-confirmed capture/surrender takes precedence. A visible driver in
+        -- a surrender-intent state also resolves at its deadline (not custody).
         if frame.caught == true then
             finish("caught", now, if isFoot() then "foot_caught" else "ended")
             return case.status(), nil
@@ -266,11 +305,15 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
             return case.status(), nil
         end
         local begin = chaseStart
-        if begin ~= nil and now >= begin + model.max_chase then lose(now, "chase_timeout"); return case.status(), nil end
+        if begin ~= nil and now >= begin + model.max_chase then
+            if state == "vehicle_stopped" or state == "foot_giving_up" then surrenderTimeout(frame, now, "chase_timeout")
+            else lose(frame, now, "chase_timeout") end
+            return case.status(), nil
+        end
         if frame.visible then unseenSince = nil elseif unseenSince == nil then unseenSince = now end
         local unseen = unseenSince
         if unseen ~= nil and now - unseen >= b.lost_visibility_seconds and frame.distance >= b.lost_distance then
-            lose(now, "lost"); return case.status(), nil
+            lose(frame, now, "lost"); return case.status(), nil
         end
 
         if isVehicle() and not frame.in_vehicle then
@@ -286,9 +329,17 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
             end
         end
         if state == "vehicle_fleeing" then
-            if frame.damage >= b.bail_damage or (plan.bail and now >= deadline) then
+            if frame.driver_speed <= b.stop_speed then
+                if stationarySince == nil then stationarySince = now end
+            else stationarySince = nil end
+            local stationary = stationarySince
+            local stuck = stationary ~= nil and now - stationary >= b.stationary_seconds
+            if stuck then
+                if plan.bail then enter("vehicle_bailing", "exit_vehicle", now)
+                else enter("vehicle_stopped", "surrender", now) end
+            elseif plan.bail and (frame.damage >= b.bail_damage or now >= deadline) then
                 enter("vehicle_bailing", if frame.driver_speed <= b.stop_speed then "exit_vehicle" else "slow_to_exit", now)
-            elseif now >= deadline then enter("vehicle_slowing", "slow_down", now)
+            elseif frame.damage >= b.bail_damage or now >= deadline then enter("vehicle_slowing", "slow_down", now)
             elseif plan.risk and frame.distance <= b.risk_distance and frame.driver_speed >= frame.officer_speed + b.risk_relative_speed then
                 action = "take_risks" -- abstract request only, no driving tactics
             else action = "drive_off" end
@@ -297,9 +348,13 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
             else action = if frame.driver_speed <= b.stop_speed then "exit_vehicle" else "slow_to_exit" end
         elseif state == "vehicle_slowing" then
             if frame.driver_speed <= b.stop_speed then enter("vehicle_stopped", "surrender", now)
-            elseif now >= deadline then lose(now, "state_timeout") end
+            elseif now >= deadline then
+                if frame.visible then enter("vehicle_stopped", "stop", now)
+                else lose(frame, now, "state_timeout") end
+            end
         elseif state == "vehicle_stopped" then
-            if now >= deadline then lose(now, "state_timeout") end
+            if now >= deadline then surrenderTimeout(frame, now, "state_timeout")
+            else action = if frame.in_vehicle and frame.driver_speed > b.stop_speed then "stop" else "surrender" end
         elseif state == "foot_running" then
             if now >= deadline then enter("foot_tiring", "tire", now) end
         elseif state == "foot_tiring" then
@@ -309,9 +364,9 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
             end
         elseif state == "foot_hiding" then
             if frame.visible then enter("foot_giving_up", "surrender", now)
-            elseif now >= deadline then lose(now, "state_timeout") end
+            elseif now >= deadline then lose(frame, now, "state_timeout") end
         elseif state == "foot_giving_up" then
-            if now >= deadline then lose(now, "state_timeout") end
+            if now >= deadline then surrenderTimeout(frame, now, "state_timeout") end
         end
         return case.status(), nil
     end
@@ -331,10 +386,10 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
         return out
     end
 
-    local function value(v: any, token: string): string
+    local function value(v: any): string?
         -- Never cut a multibyte label or leak an unresolved placeholder.
         if type(v) ~= "string" or #v == 0 or #v > 48 or string.find(v, "[{}%c]") or not string.find(v, "%S") then
-            return FALLBACK[token]
+            return nil
         end
         return v
     end
@@ -344,17 +399,29 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
         local key = speaker .. ":" .. situation
         local variants, n = model.lines[key], cursors[key]
         if variants == nil or n == nil then return nil, "unknown_line_group" end
-        local picked = table.clone(variants[n])
-        local supplied = if type(values) == "table" then values :: any else {}
-        local filled = string.gsub(picked.text_en, "{([^{}]+)}", function(token: string): string
-            return value(supplied[token], token)
-        end)
-        if #filled > 160 then
-            filled = string.gsub(picked.text_en, "{([^{}]+)}", function(token: string): string return FALLBACK[token] end)
+        local supplied: any = if type(values) == "table" then values else {}
+        -- Skip any incomplete template. Validation guarantees two complete
+        -- alternatives per radio group, even with no usable values.
+        for offset = 0, #variants - 1 do
+            local index = (n + offset - 1) % #variants + 1
+            if index ~= lastLines[key] then
+                local picked = variants[index]
+                local usable = true
+                local filled = string.gsub(picked.text_en, "{([^{}]+)}", function(token: string): string
+                    local replacement = value(supplied[token])
+                    if replacement == nil then usable = false; return "" end
+                    return replacement
+                end)
+                if usable and #filled <= 160 then
+                    local out = table.clone(picked)
+                    out.text_en = filled
+                    cursors[key] = index % #variants + 1
+                    lastLines[key] = index
+                    return out, nil
+                end
+            end
         end
-        picked.text_en = filled
-        cursors[key] = n % #variants + 1
-        return picked, nil
+        return nil, "no_eligible_line"
     end
 
     function case.summary(): string

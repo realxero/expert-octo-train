@@ -12,30 +12,34 @@ local DATA={
         "Calibration contexts describe the synthetic test population only; the host provides actual facts per stop.",
         "Every chance and duration is selected at contact start. Actions may delay, trigger or suppress that intent but cannot redraw it.",
         "Seconds, metres, metres per second and normalized vehicle damage (0 intact, 1 unusable).",
+        "Every moment has the same seeded 4–7 second response window; warning at a planned trigger is also noticed at the previous moment when that moment occurs. A successful calming choice there can avert the intent.",
+        "At cuffing or transport, flight is always on foot. Vehicle context means the driver is at the wheel of their own car.",
+        "Idle contact is untimed; active response and chase states retain content limits. Visible surrender timeouts resolve as surrendered, not lost. A bad-frame grace period does not reset deadlines.",
+        "Radio templates require every blank to be usable; otherwise rotate to a complete sentence with no blanks.",
     },
     personalities={
-        {["personality_id"]="lfr.personality.friendly",["flee_chance"]=0.003,["resist_chance"]=0.006},
-        {["personality_id"]="lfr.personality.nervous",["flee_chance"]=0.012,["resist_chance"]=0.018},
-        {["personality_id"]="lfr.personality.hostile",["flee_chance"]=0.045,["resist_chance"]=0.055},
-        {["personality_id"]="lfr.personality.reserved",["flee_chance"]=0.004,["resist_chance"]=0.008},
-        {["personality_id"]="lfr.personality.hurried",["flee_chance"]=0.016,["resist_chance"]=0.025},
-        {["personality_id"]="lfr.personality.confused",["flee_chance"]=0.006,["resist_chance"]=0.014},
-        {["personality_id"]="lfr.personality.charming",["flee_chance"]=0.006,["resist_chance"]=0.01},
-        {["personality_id"]="lfr.personality.by_the_book",["flee_chance"]=0.002,["resist_chance"]=0.004},
+        {["personality_id"]="lfr.personality.friendly",["flee_chance"]=0.004,["resist_chance"]=0.005},
+        {["personality_id"]="lfr.personality.nervous",["flee_chance"]=0.018,["resist_chance"]=0.018},
+        {["personality_id"]="lfr.personality.hostile",["flee_chance"]=0.055,["resist_chance"]=0.055},
+        {["personality_id"]="lfr.personality.reserved",["flee_chance"]=0.006,["resist_chance"]=0.008},
+        {["personality_id"]="lfr.personality.hurried",["flee_chance"]=0.023,["resist_chance"]=0.025},
+        {["personality_id"]="lfr.personality.confused",["flee_chance"]=0.009,["resist_chance"]=0.014},
+        {["personality_id"]="lfr.personality.charming",["flee_chance"]=0.009,["resist_chance"]=0.01},
+        {["personality_id"]="lfr.personality.by_the_book",["flee_chance"]=0.003,["resist_chance"]=0.004},
     },
     risk_factors={
-        {["fact"]="active_warrant",["flee_multiplier"]=6,["resist_multiplier"]=3},
-        {["fact"]="suspended_license",["flee_multiplier"]=2,["resist_multiplier"]=1.6},
-        {["fact"]="impaired",["flee_multiplier"]=3,["resist_multiplier"]=2.3},
-        {["fact"]="illegal_item",["flee_multiplier"]=4,["resist_multiplier"]=2.5},
+        {["fact"]="active_warrant",["flee_multiplier"]=18,["resist_multiplier"]=3},
+        {["fact"]="suspended_license",["flee_multiplier"]=9,["resist_multiplier"]=1.6},
+        {["fact"]="impaired",["flee_multiplier"]=14,["resist_multiplier"]=2.3},
+        {["fact"]="illegal_item",["flee_multiplier"]=15,["resist_multiplier"]=2.5},
     },
     combined_chance_cap=0.6,
     moments={
-        {["id"]="lights",["flee_weight"]=0.34,["resist_weight"]=0,["sign"]="lfr.pursuit.sign.mirror"},
-        {["id"]="approach",["flee_weight"]=0.26,["resist_weight"]=0,["sign"]="lfr.pursuit.sign.gear"},
-        {["id"]="step_out",["flee_weight"]=0.22,["resist_weight"]=0.45,["sign"]="lfr.pursuit.sign.silence"},
-        {["id"]="cuffing",["flee_weight"]=0.12,["resist_weight"]=0.4,["sign"]="lfr.pursuit.sign.tense"},
-        {["id"]="transport",["flee_weight"]=0.06,["resist_weight"]=0.15,["sign"]="lfr.pursuit.sign.glance"},
+        {["id"]="lights",["flee_weight"]=0.39,["resist_weight"]=0,["sign"]="lfr.pursuit.sign.mirror"},
+        {["id"]="approach",["flee_weight"]=0.34,["resist_weight"]=0,["sign"]="lfr.pursuit.sign.gear"},
+        {["id"]="step_out",["flee_weight"]=0.16,["resist_weight"]=0.45,["sign"]="lfr.pursuit.sign.silence"},
+        {["id"]="cuffing",["flee_weight"]=0.08,["resist_weight"]=0.4,["sign"]="lfr.pursuit.sign.tense"},
+        {["id"]="transport",["flee_weight"]=0.03,["resist_weight"]=0.15,["sign"]="lfr.pursuit.sign.glance"},
     },
     signs={
         {["id"]="lfr.pursuit.sign.mirror",["text_en"]="Keeps checking the mirrors."},
@@ -58,8 +62,8 @@ local DATA={
         {["id"]="medium",["weight"]=0.22,["vehicle_seconds"]={29,55},["foot_seconds"]={13,24}},
         {["id"]="long",["weight"]=0.06,["vehicle_seconds"]={56,85},["foot_seconds"]={25,40}},
     },
-    behavior={["risk_chance"]=0.18,["bail_chance"]=0.2,["hide_chance"]=0.15,["initial_delay_min"]=1.5,["initial_delay_max"]=3.5,["resistance_compliance_seconds"]=6,["stop_speed"]=1.0,["bail_damage"]=0.78,["lost_distance"]=90,["lost_visibility_seconds"]=7,["risk_relative_speed"]=3,["risk_distance"]=35},
-    state_limits={["contact"]=900,["pending"]=7,["resisting"]=15,["vehicle_fleeing"]=90,["vehicle_slowing"]=18,["vehicle_stopped"]=12,["vehicle_bailing"]=14,["foot_running"]=45,["foot_tiring"]=8,["foot_hiding"]=15,["foot_giving_up"]=12},
+    behavior={["risk_chance"]=0.18,["bail_chance"]=0.2,["hide_chance"]=0.15,["initial_delay_min"]=4,["initial_delay_max"]=7,["resistance_compliance_seconds"]=6,["stop_speed"]=1.0,["bail_damage"]=0.78,["lost_distance"]=90,["lost_visibility_seconds"]=7,["risk_relative_speed"]=3,["risk_distance"]=35,["stationary_seconds"]=3,["invalid_frame_grace_seconds"]=5},
+    state_limits={["pending"]=14,["resisting"]=15,["vehicle_fleeing"]=90,["vehicle_slowing"]=18,["vehicle_stopped"]=12,["vehicle_bailing"]=14,["foot_running"]=45,["foot_tiring"]=8,["foot_hiding"]=15,["foot_giving_up"]=12},
     max_chase_seconds=160,
     offense_ids={["vehicle_flight"]="lfr.offense.fleeing",["obstruction"]="lfr.offense.resist_nonviolent"},
     calibration={
@@ -133,8 +137,14 @@ local DATA={
         {["id"]="lfr.pursuit.line.called_off.radio.01",["speaker"]="radio",["situation"]="called_off",["text_en"]="Pursuit called off near {street}."},
         {["id"]="lfr.pursuit.line.called_off.radio.02",["speaker"]="radio",["situation"]="called_off",["text_en"]="Unit disengaging. Last direction: {direction}."},
         {["id"]="lfr.pursuit.line.called_off.radio.03",["speaker"]="radio",["situation"]="called_off",["text_en"]="Pursuit terminated. Stand by for details."},
+        {["id"]="lfr.pursuit.line.start.radio.04",["speaker"]="radio",["situation"]="start",["text_en"]="Pursuit in progress. Stand by."},
+        {["id"]="lfr.pursuit.line.start.radio.05",["speaker"]="radio",["situation"]="start",["text_en"]="Driver is fleeing. Units, be advised."},
+        {["id"]="lfr.pursuit.line.direction.radio.04",["speaker"]="radio",["situation"]="direction",["text_en"]="Pursuit remains active."},
+        {["id"]="lfr.pursuit.line.direction.radio.05",["speaker"]="radio",["situation"]="direction",["text_en"]="Continuing pursuit. Location update pending."},
+        {["id"]="lfr.pursuit.line.lost.radio.04",["speaker"]="radio",["situation"]="lost",["text_en"]="Suspect no longer in sight."},
+        {["id"]="lfr.pursuit.line.lost.radio.05",["speaker"]="radio",["situation"]="lost",["text_en"]="Lost visual contact."},
+        {["id"]="lfr.pursuit.line.called_off.radio.04",["speaker"]="radio",["situation"]="called_off",["text_en"]="Unit ending pursuit."},
     },
-    calibration_expected={["flee"]=0.015589,["resist"]=0.01977149,["clean_flee"]=0.00917,["clean_resist"]=0.01457,["comply"]=0.96463951},
 }
 local OFFENSES={{["id"]="lfr.offense.speeding"},{["id"]="lfr.offense.red_light"},{["id"]="lfr.offense.stop_sign"},{["id"]="lfr.offense.careless_driving"},{["id"]="lfr.offense.unsafe_lane_change"},{["id"]="lfr.offense.no_signal"},{["id"]="lfr.offense.following_close"},{["id"]="lfr.offense.wrong_way"},{["id"]="lfr.offense.failure_yield"},{["id"]="lfr.offense.pedestrian_yield"},{["id"]="lfr.offense.move_over"},{["id"]="lfr.offense.school_bus"},{["id"]="lfr.offense.seat_belt"},{["id"]="lfr.offense.texting"},{["id"]="lfr.offense.headlights"},{["id"]="lfr.offense.defective_lamps"},{["id"]="lfr.offense.illegal_parking"},{["id"]="lfr.offense.open_container"},{["id"]="lfr.offense.expired_registration"},{["id"]="lfr.offense.license_not_carried"},{["id"]="lfr.offense.no_insurance_proof"},{["id"]="lfr.offense.reckless_driving"},{["id"]="lfr.offense.street_racing"},{["id"]="lfr.offense.dui"},{["id"]="lfr.offense.no_license"},{["id"]="lfr.offense.suspended_license"},{["id"]="lfr.offense.hit_run_property"},{["id"]="lfr.offense.hit_run_injury"},{["id"]="lfr.offense.fleeing"},{["id"]="lfr.offense.assault"},{["id"]="lfr.offense.battery"},{["id"]="lfr.offense.aggravated_battery"},{["id"]="lfr.offense.petit_theft"},{["id"]="lfr.offense.vehicle_theft"},{["id"]="lfr.offense.burglary"},{["id"]="lfr.offense.trespass"},{["id"]="lfr.offense.criminal_mischief"},{["id"]="lfr.offense.resist_nonviolent"},{["id"]="lfr.offense.resist_violent"},{["id"]="lfr.offense.disorderly"},{["id"]="lfr.offense.drug_possession"},{["id"]="lfr.offense.unlawful_concealed_firearm"},{["id"]="lfr.offense.false_name"},{["id"]="lfr.offense.no_insurance_coverage"},{["id"]="lfr.offense.suspended_license_unaware"}}
 local PERSONALITIES={{["id"]="lfr.personality.friendly",["spawn_weight"]=24},{["id"]="lfr.personality.nervous",["spawn_weight"]=18},{["id"]="lfr.personality.hostile",["spawn_weight"]=5},{["id"]="lfr.personality.reserved",["spawn_weight"]=15},{["id"]="lfr.personality.hurried",["spawn_weight"]=14},{["id"]="lfr.personality.confused",["spawn_weight"]=10},{["id"]="lfr.personality.charming",["spawn_weight"]=8},{["id"]="lfr.personality.by_the_book",["spawn_weight"]=6}}
@@ -161,14 +171,24 @@ local function seeded(seed)
         return (seed - 1) / 2147483646
     end
 end
-local function controlled(kind, moment, opts)
+local function controlled(kind, moment, opts, config)
     opts = opts or {}
-    -- Friendly clean: .003 flee, .006 resist. Stage midpoint in the corresponding weighted band.
-    local first = kind == "flee" and 0 or kind == "resist" and .005 or .99
+    config = config or DATA
+    -- Select midpoints from the current content, not hardcoded probabilities.
+    local f, r
+    for _, row in ipairs(config.personalities) do
+        if row.personality_id == FRIENDLY then f=row.flee_chance; r=row.resist_chance; break end
+    end
+    assert(f and r)
+    if f+r>config.combined_chance_cap then
+        local scale=config.combined_chance_cap/(f+r)
+        f*=scale; r*=scale
+    end
+    local first = kind == "flee" and f/2 or kind == "resist" and f+r/2 or (1+f+r)/2
     local second = .5
     if kind ~= "comply" then
         local total = 0
-        for _, m in ipairs(DATA.moments) do
+        for _, m in ipairs(config.moments) do
             local w = kind == "flee" and m.flee_weight or m.resist_weight
             if m.id == moment then assert(w > 0); second = total + w/2; break end
             total += w
@@ -176,8 +196,8 @@ local function controlled(kind, moment, opts)
     end
     local draws = {first, second}
     for i=1,5 do table.insert(draws, opts.signs and opts.signs[i] and 0 or .99) end
-    for _, ch in ipairs(DATA.choices) do table.insert(draws, opts.calm and opts.calm[ch.id] and 0 or .99) end
-    table.insert(draws, 0) -- minimum wait
+    for _, ch in ipairs(config.choices) do table.insert(draws, opts.calm and opts.calm[ch.id] and 0 or .99) end
+    table.insert(draws, opts.delay_roll or 0) -- configurable point within the response window
     table.insert(draws, opts.band or 0) -- short
     table.insert(draws, 0); table.insert(draws, 0)
     table.insert(draws, opts.risk and 0 or .99)
@@ -193,7 +213,7 @@ local function frame(changes)
 end
 local function make(kind, moment, opts, config)
     local now, locked = 100, false
-    local rng = controlled(kind, moment, opts)
+    local rng = controlled(kind, moment, opts, config)
     local engine, err = Pursuit.new(function() return now end, function()
         assert(not locked, "RNG after begin")
         return rng()
@@ -212,7 +232,9 @@ local function make(kind, moment, opts, config)
     end
     local function activate(stage, inVehicle)
         T.equal(c.advance(stage, inVehicle).state, "pending")
-        return jump(DATA.behavior.initial_delay_min, {in_vehicle=inVehicle})
+        local b=(config or DATA).behavior
+        local wait=b.initial_delay_min+((opts and opts.delay_roll) or 0)*(b.initial_delay_max-b.initial_delay_min)
+        return jump(wait, {in_vehicle=inVehicle})
     end
     return c,jump,untilLimit,activate,function(t) now=t end
 end
@@ -242,6 +264,13 @@ T.test("pursuit content validates actual catalog, copies inputs and refuses inva
         function(d) d.lines[7].text_en="Report {unit}" end,
         function(d) d.lines[1].text_en=string.rep("x",161) end,
         function(d) d.calibration[1].weight=.1 end,
+        function(d) d.behavior.stationary_seconds=0 end,
+        function(d) d.behavior.invalid_frame_grace_seconds=-1 end,
+        function(d)
+            for _, line in ipairs(d.lines) do
+                if line.speaker=="radio" and line.situation=="direction" then line.text_en="Heading {direction}." end
+            end
+        end,
     }
     for _, mutate in ipairs(bad) do
         local d=copy(DATA); mutate(d)
@@ -272,7 +301,7 @@ T.test("seed replay and immutable hidden plan; ordinary response windows do not 
     T.equal(#c.signs(false),0)
     local sign=c.signs(true)[1];sign.text_en="changed"
     T.truthy(c.signs(true)[1].text_en~="changed")
-    T.equal(jump(1.5).state,"contact")
+    T.equal(jump(DATA.behavior.initial_delay_min).state,"contact")
     T.equal(quietActivate("lights",true).state,"contact")
     T.equal(c.advance("lights",true).state,"contact")
     T.equal(c.advance("unknown",true),nil)
@@ -324,7 +353,7 @@ T.test("choices delay, trigger or talk down without changing the plan or renewin
     local expiry=pending.state_deadline
     T.equal(c.choose("ask_again").state,"pending")
     T.equal(c.choose("ask_again"),nil)
-    T.equal(jump(1.5).state,"pending")
+    T.equal(jump(DATA.behavior.initial_delay_min).state,"pending")
     T.equal(c.choose("wait").state_deadline,expiry)
     T.equal(c.choose("call_backup").state_deadline,expiry)
     T.equal(c.choose("talk_down").state_deadline,expiry)
@@ -369,8 +398,9 @@ T.test("vehicle pursuit: drive, risk, slow, stop, confirmed surrender and bail o
     go("lights",true)
     T.equal(expire().state,"vehicle_bailing")
     T.equal(expire().state,"vehicle_slowing")
-    T.equal(expire().state,"vehicle_lost")
-    T.equal(timed.status().outcome,"state_timeout")
+    T.equal(expire().state,"vehicle_stopped")
+    T.equal(expire().outcome,"surrendered")
+    T.equal(timed.status().state,"ended")
 end)
 
 T.test("foot pursuit: running, tiring, giving up, hiding, loss, capture and call off", function()
@@ -427,18 +457,18 @@ T.test("state deadlines and global chase limit, sparse ticks, invalid time and b
         T.equal(c.status().state,state)
         T.truthy(limit({in_vehicle=false}).state~=state)
     end
-    T.equal(c.status().state,"foot_lost")
+    T.equal(c.status().state,"ended")
+    T.equal(c.status().outcome,"surrendered")
     local v,_,vLimit,vGo=make("flee","lights")
     vGo("lights",true);vLimit()
     vLimit({driver_speed=0})
     T.equal(v.status().state,"vehicle_stopped")
-    T.equal(vLimit({driver_speed=0}).state,"vehicle_lost")
+    T.equal(vLimit({driver_speed=0}).outcome,"surrendered")
     T.wait(0)
     local delayed,jump,_,go=make("flee","lights")
     go("lights",true)
-    T.equal(jump(DATA.max_chase_seconds+1).outcome,"chase_timeout")
-    local idle,_,idleLimit=make("comply","lights")
-    T.equal(idleLimit().outcome,"contact_timeout")
+    local expired=jump(DATA.max_chase_seconds+1)
+    T.equal(expired.outcome,"chase_timeout"); T.equal(expired.state,"ended")
     T.wait(0)
     local bad,tick,_,badGo,setTime=make("flee","lights")
     badGo("lights",true);setTime(0)
@@ -448,8 +478,8 @@ T.test("state deadlines and global chase limit, sparse ticks, invalid time and b
     local malformed,mTick,_,mGo=make("flee","lights")
     mGo("lights",true)
     local r,why=mTick(1,{distance=0/0})
-    T.equal(why,"invalid_frame");T.equal(r.outcome,"invalid_frame")
-    T.equal(malformed.status().terminal,true)
+    T.equal(why,"invalid_frame");T.equal(r.state,"vehicle_fleeing")
+    T.equal(malformed.status().terminal,false)
 end)
 
 T.test("findings require actual observed conduct and authority; no hidden facts, duplicate or invented charges", function()
@@ -483,31 +513,55 @@ T.test("findings require actual observed conduct and authority; no hidden facts,
     T.truthy(#res.summary()<=200)
 end)
 
-T.test("all dialogue groups rotate, placeholders resolve with long missing and malformed values", function()
+T.test("all dialogue groups rotate, skipping unusable templates and keeping complete alternatives", function()
     local c=make("comply","lights")
     local groups={}
-    for _, line in ipairs(DATA.lines) do groups[line.speaker..":"..line.situation]={line.speaker,line.situation} end
+    for _, line in ipairs(DATA.lines) do
+        local key=line.speaker..":"..line.situation
+        if not groups[key] then groups[key]={speaker=line.speaker,situation=line.situation,lines={}} end
+        groups[key].lines[line.id]=line.text_en
+    end
     for _, g in pairs(groups) do
-        local a=c.line(g[1],g[2],{street="Ocean Drive",direction="north",vehicle="a blue sedan"})
-        local b=c.line(g[1],g[2],{street=string.rep("x",500),direction="{bad}",vehicle=""})
-        local d=c.line(g[1],g[2])
-        local e=c.line(g[1],g[2])
-        T.truthy(a.id~=b.id and b.id~=d.id and a.id~=d.id)
-        T.equal(a.id,e.id)
-        for _, line in ipairs({a,b,d,e}) do
-            T.truthy(#line.text_en<=160 and not string.find(line.text_en,"[{}]"))
-            T.equal(line.speaker,g[1]);T.equal(line.situation,g[2])
+        local last=nil
+        local visited={}
+        local count=0
+        for _ in pairs(g.lines) do count+=1 end
+        -- Complete values rotate through every original/new ID once.
+        for _=1,count do
+            local item=c.line(g.speaker,g.situation,{street="Ocean Drive",direction="north",vehicle="a blue sedan"})
+            T.truthy(item.id~=last and not visited[item.id])
+            visited[item.id]=true;last=item.id
+            T.truthy(#item.text_en<=160 and not string.find(item.text_en,"[{}]"))
         end
+        -- Missing, excessively long, malformed, then partial values. No fake
+        -- location/direction/vehicle placeholders or repeated version.
+        for _, values in ipairs({{}, {street=string.rep("x",500),direction="{bad}",vehicle=""}, {street="Ocean Drive"}, {direction="north"}, {vehicle="a blue sedan"}, {}}) do
+            local item=c.line(g.speaker,g.situation,values)
+            T.truthy(item.id~=last);last=item.id
+            T.truthy(#item.text_en<=160 and not string.find(item.text_en,"[{}]"))
+            T.equal(item.speaker,g.speaker);T.equal(item.situation,g.situation)
+            local template=g.lines[item.id]
+            if next(values)==nil or values.street==string.rep("x",500) then
+                T.truthy(not string.find(template,"[{}]"))
+                T.equal(item.text_en,template)
+            end
+        end
+        local a=c.line(g.speaker,g.situation)
+        local b=c.line(g.speaker,g.situation)
+        T.truthy(a.id~=last and a.id~=b.id)
+        T.wait(0)
     end
     T.equal(c.line("radio","unknown"),nil)
     T.equal(c.summary(),"p1")
 end)
 
-T.test("content-calibrated 10000 seeded plans, short chases dominate, clean calm rarely flee", function()
+T.test("content-calibrated 10000 seeded plans, early flight and risk shares follow actual content", function()
     local m=assert(Content.load(DATA,OFFENSES,PERSONALITIES))
     local random=seeded(271828)
-    local expected={flee=0,resist=0,comply=0,clean_flee=0,clean_resist=0}
+    local expected={flee=0,resist=0,comply=0,clean_flee=0,clean_resist=0,early=0,risky_early=0}
     local totalWeight=0
+    local earlyWeight=m.moments[1].flee+m.moments[2].flee
+    local cleanWeight=0
     for _,p in ipairs(PERSONALITIES) do totalWeight+=p.spawn_weight end
     local function selectRow(rows,weight,total)
         local left=random()*total
@@ -516,50 +570,228 @@ T.test("content-calibrated 10000 seeded plans, short chases dominate, clean calm
     end
     for _, ctx in ipairs(DATA.calibration) do
         local facts={};for _, k in ipairs(ctx.facts) do facts[k]=true end
+        if #ctx.facts==0 then cleanWeight+=ctx.weight end
         for _,p in ipairs(PERSONALITIES) do
             local rates=Intent.rates(m,p.id,facts)
             local w=p.spawn_weight/totalWeight
             expected.flee+=w*ctx.weight*rates.flee
             expected.resist+=w*ctx.weight*rates.resist
-            if ctx.id=="clean" then expected.clean_flee+=w*rates.flee;expected.clean_resist+=w*rates.resist end
+            expected.early+=w*ctx.weight*rates.flee*earlyWeight
+            if #ctx.facts==0 then
+                expected.clean_flee+=w*ctx.weight*rates.flee
+                expected.clean_resist+=w*ctx.weight*rates.resist
+            else expected.risky_early+=w*ctx.weight*rates.flee*earlyWeight end
         end
     end
+    expected.clean_flee/=cleanWeight; expected.clean_resist/=cleanWeight
     expected.comply=1-expected.flee-expected.resist
-    for k,v in pairs(expected) do T.truthy(math.abs(DATA.calibration_expected[k]-v)<.000001,k) end
-    T.truthy(Intent.rates(m,FRIENDLY,{}).flee<.005)
+    local friendly=Intent.rates(m,FRIENDLY,{})
+    T.truthy(friendly.flee+friendly.resist<.01)
+    T.truthy(expected.risky_early>expected.early/2)
     for _, factor in ipairs(DATA.risk_factors) do
         local r=Intent.rates(m,FRIENDLY,{[factor.fact]=true})
-        T.truthy(r.flee>Intent.rates(m,FRIENDLY,{}).flee and r.resist>Intent.rates(m,FRIENDLY,{}).resist)
+        T.truthy(r.flee>friendly.flee and r.resist>friendly.resist)
     end
     local capped=Intent.rates(m,HOSTILE,{active_warrant=true,suspended_license=true,impaired=true,illegal_item=true})
-    T.truthy(math.abs(capped.flee+capped.resist-DATA.combined_chance_cap)<.000001)
+    T.truthy(capped.flee+capped.resist<=DATA.combined_chance_cap+.000001)
     local counts={flee=0,resist=0,comply=0}
-    local clean,cc,cr,short,signs,noSigns=0,0,0,0,0,0
+    local clean,cc,cr,short,signs,noSigns,early,riskyEarly=0,0,0,0,0,0,0,0
+    local shortWeight=0
+    for _, b in ipairs(DATA.duration_bands) do if b.id=="short" then shortWeight=b.weight end end
     for i=1,10000 do
         local p=selectRow(PERSONALITIES,"spawn_weight",totalWeight)
         local ctx=selectRow(DATA.calibration,"weight",1)
         local facts={};for _, k in ipairs(ctx.facts) do facts[k]=true end
         local plan=Intent.generate(m,p.id,facts,random)
         counts[plan.kind]+=1
-        if ctx.id=="clean" then
+        if #ctx.facts==0 then
             clean+=1
             if plan.kind=="flee" then cc+=1 elseif plan.kind=="resist" then cr+=1 end
         end
         if plan.kind=="flee" then
             if plan.band=="short" then short+=1 end
             if plan.signs[plan.moment] then signs+=1 else noSigns+=1 end
+            if plan.moment<=2 then
+                early+=1
+                if #ctx.facts>0 then riskyEarly+=1 end
+            end
         end
         if i%4==0 then T.wait(0) end
     end
-    T.truthy(math.abs(counts.flee/10000-expected.flee)<.005)
-    T.truthy(math.abs(counts.resist/10000-expected.resist)<.006)
-    T.truthy(math.abs(counts.comply/10000-expected.comply)<.008)
-    T.truthy(math.abs(cc/clean-expected.clean_flee)<.005)
-    T.truthy(math.abs(cr/clean-expected.clean_resist)<.006)
-    T.truthy(short/counts.flee>.60 and short/counts.flee<.85)
+    -- Tolerances scale with the content-derived probability and sample size,
+    -- rather than locking a particular seed's exact counts into source.
+    local function near(count,n,p)
+        T.truthy(n>0)
+        local tolerance=5*math.sqrt(p*(1-p)/n)+1/n
+        T.truthy(math.abs(count/n-p)<=tolerance)
+    end
+    near(counts.flee,10000,expected.flee)
+    near(counts.resist,10000,expected.resist)
+    near(counts.comply,10000,expected.comply)
+    near(cc,clean,expected.clean_flee)
+    near(cr,clean,expected.clean_resist)
+    near(early,10000,expected.early)
+    near(riskyEarly,10000,expected.risky_early)
+    T.truthy(riskyEarly>early/2)
+    near(short,counts.flee,shortWeight)
+    near(signs,counts.flee,DATA.warning_chance_intent)
     T.truthy(signs>0 and noSigns>0)
-    -- Exact seeded counts make the observed distribution available through real CI.
-    T.equal(counts.flee,159); T.equal(counts.resist,185); T.equal(counts.comply,9656)
-    T.equal(clean,7223); T.equal(cc,69); T.equal(cr,106)
-    T.equal(short,116); T.equal(signs,93); T.equal(noSigns,66)
+end)
+
+T.test("visible stopped or giving-up drivers surrender at deadline; only unseen may be lost", function()
+    for _, vehicle in ipairs({true,false}) do
+        for _, visible in ipairs({true,false}) do
+            local c,_,limit,go=make("flee",vehicle and "lights" or "step_out")
+            go(vehicle and "lights" or "step_out",vehicle)
+            if vehicle then
+                limit()
+                T.equal(limit({driver_speed=0,distance=3,visible=true}).state,"vehicle_stopped")
+            else
+                limit({in_vehicle=false})
+                T.equal(limit({in_vehicle=false,visible=true}).state,"foot_giving_up")
+            end
+            local s=limit({in_vehicle=vehicle,visible=visible,distance=3,driver_speed=0})
+            if visible then T.equal(s.state,"ended");T.equal(s.outcome,"surrendered")
+            else T.equal(s.state,vehicle and "vehicle_lost" or "foot_lost");T.equal(s.outcome,"state_timeout") end
+            T.truthy(s.terminal);T.equal(#c.findings(),0)
+            T.wait(0)
+        end
+    end
+end)
+
+T.test("visible slowing and global chase expiry cannot report lost", function()
+    for _, visible in ipairs({true,false}) do
+        local c,_,limit,go=make("flee","lights")
+        go("lights",true);T.equal(limit().state,"vehicle_slowing")
+        local s=limit({distance=5,driver_speed=5,visible=visible})
+        if visible then
+            T.equal(s.state,"vehicle_stopped");T.equal(s.action,"stop")
+            T.equal(limit({distance=5,driver_speed=0}).outcome,"surrendered")
+        else T.equal(s.state,"vehicle_lost");T.equal(s.outcome,"state_timeout") end
+        T.wait(0)
+        for _, vehicle in ipairs({true,false}) do
+            local other,tick,_,start=make("flee",vehicle and "lights" or "step_out")
+            start(vehicle and "lights" or "step_out",vehicle)
+            local ended=tick(DATA.max_chase_seconds,{visible=visible,in_vehicle=vehicle,distance=5})
+            T.equal(ended.state,visible and "ended" or (vehicle and "vehicle_lost" or "foot_lost"))
+            T.equal(ended.outcome,"chase_timeout")
+            T.wait(0)
+        end
+    end
+end)
+
+T.test("custody stages always flee on foot and earlier stages require own-wheel context twice", function()
+    for _, stage in ipairs({"cuffing","transport"}) do
+        local c,_,_,go=make("flee",stage)
+        local s=go(stage,true) -- deliberately erroneous prisoner-in-car context
+        T.equal(s.state,"foot_running");T.equal(s.action,"run")
+        T.truthy(string.find(c.summary(),"mode=foot",1,true))
+        T.wait(0)
+    end
+    local a,tick=make("flee","approach")
+    a.advance("approach",false)
+    T.equal(tick(DATA.behavior.initial_delay_min,{in_vehicle=true}).state,"foot_running")
+    local b,bTick=make("flee","approach")
+    b.advance("approach",true)
+    T.equal(bTick(DATA.behavior.initial_delay_min,{in_vehicle=false}).state,"foot_running")
+end)
+
+T.test("early warning, equal ordinary waiting time and a chance to calm before the trigger", function()
+    for i=2,#DATA.moments do
+        local previous,stage=DATA.moments[i-1].id,DATA.moments[i].id
+        local c,tick,_,go=make("flee",stage,{signs={[i]=true},calm={talk_down=true}})
+        c.advance(previous,true)
+        -- The preceding sign was not drawn, but the trigger warning propagates.
+        T.equal(#c.signs(true),1)
+        T.equal(c.choose("talk_down").state,"contact")
+        T.equal(go(stage,true).state,"contact")
+        T.equal(c.summary(),"p1")
+        T.wait(0)
+    end
+    local planned,aTick=make("flee","approach",{signs={[2]=true},delay_roll=.9})
+    local ordinary,bTick=make("comply","approach",{signs={[1]=true},delay_roll=.9})
+    T.truthy(same(planned.advance("lights",true),ordinary.advance("lights",true)))
+    local wait=DATA.behavior.initial_delay_min+.9*(DATA.behavior.initial_delay_max-DATA.behavior.initial_delay_min)
+    T.truthy(wait>=4 and wait<=7)
+    T.equal(aTick(wait-.1).state,"pending")
+    T.equal(bTick(wait-.1).state,"pending")
+    T.equal(aTick(.2).state,"contact");T.equal(bTick(.2).state,"contact")
+    T.truthy(DATA.state_limits.pending>=DATA.behavior.initial_delay_max+4)
+end)
+
+T.test("stationary boxed-in car uses its original surrender or bail plan; movement resets timer", function()
+    local threshold=DATA.behavior.stop_speed
+    local duration=DATA.behavior.stationary_seconds
+    for _, bail in ipairs({true,false}) do
+        local c,tick,_,go=make("flee","lights",{bail=bail,band=.99})
+        go("lights",true)
+        T.equal(tick(0,{driver_speed=threshold}).state,"vehicle_fleeing")
+        T.equal(tick(duration-.1,{driver_speed=threshold}).state,"vehicle_fleeing")
+        T.equal(tick(.1,{driver_speed=threshold+1}).state,"vehicle_fleeing")
+        T.equal(tick(0,{driver_speed=0}).state,"vehicle_fleeing")
+        T.equal(tick(duration-.1,{driver_speed=0}).state,"vehicle_fleeing")
+        local s=tick(.2,{driver_speed=0})
+        T.equal(s.state,bail and "vehicle_bailing" or "vehicle_stopped")
+        T.equal(s.action,bail and "exit_vehicle" or "surrender")
+        T.equal(#c.findings(),0)
+        T.wait(0)
+    end
+    local c,tick,_,go=make("flee","lights",{bail=false})
+    go("lights",true)
+    T.equal(tick(0,{damage=1,driver_speed=0}).state,"vehicle_slowing")
+    T.equal(tick(.1,{damage=1,driver_speed=0}).state,"vehicle_stopped")
+end)
+
+T.test("bad frames are tolerated briefly, never extend deadlines and cannot establish loss", function()
+    local grace=DATA.behavior.invalid_frame_grace_seconds
+    local c,tick,_,go=make("flee","lights",{band=.99})
+    go("lights",true)
+    local deadline=c.status().state_deadline
+    local bad,err=tick(1,{distance=0/0})
+    T.equal(err,"invalid_frame");T.equal(bad.state,"vehicle_fleeing")
+    T.equal(bad.state_deadline,deadline)
+    T.equal(tick(grace-.1,{distance=-1}).terminal,false)
+    T.equal(tick(0).state,"vehicle_fleeing") -- recovered; grace starts over next time
+    T.equal(tick(1,{distance=0/0}).terminal,false)
+    local ended,why=tick(grace+.1,{distance=0/0})
+    T.equal(why,"invalid_frame");T.equal(ended.state,"ended");T.equal(ended.outcome,"invalid_frame")
+    T.equal(#c.findings(),0)
+    T.wait(0)
+    local p,pTick,pLimit,pGo=make("flee","lights")
+    pGo("lights",true)
+    local due=p.status().state_deadline
+    local atLimit,why2=pLimit({distance=0/0})
+    T.equal(why2,"invalid_frame");T.equal(atLimit.state,"vehicle_fleeing");T.equal(atLimit.state_deadline,due)
+    T.equal(pTick(.1).state,"vehicle_slowing")
+    T.wait(0)
+    local timeout,tTick,_,tGo=make("flee","lights")
+    tGo("lights",true)
+    local capped=tTick(DATA.max_chase_seconds,{distance=0/0})
+    T.equal(capped.state,"ended");T.equal(capped.outcome,"chase_timeout")
+end)
+
+T.test("chase choices request backup without resetting a deadline, and call off cleanly", function()
+    for _, vehicle in ipairs({true,false}) do
+        local c,_,_,go=make("flee",vehicle and "lights" or "step_out")
+        local s=go(vehicle and "lights" or "step_out",vehicle)
+        local choices={}
+        for _, option in ipairs(s.choices) do choices[option.id]=option.possible[1] end
+        T.equal(choices.call_backup,"request_backup");T.equal(choices.call_off,"called_off")
+        local backup=c.choose("call_backup")
+        T.truthy(same(backup,s))
+        T.equal(c.choose("warn"),nil)
+        T.equal(c.choose("call_off").outcome,"called_off")
+        T.equal(#c.status().choices,0)
+        T.wait(0)
+    end
+end)
+
+T.test("long idle stop and prisoner transport do not expire ordinary contact", function()
+    local c,tick,_,go=make("flee","transport")
+    T.equal(c.status().state_deadline,nil)
+    T.equal(tick(7200).state,"contact")
+    T.equal(go("cuffing",false).state,"contact")
+    T.equal(tick(24*60*60,{in_vehicle=false}).state,"contact")
+    T.equal(c.status().state_deadline,nil)
+    T.equal(go("transport",true).state,"foot_running")
 end)

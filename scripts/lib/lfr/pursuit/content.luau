@@ -68,9 +68,9 @@ local FACTS: { [string]: boolean } = {active_warrant=true, suspended_license=tru
 local CHOICES: { [string]: boolean } = {ask_again=true, talk_down=true, warn=true, wait=true, call_backup=true}
 local SITUATIONS: { [string]: boolean } = {start=true, direction=true, giving_up=true, bailing_out=true, lost=true, caught=true, called_off=true}
 local SPEAKERS: { [string]: boolean } = {officer=true, driver=true, radio=true}
-local LIMITS = {"contact", "pending", "resisting", "vehicle_fleeing", "vehicle_slowing", "vehicle_stopped", "vehicle_bailing",
+local LIMITS = {"pending", "resisting", "vehicle_fleeing", "vehicle_slowing", "vehicle_stopped", "vehicle_bailing",
     "foot_running", "foot_tiring", "foot_hiding", "foot_giving_up"}
-local PLACEHOLDERS: { [string]: string } = {street="the area", direction="an unknown direction", vehicle="a vehicle"}
+local PLACEHOLDERS: { [string]: boolean } = {street=true, direction=true, vehicle=true}
 
 local function build(data: any, offenses: any, personalities: any): Model
     row(data, "pursuits")
@@ -155,7 +155,7 @@ local function build(data: any, offenses: any, personalities: any): Model
     for _, key in ipairs({"risk_chance", "bail_chance", "hide_chance", "bail_damage"}) do
         model.behavior[key] = num(data.behavior[key], 0, 1, key)
     end
-    for _, key in ipairs({"initial_delay_min", "initial_delay_max", "resistance_compliance_seconds", "lost_visibility_seconds"}) do
+    for _, key in ipairs({"initial_delay_min", "initial_delay_max", "resistance_compliance_seconds", "lost_visibility_seconds", "stationary_seconds", "invalid_frame_grace_seconds"}) do
         model.behavior[key] = num(data.behavior[key], 0.1, 180, key)
     end
     for _, key in ipairs({"stop_speed", "lost_distance", "risk_relative_speed", "risk_distance"}) do
@@ -176,21 +176,28 @@ local function build(data: any, offenses: any, personalities: any): Model
         local body = str(r.text_en, 160, key)
         assert(not seen[key] and SPEAKERS[speaker] and SITUATIONS[situation], "lines: duplicate/invalid group")
         seen[key] = true
-        local fallback = string.gsub(body, "{([^{}]+)}", function(token: string): string
+        local checked = string.gsub(body, "{([^{}]+)}", function(token: string): string
             assert(speaker == "radio" and PLACEHOLDERS[token] ~= nil, "lines: unknown placeholder")
-            return PLACEHOLDERS[token]
+            return ""
         end)
-        assert(not string.find(fallback, "[{}]") and #fallback <= 160, "lines: invalid placeholders/length")
+        assert(not string.find(checked, "[{}]"), "lines: invalid placeholders")
         local group = speaker .. ":" .. situation
         local list = model.lines[group]
         if list == nil then list = {}; model.lines[group] = list; table.insert(model.line_keys, group) end
-        assert(#list < 4, "lines: too many variants")
+        assert(#list < 6, "lines: too many variants")
         table.insert(list, {id=key, speaker=speaker, situation=situation, text_en=body})
     end
     for speaker in pairs(SPEAKERS) do
         for situation in pairs(SITUATIONS) do
             local list = model.lines[speaker .. ":" .. situation]
             assert(list ~= nil and #list >= 3, "lines: missing variants for " .. speaker .. ":" .. situation)
+            if speaker == "radio" then
+                local complete = 0
+                for _, variant in ipairs(list) do
+                    if not string.find(variant.text_en, "[{}]") then complete += 1 end
+                end
+                assert(complete >= 2, "lines: need two complete radio variants for " .. situation)
+            end
         end
     end
     table.sort(model.line_keys)
@@ -214,10 +221,6 @@ local function build(data: any, offenses: any, personalities: any): Model
         assert(count == #r.facts, "calibration: sparse facts")
     end
     unit(total, "calibration")
-    row(data.calibration_expected, "calibration_expected")
-    local expected = data.calibration_expected
-    unit(num(expected.flee, 0, 1, "flee") + num(expected.resist, 0, 1, "resist") + num(expected.comply, 0, 1, "comply"), "calibration_expected")
-    num(expected.clean_flee, 0, 1, "clean_flee"); num(expected.clean_resist, 0, 1, "clean_resist")
     return model
 end
 

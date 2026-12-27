@@ -62,13 +62,13 @@ Police cars, ambulances and fire trucks are never picked. Every other driver sto
 
 ## Callouts
 
-On duty and free, dispatch offers you a call every one to two minutes, or when you use *Ask for a call* on the *Radio* page of the LFR menu. **Not tried in the game yet.**
+On duty and free, dispatch offers you a call every one to two minutes, or when you use *Ask for a call* on the *Radio* page of the LFR menu.
 
 1. The radio says what happened, where, and how far it is. You have half a minute for your answer.
-2. Taken, the place is on your map with a route. The people are there once you are close.
+2. Taken, the place is on your map with a route. The people are there once you are close, and so is what the call is about: the alligator, the beach bags, or the two cars, one of which runs into the other (new, not tried in the game yet). It stays until you are far away.
 3. Get out, walk up to everybody and press TALK. What really happened is drawn anew for each call. A citation opens only when you have heard everybody and there is an offense; otherwise settle it without one. It goes on record under the name on their license.
 
-Three calls so far: an alligator in a drive-through line, a mixed-up beach bag, and a bump in a parking lot. They are played at 38 real places. You get no calls during a traffic stop, during an arrest or with a prisoner. Death, the end of your shift and driving off close the call. *Calls from dispatch* on the *Radio* page turns them off. The alligator has already been taken away when you come, there is no arrest at a call yet, and the radio is text only.
+Three calls so far: an alligator in a drive-through line, a mixed-up beach bag, and a bump in a parking lot. They are played at 38 real places. You get no calls during a traffic stop, during an arrest or with a prisoner. Death, the end of your shift and driving off close the call. *Calls from dispatch* on the *Radio* page turns them off. There is no arrest at a call yet, and the radio is text only. Where there is no free ground for the alligator or the cars, the call goes on without them.
 
 ## Your shift
 

@@ -30,6 +30,7 @@ local Person = require("lfr/stop/person")
 local Prompt = require("lfr/stop/prompt")
 local Interview = require("lfr/calls/interview")
 local People = require("lfr/calls/people")
+local Things = require("lfr/calls/things")
 local GameUI = require("game_ui")
 
 local t = Text.t
@@ -56,6 +57,8 @@ type Now = {
     place: Spots.Place,
     case: Interview.Case?, -- once you took it
     group: People.Group?,
+    things: Things.Set?, -- once the people are there
+    staged: boolean,
     marker: number?,
     route: boolean,
     prompt: Prompt.Prompt,
@@ -209,6 +212,9 @@ local function clean_up()
     if n.group ~= nil then
         People.release(n.group)
     end
+    if n.things ~= nil then
+        Things.release(n.things)
+    end
 end
 
 local function set_stage(n: Now, name: string)
@@ -238,7 +244,7 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
             return
         end
         local place = list[math.random(math.min(CLOSEST, #list))]
-        local n: Now = { token = e.token, call = call, place = place, case = nil, group = nil, marker = nil, route = false,
+        local n: Now = { token = e.token, call = call, place = place, case = nil, group = nil, things = nil, staged = false, marker = nil, route = false,
             prompt = Prompt.new(), check = 0, away = 0, sure = 0 }
         now, last = n, call.id
         set_stage(n, "offered")
@@ -435,6 +441,13 @@ local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
         elseif made ~= "ready" then
             return
         end
+        if not n.staged and n.case ~= nil then
+            n.staged = true
+            n.things = Things.new(n.call.id, n.case.truth, g)
+        end
+        if n.things ~= nil then
+            Things.tick(n.things, me, dt)
+        end
     end
     Interview.tick(dt)
     if now ~= n then
@@ -511,6 +524,7 @@ function Calls.start()
     Events.on("module.failed", function(name: any)
         if name == Calls.name then -- no more ticks for us
             shut("unload")
+            Things.remove_all(player.ped)
             dispatch = nil
         end
     end)
@@ -518,6 +532,7 @@ end
 
 function Calls.tick(dt: number)
     local d = dispatch
+    Things.tick_old(player.ped, dt)
     if d == nil then
         return
     elseif d.status() == "loading" then
@@ -548,6 +563,7 @@ end
 function Calls.stop(reason: string)
     if reason ~= "shutdown" then
         shut(if reason == "reload" then "reload" else "unload")
+        Things.remove_all(player.ped)
     end
 end
 

@@ -212,6 +212,8 @@ function F4Menu.start()
         Keybinds.next_key("menu")
     end)
 
+    action(options, "measure", text("menu.measure"), t("menu.measure.help"), "arrest.measure")
+
     -- Which page a setting is on. The others are on the settings page.
     local page_of: { [string]: Page } = { any_car = car, patrol_car = car, glow = lights }
     for _, s in List do

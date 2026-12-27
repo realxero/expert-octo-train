@@ -83,7 +83,11 @@ Native.call = function(name, _, ...)
         if buffer.readu32(a[2], 0x38) == 49 then -- on the arms alone
             o.arms = buffer.readu32(a[2], 0x0C)
         else
-            T.equal(buffer.readu32(a[2], 0x08), 0xF89EC4E3); T.equal(buffer.readi32(a[2], 0x28), 6033)
+            if buffer.readu32(a[2], 0x08) == 0x8815E94B then -- the test that measures
+                if buffer.readf32(a[2], 0x58) ~= 0 then o.x += 50 end -- the game puts them wherever that scene has them
+            else
+                T.equal(buffer.readu32(a[2], 0x08), 0xF89EC4E3); T.equal(buffer.readi32(a[2], 0x28), 6033)
+            end
             o.clip = buffer.readu32(a[2], 0x0C)
         end
     elseif name == "TASK::STOP_ANIM_TASK" then if o.clip == a[3] then o.clip = nil end; if o.arms == a[3] then o.arms = nil end
@@ -1122,6 +1126,38 @@ T.test("cuffing: whatever the game does not do, the cuffs are on all the same", 
         run(case[3]); plain(); key(); key(); run(20); free()
     end
     anim.there = false; cuffed(); plain(); key(); key(); run(20)
+end)
+
+local COP_LONG, DRUNK_LONG = 0xD72BA5E0, 0x3929A597
+T.test("measuring: only with a prisoner in cuffs beside you, both play once, and they are yours again", function()
+    suspect(); Events.emit("arrest.measure"); T.equal(told[#told], "arrest.no_measure"); Talk.close(); key(); key(); run(20)
+    anim.there, anim.loaded, anim.push = false, true, 0
+    cuffed(); Events.emit("arrest.measure"); T.equal(told[#told], "arrest.no_measure") -- the game has no such clips
+    anim.there = true; run(1)
+    local held, x, y = anim.held, things[DRIVER].x, things[DRIVER].y
+    Events.emit("arrest.measure"); T.equal(told[#told], "arrest.measure"); T.equal(anim.held, held + 1)
+    run(0.3); T.equal(things[ME].clip, COP_LONG); T.equal(things[DRIVER].clip, DRUNK_LONG); T.equal(things[DRIVER].x, x + 50)
+    run(0.5); T.equal(things[DRIVER].x, x); T.equal(things[DRIVER].y, y) -- back where they stood
+    T.truthy(math.abs(math.sqrt((things[ME].x - x) ^ 2 + (things[ME].y - y) ^ 2) - 1) < 0.001)
+    run(20); T.equal(things[ME].clip, COP_LONG); T.equal(things[DRIVER].clip, DRUNK_LONG)
+    run(18); T.equal(things[ME].clip, nil); T.equal(things[DRIVER].clip, nil); T.equal(anim.held, held)
+    T.equal(told[#told], "arrest.cuffed"); T.equal(things[DRIVER].cuffs, true)
+    get_behind_wheel(); run(2); T.equal(told[#told], "arrest.aboard"); key(); key(); run(1); free(); anim.there = false
+end)
+
+T.test("measuring: whatever ends it, no clip goes on and nobody stays where the scene put them", function()
+    for _, after in { 0, 0.3, 5 } do
+        T.wait(0); anim.there, anim.loaded = false, true; cuffed(); anim.there = true; run(1)
+        local x = things[DRIVER].x
+        Events.emit("arrest.measure"); run(after); key(); key()
+        T.equal(things[ME].clip, nil); T.equal(things[DRIVER].clip, nil); T.equal(things[DRIVER].x, x); run(20); free()
+        T.wait(0); anim.there = false; cuffed(); anim.there = true
+        Events.emit("arrest.measure"); run(after); things[DRIVER].dead = true; run(0.1)
+        T.equal(told[#told], "arrest.gone"); T.equal(things[ME].clip, nil); T.equal(anim.held, 0)
+    end
+    anim.there = false; cuffed(); anim.there, anim.loaded = true, false
+    Events.emit("arrest.measure"); run(4); T.equal(told[#told], "arrest.cuffed"); key(); key(); run(20); free()
+    anim.there, anim.loaded = false, true
 end)
 
 T.test("cuffing: about in place is good enough, as the game left them on 2026-12-27", function()

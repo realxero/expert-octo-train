@@ -1431,6 +1431,12 @@ T.test("acting: a search of the driver, turned away with the hands up, and of th
     pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
 end)
 
+T.test("acting: a car door that does not swing open is opened at once", function()
+    game_has(true); out_there("possession_vehicle"); things[CAR].stiff = true; pick("Ask to search the car")
+    tap("Search the car"); run(0.8); T.equal(things[CAR].door, nil); run(1); T.equal(things[CAR].door, 1); run(8); calm()
+    pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
+end)
+
 T.test("acting: a prisoner is searched in cuffs, does not walk off meanwhile, and the find is charged after it", function()
     game_has(false); arrest_of("possession"); step_up(); game_has(true); local before = count("TASK::TASK_GO_TO_ENTITY")
     prompt.press(); run(3); T.equal(things[ME].clip, REACHES); T.truthy(prompt.gone); T.truthy(told[#told] ~= "arrest.added")

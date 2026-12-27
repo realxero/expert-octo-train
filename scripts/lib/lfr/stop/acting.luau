@@ -22,6 +22,7 @@ local HANDS_S = 2.7 -- until the hands are up
 local MOVE_LR, MOVE_UD, MOVED = 0x4D8FB4C1, 0xFDA83190, 0.25 -- your stick or keys for walking
 local DOOR = { door = 1, trunk = 5 } -- the front door on the side away from the traffic
 local OUT_M = 0.35 -- in front of the car
+local SWING_S, SHUT_RATIO = 0.8, 0.1
 
 type Scene = {
     name: string,
@@ -39,6 +40,7 @@ type Scene = {
     dicts: { [number]: boolean }, -- asked for
     spot: { x: number, y: number }?, -- seen by the car
     open: number?, -- the door that is open
+    swings: boolean, -- it was told to, and nobody looked yet
     mine: Scenes.Clip?, -- what plays now
     theirs: Scenes.Clip?,
     thing: InHand.Thing?,
@@ -122,7 +124,7 @@ function Acting.start(name: string, me: string, driver: string, car: string, car
     end
     local s: Scene = { name = name, steps = steps, me = me, driver = driver, car = car, car_model = car_model, outside = outside,
         done = done, at = 1, step = "loads", time = 0, look = 0, dicts = {}, spot = nil, open = nil, mine = nil, theirs = nil,
-        thing = nil, released = false }
+        thing = nil, released = false, swings = false }
     now = s
     for _, step in steps do
         if not ask(s, step.you) or not ask(s, step.driver) then
@@ -254,7 +256,7 @@ local function stand(s: Scene)
         Clips.face(s.me, dx, dy)
         local door = DOOR[step.walk]
         if Native.call("VEHICLE::SET_VEHICLE_DOOR_OPEN", "h,i32,b,b->", s.car, door, false, false) then
-            s.open = door
+            s.open, s.swings = door, true
         end
     end
     if step.prop ~= nil then
@@ -273,6 +275,16 @@ local function play(s: Scene)
     if step.driver ~= nil and s.outside then
         s.theirs = step.driver
         Clips.play(s.driver, step.driver.dict, step.driver.clip, step.seconds, step.driver.from)
+    end
+end
+
+-- In the game on 2026-12-27 a door told to swing open stayed shut. Then it is opened at once.
+local function check_door(s: Scene, door: number)
+    s.swings = false
+    local ok, ratio = Native.call("VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO", "h,i32->f32", s.car, door)
+    if ok and type(ratio) == "number" and ratio < SHUT_RATIO then
+        Log.info("stop: scene " .. s.name .. ", the door stayed shut, opened at once")
+        Native.call("VEHICLE::SET_VEHICLE_DOOR_OPEN", "h,i32,b,b->", s.car, door, false, true)
     end
 end
 
@@ -314,6 +326,9 @@ function Acting.tick(me: string, dt: number)
     end
     if s.thing ~= nil then
         InHand.tick(s.thing, dt)
+    end
+    if s.swings and s.open ~= nil and s.step == "plays" and s.time >= SWING_S then
+        check_door(s, s.open)
     end
     local step = s.steps[s.at]
     if s.step == "loads" then

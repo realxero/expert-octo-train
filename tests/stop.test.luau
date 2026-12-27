@@ -123,7 +123,8 @@ Native.call = function(name, _, ...)
     elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, if o.bones then 7 else -1
     elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" then return true, o.x + o.bones, o.y - 0.3, 0
     elseif name == "VEHICLE::_DOES_VEHICLE_HAVE_DOOR" then return true, not o.doorless
-    elseif name == "VEHICLE::SET_VEHICLE_DOOR_OPEN" then o.door = a[2]
+    elseif name == "VEHICLE::SET_VEHICLE_DOOR_OPEN" then if a[4] or not o.stiff then o.door = a[2] end
+    elseif name == "VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO" then return true, if o.door == a[2] then 1 else 0
     elseif name == "VEHICLE::SET_VEHICLE_DOOR_SHUT" then if o.door == a[2] then o.door = nil end
     elseif name == "TASK::TASK_ENTER_VEHICLE" then T.truthy(not o.cuffs, "opens the door with cuffs on"); o.after = nil; if not o.clumsy then get_in(a[1], a[2], a[4]) end
     elseif name == "PED::SET_PED_INTO_VEHICLE" then if not (o.unseatable and a[3] == 1) then get_in(a[1], a[2], a[3]) end
@@ -1307,6 +1308,12 @@ T.test("acting: a search of the driver, turned away with the hands up, and of th
     T.equal(table.find(told, "check.list"), nil)
     run(4.2); T.equal(things[CAR].door, 5); T.near(me.y - things[CAR].y, -2.75, 0.01); run(4)
     T.truthy(table.find(told, "check.list")); T.equal(told[#told], "talk.can_arrest"); calm()
+    pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
+end)
+
+T.test("acting: a car door that does not swing open is opened at once", function()
+    game_has(true); out_there("possession_vehicle"); things[CAR].stiff = true; pick("Ask to search the car")
+    tap("Search the car"); run(0.8); T.equal(things[CAR].door, nil); run(1); T.equal(things[CAR].door, 1); run(8); calm()
     pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
 end)
 

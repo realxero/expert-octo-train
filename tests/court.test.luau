@@ -485,6 +485,10 @@ T.test("confirmed plain sight and distinct corroboration use correct weights and
     r = finish(e, time, row).charges[1]
     T.equal(r.score, DATA.evidence_weights.search_vehicle); T.truthy(r.excluded)
     row.id = id(7)
+    row.charges[1].evidence = {finding(DRUG, "search_vehicle:bag", false), finding(DRUG, "search_vehicle", true)}
+    row.charges[1].evidence[2].evidence = "bag" -- not the named source identity
+    T.equal(finish(e, time, row).charges[1].score, DATA.evidence_weights.search_vehicle)
+    row.id = id(8)
     row.charges[1].evidence = {finding(DRUG, "observation:item.1", false), finding(DRUG, "search_vehicle:item.1", true)}
     T.equal(finish(e, time, row).charges[1].outcome, "dismissed")
 end)

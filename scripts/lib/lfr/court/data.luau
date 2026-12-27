@@ -1,6 +1,16 @@
 --!strict
 -- Made from content/court.json by tests/court-content.py. Change the JSON, not this file.
-local data = {
+type Range = {min: number, max: number}
+type OffenseRow = {id: string, code: number, lesser: string?, weights: {[string]: number}?, advice: string}
+type Line = {id: string, situation: string, text_en: string}
+type Data = {
+    schema_version: number, rules_version: number, notes: {string}, court_delay_days: Range,
+    conviction_chance: {number}, evidence_weights: {[string]: number}, disposition: {[string]: number},
+    miss_chance: number, warrant_chance: number, repeat_fraction: number, repeat_source_fraction: number,
+    strong_score: number, suspension_chance: {[string]: number}, sentences: {[string]: {[string]: Range}},
+    offenses: {OffenseRow}, lines: {Line},
+}
+local data: Data = {
     ["schema_version"] = 1,
     ["rules_version"] = 2,
     ["notes"] = {

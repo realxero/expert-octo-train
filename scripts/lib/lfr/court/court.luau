@@ -62,16 +62,16 @@ local function summarize(model: Content.Model, id: string, evidence: any, improp
         if itemSlot and kind == "observation" then kind = "plain_view" end
         local weight = model.by_id[id].weights[kind]
         if weight == nil then return nil end
-        local key: string = kind
+        local key: string = "base:" .. kind
         local family = kind
         if itemSlot and suffix ~= nil then
-            key, family = suffix, "item"
+            key, family = "slot:" .. suffix, "item"
         elseif suffix ~= nil then
-            key = kind .. ":" .. suffix
+            key = "named:" .. kind .. ":" .. suffix
         elseif searchSources[kind] then
             -- A bare finding has no item identity. Distinct descriptions do not
             -- taint one another; contradictory provenance of an exact repeat does.
-            key = kind .. ":" .. item.evidence
+            key = "bare:" .. kind .. ":" .. item.evidence
         end
         local excluded = item.improper or (improper and searchSources[kind] == true)
         local prior = buckets[key]

@@ -173,7 +173,7 @@ local function build(data: any, offenseRows: any, personalityRows: any): Model
         seen[r.id] = true
         table.insert(result.clues, {
             id = r.id, label = r.label, condition = r.condition :: string, true_chance = r.true_chance,
-            false_chance = r.false_chance, personality_sensitive = r.personality_sensitive, personality_bonus_scale = r.personality_bonus_scale,
+            false_chance = r.false_chance, personality_sensitive = r.personality_sensitive :: boolean, personality_bonus_scale = r.personality_bonus_scale,
         })
     end
     assert(result.dui_min_observed_clues <= #result.clues, "evidence: unreachable clue threshold")

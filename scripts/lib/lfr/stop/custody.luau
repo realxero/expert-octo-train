@@ -116,8 +116,8 @@ end
 
 function Custody.begin(taken: Driving.Taken, name: string, charges: { string }, search: (() -> ())?): Custody
     local c: Custody = { taken = taken, name = name, charges = charges, step = "out", time = 0, check = 0, warped = false,
-        cuffed = false, task = 0, car = nil, seat = 1, spot = nil, open = nil, opened = nil, climbs = nil, put = nil, hand = nil, used = nil, full = nil, at_station = false,
-        prompt = Prompt.new(), pair = nil, search = search }
+        cuffed = false, task = 0, car = nil, seat = 1, spot = nil, open = nil, opened = nil, climbs = nil, put = nil,
+        hand = nil, used = nil, full = nil, at_station = false, prompt = Prompt.new(), pair = nil, search = search }
     shared.on = true
     if Native.vehicle(taken.driver) ~= nil then
         local ok = Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", taken.driver, 0, 0)
@@ -286,10 +286,19 @@ local function put_in(c: Custody, me: string, car: string, place: number, spot: 
     c.hand = CarDoor.begin(me, c.taken.driver, car, seat, DOORS[seat].id, spot)
 end
 
+local function station_here(c: Custody): boolean
+    local x, y = Native.position(c.taken.driver)
+    if x == nil or y == nil then
+        return false
+    end
+    local _, far = Places.nearest(x, y)
+    return far <= STATION_M
+end
+
 -- True while the prompt is there.
 local function offer_door(c: Custody, me: string, far: number, dt: number): boolean
-    if far > WITH_M or Native.vehicle(me) ~= nil then
-        return false
+    if far > WITH_M or Native.vehicle(me) ~= nil or station_here(c) then
+        return false -- at a station it is BOOK
     end
     local car, place, spot = door_here(c, me)
     if car == nil or spot == nil then
@@ -375,15 +384,6 @@ local function by_hand(c: Custody, hand: CarDoor.CarDoor, me: string, dt: number
     elseif result == "ready" then
         climb(c, hand.car)
     end
-end
-
-local function station_here(c: Custody): boolean
-    local x, y = Native.position(c.taken.driver)
-    if x == nil or y == nil then
-        return false
-    end
-    local _, far = Places.nearest(x, y)
-    return far <= STATION_M
 end
 
 -- With cuffs on, at a station: BOOK, once your car stands.

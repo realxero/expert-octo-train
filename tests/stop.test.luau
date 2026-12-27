@@ -911,6 +911,15 @@ T.test("arrest: you open the back door, they climb in with their arms held back,
     key(); key(); run(1); free()
 end)
 
+T.test("arrest: at a station with your car beside you it is the booking, not the car", function()
+    at_back_door(function()
+        local place = Places.list[1]
+        things[MINE].x, things[MINE].y = place.x, place.y
+    end)
+    T.truthy(not prompt.gone); T.equal(prompt.at, nil)
+    key(); key(); run(20); free()
+end)
+
 T.test("arrest: whatever goes wrong at the back door, they get in all the same", function()
     local cases = {
         { function() things[ME].barred = true end, 9 }, -- you do not get it open

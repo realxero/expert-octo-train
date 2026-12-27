@@ -14,7 +14,7 @@ local Nearby = require("lfr/world/nearby")
 local Things = {}
 
 local WAYS, A_TICK = 12, 6
-local RINGS = { animal = { 6, 9, 13, 18 }, crash = { 9, 13, 18, 24 } } -- from the people
+local RINGS = { animal = { 6, 9, 13, 18 }, crash = { 9, 13, 18, 24, 30 } } -- from the people
 local FROM_ME_M, SEEN_M, REACH_M = 10, 28, 45 -- as in calls/people
 local SPOT_S, AGAIN_S = 90, 1 -- people walk by and cars drive off: it can be free a moment later
 local LOAD_S, FIND_S = 10, 6
@@ -35,9 +35,12 @@ local SUNK_M = 0.25 -- so far from where its wheels belong
 local LONG_M, LOW_M = 2.45, 0.6 -- half a car, and from its wheels to its middle, when the game does not say
 local BONNET, BOOT = 4, 5
 local LINE = { 5.8, 2, -2, -6.4 } -- has to be free, along that line
+local ONE = { 3.4, -0.6 } -- the same for the car in front alone
+local ONE_S = 15 -- so long two are looked for before one has to do
 local EVEN_M, WHEEL_M = 0.35, 0.8 -- along that line and to its sides: no bank, no slope
 local CAR_FREE_M, PERSON_FREE_M = 2.2, 4
 local PUSH_MS, PUSH_S, BRAKE_S, CRASH_S = 8, 0.3, 0.7, 3
+local ALONE_S = 1
 local GONE_M, OLD_EVERY_S = 80, 1
 
 type Spot = { x: number, y: number, z: number, heading: number }
@@ -56,6 +59,7 @@ export type Set = {
     pause: number,
     made: { Made },
     known: { [string]: boolean },
+    why: { [string]: number }, -- what was wrong with the places looked at
 }
 
 local old: { Set } = {} -- of calls that are over
@@ -88,7 +92,7 @@ function Things.new(id: string, truth: string, group: People.Group): Set?
     if #list == 0 then
         return nil
     end
-    return { group = group, list = list, at = 1, jobs = {}, job = 1, step = "spot", time = 0, pass = 1, try = 0, pause = 0, made = {}, known = {} }
+    return { group = group, list = list, at = 1, jobs = {}, job = 1, step = "spot", time = 0, pass = 1, try = 0, pause = 0, made = {}, known = {}, why = {} }
 end
 
 local function job(model: string, x: number, y: number, ground: number, up: number, heading: number): Job
@@ -99,6 +103,11 @@ local function flat(x: number, y: number, ox: number, oy: number): number
     return math.sqrt((x - ox) ^ 2 + (y - oy) ^ 2)
 end
 
+local function no(s: Set, why: string): nil
+    s.why[why] = (s.why[why] or 0) + 1
+    return nil
+end
+
 -- Free, level ground that somebody at the scene can see: nothing goes behind a wall.
 local function free(s: Set, me: string, x: number, y: number, street: number, m: number, road: boolean): number?
     local px, py = Native.position(me)
@@ -107,27 +116,35 @@ local function free(s: Set, me: string, x: number, y: number, street: number, m:
     end
     local far = flat(x, y, px, py)
     if far < FROM_ME_M or far > REACH_M then
-        return nil
+        return no(s, "you")
     end
     local z = Ground.at(x, y, street)
-    if z == nil or math.abs(z - street) > FLAT_M or (not road and Ground.on_road(x, y, z)) or Ground.indoors(x, y, z + 1) then
-        return nil
+    if z == nil or math.abs(z - street) > FLAT_M then
+        return no(s, "height")
+    elseif not road and Ground.on_road(x, y, z) then
+        return no(s, "road")
+    elseif Ground.indoors(x, y, z + 1) then
+        return no(s, "room")
     end
     for _, somebody in s.group.list do
         local spot = somebody.spot
         if spot ~= nil and flat(x, y, spot.x, spot.y) < PERSON_FREE_M then
-            return nil
+            return no(s, "people")
         end
     end
     if Ground.taken(x, y, z + 0.5, m, me) then
-        return nil
+        return no(s, "taken")
     end
     -- every other pass keeps out of your sight
     if s.pass % 2 == 1 and far < SEEN_M and Ground.in_view(x, y, z + 0.5) then
-        return nil
+        return no(s, "in sight")
     end
-    local ped = s.group.list[1].ped
-    return if ped == nil or Ground.clear(ped, x, y, z + 1) then z else nil
+    for _, somebody in s.group.list do
+        if somebody.ped == nil or Ground.clear(somebody.ped, x, y, z + 1) then
+            return z
+        end
+    end
+    return no(s, "wall")
 end
 
 -- One try at a place for the animal or the cars.
@@ -154,11 +171,13 @@ local function try_spot(s: Set, me: string, thing: List.Thing): boolean
         end
         return true
     end
+    local alone = s.time > ONE_S
+    local line: { number } = if alone then ONE else LINE
     for turn = 0, 1 do -- across the view of the people, or along it
         local h = a + turn * math.pi / 2
         local fx, fy = -math.sin(h), math.cos(h)
         local z: number?, least, most = nil, math.huge, -math.huge
-        for _, m in LINE do
+        for _, m in line do
             local cx, cy = x + fx * m, y + fy * m
             z = free(s, me, cx, cy, street, CAR_FREE_M, s.pass > 2)
             if z == nil then
@@ -168,17 +187,17 @@ local function try_spot(s: Set, me: string, thing: List.Thing): boolean
             local right = Ground.at(cx - fy * WHEEL_M, cy + fx * WHEEL_M, street) or math.huge
             least, most = math.min(least, z, left, right), math.max(most, z, left, right)
             if most - least > EVEN_M then
-                z = nil
+                z = no(s, "slope")
                 break
             end
         end
         if z ~= nil then
             local i = math.random(#thing.models)
             local other = (i + math.random(#thing.models - 1) - 1) % #thing.models + 1
-            s.jobs = {
-                job(thing.models[i], x + fx * AHEAD_M, y + fy * AHEAD_M, z, 0.6, h),
-                job(thing.models[other], x - fx * BEHIND_M, y - fy * BEHIND_M, z, 0.6, h),
-            }
+            s.jobs = { job(thing.models[i], x + fx * AHEAD_M, y + fy * AHEAD_M, z, 0.6, h) }
+            if not alone then
+                table.insert(s.jobs, job(thing.models[other], x - fx * BEHIND_M, y - fy * BEHIND_M, z, 0.6, h))
+            end
             return true
         end
     end
@@ -228,7 +247,7 @@ local function look_for_spot(s: Set, me: string, thing: List.Thing, dt: number)
     if s.pause > 0 then
         return
     end
-    local tries = WAYS * 4
+    local tries = WAYS * #(if thing.kind == "crash" then RINGS.crash else RINGS.animal)
     for _ = 1, A_TICK do
         if try_spot(s, me, thing) then
             go(s, "load")
@@ -241,7 +260,11 @@ local function look_for_spot(s: Set, me: string, thing: List.Thing, dt: number)
             if s.pass > 4 then -- off the road and unseen, off the road, unseen, anywhere
                 s.pass, s.pause = 1, AGAIN_S
                 if s.time > SPOT_S then
-                    miss(s, "no free ground")
+                    local why = {}
+                    for name, n in s.why do
+                        table.insert(why, name .. " " .. n)
+                    end
+                    miss(s, "no free ground: " .. table.concat(why, ", "))
                 end
                 return
             end
@@ -413,17 +436,18 @@ local function is_there(m: Made): boolean
     return Native.exists(m.entity) and Native.model(m.entity) == m.model
 end
 
--- Both held cars: nothing moves until the ground under them is there.
+-- The held cars: nothing moves until the ground under them is there.
 local function hold(s: Set, me: string)
     local px, py = Native.position(me)
-    local spot = s.jobs[2].spot
+    local spot = s.jobs[#s.jobs].spot
+    local first = #s.made - #s.jobs + 1
     if px == nil or py == nil or flat(px, py, spot.x, spot.y) > CRASH_NEAR_M then
         s.time = 0
         return
     end
     Native.call("STREAMING::REQUEST_COLLISION_AT_COORD", "v3->", spot.x, spot.y, spot.z)
     local ready = true
-    for i = #s.made - 1, #s.made do
+    for i = first, #s.made do
         local ok, loaded = Native.call("ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY", "h->b", s.made[i].entity)
         ready = ready and ok and loaded == true
     end
@@ -431,7 +455,7 @@ local function hold(s: Set, me: string)
         if not ready then
             Log.info("calls: the game does not say that the ground is there")
         end
-        for i = #s.made - 1, #s.made do
+        for i = first, #s.made do
             Native.freeze(s.made[i].entity, false)
             Native.call("PHYSICS::ACTIVATE_PHYSICS", "h->", s.made[i].entity)
         end
@@ -478,6 +502,18 @@ local function apart(front: Made, back: Made, a: Job, b: Job): number
         return 0
     end
     return flat(x, y, bx, by) - a.back - b.front
+end
+
+-- No room for two: the car that was hit stands there alone, with its boot off.
+local function alone(s: Set)
+    if s.time >= ALONE_S then
+        local car = s.made[#s.made]
+        lift(car, s.jobs[1])
+        Native.call("VEHICLE::SET_VEHICLE_DOOR_BROKEN", "h,i32,b->", car.entity, BOOT, true)
+        visible(car.entity, true)
+        Log.info(string.format("calls: crash at %.0f, %.0f, room for one car only", s.jobs[1].spot.x, s.jobs[1].spot.y))
+        next_thing(s)
+    end
 end
 
 local function crash(s: Set)
@@ -532,10 +568,12 @@ function Things.tick(s: Set, me: string, dt: number)
     elseif s.step == "find" then
         find(s, me, thing)
     elseif s.step == "hold" or s.step == "crash" then
-        if not is_there(s.made[#s.made - 1]) or not is_there(s.made[#s.made]) then
+        if not is_there(s.made[#s.made - #s.jobs + 1]) or not is_there(s.made[#s.made]) then
             miss(s, "a car is gone")
         elseif s.step == "hold" then
             hold(s, me)
+        elseif #s.jobs == 1 then
+            alone(s)
         else
             crash(s)
         end

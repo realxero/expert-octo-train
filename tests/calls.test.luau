@@ -19,7 +19,7 @@ local Calls = require("lfr/calls/calls")
 local ME, CAR = T.handle(1), T.handle(2)
 local now = State.now
 local world = { me = { x = 0, y = 0, z = 4 }, car = nil, dead = false, people = {}, road = false, busy = 0, never = false, ground = 3, made = 0, things = {}, wall = false, no_things = false, late = nil, physics = true, absent = nil, collision = true }
-local calls, told, spoken, list, prompt, blips, routes = {}, {}, {}, nil, nil, {}, 0
+local told, spoken, list, prompt, blips, routes = {}, {}, nil, nil, {}, 0
 
 local GATOR, GATOR_2 = "0xD824844D21A18524", "0x2BAC3FDB15AB81A9" -- vise-validate: model-hash
 local function get(h) return world.people[h] or world.things[h] end
@@ -39,11 +39,12 @@ Nearby.people = function() local out = {} for h in world.people do table.insert(
 Nearby.vehicles = function() local out = {} for h, o in world.things do if o.kind == "car" then table.insert(out, h) end end return out end
 Native.call = function(name, _, ...)
     local a = { ... }
-    table.insert(calls, { name, ... })
     local o = get(a[1])
     if name == "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then
         buffer.writef32(a[4], 0, world.ground + (if world.slope then a[1] * 0.3 % 1.9 else 0))
         return true, true
+    elseif name == "PED::IS_PED_SHOOTING" then return true, world.shooting == true
+    elseif name == "TASK::TASK_FLEE_PED" then o.runs = a[2]
     elseif name == "PATH::IS_POINT_ON_ROAD" then return true, world.road
     elseif name == "INTERIOR::GET_INTERIOR_AT_COORDS" then return true, if world.room ~= nil and world.room(a[1], a[2]) then 7 else 0
     elseif name == "INTERIOR::IS_COLLISION_MARKED_OUTSIDE" then return true, false
@@ -80,7 +81,7 @@ Native.call = function(name, _, ...)
         end
         return true, nil
     elseif name == "MISC::GET_MODEL_DIMENSIONS" then buffer.writef32(a[2], 8, -0.2)
-    elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, false
+    elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, world.taken ~= nil and world.taken()
     elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD" then return true, not world.wall
     elseif name == "VEHICLE::SET_VEHICLE_FORWARD_SPEED" then
         if world.physics and not o.frozen and not o.speed then -- rolls into the one in front
@@ -146,7 +147,7 @@ Calls.start()
 local real = table.clone(Places)
 local function offer(kind)
     table.clear(told); table.clear(spoken); table.clear(world.people); table.clear(world.things); prompt = nil
-    world.room, world.stand, world.slope, world.tilt = nil, nil, false, false
+    world.room, world.stand, world.slope, world.tilt, world.taken, world.shooting = nil, nil, false, false, nil, false
     world.wall, world.no_things, world.physics, world.absent, world.collision = false, false, true, nil, true
     world.car, world.dead, world.road, world.busy, world.never, world.ground = CAR, false, false, 0, false, 3
     table.clear(Places)
@@ -374,6 +375,42 @@ T.test("calls: no crash on a slope, and a car on its nose is put on its wheels",
     run(10)
     T.equal(#things("car"), 0)
     Calls.stop("reload")
+end)
+
+T.test("calls: with room for one car only, the one that was hit stands there", function()
+    local place = offer("shopping_center")
+    arrive(place)
+    Calls.stop("reload")
+    place = offer("shopping_center")
+    local n = 0
+    world.taken = function() n += 1; return n % 3 == 0 end -- never three free places in a row
+    arrive(place)
+    run(5)
+    T.equal(#things("car"), 0)
+    run(15)
+    local cars = things("car")
+    T.equal(#cars, 1)
+    T.equal(cars[1].broken, 5)
+    T.truthy(cars[1].visible and not cars[1].tilted)
+    Calls.stop("reload")
+end)
+
+T.test("calls: a shot near the people makes them run and ends the call", function()
+    local place = offer("shopping_center")
+    arrive(place)
+    world.car = nil
+    local _, one = anybody()
+    world.me = { x = one.x + 0.5, y = one.y, z = 4 }
+    run(0.6)
+    T.truthy(prompt ~= nil and not prompt.gone)
+    world.shooting = true
+    run(0.1)
+    world.shooting = false
+    T.truthy(was("call.shots")); T.equal(was("call.lost"), false)
+    local n = 0
+    for _, o in world.people do T.equal(o.runs, ME); n += 1 end
+    T.equal(n, 2)
+    clean()
 end)
 
 T.test("calls: a second bag only when it was a mix-up, standing on the ground", function()

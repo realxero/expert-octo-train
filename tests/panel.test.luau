@@ -324,7 +324,7 @@ T.test("panel: a call has its own card, a traffic stop comes first, and the menu
     fresh()
     T.equal(sees(Text.t("panel.call")), false)
     now.call.stage = "offered" run(0.2)
-    T.truthy(sees(Text.t("panel.call")) and sees(Text.t("panel.call.offered", { key = Keybinds.label("accept", now.pad) })))
+    T.truthy(sees(Text.t("panel.call.new")) and sees(Text.t("panel.call.offered", { key = Keybinds.label("accept", now.pad) })))
     T.truthy(sees(Text.t("panel.on_duty")))
     now.call.stage = "en_route" run(0.2)
     T.truthy(sees(Text.t("panel.call.en_route")) and sees(Text.t("panel.on_call")))

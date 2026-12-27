@@ -32,6 +32,8 @@ local AGAIN_S = 1.5 -- between two calls
 local MARK_S, ICON_SIZE = 0.5, 1
 local COAST_GUARD = "uscg" -- comes only when it is your own
 
+local SAYS: { [string]: string } = { left = "backup.left", walks = "backup.walks", waits = "backup.waits", done = "backup.done" }
+
 type Sent = { unit: Unit.Unit, marker: number? }
 
 local duty, player, shared = State.now.duty, State.now.player, State.now.backup
@@ -40,16 +42,20 @@ local wait, mark = 0.0, 0.0
 local off = false
 
 -- The lines about backup, for the picker that dispatch uses for its calls as well.
-local lines: Content.Index = { calls = {}, byId = {}, radio = {} }
-for _, line in RadioLines :: { Content.Line } do
-    if string.find(line.situation, "backup", 1, true) ~= nil then
-        local key = Content.group(line.speaker, line.situation)
-        local list = lines.radio[key] or {}
-        table.insert(list, line)
-        lines.radio[key] = list
+-- at_stop: with those that speak of a traffic stop.
+local function picker(at_stop: boolean): Radio.Picker
+    local lines: Content.Index = { calls = {}, byId = {}, radio = {} }
+    for _, line in RadioLines :: { Content.Line } do
+        if string.find(line.situation, "backup", 1, true) ~= nil and (at_stop or string.find(line.text_en, "this stop", 1, true) == nil) then
+            local key = Content.group(line.speaker, line.situation)
+            local list = lines.radio[key] or {}
+            table.insert(list, line)
+            lines.radio[key] = list
+        end
     end
+    return Radio.new(lines, math.random)
 end
-local picker = Radio.new(lines, math.random)
+local stop_lines, other_lines = picker(true), picker(false)
 
 local function tell(id: string, values: { [string]: any }?)
     Events.emit("notice", { topic = "backup", id = id, values = values })
@@ -61,7 +67,7 @@ local function radio(situation: string)
     local first = Radio.first(situation)
     local parts = {}
     for _, speaker in { first, if first == "officer" then "dispatcher" else "officer" } do
-        local line = picker.pick(speaker, situation, values)
+        local line = (if State.now.stop.driver ~= nil then stop_lines else other_lines).pick(speaker, situation, values)
         if line ~= nil then
             table.insert(parts, t(if speaker == "officer" then "talk.you" else "call.dispatch", { line = line.text }))
         end
@@ -73,7 +79,7 @@ end
 
 -- "requested", "en_route" or "on_scene": how far the one is that got furthest.
 local function update()
-    local rank = { making = 1, en_route = 2, stopping = 2, getting_out = 2, boarding = 2, on_scene = 3 } :: { [string]: number }
+    local rank = { making = 1, en_route = 2, stopping = 2, getting_out = 2, walking = 2, boarding = 2, on_scene = 3 } :: { [string]: number }
     local best, n = 0, 0
     table.clear(shared.officers)
     for _, s in sent do
@@ -222,7 +228,7 @@ local function put_markers(dt: number)
     end
     mark = MARK_S
     for _, s in sent do
-        local car = Unit.car(s.unit)
+        local car = Unit.marked(s.unit)
         local x, y, z = nil :: number?, nil :: number?, nil :: number?
         if car ~= nil then
             x, y, z = Native.position(car)
@@ -250,8 +256,8 @@ local function happened(s: Sent, what: string)
         tell("backup.lost", { agency = agency.short })
     elseif what == "blocked" then
         tell("backup.blocked", { agency = agency.short })
-    elseif what == "left" then
-        tell("backup.left", { agency = agency.short })
+    elseif what == "left" or what == "walks" or what == "waits" or what == "done" then
+        tell(SAYS[what], { agency = agency.short })
     end
 end
 

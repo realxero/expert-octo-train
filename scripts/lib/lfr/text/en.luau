@@ -421,6 +421,9 @@ local lines: { [string]: string } = {
     ["backup.none"] = "No backup is with you or on the way.",
     ["backup.lost"] = "Contact with the {agency} unit is lost.",
     ["backup.blocked"] = "The {agency} unit cannot get to you and turned back. Ask again from a street.",
+    ["backup.walks"] = "The {agency} car cannot get any closer. The officer walks to you and is on your map.",
+    ["backup.waits"] = "The {agency} officer finds no way to you and waits. They are on your map.",
+    ["backup.done"] = "You are done here. The {agency} unit goes back on patrol.",
     ["backup.left"] = "You drove off. The {agency} unit goes back on patrol.",
 
     ["chase.car"] = "The driver takes off! Follow the marker. {backup} calls for backup, {key} pressed twice calls the chase off.",

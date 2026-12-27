@@ -1,8 +1,10 @@
 --!strict
 -- One unit of the backup, from the moment it is sent until it is back in the traffic.
 --
---   making -> en_route -> stopping -> getting_out -> on_scene -> returning -> gone
---                 \-------------\-------------\------------------------------/
+--   making -> en_route -> stopping -> getting_out -> walking -> on_scene -> returning -> gone
+--                 \-------------\-------------\------------\------------------/
+--
+-- walking: only when the car could not get close, seen in game at a shop in a pedestrian area.
 --
 -- While somebody runs from you (State.now.stop.chase) it joins in: a car goes after a car, an officer who stands there gets
 -- back in for it (on_scene -> boarding -> en_route), or runs after somebody on foot.
@@ -30,6 +32,9 @@ local BRAKE_S, BRAKE_MIN_M, BRAKE_MAX_M = 1.2, 6, 25
 local NEAR_ME_M = 14
 local CLOSER_M, STUCK_S, WALK_M, WALK_UP_M = 2, 12, 55, 5
 local MAX_TRIES = 4
+local STILL_STUCK_S, FAR_WALK_M = 6, 120 -- no closer after a second order: the officer walks this far
+local ON_FOOT_M, THERE_M, NO_WAY_S = 25, 8, 20
+local DONE_S = 3 -- you sit in your car and it is all over
 local TOO_FAR_M, TOO_LONG_S = 600, 240
 local STILL_MPS = 1
 local OUT_S, OUT_AGAIN_S, HALT_AGAIN_S, HALT_MAX_S = 8, 3, 2.5, 15
@@ -62,12 +67,16 @@ export type Unit = {
     looks_at: string?,
     away: number,
     after: string?, -- the driver they chase in the car
+    busy: boolean, -- there was a stop, an arrest or a call while it was here or on its way
+    done: number,
+    waits: boolean, -- the officer finds no way to you on foot
 }
 
 function Unit.new(agency: Types.Agency, choice: Types.Choice, officer: string, place: number): Unit
     return { agency = agency, step = "making", time = 0, check = 0, maker = Maker.new(choice, officer), taken = nil, place = place,
         goal = nil, anchor = { x = 0, y = 0 }, since_order = math.huge, slow = false, best = math.huge, stuck = 0, tries = 0, siren = 0,
-        loud = true, task = 0, looks_at = nil, away = 0, after = nil }
+        loud = true, task = 0, looks_at = nil, away = 0, after = nil,
+        busy = false, done = 0, waits = false }
 end
 
 local function go(u: Unit, step: string)
@@ -198,6 +207,14 @@ local function drive(u: Unit, t: Driving.Taken, me: string, dt: number): string?
             halt(u, t)
             go(u, "stopping")
             return nil
+        elseif level and to_me <= FAR_WALK_M and u.stuck >= (if v < STILL_MPS then STILL_STUCK_S else STUCK_S) then
+            if u.tries > 0 then
+                Log.info(string.format("backup: stops %.0f m from you", to_me))
+                halt(u, t)
+                go(u, "stopping")
+                return nil
+            end
+            u.stuck = STUCK_S -- the second order, now
         elseif not u.slow and left <= SLOW_M then
             u.slow = true
             order(u, t, goal)
@@ -283,10 +300,56 @@ local function run_after(u: Unit, t: Driving.Taken, dt: number): boolean
     return true
 end
 
--- Beside you, with an eye on whoever this is about.
+-- The rest of the way on foot. "on_scene" when they are with you, "waits" once when they get no closer.
+local function walk(u: Unit, t: Driving.Taken, me: string, dt: number): string?
+    local far = distance(t.driver, me)
+    if far <= THERE_M then
+        go(u, "on_scene")
+        return "on_scene"
+    end
+    if far < u.best - CLOSER_M then
+        u.best, u.stuck = far, 0
+    else
+        u.stuck += dt
+    end
+    u.task -= dt
+    if u.task <= 0 then
+        u.task = WALK_S
+        Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", t.driver, me, -1, BESIDE_M, 2.0)
+    end
+    if u.stuck >= NO_WAY_S and not u.waits then
+        u.waits = true
+        return "waits"
+    end
+    return nil
+end
+
+-- Is there anything the officer is here for?
+local function business(): boolean
+    local s = State.now
+    return s.stop.driver ~= nil or s.custody.on or s.call.stage == "on_scene"
+end
+
+-- True when it is all over and you are back in your car. On foot you may still want them.
+local function done(u: Unit, me: string, dt: number): boolean
+    if business() then
+        u.busy = true
+    end
+    u.done = if u.busy and not business() and Native.vehicle(me) ~= nil then u.done + dt else 0
+    return u.done >= DONE_S
+end
+
+-- Beside you, with an eye on whoever this is about. When you sit in your car they stay with a stopped driver, else they wait
+-- at their own car and not in front of yours.
 local function stand_by(u: Unit, t: Driving.Taken, me: string, dt: number)
     u.task -= dt
-    if Native.vehicle(me) ~= nil or u.task > 0 then
+    if u.task > 0 then
+        return
+    elseif Native.vehicle(me) ~= nil then
+        if (State.now.stop.driver == nil or State.now.custody.on) and distance(t.driver, t.car) > AT_CAR_M then
+            u.task, u.looks_at = WALK_S, nil
+            Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", t.driver, t.car, -1, AT_CAR_M - 2, 1.0)
+        end
         return
     end
     local far = distance(t.driver, me)
@@ -356,8 +419,8 @@ function Unit.drop(u: Unit)
 end
 
 -- Every tick. What happened, once each: "en_route" it is on the way, "on_scene" the officer stands there, "none" there is no
--- unit, "lost" the officer or the car is gone, "blocked" it cannot get to you, "left" you drove off without it.
--- After the last four the unit is on its way out by itself. me: nil while you are dead or not there.
+-- unit, "walks" the car gets no closer and the officer comes on foot, "waits" they find no way either, "lost" the officer or the car is gone, "blocked" it cannot get to you, "left" you drove off without it,
+-- "done" it is over and you are back in your car. After "none" and the last four the unit is on its way out by itself. me: nil while you are dead or not there.
 function Unit.tick(u: Unit, me: string?, dt: number): string?
     u.time += dt
     local m, t = u.maker, u.taken
@@ -401,7 +464,12 @@ function Unit.tick(u: Unit, me: string?, dt: number): string?
     keep_signal(u, t.car, dt)
     if me == nil then
         return nil
-    elseif u.step == "en_route" then
+    end
+    if done(u, me, dt) then -- also when it is still on its way
+        Unit.leave(u)
+        return "done"
+    end
+    if u.step == "en_route" then
         local problem = drive(u, t, me, dt)
         if problem ~= nil then
             Unit.leave(u)
@@ -418,22 +486,33 @@ function Unit.tick(u: Unit, me: string?, dt: number): string?
         board(u, t, dt)
     elseif u.step == "getting_out" then
         if get_out(u, t, dt) then
+            if distance(t.driver, me) > ON_FOOT_M then
+                go(u, "walking")
+                u.best, u.stuck = math.huge, 0
+                return "walks"
+            end
             go(u, "on_scene")
             return "on_scene"
         end
-    elseif u.step == "on_scene" then
+    elseif u.step == "walking" or u.step == "on_scene" then
         if State.now.stop.chase == "vehicle" then
             go(u, "boarding")
             return nil
         elseif run_after(u, t, dt) then
             return nil
         end
-        stand_by(u, t, me, dt)
+        local what = nil :: string?
+        if u.step == "walking" then
+            what = walk(u, t, me, dt)
+        else
+            stand_by(u, t, me, dt)
+        end
         u.away = if distance(t.driver, me) > LEFT_M then u.away + dt else 0
         if u.away >= LEFT_S then
             Unit.leave(u)
             return "left"
         end
+        return what
     end
     return nil
 end
@@ -443,9 +522,15 @@ function Unit.officer(u: Unit): string?
     return if u.taken ~= nil and u.step == "on_scene" then u.taken.driver else nil
 end
 
--- For the marker: the car on the way to you.
-function Unit.car(u: Unit): string?
-    return if u.taken ~= nil and (u.step == "en_route" or u.step == "stopping") then u.taken.car else nil
+-- For the marker: the car on the way to you, or the officer who walks the rest.
+function Unit.marked(u: Unit): string?
+    local t = u.taken
+    if t == nil then
+        return nil
+    elseif u.step == "walking" then
+        return t.driver
+    end
+    return if u.step == "en_route" or u.step == "stopping" then t.car else nil
 end
 
 return Unit

@@ -75,6 +75,8 @@ local DATA={
         {["id"]="lfr.radio.officer.request_backup.01",["speaker"]="officer",["situation"]="request_backup",["text_en"]="Dispatch, send another unit to {location}."},
         {["id"]="lfr.radio.officer.request_backup.02",["speaker"]="officer",["situation"]="request_backup",["text_en"]="{unit} requesting backup at {location}."},
         {["id"]="lfr.radio.officer.request_backup.03",["speaker"]="officer",["situation"]="request_backup",["text_en"]="Can I get a second unit for this stop?"},
+        {["id"]="lfr.radio.officer.request_backup.04",["speaker"]="officer",["situation"]="request_backup",["text_en"]="{unit}, can you send another car my way?"},
+        {["id"]="lfr.radio.officer.request_backup.05",["speaker"]="officer",["situation"]="request_backup",["text_en"]="Dispatch, {unit}. I need another unit at my location."},
         {["id"]="lfr.radio.dispatcher.request_backup.01",["speaker"]="dispatcher",["situation"]="request_backup",["text_en"]="Copy, {unit}. I'll find the closest available car."},
         {["id"]="lfr.radio.dispatcher.request_backup.02",["speaker"]="dispatcher",["situation"]="request_backup",["text_en"]="Backup request received, {unit}. Stand by for an assignment."},
         {["id"]="lfr.radio.dispatcher.request_backup.03",["speaker"]="dispatcher",["situation"]="request_backup",["text_en"]="{unit}, I'm checking for units near {location}."},

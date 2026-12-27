@@ -8,6 +8,7 @@ local Nearby = require("lfr/world/nearby")
 local Settings = require("lfr/core/settings")
 local Places = require("lfr/data/callout_places")
 local Scenes = require("lfr/data/callout_scenes")
+local Things = require("lfr/data/callout_things")
 local Callouts = require("lfr/data/callouts")
 local Models = require("lfr/data/people_models")
 local CaseFile = require("lfr/stop/case_file")
@@ -340,6 +341,27 @@ T.test("calls: a second bag only when it was a mix-up, standing on the ground", 
         T.near(bags[1].z, 3.2, 0.01)
         Calls.stop("reload")
         T.equal(#things("object"), 0)
+    end
+end)
+
+T.test("calls: every object lies on the ground, as far from its person as it should be", function()
+    for id, list in Things do
+        for _, thing in list do
+            if thing.kind == "object" and thing.only == nil then
+                local kind
+                for _, c in Callouts do if c.id == id then kind = c.location_type end end
+                arrive(offer(kind))
+                run(3)
+                local one, close = things("object")[1], math.huge
+                T.equal(one.model, thing.models[1])
+                for _, o in world.people do
+                    if o.ours then close = math.min(close, math.sqrt((o.x - one.x) ^ 2 + (o.y - one.y) ^ 2)) end
+                end
+                T.near(close, thing.m or 0.7, 0.05)
+                Calls.stop("reload")
+                T.equal(#things("object"), 0)
+            end
+        end
     end
 end)
 

@@ -79,10 +79,12 @@ local scenes: { [string]: Content.Scene } = {}
 for _, s in Scenes do
     scenes[s.id] = s
 end
-local playable: { [string]: string } = {} -- the kind of place -> the callout. Each has its own
+local playable: { [string]: { string } } = {} -- the kind of place -> its callouts
 for _, c in Callouts do
     if scenes[c.id] ~= nil then
-        playable[c.location_type] = c.id
+        local list = playable[c.location_type] or {}
+        table.insert(list, c.id)
+        playable[c.location_type] = list
     end
 end
 
@@ -378,9 +380,11 @@ local function on_request()
     end
     local ids, others = {}, {}
     for kind in reach do
-        table.insert(ids, playable[kind])
-        if playable[kind] ~= last then
-            table.insert(others, playable[kind])
+        for _, id in playable[kind] do
+            table.insert(ids, id)
+            if id ~= last then
+                table.insert(others, id)
+            end
         end
     end
     local list = if #others > 0 then others else ids

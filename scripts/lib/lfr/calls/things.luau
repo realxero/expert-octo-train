@@ -1,5 +1,5 @@
 --!strict
--- What belongs to a callout besides its people: the alligator, the beach bags, the two cars that bumped. Made one after the
+-- What belongs to a callout besides its people: the alligator, the two cars that bumped, a bag or another object. Made one after the
 -- other once the people stand there. A thing that cannot be made is only missed: the call goes on without it.
 --
 -- As with people, the game does not say what it made: it is found again by its model, close to where it was asked for.
@@ -184,7 +184,8 @@ local function beside(s: Set, thing: List.Thing): boolean
         if somebody.slot == thing.beside and spot ~= nil and other ~= nil then
             local dx, dy = spot.x - other.x, spot.y - other.y
             local m = math.max(0.01, math.sqrt(dx * dx + dy * dy))
-            local x, y = spot.x + dx / m * BAG_M, spot.y + dy / m * BAG_M
+            local off = thing.m or BAG_M
+            local x, y = spot.x + dx / m * off, spot.y + dy / m * off
             local street = spot.z - FEET_M
             s.jobs = { job(thing.models[1], x, y, Ground.at(x, y, street) or street, 0, 0) }
             return true

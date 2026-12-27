@@ -542,6 +542,156 @@
           ]
         }
       ]
+    },
+    {
+      "id": "lfr.callout.unpaid_pump",
+      "title": "Pump and Forget",
+      "priority": "low",
+      "location_type": "gas_station",
+      "dispatch_line": "A clerk reports a customer who left without paying for gas.",
+      "setup": "The customer is back at the station. Compare both accounts and the receipt; establish whether leaving was a mistake.",
+      "people_involved": [
+        {
+          "id": "customer",
+          "role": "subject",
+          "personality_id": "lfr.personality.nervous"
+        },
+        {
+          "id": "clerk",
+          "role": "complainant",
+          "personality_id": "lfr.personality.reserved"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.unpaid_pump.outcome.01",
+          "description": "Payment confirmed; the pump had not reported it.",
+          "record_updates": [
+            {
+              "person_id": "customer",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Payment confirmed; no offense.",
+              "conviction": false
+            }
+          ]
+        },
+        {
+          "id": "lfr.callout.unpaid_pump.outcome.02",
+          "description": "Evidence establishes leaving on purpose without paying.",
+          "record_updates": [
+            {
+              "person_id": "customer",
+              "disposition": "citation",
+              "offense_ids": [
+                "lfr.offense.petit_theft"
+              ],
+              "note": "Theft citation pending adjudication.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.last_song",
+      "title": "One Last Song",
+      "priority": "low",
+      "location_type": "bar",
+      "dispatch_line": "Bar staff report a loud one-person concert that will not end.",
+      "setup": "Somebody plays music from a portable speaker outside a bar. Singing alone is no offense; establish what else was done.",
+      "people_involved": [
+        {
+          "id": "singer",
+          "role": "subject",
+          "personality_id": "lfr.personality.charming"
+        },
+        {
+          "id": "bartender",
+          "role": "complainant",
+          "personality_id": "lfr.personality.by_the_book"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.last_song.outcome.01",
+          "description": "Loud music only; the singer turns it down.",
+          "record_updates": [
+            {
+              "person_id": "singer",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Asked to turn the music down; no offense.",
+              "conviction": false
+            }
+          ]
+        },
+        {
+          "id": "lfr.callout.last_song.outcome.02",
+          "description": "Evidence establishes blocking the door and shoving tables at guests.",
+          "record_updates": [
+            {
+              "person_id": "singer",
+              "disposition": "citation",
+              "offense_ids": [
+                "lfr.offense.disorderly"
+              ],
+              "note": "Disorderly conduct citation pending adjudication.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.plastic_date",
+      "title": "Plastic Date",
+      "priority": "medium",
+      "location_type": "clothing_store",
+      "dispatch_line": "A store reports a customer walking off with a mannequin.",
+      "setup": "A customer stands outside with a store mannequin. Establish ownership, permission and intent.",
+      "people_involved": [
+        {
+          "id": "customer",
+          "role": "subject",
+          "personality_id": "lfr.personality.confused"
+        },
+        {
+          "id": "clerk",
+          "role": "complainant",
+          "personality_id": "lfr.personality.friendly"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.plastic_date.outcome.01",
+          "description": "The mannequin was sold; the clerk was not told.",
+          "record_updates": [
+            {
+              "person_id": "customer",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Purchase confirmed; no offense.",
+              "conviction": false
+            }
+          ]
+        },
+        {
+          "id": "lfr.callout.plastic_date.outcome.02",
+          "description": "Evidence establishes taking the mannequin without paying.",
+          "record_updates": [
+            {
+              "person_id": "customer",
+              "disposition": "citation",
+              "offense_ids": [
+                "lfr.offense.petit_theft"
+              ],
+              "note": "Theft citation pending adjudication.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
     }
   ]
 }

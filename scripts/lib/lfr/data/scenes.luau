@@ -6,6 +6,8 @@ export type Clip = { dict: number, clip: number, from: number? }
 -- walk: what you go to first: "driver", "door" or "trunk" of their car. near: this close to the driver, metres.
 -- out: the driver goes this far out from the side of the car first, metres, to have room or to lean on it.
 -- facing: which way the driver turns: "you", "away" from you, "along" the car, or to the "car" with you right behind.
+-- exact: you stand exactly that far away, and at the window right in front of the driver's face.
+-- grip: where the thing sits in the hand: x, y, z in metres and the turns around them in radians, as the hand sees it.
 export type Step = {
     walk: string,
     near: number?,
@@ -13,6 +15,8 @@ export type Step = {
     facing: string?,
     hands: boolean?, -- the driver holds the hands up
     prop: string?, -- in your right hand
+    exact: boolean?,
+    grip: { number }?,
     you: Clip?,
     driver: Clip?, -- only when they stand outside
     seconds: number,
@@ -32,12 +36,16 @@ local REACH_LOW: Clip = { dict = 0x0344EACF, clip = 0x49F4AC81 }
 local FRISK_MAN, FRISK_WOMAN, FRISKS, MAN, WOMAN = 0xAE1C83B5, 0x8CB5130C, 0x4F31CC5B, 0x64D80740, 0xBDFF2DB9
 
 local TESTER = "0x1D6A46E6DAD581D1" -- vise-validate: model-hash; prop_am_breathalyser_01a
-local PEN = "0x16DB610BFB31634C" -- vise-validate: model-hash; prop_am_ped_pen_01a
+local LIGHT = "0x3D08DE09C214409C" -- vise-validate: model-hash; prop_am_torch_02a, a flashlight 16 cm long
+-- The tester stands on its z in the hand and points at the driver. The flashlight is long on its y: turned to lie the same way.
+local LIGHT_GRIP = { -0.02, 0, 0.06, math.pi / 2, 0, 0 }
 
 local scenes: { [string]: { Step } } = {
-    -- the arm goes out to the driver after 4.6 s of this clip: a pen for the eyes to follow
-    eye = { { walk = "driver", near = 1.1, facing = "you", prop = PEN, you = { dict = BREATH, clip = OFFICER, from = 0.2 }, seconds = 7 } },
-    breath = { { walk = "driver", near = 1.1, facing = "you", prop = TESTER, you = { dict = BREATH, clip = OFFICER },
+    -- The arm goes out to the driver after 4.6 s of this clip: a light for the eyes to follow. The fingers are made for the
+    -- tester, about 4 cm thick; a pen was lost in them in the game on 2026-12-27.
+    eye = { { walk = "driver", near = 1.1, facing = "you", exact = true, prop = LIGHT, grip = LIGHT_GRIP, you = { dict = BREATH, clip = OFFICER, from = 0.2 }, seconds = 7 } },
+    -- at 1.1 m the tester ended about 0.35 m from the mouth in the game on 2026-12-27
+    breath = { { walk = "driver", near = 0.8, facing = "you", exact = true, prop = TESTER, you = { dict = BREATH, clip = OFFICER },
         driver = { dict = BREATH, clip = DRIVER }, seconds = 18.667 } },
     walk_turn = { { walk = "driver", near = 2, out = 1.3, facing = "along", you = { dict = WALK_TURN, clip = OFFICER },
         driver = { dict = WALK_TURN, clip = DRIVER }, seconds = 28.333 } },

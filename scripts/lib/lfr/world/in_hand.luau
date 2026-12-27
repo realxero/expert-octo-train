@@ -12,11 +12,12 @@ local HANDLE, HAND = 0x81D2D8BE, vise.joaat("SKEL_R_Hand") -- PH_R_Hand, made fo
 
 -- made: this one is ours. seen: those of the same kind that were there before. spot: where it was made.
 export type Thing = { model: string, ped: string, time: number, asked: boolean, spot: { x: number, y: number, z: number }?,
-    seen: { [string]: boolean }, made: string?, over: boolean }
+    grip: { number }, seen: { [string]: boolean }, made: string?, over: boolean }
 
-function InHand.new(model: string, ped: string): Thing
+-- grip: x, y, z and the turns around them, seen by the hand. nil: right at the bone.
+function InHand.new(model: string, ped: string, grip: { number }?): Thing
     Native.call("STREAMING::REQUEST_MODEL", "u64->", model)
-    return { model = model, ped = ped, time = 0, asked = false, spot = nil, seen = {}, made = nil, over = false }
+    return { model = model, ped = ped, time = 0, asked = false, spot = nil, grip = grip or { 0, 0, 0, 0, 0, 0 }, seen = {}, made = nil, over = false }
 end
 
 local function forget(t: Thing)
@@ -44,10 +45,11 @@ local function put(t: Thing, h: string)
     t.made = h
     Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
     Native.call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", h, false, false, false)
+    local g = t.grip
     for _, name in { HANDLE, HAND } do
         local ok, bone = Native.call("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", "h,u32->i32", t.ped, name)
         if ok and type(bone) == "number" and bone > 0 then
-            Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", h, t.ped, bone, 0, 0, 0, 0, 0, 0,
+            Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", h, t.ped, bone, g[1], g[2], g[3], g[4], g[5], g[6],
                 false, false, false, false, 2)
             return
         end

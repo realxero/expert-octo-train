@@ -103,7 +103,7 @@ Native.call = function(name, _, ...)
     elseif name == "OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then
         local h = things[THING]
         return true, if h and h.model == a[5] and math.abs(h.x - a[1]) < a[4] then THING else nil
-    elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then o.on = a[2]
+    elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then o.on, o.turn = a[2], a[7]
     elseif name == "TASK::_CUFF_PED" then o.pose = true
     elseif name == "TASK::UNCUFF_PED" then o.pose = nil
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, o.v
@@ -129,9 +129,9 @@ Native.call = function(name, _, ...)
         o.after = nil
         if not o.clumsy and not (o.slow and math.abs(a[3]) > 5) then local car = things[a[2]]; o.x, o.y = car.x + a[3], car.y + a[4] end -- cars here point along y
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" then return true, a[2] - o.x, a[3] - o.y, 0
-    elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then return true, o.x + a[2], o.y + a[3], 0
+    elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then return true, o.x + a[2], o.y + a[3], o.z or 0
     elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, if o.bones then 7 else -1
-    elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" then return true, o.x + o.bones, o.y - 0.3, 0
+    elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" then local x, y, z = Native.position(a[1]); return true, x + o.bones, y - 0.3, z + 0.5
     elseif name == "VEHICLE::_DOES_VEHICLE_HAVE_DOOR" then return true, not o.doorless and a[2] ~= o.lacks
     elseif name == "VEHICLE::SET_VEHICLE_DOOR_OPEN" then if a[4] or not o.stiff then o.door = a[2] end
     elseif name == "VEHICLE::SET_VEHICLE_DOOR_SHUT" then if o.door == a[2] then o.door = nil end
@@ -145,7 +145,7 @@ Native.call = function(name, _, ...)
         if not o.clumsy then get_in(a[1], a[2], a[4]) end
     elseif name == "PED::SET_PED_INTO_VEHICLE" then if not (o.unseatable and a[3] == 1) then get_in(a[1], a[2], a[3]) end
     elseif name == "VEHICLE::IS_VEHICLE_SEAT_FREE" then return true, a[2] < (o.places or 3) and (o.riders or {})[a[2]] == nil
-    elseif name == "TASK::TASK_GO_TO_ENTITY" then o.x, o.y = things[a[2]].x + 1, things[a[2]].y; o.after = a[2]
+    elseif name == "TASK::TASK_GO_TO_ENTITY" then local x, y = Native.position(a[2]); o.x, o.y = x + 1, y; o.after = a[2]
     elseif name == "TASK::CLEAR_PED_TASKS" then o.after = nil
     elseif name == "PED::SET_ENABLE_HANDCUFFS" then o.cuffs = a[2]
     elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then things[a[2]].task = "wander" end
@@ -1486,6 +1486,36 @@ T.test("acting: a driver who gets out right next to you gets room first, and you
     things[ME].x, things[ME].y = things[CAR].x - 0.6, things[CAR].y; tap("Breath test"); run(3)
     T.equal(things[ME].clip, OFFICER_ACTS); T.equal(count("TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY"), before)
     run(18); calm(); pick("Back"); pick("Let the driver go"); run(5); clean(); game_has(false)
+end)
+
+T.test("acting: next to the car you stand exactly as far away as the hand needs, wherever the walk ended", function()
+    for _, gap in { 0.5, 1, 1.4 } do
+        for what, near in { ["Breath test"] = 0.8, ["Eye test"] = 1.1 } do
+            game_has(true); out_there("sober"); local me, them = things[ME], things[DRIVER]
+            me.x, me.y, me.bones = them.x - gap, them.y, 0.5; tap(what); run(3); T.equal(me.clip, OFFICER_ACTS)
+            T.near(math.sqrt((me.x - them.x) ^ 2 + (me.y - them.y) ^ 2), near, 0.011); T.near(me.hx * (them.x - me.x), near, 0.02)
+            T.near(things[THING].turn, if what == "Eye test" then math.pi / 2 else 0, 0.001) -- radians
+            run(20); calm(); pick("Back"); pick("Let the driver go"); run(6); clean()
+        end
+    end
+    game_has(false)
+end)
+
+T.test("acting: at the window you stand right in front of the driver's face, unless that is not possible", function()
+    -- where the head is from the middle of the car, how high the car, and where you end up from it
+    for _, case in { { -0.4, 0, true }, { 0.4, 0, false }, { -0.4, 1.5, false } } :: { { any } } do
+        game_has(true); open_checks("sober"); local me, them, car = things[ME], things[DRIVER], things[CAR]
+        them.bones, them.sz = case[1], case[2]; me.bones = 0.5
+        me.x, me.y = car.x - 1.5, car.y - 0.4; local x, y = me.x, me.y
+        tap("Breath test"); run(3); T.equal(me.clip, OFFICER_ACTS)
+        if case[3] then
+            T.near(me.x - car.x, -1.2, 0.011); T.near(me.y - car.y, -0.1, 0.011); T.near(me.hx, 1, 0.01) -- straight to the car
+        else
+            T.near(me.y, y, 0.7); T.truthy(math.abs(me.x - car.x + 1.2) > 0.05)
+        end
+        run(18); calm(); them.bones, them.sz = nil, nil; pick("Back"); pick("Let the driver go"); run(5); clean()
+    end
+    game_has(false)
 end)
 
 T.test("acting: walking away cuts it short with the result, the stick you held already does not", function()

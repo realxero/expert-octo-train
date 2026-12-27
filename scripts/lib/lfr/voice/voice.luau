@@ -37,7 +37,7 @@ Voice.random = math.random -- and here
 -- over: nobody says it any more, or never will. spoken: somebody was heard saying it.
 export type Spoken = { over: boolean, spoken: boolean }
 type Piece = { file: string, seconds: number }
-type Line = { id: string, role: string, ped: string?, pieces: { Piece }, count: number?, at: number, late: number, token: Spoken }
+type Line = { id: string, role: string, ped: string?, pieces: { Piece }, count: number?, at: number, late: number, asked: number, made: number?, token: Spoken }
 
 local waiting: { Line } = {}
 local playing: number? = nil
@@ -47,6 +47,7 @@ local fails = 0 -- in a row
 local wanted, ready, given_up = false, false, false
 local starts, next_start = 0, 0.0
 local dispatcher: Cast.Voice = Cast.dispatcher[1]
+local clock = 0.0
 local session = ""
 local count = 0
 
@@ -120,14 +121,20 @@ end
 
 local function say(part: string): Spoken?
     local role, text, ped = speaker(part)
-    local voice = if #waiting < MAX_WAITING then voice_for(role, ped) else nil
-    if voice == nil or text == "" then
+    if text == "" then
+        return nil
+    end
+    local full = #waiting >= MAX_WAITING
+    local voice = if full then nil else voice_for(role, ped)
+    if voice == nil then
+        Log.info("voice: " .. role .. " only read, " .. (if full then "too many lines wait" else "nobody there to say it"))
         return nil
     end
     count += 1
     local id = session .. "-" .. count
     local token: Spoken = { over = false, spoken = false }
-    table.insert(waiting, { id = id, role = role, ped = ped, pieces = {}, count = nil, at = 1, late = 0, token = token })
+    table.insert(waiting, { id = id, role = role, ped = ped, pieces = {}, count = nil, at = 1, late = 0,
+        asked = clock, made = nil, token = token })
     vise.events.emit(ASK, string.format("say %s %s %d %s", id, voice.id, voice.pace, text))
     return token
 end
@@ -147,6 +154,7 @@ local function hush()
     left = 0
     if #waiting > 0 then
         vise.events.emit(ASK, "drop")
+        Log.info("voice: " .. #waiting .. " waiting or playing dropped")
     end
     while #waiting > 0 do
         drop_line()
@@ -173,13 +181,16 @@ local function answered(word: any)
         if line.id == id then
             local n, of, file, ms = string.match(rest :: string, "^(%d+) (%d+) (%x+%.wav) (%d+)$")
             if tonumber(n) == #line.pieces + 1 then
-                line.count, line.late = tonumber(of), 0
+                line.count, line.late, line.made = tonumber(of), 0, line.made or clock
                 table.insert(line.pieces, { file = FOLDER .. file :: string, seconds = tonumber(ms) :: number / 1000 })
-            elseif i == 1 then
-                line.count = #line.pieces -- what was made is still said
             else
-                line.token.over = true
-                table.remove(waiting, i)
+                Log.info("voice: " .. line.role .. " cut short, the helper made " .. #line.pieces .. " of its pieces")
+                if i == 1 then
+                    line.count = #line.pieces -- what was made is still said
+                else
+                    line.token.over = true
+                    table.remove(waiting, i)
+                end
             end
             return
         end
@@ -260,6 +271,9 @@ local function speak(dt: number)
         left = GAP_S
         line.at += 1
     end
+    if x == nil and not line.token.spoken then
+        Log.info("voice: " .. line.role .. " not heard, gone before the line began")
+    end
     if x == nil or (line.count ~= nil and line.at > line.count :: number) then
         drop_line()
         return
@@ -284,10 +298,15 @@ local function speak(dt: number)
         return
     end
     playing, left, fails = id, piece.seconds, 0
-    line.token.spoken = true
+    if not line.token.spoken then
+        line.token.spoken = true
+        Log.info(string.format("voice: %s heard after %.1f s, made in %.1f s", line.role, clock - line.asked,
+            (line.made or clock) - line.asked))
+    end
 end
 
 function Voice.tick(dt: number)
+    clock += dt
     look_after_helper(dt)
     speak(dt)
 end

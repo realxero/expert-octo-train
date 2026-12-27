@@ -25,6 +25,8 @@ local t = Text.t
 local Chase = {}
 
 Chase.random = math.random :: () -> number -- the tests put theirs here
+-- TEST BUILD ONLY, put back to 1 before this goes anywhere else: about 1 stop in 4 goes wrong instead of 1 in 30.
+Chase.odds = 6
 Chase.clock = function(): number return State.now.clock end
 
 local CHECK_S = 0.2
@@ -66,11 +68,15 @@ export type Chase = {
 }
 
 local engine: Pursuit.Engine? = nil
+local first = false -- the next draw decides whether they run or resist
 
 -- Reads the content. Without it every driver does as you say.
 function Chase.start()
-    local made, err = Pursuit.new(function() return Chase.clock() end, function() return Chase.random() end, Data, Offenses,
-        Personalities)
+    local made, err = Pursuit.new(function() return Chase.clock() end, function()
+        local by = if first then Chase.odds else 1
+        first = false
+        return Chase.random() / by
+    end, Data, Offenses, Personalities)
     engine = made
     if made == nil then
         Log.info("chase: nobody runs: " .. tostring(err))
@@ -84,8 +90,10 @@ function Chase.new(taken: Driving.Taken, person: Types.Person, checks: Checks.Ch
         return nil
     end
     local risk = if checks ~= nil then Checks.risk(checks) else { impaired = false, illegal_item = false }
+    first = true
     local case, err = e.begin(person.personality, { suspended_license = person.license == "license.suspended",
         impaired = risk.impaired, illegal_item = risk.illegal_item })
+    first = false
     if case == nil then
         Log.info("chase: nothing for this driver: " .. tostring(err))
         return nil

@@ -133,6 +133,8 @@ local function run(s)
         Stop.tick(0.1)
     end
 end
+local TEST_ODDS = Chase.odds
+Chase.odds = 1
 -- What they are up to. The draws come in the order lfr/pursuit/intent makes them.
 local MOMENTS = { flee = { 0, 0.39, 0.73, 0.89, 0.97 }, resist = { 0, 0, 0, 0.45, 0.85 } }
 local function plan(kind, moment, o)
@@ -218,6 +220,17 @@ local function to_booking()
     return bookings[1]
 end
 Stop.start()
+
+T.test("odds: raised, somebody runs who would not have, and only that draw changes", function()
+    T.truthy(TEST_ODDS >= 1)
+    for _, odds in { 1, 6 } do
+        Chase.odds = odds
+        world(); local i = 0
+        Chase.random = function() i += 1; return if i == 1 then 0.3 elseif i == 2 then 0.1 else 0.5 end -- 0.3 / 6 = 0.05: flees
+        key(); run(12); T.equal(State.now.stop.chase, if odds == 1 then nil else "vehicle"); key(); key(); run(1)
+    end
+    Chase.odds = 1
+end)
 
 T.test("lights: they drive off, slow down in the end, and it ends in the arrest with fleeing as a charge", function()
     plan("flee", 1); world(); key(); run(6)

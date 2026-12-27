@@ -1095,8 +1095,8 @@ T.test("cuffing: both play their part from the right places, then the cuffs are 
     local me, them = things[ME], things[DRIVER]
     T.equal({ me.x, me.y }, { x, y }) -- you are not moved
     local dx, dy = them.x - x, them.y - y
-    T.truthy(math.abs(dx * me.hy - dy * me.hx + 0.16349) < 0.001, "to the left of you")
-    T.truthy(math.abs(dx * me.hx + dy * me.hy - 0.16430) < 0.001, "ahead of you")
+    T.truthy(math.abs(dx * me.hy - dy * me.hx + 0.2055) < 0.001, "to the left of you")
+    T.truthy(math.abs(dx * me.hx + dy * me.hy - 0.2553) < 0.001, "ahead of you")
     T.truthy(math.abs(me.hx * them.hy - me.hy * them.hx - math.sin(math.rad(91.38))) < 0.001, "turned to the left")
     T.truthy(dx < 0 and math.abs(dy) < 0.001) -- on the side where they stood
     run(5); T.truthy(not them.cuffs); run(1.2); plain()

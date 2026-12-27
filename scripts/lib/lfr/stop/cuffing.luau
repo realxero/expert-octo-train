@@ -16,7 +16,10 @@ local DICT = 0xF89EC4E3 -- gameplay@grapple@unarmed@arrest@combat
 local OFFICER, PRISONER = 0x70DE28AD, 0x9BD7A810 -- stand_arrest_v1_att and _vic
 local LENGTH_S = 6.033
 -- Where the prisoner stands when both clips begin, seen by the officer, and how far they are turned to the left of them.
-local RIGHT_M, AHEAD_M, TURN = -0.16349, 0.16430, 1.5949
+-- The clips put them 0.23 m apart, and there the bodies went through each other in the first two seconds (seen in game,
+-- 2026-12-27). So the prisoner stands APART_M farther from you, in the direction from your hips to theirs.
+local APART_M = 0.1
+local RIGHT_M, AHEAD_M, TURN = -0.16349 - 0.42 * APART_M, 0.16430 + 0.91 * APART_M, 1.5949
 local SPAN_M = math.sqrt(RIGHT_M ^ 2 + AHEAD_M ^ 2)
 local HEIGHT_M = 0.5 -- more than this between you: a wall, stairs or a roof
 local LOAD_S = 2
@@ -50,11 +53,12 @@ export type Pair = {
     look: number,
     placed: number,
     held: boolean, -- the clips are asked for
+    apart: { string }, -- how far apart the two are while it plays, for the log
 }
 
 -- Asks for the clips, so that they are there when the cuffs go on.
 function Cuffing.new(ped: string): Pair
-    local p: Pair = { ped = ped, me = nil, step = "ready", time = 0, look = 0, placed = 0, held = false }
+    local p: Pair = { ped = ped, me = nil, step = "ready", time = 0, look = 0, placed = 0, held = false, apart = {} }
     if Settings.get("arrest_animation") then
         local ok, there = Native.call("STREAMING::DOES_ANIM_DICT_EXIST", "u32->b", DICT)
         p.held = ok and there == true and Native.call("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT)
@@ -255,7 +259,7 @@ local function plays(ped: string, clip: number): boolean
 end
 
 local function over(p: Pair, why: string): boolean
-    Log.info("arrest: animation " .. why)
+    Log.info("arrest: animation " .. why .. (if #p.apart > 0 then ", m apart: " .. table.concat(p.apart, " ") else ""))
     Cuffing.stop(p)
     return true
 end
@@ -307,6 +311,11 @@ function Cuffing.tick(p: Pair, now: string, dt: number): boolean
             return over(p, "played to the end")
         elseif p.time >= p.look and p.time < LENGTH_S - LOOK_S then
             p.look += LOOK_S
+            local x, y = Native.position(me)
+            local u, v = Native.position(p.ped)
+            if x ~= nil and y ~= nil and u ~= nil and v ~= nil then
+                table.insert(p.apart, string.format("%.2f", math.sqrt((u - x) ^ 2 + (v - y) ^ 2)))
+            end
             local mine, theirs = plays(me, OFFICER), plays(p.ped, PRISONER)
             if not mine or not theirs then
                 return over(p, string.format("broke off after %.1f s, you: %s, they: %s", p.time, tostring(mine), tostring(theirs)))

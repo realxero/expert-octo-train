@@ -155,6 +155,7 @@
     "scripts/lib/lfr/world/nearby.luau",
     "scripts/lib/lfr/world/player.luau",
     "scripts/lib/lfr/world/signs.luau",
-    "scripts/lib/lfr/world/street.luau"
+    "scripts/lib/lfr/world/street.luau",
+    "scripts/lib/lfr/world/walking.luau"
   ]
 }

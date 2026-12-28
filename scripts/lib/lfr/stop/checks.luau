@@ -27,12 +27,12 @@ export type Row = { text: string, enabled: boolean, act: (after: () -> ()) -> ()
 -- Acts a scene out, see data/scenes, then calls back. say: you say a line of that stage, see stop/lines.
 export type Stage = { play: (scene: string, done: () -> ()) -> (), say: (stage: string) -> () }
 
--- outside: they have to stand next to the car for it
+-- All of them next to the car: the game's scenes for them are of two people who stand.
 local TESTS = {
-    { id = "eye", name = "check.eye", outside = false },
-    { id = "breath", name = "check.breath", outside = false },
-    { id = "walk_turn", name = "check.walk_turn", outside = true },
-    { id = "one_leg", name = "check.one_leg", outside = true },
+    { id = "eye", name = "check.eye" },
+    { id = "breath", name = "check.breath" },
+    { id = "walk_turn", name = "check.walk_turn" },
+    { id = "one_leg", name = "check.one_leg" },
 }
 local ASK = { { id = "person", name = "check.ask.person" }, { id = "vehicle", name = "check.ask.vehicle" } }
 local REASONS: { [string]: string } = {
@@ -241,9 +241,8 @@ function Checks.rows(k: Checks, out: boolean, title: string, stage: Stage, step_
     }
     for _, x in TESTS do
         local r = k.tests[x.id]
-        local far = x.outside and not out
-        local state = if r ~= nil then outcome(r) elseif far then t("check.out_first") else nil
-        table.insert(rows, row(x.name, state, r == nil and not far, function(after: () -> ()) test(k, x.id, x.name, title, stage, after) end))
+        local state = if r ~= nil then outcome(r) elseif not out then t("check.out_first") else nil
+        table.insert(rows, row(x.name, state, r == nil and out, function(after: () -> ()) test(k, x.id, x.name, title, stage, after) end))
     end
     for _, x in ASK do
         local answer = k.asked[x.id]

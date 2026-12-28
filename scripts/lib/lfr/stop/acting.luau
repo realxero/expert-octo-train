@@ -9,6 +9,7 @@ local Settings = require("lfr/core/settings")
 local Clips = require("lfr/world/clips")
 local InHand = require("lfr/world/in_hand")
 local Native = require("lfr/world/native")
+local Walking = require("lfr/world/walking")
 local Scenes = require("lfr/data/scenes")
 local Hands = require("lfr/stop/hands")
 
@@ -28,11 +29,11 @@ local TRUNK = 5
 local OUT_M = 0.35 -- in front of the car
 local STUCK_S, STUCK_M = 1, 0.1 -- nobody comes any closer
 local BY_CAR_M, FRONT_M, BACK_M = 4, 1, -1.5 -- the driver stands next to the car, and how far along it they may stay
-local AT_CAR_M = 0.6 -- close enough to lean on it
+local AT_DOOR_M = 1 -- farther from a door than this, your hands would go through thin air
+local CORNER_M = 0.6 -- clear of the car's back corner on the way to the trunk
+local ROOM, ROOM_M = { 1.5, 3 }, 0.5 -- what the walking test needs free ahead of the driver, metres, and how wide
 local SLIDE_M = 0.6 -- the last bit to the exact place, while everybody turns
 local HEAD, HAND, LEFT_HAND = vise.joaat("SKEL_Head"), vise.joaat("SKEL_R_Hand"), vise.joaat("SKEL_L_Hand")
-local AT_WINDOW_M, FACE_M = 0.25, 0.2 -- in front of the car, and ahead of the driver's head: there their mouth is
-local HIGH_M = 0.9 -- a head this far above your middle: a truck, nobody reaches that from the road
 local LOOK_AT = 0.45 -- of the step: your hand is out then, and the log gets how far it is from their head
 local AGAIN_S = 0.9 -- a clip that ends sooner than this does not work here
 local SWING_S, SHUT_RATIO = 0.8, 0.1
@@ -56,10 +57,10 @@ type Scene = {
     look: number,
     dicts: { [number]: boolean }, -- asked for
     spot: Spot?, -- where you go, seen by the car: right and ahead
+    via: Spot?, -- past this one
     theirs_at: Spot?, -- and the driver
     door: number?, -- the one you go to
     been: { number }, -- where the two of you were a moment ago
-    window: boolean, -- you stand at the window of the driver, who sits
     slide: Slide?,
     measured: boolean,
     began: number, -- your clip, in the time of this step
@@ -142,43 +143,22 @@ function Acting.is_on(): boolean
     return now ~= nil
 end
 
--- The scene that needs less, when this one does not work here. False when there is none.
-local function instead(s: Scene, why: string): boolean
-    local other = s.steps[1].other
-    if other == nil then
-        return false
-    end
-    Log.info("stop: scene " .. s.name .. " " .. why .. ", " .. other .. " instead")
-    Acting.start(other, s.me, s.driver, s.car, s.car_model, s.outside, s.done)
-    return true
-end
-
 -- outside: the driver stands next to the car. done: once, when it is over, at once if there is nothing to see.
 function Acting.start(name: string, me: string, driver: string, car: string, car_model: string, outside: boolean, done: () -> ())
     Acting.stop()
-    if name == "person" then
-        local ok, male = Native.call("PED::IS_PED_MALE", "h->b", driver)
-        name = if ok and male == false then "person_woman" else name
-    end
     local steps = Scenes[name]
-    local window = if steps ~= nil and not outside then steps[1].window else nil
-    if window ~= nil then
-        name, steps = window, Scenes[window]
-    end
     if steps == nil or not Settings.get("check_animation") or Native.vehicle(me) ~= nil then
         done()
         return
     end
     local s: Scene = { name = name, steps = steps, me = me, driver = driver, car = car, car_model = car_model, outside = outside,
-        done = done, at = 1, step = "loads", time = 0, look = 0, dicts = {}, spot = nil, theirs_at = nil, door = nil, been = {},
-        window = false, slide = nil, measured = false, began = 0, short = false, open = nil, mine = nil, theirs = nil,
+        done = done, at = 1, step = "loads", time = 0, look = 0, dicts = {}, spot = nil, via = nil, theirs_at = nil, door = nil,
+        been = {}, slide = nil, measured = false, began = 0, short = false, open = nil, mine = nil, theirs = nil,
         thing = nil, released = false, swings = false }
     now = s
     for _, step in steps do
         if not ask(s, step.you) or not ask(s, step.driver) then
-            if not instead(s, "is not in this game") then
-                over(s, "is not in this game")
-            end
+            over(s, "is not in this game")
             return
         end
     end
@@ -265,7 +245,23 @@ local function beside(s: Scene, walk: string): (Spot?, number?)
     return nil, nil
 end
 
--- Where the two of you go when the driver needs room, or the car to lean on. nil: from where you stand.
+-- No car and nobody else on the way the driver walks: from a place seen by the car, ahead or back.
+local function has_room(s: Scene, from: Spot, way: number): boolean
+    local _, _, z = Native.position(s.driver)
+    for _, far in ROOM do
+        local ok, x, y = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", s.car, from.x, from.y + way * far, 0)
+        if ok and type(x) == "number" and type(y) == "number" and z ~= nil then
+            local asked, taken = Native.call("MISC::IS_POSITION_OCCUPIED", "v3,f32,b,b,b,b,b,h,b->b",
+                x, y, z, ROOM_M, false, true, true, false, false, s.me, false)
+            if asked and taken == true then
+                return false
+            end
+        end
+    end
+    return true
+end
+
+-- Where the two of you go when the driver needs room. nil: from where you stand.
 local function places(s: Scene, step: Scenes.Step): (Spot?, Spot?)
     local out, near = step.out, step.near or 1
     local wide = size(s)
@@ -275,25 +271,11 @@ local function places(s: Scene, step: Scenes.Step): (Spot?, Spot?)
     end
     local side = if at.x < 0 then -1 else 1
     local theirs: Spot = { x = side * (wide + out), y = math.clamp(at.y, BACK_M, FRONT_M) }
-    if step.facing == "car" then
-        return { x = theirs.x + side * near, y = theirs.y }, theirs
+    local way = if me.y > theirs.y then -1 else 1 -- the driver walks away from you
+    if not has_room(s, theirs, way) and has_room(s, theirs, -way) then
+        way = -way
     end
-    return { x = theirs.x, y = theirs.y + (if me.y > theirs.y then near else -near) }, theirs
-end
-
--- Right at the window, so that what you hold out is in front of their face. nil: from where you stand.
-local function at_window(s: Scene): Spot?
-    local x, y, z = bone_at(s.driver, HEAD)
-    local _, _, high = Native.position(s.me)
-    local wide, at = size(s), where(s, s.me)
-    if x == nil or y == nil or z == nil or high == nil or wide == nil or at == nil or z - high > HIGH_M then
-        return nil
-    end
-    local head = seen(s, x, y, z)
-    if head == nil or head.x * at.x <= 0 then
-        return nil -- you are on the other side
-    end
-    return { x = (wide + AT_WINDOW_M) * (if at.x < 0 then -1 else 1), y = head.y + FACE_M }
+    return { x = theirs.x, y = theirs.y - way * near }, theirs
 end
 
 local function at_spot(s: Scene): boolean
@@ -337,25 +319,17 @@ local function back_off(s: Scene, near: number): Spot?
 end
 
 local function walk_to(s: Scene, ped: string, spot: Spot)
-    Native.call("TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY", "h,h,v3,f32,i32,f32,b,b,b,b,b->",
-        ped, s.car, spot.x, spot.y, 0, 1, WALK_S * 1000, 0.25, false, true, false, false, false)
+    Walking.to_side(ped, s.car, spot.x, spot.y, 1, WALK_S)
 end
 
 local function begin_step(s: Scene)
     local step = s.steps[s.at]
     quiet(s)
-    s.spot, s.theirs_at, s.door, s.been, s.window, s.slide = nil, nil, nil, {}, false, nil
+    s.spot, s.via, s.theirs_at, s.door, s.been, s.slide = nil, nil, nil, nil, {}, nil
     if step.walk == "driver" then
         s.spot, s.theirs_at = places(s, step)
-        if step.facing == "car" and s.theirs_at == nil and instead(s, "is too far from the car") then
-            return
-        end
         local near = step.near or 1
         local far = apart(s.me, s.driver)
-        if step.exact and not s.outside then
-            s.spot = at_window(s)
-            s.window = s.spot ~= nil
-        end
         if s.spot == nil and far > near + (if step.exact and s.outside then 0.15 else 0.3) then
             Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", s.me, s.driver, WALK_S * 1000, near, 1)
         elseif s.spot == nil and far < near - 0.3 and s.outside then
@@ -363,9 +337,14 @@ local function begin_step(s: Scene)
         end
     else
         s.spot, s.door = beside(s, step.walk)
+        local wide, at = size(s), where(s, s.me)
+        if step.walk == "trunk" and s.spot ~= nil and wide ~= nil and at ~= nil and at.y > s.spot.y + CORNER_M then
+            s.via = { x = (wide + CORNER_M) * (if at.x < 0 then -1 else 1), y = s.spot.y }
+        end
     end
-    if s.spot ~= nil then
-        walk_to(s, s.me, s.spot)
+    local first = s.via or s.spot
+    if first ~= nil then
+        walk_to(s, s.me, first)
     end
     if s.theirs_at ~= nil then
         walk_to(s, s.driver, s.theirs_at)
@@ -397,12 +376,7 @@ local function slide_to(s: Scene, near: number)
         return
     end
     local dx, dy = 0, 0
-    if s.window and s.spot ~= nil then
-        local ok, a, b = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", s.car, s.spot.x, s.spot.y, 0)
-        if ok and type(a) == "number" and type(b) == "number" then
-            dx, dy = a - x, b - y
-        end
-    elseif s.outside then
+    if s.outside then
         local far = math.sqrt((u - x) ^ 2 + (v - y) ^ 2)
         if far > 0.05 then
             dx, dy = (u - x) * (far - near) / far, (v - y) * (far - near) / far
@@ -441,11 +415,7 @@ local function stand(s: Scene)
     end
     if step.walk == "driver" then
         local _, dx, dy = apart(s.me, s.driver)
-        if s.window then
-            to_car(s, s.me)
-        else
-            Clips.face(s.me, dx, dy)
-        end
+        Clips.face(s.me, dx, dy)
         if step.exact then
             slide_to(s, step.near or 1)
         end
@@ -453,9 +423,6 @@ local function stand(s: Scene)
             Clips.face(s.driver, -dx, -dy)
         elseif s.outside and step.facing == "away" then
             Clips.face(s.driver, dx, dy)
-        elseif s.outside and step.facing == "car" then
-            to_car(s, s.driver)
-            to_car(s, s.me)
         elseif s.outside and step.facing == "along" then
             local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", s.car)
             if ok and type(fx) == "number" and type(fy) == "number" then
@@ -552,7 +519,7 @@ function Acting.tick(me: string, dt: number)
             over(s, "too far away")
         elseif all then
             begin_step(s)
-        elseif s.time >= LOAD_S and not instead(s, "did not load") then
+        elseif s.time >= LOAD_S then
             over(s, "did not load")
         end
     elseif s.step == "walks" then
@@ -562,14 +529,17 @@ function Acting.tick(me: string, dt: number)
         else
             there = s.spot == nil or at_spot(s)
         end
-        if step.walk ~= "driver" and s.spot == nil then
+        if s.via ~= nil and s.spot ~= nil and off(s, s.me, s.via) <= NEAR_M then
+            s.via, s.time, s.been, s.look = nil, 0, {}, STUCK_S
+            walk_to(s, s.me, s.spot)
+        elseif step.walk ~= "driver" and s.spot == nil then
             next_step(s) -- no such door
         elseif there or s.time >= WALK_S or stuck(s) then
             if not there then
                 Log.info(string.format("stop: scene %s, did not get there after %.1f s, %.1f m from the driver", s.name, s.time,
                     (apart(s.me, s.driver))))
-                if step.facing == "car" and s.theirs_at ~= nil and off(s, s.driver, s.theirs_at) > AT_CAR_M
-                    and instead(s, "is too far from the car") then
+                if step.walk ~= "driver" and s.spot ~= nil and off(s, s.me, s.spot) > AT_DOOR_M then
+                    next_step(s)
                     return
                 end
             end
@@ -596,7 +566,7 @@ function Acting.tick(me: string, dt: number)
             s.short, s.began, you = true, s.time, true
             Clips.play(s.me, mine.dict, mine.clip, step.seconds - s.time, mine.from)
         end
-        if (not you or not they) and not (s.at == 1 and s.time < AGAIN_S and instead(s, "did not play")) then
+        if not you or not they then
             over(s, string.format("broke off after %.1f s, you: %s, they: %s", s.time, tostring(you), tostring(they)))
         end
     end

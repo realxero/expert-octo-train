@@ -86,7 +86,9 @@ Native.call = function(name, _, ...)
     elseif name == "PED::SET_PED_INTO_VEHICLE" then sit(a[1], a[2], a[3])
     elseif name == "VEHICLE::IS_VEHICLE_SEAT_FREE" then return true, a[2] < 3 and o.riders[a[2]] == nil
     elseif name == "TASK::TASK_GO_TO_ENTITY" then o.flees = nil; o.x, o.y = things[a[2]].x + 1, things[a[2]].y
-    elseif name == "TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY" then local c = things[a[2]]; o.x, o.y = c.x + a[3], c.y + a[4]
+    elseif name == "TASK::TASK_GO_STRAIGHT_TO_COORD" then -- the place is in the first two of its blocks of eight bytes
+        local function half(high) return string.unpack("<f", string.pack("<I4", tonumber(string.sub(a[2], if high then 3 else 11, if high then 10 else 18), 16))) end
+        o.x, o.y = half(false), half(true)
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" then return true, a[2] - o.x, a[3] - o.y, 0
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then return true, o.x + a[2], o.y + a[3], 0
     elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, -1

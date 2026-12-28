@@ -204,7 +204,7 @@ T.test("a driver without an order is handed back, and not asked again at once", 
 end)
 
 T.test("traffic stop: takes over a car that makes way, the others drive on, and nobody else is asked", function()
-    world(12); local h, d = car(3, 0, 30, 8); local other = car(5, 0, 50, 8); run(1)
+    world(12); side = 4; local h, d = car(3, 0, 30, 8); local other = car(5, 0, 50, 8); run(1)
     T.equal(things[h].mission, true)
     Events.emit("key.stop"); run(1)
     T.equal(things[h].task ~= "wander", true); T.equal(things[other].task, "wander")

@@ -70,6 +70,9 @@ Native.call = function(name, _, ...)
     elseif name == "VEHICLE::SET_VEHICLE_ENGINE_ON" then o.engine = a[2]
     elseif name == "VEHICLE::BRING_VEHICLE_TO_HALT" then if not o.rolls then o.halt = true end
     elseif name == "VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT" then o.halt = nil
+    elseif name == "PATH::GET_POSITION_BY_SIDE_OF_ROAD" then
+        buffer.writef32(a[5], 0, 3.5); buffer.writef32(a[5], 4, a[2])
+        return true, true
     elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then things[a[2]].goal = a[4]
     elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then things[a[2]].goal, things[a[2]].top = nil, 12
     elseif name == "TASK::TASK_VEHICLE_MISSION" or name == "TASK::TASK_VEHICLE_MISSION_PED_TARGET" then

@@ -2,6 +2,7 @@
 -- Where a car that is pulled over goes to stand, with a stand-in for the road: along y, with one crossing and one light.
 local T = require("vise_test")
 local Native = require("lfr/world/native")
+local Nearby = require("lfr/world/nearby")
 local Driving = require("lfr/stop/driving")
 local Roadside = require("lfr/stop/roadside")
 
@@ -20,7 +21,12 @@ Native.exists = function() return true end
 Native.is_dead = function() return false end
 Native.model = function(h) return if h == CAR then "0xE" else "0xD" end
 Native.driver = function() return DRIVER end
-Native.position = function() return car.x, car.y, 0 end
+local others = {}
+Nearby.vehicles = function() local l = { CAR } for h in others do table.insert(l, h) end return l end
+Native.position = function(h)
+    if others[h] then return others[h][1], others[h][2], 0 end
+    return car.x, car.y, 0
+end
 Native.let_go = function() end
 Native.call = function(name, _, ...)
     local a = { ... }
@@ -31,11 +37,11 @@ Native.call = function(name, _, ...)
     elseif name == "VEHICLE::IS_VEHICLE_STOPPED_AT_TRAFFIC_LIGHTS" then
         return true, street.red ~= nil and car.y <= street.red and car.y >= street.red - 3
     elseif name == "PATH::GET_VEHICLE_NODE_PROPERTIES" then
-        buffer.writeu32(a[5], 0, if street.crossing and math.abs(a[2] - street.crossing) < 10 then 0x82 else 0x02)
+        buffer.writeu32(a[5], 0, if street.everywhere or street.crossing and math.abs(a[2] - street.crossing) < 10 then 0x82 else 0x02)
         return true, true
     elseif name == "PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING" then
         if street.heading == nil then return true, false end
-        buffer.writef32(a[4], 0, a[1]); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[5], 0, street.heading(a[1], a[2]))
+        buffer.writef32(a[4], 0, street.middle or a[1]); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[5], 0, street.heading(a[1], a[2]))
         return true, true
     elseif name == "PATH::GET_POSITION_BY_SIDE_OF_ROAD" then
         if street.side == nil then return true, false end
@@ -50,7 +56,7 @@ Native.call = function(name, _, ...)
 end
 
 local function world(v, s)
-    table.clear(calls); table.clear(refuse)
+    table.clear(calls); table.clear(refuse); table.clear(others)
     street = s
     car = { x = 0, y = 15, fx = 0, fy = 1, v = v, top = v, engine = true }
 end
@@ -120,22 +126,52 @@ T.test("a car that turns gets no place until it is on the road, and a bend is fo
     T.equal(count(GO), 0)
     car.fx, car.fy = 0, 1; run(t, 1); T.equal(count(GO), 1)
     world(4, { heading = function(_, y) return math.clamp((y - 15) * 0.03, 0, 1.5) end }) -- to the left
-    Driving.take(CAR, DRIVER)
-    T.truthy(car.goal.x < 1, "not straight on, into the hedge")
+    T.truthy(Roadside.look(CAR, 0, 15, 0, 0, 1, 12).x < 1, "not straight on, into the hedge")
 end)
 
-T.test("a side of the road that is the other one, or far off, is not taken", function()
+T.test("a side of the road that is the other one, or far off, is not taken: it drives on, and in the end a guess will do", function()
     for _, side in { -4, 20 } do
         world(5, { side = side })
         T.equal(Roadside.look(CAR, 0, 15, 0, 0, 1, 12).known, false)
-        Driving.take(CAR, DRIVER); T.near(car.goal.x, 2.5, 0.01)
+        local t = Driving.take(CAR, DRIVER); T.equal(count(GO), 0)
+        run(t, 7); T.equal(count(GO), 0)
+        run(t, 2); T.equal(count(GO), 1); T.near(car.goal.x, 2.5, 0.01)
     end
 end)
 
+T.test("the side of the oncoming traffic is not taken, also when the car is on its lane", function()
+    local function along() return 0 end
+    world(5, { side = 2, heading = along, middle = 6 }) -- the middle is 6 m right of the car, and 2 is left of it
+    T.equal(Roadside.look(CAR, 0, 15, 0, 0, 1, 12).known, false)
+    world(5, { side = 11, heading = along, middle = 6 })
+    local spot = Roadside.look(CAR, 0, 15, 0, 0, 1, 12)
+    T.equal(spot.known, true); T.near(spot.x, 11, 0.01)
+end)
+
+T.test("a place where another car stands is left out", function()
+    world(5, { side = 4 })
+    others[T.handle(9)] = { 4, 31 }
+    T.truthy(Roadside.look(CAR, 0, 15, 0, 0, 1, 12).y > 35)
+end)
+
+T.test("late but on its way, or held up in the traffic: it gets there, and is not braked in the lane", function()
+    world(5, { side = 4 })
+    local t = Driving.take(CAR, DRIVER)
+    car.stuck = true; T.equal(run(t, 14), nil)
+    car.stuck = false; T.equal(run(t, 10), "parked"); T.near(car.x, 4, 0.8); T.equal(count(HALT), 0)
+    world(5, { side = 4 }); t = Driving.take(CAR, DRIVER)
+    car.stuck = true; local r, s = run(t, 40); T.equal(r, "parked"); T.truthy(s < 27) -- for ever: there
+end)
+
+T.test("a road that only seems to run across, on a bridge above, does not keep a car from stopping", function()
+    world(5, { side = 3, heading = function() return math.pi / 2 end })
+    T.equal(run(Driving.take(CAR, DRIVER), 15), "parked"); T.near(car.x, 3, 0.8); T.equal(count(HALT), 0)
+end)
+
 T.test("braked for good only where it found nothing, and never in the crossing", function()
-    world(5, { heading = function() return math.pi / 2 end }) -- every road runs across
-    local r, s = run(Driving.take(CAR, DRIVER), 40)
-    T.equal(r, "parked"); T.truthy(s > 19 and s < 25); T.equal(count(HALT), 1)
+    world(5, { everywhere = true })
+    local r, s = run(Driving.take(CAR, DRIVER), 60)
+    T.equal(r, "parked"); T.truthy(s > 30 and s < 50); T.equal(count(HALT), 1)
     -- it did not get to its place in time and is in a crossing by now: on, and stand behind it
     world(5, { side = 3 })
     local t = Driving.take(CAR, DRIVER)

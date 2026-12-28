@@ -18,6 +18,11 @@ function Outside.begin(taken: Driving.Taken): Outside
     return { taken = taken, stands = false, time = 0, warped = false }
 end
 
+-- Knocked out of the seat, by another car for one: they are out already.
+function Outside.fallen(taken: Driving.Taken): Outside
+    return { taken = taken, stands = false, time = 0, warped = false }
+end
+
 -- Every tick while the driver is there. "stands" once they are out, "stuck" when they cannot be got out.
 function Outside.tick(o: Outside, dt: number): string?
     if o.stands then

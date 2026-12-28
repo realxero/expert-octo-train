@@ -1,6 +1,7 @@
 --!strict
 -- The uniform of your department, on your own body. The clothes come from one of its officers: someone nearby, or one
--- who is made for a moment behind you and never seen. Off duty you get your own clothes back.
+-- who is made for a moment behind you and never seen. Off duty you get your own clothes back. The game brings you back
+-- without any clothes after a death in uniform, so the uniform is kept and put on again.
 local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
@@ -18,6 +19,7 @@ local OFFICER_S = 8 -- how long the game may take to make one
 local DRESSED_S = 1 -- a new officer stands there without clothes for a moment
 local LOAD_S = 6
 local RETRY_S = 5 -- own clothes that did not come back are tried again
+local WATCH_S, WATCH_EVERY_S = 30, 2 -- the way back from a death takes long, and when the clothes go is not known
 local NO_ITEM = "0x0000000000000000"
 
 local duty, kit = State.now.duty, State.now.kit
@@ -37,6 +39,8 @@ type Job = {
 local job: Job? = nil
 local tried_for: string? = nil -- one try per shift and person, a failure must not repeat for the whole shift
 local retry = 0.0
+local died = false -- in uniform, and not back yet
+local watch = 0.0 -- how much longer to look whether the clothes are still on
 
 -- outfit collections --------------------------------------------------------------------------------------------------
 
@@ -147,6 +151,22 @@ local function compose(me: string, officer: string): number?
     return mine
 end
 
+-- Without a top or without trousers.
+local function is_bare(ped: string): boolean
+    local look = look_of(ped)
+    if look == nil then
+        return false
+    end
+    local tops, legs = take_out(look, Tags.tops), take_out(look, Tags.legs)
+    release(look)
+    return #tops == 0 or #legs == 0
+end
+
+local function forget_uniform()
+    release(kit.uniform_look)
+    kit.uniform_look, died, watch = nil, false, 0
+end
+
 -- the job -------------------------------------------------------------------------------------------------------------
 
 -- Ends the job. The look goes too, unless it is your own clothes that did not make it back on: those stay for a retry.
@@ -159,10 +179,12 @@ local function finish(keep_look: boolean)
     if j.ours and j.officer ~= nil then
         Native.delete(j.officer)
     end
-    if not keep_look then
+    if not keep_look and j.look ~= kit.uniform_look then
         release(j.look)
     end
 end
+
+local change_back: () -> ()
 
 local function failed(why: string)
     Log.info("uniform: " .. why)
@@ -170,11 +192,12 @@ local function failed(why: string)
     finish(own)
     if own then
         return
+    elseif kit.dressed ~= nil then -- the uniform did not go on again after a death: own clothes, then a new uniform
+        change_back()
+        return
     end
-    if kit.dressed == nil then
-        release(kit.own_look)
-        kit.own_look = nil
-    end
+    release(kit.own_look)
+    kit.own_look = nil
     Events.emit("notice", { topic = "uniform", id = "uniform.failed" })
 end
 
@@ -232,11 +255,12 @@ local function wear(me: string)
     end
 end
 
-local function change_back()
+function change_back()
     tried_for, retry = nil, RETRY_S
     if job ~= nil and not job.own then
         finish(false)
     end
+    forget_uniform()
     local ped, own = kit.dressed, kit.own_look
     if ped == nil or own == nil or not Native.exists(ped) then
         release(own)
@@ -290,7 +314,7 @@ local function step_load(j: Job, dt: number)
         kit.dressed, kit.own_look = nil, nil
         Log.info("uniform: own clothes back on")
     else
-        kit.dressed = j.ped
+        kit.dressed, kit.uniform_look = j.ped, j.look
         Log.info("uniform: on, " .. tostring(duty.agency))
     end
     finish(false)
@@ -298,6 +322,33 @@ end
 
 local function wanted(): boolean
     return duty.on and Settings.get("uniform") and not kit.changing and kit.body == nil
+end
+
+-- After a death in uniform: puts it on again as soon as you are back, and watches for a while.
+local function step_return(me: string, dt: number)
+    local look = kit.uniform_look
+    if look == nil or job ~= nil or not wanted() then
+        return
+    end
+    local again = false
+    if died then
+        if kit.dressed ~= nil and not Native.exists(kit.dressed) then
+            kit.dressed = me -- the game made you anew
+        end
+        died, again, watch = false, true, WATCH_S
+    elseif watch > 0 then
+        local before = watch
+        watch -= dt
+        again = math.floor(before / WATCH_EVERY_S) ~= math.floor(watch / WATCH_EVERY_S) and kit.dressed == me
+            and is_bare(me)
+    end
+    if again and kit.dressed == me then
+        Log.info("uniform: back after a death, bare " .. tostring(is_bare(me)) .. ", on again")
+        local j: Job = { step = "load", ped = me, model = nil, officer = nil, ours = false, known = {}, waited = 0,
+            look = look, request = nil, own = false }
+        job = j
+        put_on(j, look)
+    end
 end
 
 function Uniform.start()
@@ -315,9 +366,13 @@ end
 
 function Uniform.tick(dt: number)
     local me = State.now.player.ped
-    if me == nil or not State.now.player.visible then
+    if me ~= nil and me == kit.dressed and Native.is_dead(me) then
+        died = kit.uniform_look ~= nil
+        return
+    elseif me == nil or not State.now.player.visible then
         return
     end
+    step_return(me, dt)
     local j = job
     if j == nil then
         if not wanted() then
@@ -336,6 +391,7 @@ function Uniform.tick(dt: number)
             release(kit.own_look)
         end
         finish(false)
+        forget_uniform()
         kit.dressed, kit.own_look = nil, nil
     elseif j.step == "officer" then
         step_officer(j, dt)

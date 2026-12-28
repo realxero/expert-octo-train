@@ -25,6 +25,9 @@ local LATE_S, NEAR_M = 25, 6 -- who is not there in time gets so long while they
 local STRAIGHT = 0.995 -- cosine, from one look to the next
 local STILL_MPS = 1.0
 local LOCK_S = 1.5
+local WAIT, FOR_GOOD = 1, -1 -- what a driver does at the wheel, and for how long. From viDuty (GPL-3.0)
+local STEERING = 0x74D5E091 -- the name of that input, read by VISE
+local WATCH_S = 4 -- so long the log looks at the steering after that
 local ROLL_S, ROLL_TRIES, ROLLING_MPS = 2.5, 4, 2.0
 
 -- x, y: where it was when it got the order. spot: where it is to stand.
@@ -32,6 +35,9 @@ type Pull = { x: number, y: number, fx: number, fy: number, spot: Roadside.Spot,
 -- It drives on until there is a place. rolls, red: for how long already.
 -- fx, fy: where it pointed at the last look. why: what was in the way then.
 type Seek = { look: number, rolls: number, red: number, fx: number, fy: number, why: string }
+
+-- How far the driver steered since they were told to wait, for the log.
+type Wheel = { time: number, low: number, high: number }
 
 export type Taken = {
     car: string,
@@ -46,6 +52,8 @@ export type Taken = {
     steered: boolean, -- the driver took the order to drive to the side
     braked: boolean,
     timer: number,
+    waits: boolean, -- the driver was told to do nothing
+    wheel: Wheel?,
     window: boolean, -- the driver's window is down
     left: boolean, -- the car alone went back to the game: it is not ours any more
     who: string, -- whom it was taken for: "stop" or "yield"
@@ -101,6 +109,42 @@ function Driving.handbrake(car: string, on: boolean)
     Native.call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", car, on)
 end
 
+-- Without this they still have the order to drive, and turn the wheel of a car that stands.
+local function settle(t: Taken)
+    if t.waits or not driver_ok(t) or Native.driver(t.car) ~= t.driver then
+        return
+    end
+    t.waits = Native.call("TASK::TASK_VEHICLE_TEMP_ACTION", "h,h,i32,i32->", t.driver, t.car, WAIT, FOR_GOOD)
+    t.wheel = if t.waits then { time = 0, low = math.huge, high = -math.huge } else nil
+    Log.info("stop: driver told to wait at the wheel: " .. tostring(t.waits))
+end
+
+-- Reads the steering for the log. Only with the driver in the seat: some cars without one have no controls to read.
+local function watch_wheel(t: Taken, dt: number)
+    local w = t.wheel
+    if w == nil then
+        return
+    elseif not car_ok(t) or Native.driver(t.car) ~= t.driver then
+        t.wheel = nil
+        return
+    end
+    w.time += dt
+    local out = buffer.create(16)
+    local ok, there = Native.call("VEHICLE::_TRY_GET_VEHICLE_CONTROL_INPUT_VALUE", "h,u64,buf->b", t.car, STEERING, out)
+    if not ok or there ~= true then
+        t.wheel = nil
+        return
+    end
+    local v = buffer.readf32(out, 0)
+    if w.time > 1 then -- they may still straighten it
+        w.low, w.high = math.min(w.low, v), math.max(w.high, v)
+    end
+    if w.time >= WATCH_S then
+        t.wheel = nil
+        Log.info(string.format("stop: steering between %.2f and %.2f while it stands", w.low, w.high))
+    end
+end
+
 -- Not SET_VEHICLE_UNDRIVEABLE: the driver would get out and walk off.
 local function lock(car: string)
     Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", car, false, true, true)
@@ -110,6 +154,7 @@ end
 -- It stands, for good.
 function Driving.lock(t: Taken)
     lock(t.car)
+    settle(t)
 end
 
 -- Runs from you as fast as mps. Mission 8, its driving style and that it is given your car, or you on foot, are from Florinida
@@ -117,7 +162,7 @@ end
 local ESCAPE, ESCAPE_STYLE = 8, 0x00100014
 
 function Driving.flee(t: Taken, me: string, mps: number): boolean
-    t.pull, t.seek, t.braked = nil, nil, false
+    t.pull, t.seek, t.braked, t.waits = nil, nil, false, false
     Driving.handbrake(t.car, false)
     Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
     Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
@@ -144,11 +189,13 @@ end
 
 -- Sends the driver to that point.
 function Driving.go(t: Taken, x: number, y: number, z: number, mps: number): boolean
+    t.waits = false
     return (Native.call("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->", t.driver, t.car, x, y, z,
         mps, 1, 0, OBEY_TRAFFIC, 2.5, 12.0))
 end
 
 local function wander(t: Taken, mps: number): boolean
+    t.waits = false
     return (Native.call("TASK::TASK_VEHICLE_DRIVE_WANDER", "h,h,f32,u32,b->", t.driver, t.car, mps, OBEY_TRAFFIC, false))
 end
 
@@ -197,7 +244,7 @@ function Driving.claim(car: string, driver: string, who: string): Taken?
         return nil
     end
     local t: Taken = { car = car, driver = driver, car_model = car_model, driver_model = driver_model, pull = nil,
-        seek = nil, again = false, stay = false, total = 0, steered = false, braked = false, timer = 0, window = false, left = false, who = who }
+        seek = nil, again = false, stay = false, total = 0, steered = false, braked = false, timer = 0, waits = false, wheel = nil, window = false, left = false, who = who }
     Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", car, true, true)
     Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", driver, true, true)
     obey(driver, true)
@@ -316,7 +363,7 @@ function Driving.pull_over(t: Taken, dt: number): string?
             end
         end
     end
-    lock(t.car)
+    Driving.lock(t)
     t.seek, t.timer = nil, 0
     return "parked"
 end
@@ -339,6 +386,7 @@ end
 
 -- Every tick while it stands: the driver would start the engine and leave.
 function Driving.hold(t: Taken, dt: number)
+    watch_wheel(t, dt)
     t.timer += dt
     if t.timer >= LOCK_S then
         t.timer = 0

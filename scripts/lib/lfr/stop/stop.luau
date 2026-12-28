@@ -24,6 +24,7 @@ local Checks = require("lfr/stop/checks")
 local Custody = require("lfr/stop/custody")
 local WalkIn = require("lfr/stop/walk_in")
 local Driving = require("lfr/stop/driving")
+local Gaze = require("lfr/stop/gaze")
 local Hands = require("lfr/stop/hands")
 local Known = require("lfr/stop/known")
 local Outside = require("lfr/stop/outside")
@@ -115,6 +116,7 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
     end
     now = nil -- first, so that nothing below can end it twice
     State.now.stop.driver, State.now.stop.chase = nil, nil
+    Gaze.drop()
     if s.chase ~= nil then
         Chase.close(s.chase, if why == "chase.called_off" then "called_off" elseif not duty.on then "off_duty" else "stop_complete")
     end
@@ -242,6 +244,7 @@ local function arrest(charges: { string })
     end
     Prompt.drop(s.prompt)
     Hands.drop()
+    Gaze.drop()
     local k = s.case.checks
     local c = Custody.begin(s.taken, who_is(s), charges, if k ~= nil and Checks.can_search_prisoner(k)
         then function() Talk.search_prisoner(s.case, charges) end else nil,
@@ -545,6 +548,7 @@ local function runs(s: Current, ch: Chase.Chase, mode: string)
     Acting.stop()
     State.now.stop.acting = false
     Hands.drop()
+    Gaze.drop()
     s.outside, s.case.out = nil, false
     if s.custody ~= nil then
         Custody.hold(s.custody)
@@ -750,7 +754,9 @@ function Stop.tick(dt: number)
                 Chase.moment(s.chase, "approach")
             end
             look_at_gun(s, me, far, dt)
-            if not gets_out(s, dt) then
+            local moving = gets_out(s, dt)
+            Gaze.tick(s.taken.driver, me, far, not moving and not Acting.is_on(), dt)
+            if not moving then
                 offer_talk(s, me, far, dt)
             end
         end

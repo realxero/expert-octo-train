@@ -15,9 +15,15 @@ local on, heard, moved, stopped, no_sound, dumb = {}, {}, {}, 0, false, false
 Native.exists = function(h) return at[h] ~= nil end
 Native.is_dead = function(h) return dead[h] == true end
 Native.position = function(h) if at[h] == nil then return nil, nil, nil end return at[h], 0, 0 end
-Native.call = function(name, _, h)
+local face = { there = true, loaded = true, held = 0, moves = {} }
+Native.call = function(name, _, h, clip)
     if name == "PED::IS_PED_MALE" then if dumb then return false, nil end return true, not women[h]
-    elseif string.find(name, "CAMERA::") then return true, 100, 200, 3 end
+    elseif string.find(name, "CAMERA::") then return true, 100, 200, 3
+    elseif name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, face.there
+    elseif name == "STREAMING::REQUEST_ANIM_DICT" then face.held += 1
+    elseif name == "STREAMING::REMOVE_ANIM_DICT" then face.held -= 1
+    elseif name == "STREAMING::HAS_ANIM_DICT_LOADED" then return true, face.loaded
+    elseif name == "PED::PLAY_FACIAL_ANIM" then table.insert(face.moves, { ped = h, clip = clip }) end
     return true, nil
 end
 Voice.audio = {
@@ -53,6 +59,8 @@ local function fresh()
     at = { [ME] = 1, [HIM] = 2, [HER] = 3, [OTHER] = 4 }
     women[HER] = true
     stopped, no_sound, dumb = 0, false, false
+    face.there, face.loaded = true, true
+    table.clear(face.moves)
     State.now.stop.driver, State.now.call.with = HIM, nil
     off_duty() on_duty()
     table.clear(words)
@@ -239,4 +247,40 @@ T.test("voice: a sound that never ends is given up, and one that never plays sto
     T.equal(say("Driver: Hi."), nil)
     off_duty() on_duty()
     T.truthy(say("Driver: Hi."))
+end)
+
+local LONG, SHORT = vise.joaat("gm_talking_01_m"), vise.joaat("gm_talking_03_m")
+local function lasts(i, ms) answer(string.format("%s 1 1 %016x.wav %d", asked[i].id, i * 16 + 1, ms)) end
+
+T.test("voice: the mouth moves while somebody is heard, as long as the voice, and only theirs", function()
+    fresh()
+    say("You: Hello.\nDriver: A long story.")
+    run(1)
+    T.equal(#face.moves, 0) -- not heard yet
+    lasts(1, 2000) run(1)
+    T.equal(#face.moves, 0) -- that is you
+    on[1] = nil lasts(2, 5400) run(0.6)
+    T.equal(#face.moves, 1) T.equal(face.moves[1].ped, HIM) T.equal(face.moves[1].clip, LONG)
+    run(3)
+    T.equal(#face.moves, 1) -- the first clip still plays
+    run(1)
+    T.equal(#face.moves, 2) T.equal(face.moves[2].clip, SHORT) -- what is left is short
+    on[2] = nil run(5)
+    T.equal(#face.moves, 2)
+end)
+
+T.test("voice: without the clips the voice is heard all the same, and what was loaded is given back", function()
+    fresh()
+    face.there = false
+    say("Driver: Hi.") made(1) run(0.5)
+    T.equal(#heard, 1) T.equal(#face.moves, 0) T.equal(face.held, 0)
+    fresh()
+    face.loaded = false
+    say("Driver: Hi.") made(1) run(0.2)
+    T.equal(#face.moves, 0) T.equal(face.held, 1)
+    face.loaded = true run(0.1)
+    T.equal(#face.moves, 1) -- as soon as they are there
+    on[1] = nil run(1)
+    off_duty()
+    T.equal(face.held, 0)
 end)

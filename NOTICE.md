@@ -76,6 +76,12 @@ Added with the chases:
 
 - how a driver flees by car and on foot, when they are told again (`stop/driving.luau`, `stop/chase.luau`) and how a unit of the backup chases a car (`backup/unit.luau`) follow Florinida FR by ItsMK1 and contributors (GPL-3.0), rewritten in Luau
 
+Added with the drivers' faces:
+
+- the order that keeps a stopped driver still at the wheel (`stop/driving.luau`) is from [viDuty](https://github.com/kunaiss/viDuty) by kunaiss (GPL-3.0)
+- how somebody is made to look at somebody, with its numbers (`world/faces.luau`), is from [ViceNET](https://github.com/trevaun23/ViceNET), Copyright (c) 2026 the ViceNet contributors (MIT)
+- how a face moves while our own voice plays (`world/faces.luau`) is from [Leonida Voices](https://github.com/ssyst3mfr/leonida-voices) (GPL-3.0), rewritten in Luau; the names and lengths of the talking clips are from [vi-data](https://github.com/ragetools/vi-data) by ragetools
+
 The siren recordings that VIbrant ships are not included, see `scripts/lfr/sirens/README.md`.
 
 Some station positions are from the GTA VI Landmarks Data by [gtadb.org](https://map.gtadb.org) and contributors (CC BY 4.0), by way of Kerosene.

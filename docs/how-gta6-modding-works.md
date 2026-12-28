@@ -128,6 +128,13 @@ not written.
 - A crash at `0x62569D` while people react to a shot: one of them has no settings (`0x04EF6280` gives nothing) and the game reads
   them all the same. The plugin catches that. (seen once, 2026-12-24)
 
+- A driver whose car was stopped by the brakes keeps the order to drive and goes on turning the wheel. (video, 2026-12-28) viDuty gives
+  them `TASK_VEHICLE_TEMP_ACTION(driver, car, 1, -1)`; ours not yet seen. `stop/driving` logs how far they still steer.
+- `TASK_LOOK_AT_ENTITY(who, at, ms, false, 2)` turns a head, also of people who sit. (claimed, ViceNET; ours, in a car, not yet seen)
+- `PLAY_FACIAL_ANIM(who, clip, dictionary)` moves a face without a word from the game. (Leonida Voices; ours not yet seen) The dictionary
+  `face@face_human@gen_male@moods@layering` has three talking mouths, `gm_talking_01_m` to `03_m`, 3.75, 3 and 1.33 s. (read, vi-data)
+  There is no function to give the game lip movement for a sound of ours.
+
 ## The game's program
 
 - `game_scarlett_master.exe` in the game's folder is not encrypted. An address from a crash report can be looked up in it, which

@@ -12,6 +12,7 @@ local Settings = require("lfr/core/settings")
 local Text = require("lfr/core/text")
 local Cast = require("lfr/data/voices")
 local Ears = require("lfr/world/ears")
+local Faces = require("lfr/world/faces")
 local Native = require("lfr/world/native")
 
 local t = Text.t
@@ -130,6 +131,9 @@ local function say(part: string): Spoken?
         Log.info("voice: " .. role .. " only read, " .. (if full then "too many lines wait" else "nobody there to say it"))
         return nil
     end
+    if role == "person" then
+        Faces.prepare()
+    end
     count += 1
     local id = session .. "-" .. count
     local token: Spoken = { over = false, spoken = false }
@@ -217,6 +221,7 @@ local function look_after_helper(dt: number)
     elseif not want and wanted and (#waiting == 0 or not Settings.get("voices")) then -- after dispatch said goodbye
         hush()
         wanted, ready = false, false
+        Faces.drop()
         vise.events.emit(ASK, "stop")
     end
     if not wanted or ready or given_up then
@@ -264,6 +269,9 @@ local function speak(dt: number)
     if playing ~= nil then
         if Voice.audio.playing(playing) and left > -LOST_S and x ~= nil then
             Voice.audio.move(playing, x, y, z)
+            if line.role == "person" and line.ped ~= nil then
+                Faces.talk(line.ped, left, dt)
+            end
             return
         end
         Voice.audio.stop(playing)
@@ -298,6 +306,7 @@ local function speak(dt: number)
         return
     end
     playing, left, fails = id, piece.seconds, 0
+    Faces.begin()
     if not line.token.spoken then
         line.token.spoken = true
         Log.info(string.format("voice: %s heard after %.1f s, made in %.1f s", line.role, clock - line.asked,
@@ -311,8 +320,11 @@ function Voice.tick(dt: number)
     speak(dt)
 end
 
-function Voice.stop(_reason: string)
+function Voice.stop(reason: string)
     hush()
+    if reason ~= "shutdown" then
+        Faces.drop()
+    end
     if wanted then
         vise.events.emit(ASK, "stop")
     end

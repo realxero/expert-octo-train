@@ -1863,3 +1863,45 @@ T.test("lookup: the name of a prisoner whose papers you never asked for", functi
     key(); key(); run(6)
     T.equal(Lookup.holds(), nil)
 end)
+
+T.test("stop: a driver who stands is told once to wait, not to drive, and gets a new order when it goes on", function()
+    world(); key(); run(1)
+    T.equal(count("TASK::TASK_VEHICLE_TEMP_ACTION"), 0) -- it still drives to the side
+    run(14)
+    T.equal(count("TASK::TASK_VEHICLE_TEMP_ACTION", DRIVER), 1)
+    local order, on = 0, 0
+    for i, c in calls do
+        if c[1] == "TASK::TASK_VEHICLE_TEMP_ACTION" then order = i; T.equal(c[3], CAR); T.equal(c[4], 1); T.equal(c[5], -1) end
+    end
+    for i, c in calls do if i > order and string.find(c[1], "TASK_VEHICLE_DRIVE", 1, true) then on += 1 end end
+    T.equal(on, 0)
+    key(); run(6)
+    T.truthy(count("TASK::TASK_VEHICLE_DRIVE_WANDER") >= 1)
+    T.equal(count("TASK::TASK_VEHICLE_TEMP_ACTION"), 1)
+    clean()
+end)
+
+T.test("stop: the driver looks at you while you are near, and no longer when you walk off or it is over", function()
+    local LOOK, AWAY = "TASK::TASK_LOOK_AT_ENTITY", "TASK::TASK_CLEAR_LOOK_AT"
+    world(); key(); run(12)
+    T.equal(count(LOOK), 0) -- you are still in your car
+    walk_up()
+    T.equal(count(LOOK, DRIVER), 1)
+    for _, c in calls do if c[1] == LOOK then T.equal(c[3], ME) end end
+    run(5)
+    T.truthy(count(LOOK) >= 2 and count(LOOK) <= 4, "asked again before it ends, not all the time")
+    T.equal(count(AWAY), 0)
+    things[ME].x += 30; run(0.5)
+    T.equal(count(AWAY, DRIVER), 1)
+    local before = count(LOOK)
+    run(5)
+    T.equal(count(LOOK), before)
+    things[ME].x -= 30; run(0.5)
+    T.equal(count(LOOK), before + 1)
+    key(); run(1)
+    T.equal(count(AWAY), 2)
+    before = count(LOOK); run(5)
+    T.equal(count(LOOK), before)
+    world(); key(); run(12); walk_up(); things[CAR] = nil; things[DRIVER] = nil; run(1)
+    T.equal(count(AWAY), 0) -- nobody there to be asked
+end)

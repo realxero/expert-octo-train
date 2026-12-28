@@ -25,7 +25,7 @@ local made = 0
 
 local function reset()
     world = { x = 0, y = 0, z = 4, dead = false, car = nil, speed = 0, no_car = false, no_ped = false, busy = 0, no_road = false,
-        solid = true, wall = false, refuses_out = false, seen = false, loads = true, no_seat = false }
+        solid = true, wall = false, refuses_out = false, seen = false, loads = true, no_seat = false, coming = {}, coming_at = 0, vy = 0, swallows = 0 }
     things, blips, told, spoken, stages, orders = {}, {}, {}, {}, {}, 0
     -- your patrol car stands at the road, facing north
     things[MINE] = { kind = "car", x = 2, y = 5, z = 4, h = 0, model = "0x1", speed = 0 }
@@ -72,11 +72,27 @@ Native.call = function(name, _, ...)
     elseif name == "VISE::_CREATE_VEHICLE" or name == "VISE::_CREATE_PED" then
         if world.busy > 0 then world.busy -= 1 return true, 0 end
         local car = name == "VISE::_CREATE_VEHICLE"
+        if world.swallows > 0 and not car then world.swallows -= 1 return true, 1 end
         if not (if car then world.no_car else world.no_ped) then
             made += 1
-            things[T.handle(100 + made)] = { kind = if car then "car" else "ped", x = a[2], y = a[3], z = a[4], h = 0, model = a[1], speed = 0 }
+            local where = if world.late ~= nil then world.coming else things -- late: the game takes its time
+            if world.late ~= nil then world.coming_at = now.clock + world.late end
+            where[T.handle(100 + made)] = { kind = if car then "car" else "ped", x = a[2], y = a[3], z = a[4], h = 0, model = a[1], speed = 0 }
         end
         return true, 1
+    elseif name == "VEHICLE::GET_CLOSEST_VEHICLE" then
+        for h, o in things do
+            if o.kind == "car" and o.model == a[5] and (o.x - a[1]) ^ 2 + (o.y - a[2]) ^ 2 + (o.z - a[3]) ^ 2 <= a[4] ^ 2 then return true, h end
+        end
+        return true, nil
+    elseif name == "PED::GET_CLOSEST_PED" then
+        for h, o in things do
+            if o.kind == "ped" and o.car == nil and (o.x - a[1]) ^ 2 + (o.y - a[2]) ^ 2 + (o.z - a[3]) ^ 2 <= a[4] ^ 2 then
+                buffer.writestring(a[7], 0, h)
+                return true, true
+            end
+        end
+        return true, false
     elseif name == "PED::SET_PED_INTO_VEHICLE" then if not world.no_seat then o.car = a[2] end
     elseif name == "PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING" then -- one long road to the north, at x = 0
         if world.no_road then return true, false end
@@ -142,6 +158,11 @@ end
 local function run(s)
     for i = 1, math.ceil(s / STEP) do
         now.clock += STEP
+        world.y += world.vy * STEP
+        if world.coming_at <= now.clock then
+            for h, o in world.coming do things[h] = o end
+            table.clear(world.coming)
+        end
         move()
         Driving.tick(STEP)
         Backup.tick(STEP)
@@ -300,6 +321,31 @@ T.test("backup: the game is slow, or does not make one", function()
         T.equal(#units("car"), 0); T.equal(#units("ped"), 0)
         clean()
     end
+end)
+
+T.test("backup: comes while you drive fast, though the game takes its time to make it", function()
+    for _, late in { 0.5, 1.5, 2.5, 4 } do
+        fresh()
+        world.car, world.speed, world.vy, world.late = MINE, 25, 25, late
+        Backup.request()
+        run_until(function() return now.backup.stage == "en_route" end, 40)
+        local car = units("car")
+        T.equal(#car, 1); T.equal(#units("ped"), 1)
+        T.truthy(math.sqrt((car[1].o.x - world.x) ^ 2 + (car[1].o.y - world.y) ^ 2) >= 45) -- not put down next to you
+    end
+end)
+
+T.test("backup: asks again when the game loses the officer, and gives up after three times", function()
+    fresh()
+    world.swallows = 2
+    Backup.request()
+    run_until(stage("en_route"), 40)
+    fresh()
+    world.swallows = 3
+    Backup.request()
+    run(40)
+    T.equal(#units("car"), 0)
+    clean()
 end)
 
 T.test("backup: in sight only when there is no other place", function()

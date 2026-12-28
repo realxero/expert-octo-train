@@ -5,6 +5,8 @@
 --
 -- The game does not say what it made: a car and a person can only be found in its lists of what is around you, which end at
 -- about 50 m. So both are made in the air over you, as the patrol car is (duty/car), and put on the road once they are complete.
+-- In a chase you are out of that reach before they come (seen in game, 2026-12-28). So they are made ahead of you then, a
+-- they are also looked for where they were made, as VISE does it itself, and the game is asked up to three times.
 local Types = require("lfr/core/types")
 local Log = require("lfr/core/log")
 local Driving = require("lfr/stop/driving")
@@ -18,11 +20,19 @@ local Maker = {}
 
 local OVER_M, ASIDE_M = 25, 14 -- aside: your own new patrol car is made straight over you
 local FOUND_M, HEIGHT_M = 10, 50
-local LOAD_S, MAKE_S, FIND_S, FIT_MAX_S = 10, 6, 6, 25
+local LOAD_S, MAKE_S, FIND_S, FIT_MAX_S = 10, 6, 4, 25
+local MAX_ASKED = 3 -- for the car, and again for the officer
+local AHEAD_S, AHEAD_M, CLIMB = 1.5, 30, 0.2 -- so far ahead of you, by your speed, and higher by this much of it
+local ANY_CAR = 71 -- as VISE asks for a car it just made
+local BELOW_M, AROUND_M = 10, 20 -- where they are looked for, as they fall
+local CLEAR_M = 60 -- it is not put down closer to you than this
+local MAX_SEARCHES = 3
 local SEAT_AGAIN_S, SEAT_S = 0.5, 4
 local LAND_S = 5 -- for the ground to be there
 local MAX_LANDINGS = 3
 local ABOVE_M = 3
+
+type Point = { x: number, y: number, z: number }
 
 export type Maker = {
     step: string,
@@ -33,14 +43,20 @@ export type Maker = {
     ped: string?,
     fit: Fitting.Fit?,
     known: { [string]: boolean },
-    at: { x: number, y: number, z: number },
+    asked: number, -- how often the game was asked for the one it makes now
+    spots: { Point }, -- where the ones it was asked for should be
+    last: Point?, -- where you were a tick ago
+    vx: number, vy: number, -- how fast you are
+    searches: number,
+    passed: boolean, -- you came close to a place it could start from
+    at: Point,
     again: number,
     search: Roads.Search?,
     landing: number, -- in search.found
     why: string?, -- it failed
 }
 
-local ground, normal = buffer.create(16), buffer.create(32)
+local ground, normal, closest = buffer.create(16), buffer.create(32), buffer.create(16)
 
 local function plain(model: string): string
     return "0x" .. string.upper(string.sub(model, 3))
@@ -50,6 +66,7 @@ function Maker.new(choice: Types.Choice, officer: string): Maker
     Native.call("STREAMING::REQUEST_MODEL", "u64->", choice.model)
     Native.call("STREAMING::REQUEST_MODEL", "u64->", officer)
     return { step = "load", time = 0, choice = choice, officer = officer, car = nil, ped = nil, fit = nil, known = {},
+        asked = 0, spots = {}, last = nil, vx = 0, vy = 0, searches = 0, passed = false,
         at = { x = 0, y = 0, z = 0 }, again = 0, search = nil, landing = 1, why = nil }
 end
 
@@ -95,7 +112,9 @@ local function over(m: Maker, me: string): boolean
     if x == nil or y == nil or z == nil then
         return false
     end
-    m.at = { x = x + ASIDE_M, y = y, z = z + OVER_M }
+    local ahead = math.sqrt(m.vx * m.vx + m.vy * m.vy) * AHEAD_S
+    local s = if ahead > AHEAD_M then AHEAD_S * AHEAD_M / ahead else AHEAD_S
+    m.at = { x = x + ASIDE_M + m.vx * s, y = y + m.vy * s, z = z + OVER_M + math.min(ahead, AHEAD_M) * CLIMB }
     return true
 end
 
@@ -114,22 +133,63 @@ local function ask(m: Maker, me: string, native: string, model: string, list: { 
         fail(m, "the game refused to make " .. model)
         return false
     end
+    if taken == 1 then
+        m.asked += 1
+        table.insert(m.spots, m.at)
+    end
     return taken == 1 -- 0: it is busy, once more
 end
 
-local function find(m: Maker, model: string, list: { string }): string?
+-- The person closest to where one was made, however far away you are by now.
+local function person_at(p: Point): string?
+    buffer.fill(closest, 0, 0)
+    local ok, found = Native.call("PED::GET_CLOSEST_PED", "v3,f32,b,b,buf,b,b,b,b->b", p.x, p.y, p.z - BELOW_M, AROUND_M, true, true,
+        closest, false, false, false, false)
+    local h = buffer.readstring(closest, 0, 16)
+    return if ok and found == true and vise.native.handle_valid(h) and Native.exists(h) then h else nil
+end
+
+local function car_at(p: Point, model: string): string?
+    local ok, h = Native.call("VEHICLE::GET_CLOSEST_VEHICLE", "v3,f32,u64,i32->h", p.x, p.y, p.z - BELOW_M, AROUND_M, model, ANY_CAR)
+    return if ok and vise.native.handle_valid(h) and Native.exists(h) then h else nil
+end
+
+-- What is around you, and what is where they were made.
+local function there(m: Maker, me: string, people: boolean): { string }
+    local list = if people then Nearby.people(me) else Nearby.vehicles(me)
+    for _, p in m.spots do
+        local one = if people then person_at(p) else car_at(p, m.choice.model)
+        if one ~= nil and one ~= me and table.find(list, one) == nil then
+            table.insert(list, one)
+        end
+    end
+    return list
+end
+
+-- Of the ones it was asked for the first that is there. again: the step that asks once more.
+local function find(m: Maker, me: string, model: string, list: { string }, again: string): string?
     for _, h in list do
         if not m.known[h] and Native.model(h) == plain(model) then
             local x, y, z = Native.position(h)
-            if x ~= nil and y ~= nil and z ~= nil and (x - m.at.x) ^ 2 + (y - m.at.y) ^ 2 <= FOUND_M ^ 2
-                and math.abs(z - m.at.z) <= HEIGHT_M then
-                Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
-                return h
+            for _, p in m.spots do
+                if x ~= nil and y ~= nil and z ~= nil and (x - p.x) ^ 2 + (y - p.y) ^ 2 <= FOUND_M ^ 2 and math.abs(z - p.z) <= HEIGHT_M then
+                    Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
+                    m.asked, m.spots = 0, {}
+                    return h
+                end
             end
         end
     end
     if m.time > FIND_S then
-        fail(m, model .. " was asked for and did not come")
+        local x, y = Native.position(me)
+        local far = if x ~= nil and y ~= nil then math.sqrt((x - m.at.x) ^ 2 + (y - m.at.y) ^ 2) else 0
+        Log.info(string.format("backup: %s was loaded and asked for, but not found in %.0f s, try %d, you are %.0f m from there at %.0f m/s",
+            model, m.time, m.asked, far, math.sqrt(m.vx * m.vx + m.vy * m.vy)))
+        if m.asked >= MAX_ASKED then
+            fail(m, model .. " was asked for and did not come")
+        else
+            go(m, again)
+        end
     end
     return nil
 end
@@ -149,15 +209,31 @@ local function solid(car: string, spot: Roads.Spot): boolean
     return ok_g and hit == true and math.abs(buffer.readf32(ground, 0) - spot.z) <= ABOVE_M
 end
 
-local function land(m: Maker, car: string, ped: string): Driving.Taken?
+-- You may have driven on since the places were looked for.
+local function too_close(me: string, spot: Roads.Spot): boolean
+    local x, y = Native.position(me)
+    return x ~= nil and y ~= nil and (x - spot.x) ^ 2 + (y - spot.y) ^ 2 < CLEAR_M ^ 2
+end
+
+local function land(m: Maker, me: string, car: string, ped: string): Driving.Taken?
     local s = m.search
     local place = if s ~= nil then s.found[m.landing] else nil
     if place == nil or m.landing > MAX_LANDINGS then
-        fail(m, "no road for it")
+        if m.passed and m.searches < MAX_SEARCHES then
+            m.search, m.landing, m.passed = nil, 1, false
+            go(m, "road")
+        else
+            fail(m, "no road for it")
+        end
         return nil
     end
     local spot = place.spot
-    if m.again == 0 then
+    if too_close(me, spot) then
+        m.passed = true
+        m.landing += 1
+        go(m, "land")
+        return nil
+    elseif m.again == 0 then
         m.again = 1
         Native.place(car, spot.x, spot.y, spot.z + 0.5)
         Native.call("ENTITY::SET_ENTITY_HEADING", "h,f32->", car, spot.heading)
@@ -188,6 +264,14 @@ function Maker.tick(m: Maker, me: string, dt: number): Driving.Taken?
         return nil
     end
     m.time += dt
+    local px, py, pz = Native.position(me)
+    if px ~= nil and py ~= nil and pz ~= nil then
+        local l = m.last
+        if l ~= nil and dt > 0 then
+            m.vx, m.vy = (px - l.x) / dt, (py - l.y) / dt
+        end
+        m.last = { x = px, y = py, z = pz }
+    end
     local car, ped = m.car, m.ped
     if (car ~= nil and not Native.exists(car)) or (ped ~= nil and (not Native.exists(ped) or Native.is_dead(ped))) then
         fail(m, "it is gone again")
@@ -197,14 +281,15 @@ function Maker.tick(m: Maker, me: string, dt: number): Driving.Taken?
         if loaded(m.choice.model) and loaded(m.officer) then
             go(m, "car")
         elseif m.time > LOAD_S then
-            fail(m, "the models did not load")
+            fail(m, string.format("not loaded: car %s, officer %s", if loaded(m.choice.model) then "is" else m.choice.model,
+                if loaded(m.officer) then "is" else m.officer))
         end
     elseif m.step == "car" then
         if over(m, me) and ask(m, me, "VISE::_CREATE_VEHICLE", m.choice.model, Nearby.vehicles(me)) then
             go(m, "find_car")
         end
     elseif m.step == "find_car" then
-        local found = find(m, m.choice.model, Nearby.vehicles(me))
+        local found = find(m, me, m.choice.model, there(m, me, false), "car")
         if found ~= nil then
             m.car = found
             Native.freeze(found, true)
@@ -226,7 +311,7 @@ function Maker.tick(m: Maker, me: string, dt: number): Driving.Taken?
             end
         end
     elseif m.step == "find_crew" then
-        local found = find(m, m.officer, Nearby.people(me))
+        local found = find(m, me, m.officer, there(m, me, true), "crew")
         if found ~= nil then
             m.ped = found
             Native.call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", found, true) -- they can come unseen, see calls/people
@@ -254,12 +339,13 @@ function Maker.tick(m: Maker, me: string, dt: number): Driving.Taken?
             local x, y, z = Native.position(me)
             if x ~= nil and y ~= nil and z ~= nil then
                 m.search = Roads.search(x, y, z)
+                m.searches += 1
             end
         elseif Roads.step(s, me) then
             go(m, "land")
         end
     elseif m.step == "land" then
-        return land(m, car, ped)
+        return land(m, me, car, ped)
     end
     return nil
 end

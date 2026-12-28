@@ -121,6 +121,9 @@ Native.call = function(name, _, ...)
     elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then o.brake = a[2]
     elseif name == "VEHICLE::SET_VEHICLE_ENGINE_ON" then o.engine = a[2]
     elseif name == "VEHICLE::BRING_VEHICLE_TO_HALT" then o.halt = true
+    elseif name == "PATH::GET_POSITION_BY_SIDE_OF_ROAD" then
+        buffer.writef32(a[5], 0, 3.5); buffer.writef32(a[5], 4, a[2])
+        return true, true
     elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then things[a[2]].task = { x = a[3], y = a[4] }
     elseif name == "TASK::TASK_LEAVE_ANY_VEHICLE" then if not o.stuck then get_out(a[1]) end
     elseif name == "PED::_WARP_PED_OUT_OF_VEHICLE" then if not o.glued then get_out(a[1]) end
@@ -380,7 +383,7 @@ end)
 T.test("stop: the car goes to the right, stands, stays there, and drives on after the talk", function()
     world(); key(); run(8)
     T.equal(told, { "stop.pulling_over", "stop.parked" })
-    T.truthy(things[CAR].x > 1.5, "to the right")
+    T.truthy(things[CAR].x > 2, "to the right")
     T.equal(things[CAR].v, 0)
     T.equal(count("VEHICLE::SET_VEHICLE_UNDRIVEABLE"), 0)
     things[CAR].engine = true; run(2); T.equal(things[CAR].engine, false)
@@ -395,6 +398,16 @@ T.test("stop: the car goes to the right, stands, stays there, and drives on afte
     pick("Let the driver go")
     T.equal(#ended, 1); T.equal(ended[1].warned, true)
     run(4); T.truthy(things[CAR].v > 2); clean()
+end)
+
+T.test("stop: a driver knocked out of the seat is still stopped, one who is far off or dead is not", function()
+    world(); key(); run(20); walk_up(); prompt.press(); run(0.2); T.truthy(list)
+    get_out(DRIVER); run(1)
+    T.equal(list, nil); T.equal(#ended, 0); T.equal(told[#told], "stop.stepped_out"); T.truthy(prompt and not prompt.gone)
+    prompt.press(); run(0.2); pick("Let the driver go"); T.equal(#ended, 1); run(8); T.equal(things[CAR].driver, DRIVER); clean()
+    world(); key(); run(2); get_out(DRIVER); run(1) -- before it stood
+    T.equal(told[#told], "stop.stepped_out"); key(); run(8); clean()
+    world(); key(); run(20); get_out(DRIVER); things[DRIVER].x = 90; run(1); T.equal(told[#told], "stop.gone")
 end)
 
 T.test("talk: what you only see at the window is not given as the reason for the stop", function()
@@ -512,7 +525,7 @@ T.test("stop: backing out of the list keeps the stop, and TALK comes back", func
 end)
 
 T.test("stop: a driver who does not listen is braked, and one who cannot be braked is let go", function()
-    world(); things[CAR].stubborn = true; key(); run(22) -- braked, and asked once more to go to the side
+    world(); things[CAR].stubborn = true; key(); run(24) -- braked, and asked once more to go to the side
     T.equal(count("VEHICLE::BRING_VEHICLE_TO_HALT"), 1); T.truthy(table.find(told, "stop.parked"))
     key(); run(4)
     world(); things[CAR].stubborn = true

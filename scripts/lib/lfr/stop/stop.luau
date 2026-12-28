@@ -50,6 +50,7 @@ local ORDER_M = 15 -- they hear you shout, with your gun drawn
 local GUN = 4 -- the game's kinds of weapons: anything that shoots
 local CALM_S = 1.5 -- the gun is away this long before they lower their hands
 local LEFT_M, LEFT_S = 150, 8 -- you drove off without letting them go
+local KNOCKED_M = 15 -- a driver out of the seat this close to the car is still at the stop
 local CHECK_S = 0.25
 local MARK_S = 0.5
 local SURE_S = 6 -- to press the key a second time, which sets a prisoner free
@@ -480,6 +481,31 @@ local function gets_out(s: Current, dt: number): boolean
     return result == nil
 end
 
+local function parked(s: Current)
+    s.parked = true
+    CaseFile.parked(s.case)
+    Plates.again() -- for a car that was not all there yet
+    Events.emit("stop.stage", "parked")
+end
+
+-- The driver lies or stands next to the car without being told: somebody ran into them. The stop goes on as if they had
+-- stepped out.
+local function knocked_out(s: Current): boolean
+    if Native.vehicle(s.taken.driver) ~= nil or not Driving.near_car(s.taken, KNOCKED_M) then
+        return false
+    end
+    Log.info("stop: the driver was knocked out of the seat, it goes on")
+    Talk.close()
+    Acting.stop()
+    State.now.stop.acting = false
+    Prompt.drop(s.prompt)
+    if not s.parked then
+        parked(s)
+    end
+    s.at_gun, s.outside = false, Outside.fallen(s.taken)
+    return true
+end
+
 -- Is the car or the driver gone, or the driver where they should not be?
 local function lost(s: Current): boolean
     if s.runs ~= nil or s.resists then
@@ -488,7 +514,7 @@ local function lost(s: Current): boolean
         return Custody.lost(s.custody)
     end
     local why = Driving.lost(s.taken)
-    return why ~= nil and not (why == "out" and s.outside ~= nil)
+    return why ~= nil and not (why == "out" and (s.outside ~= nil or knocked_out(s)))
 end
 
 local function runs(s: Current, ch: Chase.Chase, mode: string)
@@ -711,10 +737,7 @@ function Stop.tick(dt: number)
     end
     local result = Driving.pull_over(s.taken, dt)
     if result == "parked" then
-        s.parked = true
-        CaseFile.parked(s.case)
-        Plates.again() -- for a car that was not all there yet
-        Events.emit("stop.stage", "parked")
+        parked(s)
         tell("stop.parked")
     elseif result == "failed" then
         finish("stop.failed")

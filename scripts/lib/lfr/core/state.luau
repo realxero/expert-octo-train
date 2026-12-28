@@ -16,7 +16,7 @@ local state: Types.State = {
     backup = { stage = nil, units = 0, officers = {} },
     computer = false,
     subtitles = false,
-    kit = { changing = false, body = nil, dressed = nil, own_look = nil, armed = nil, given = {}, car = nil, car_real = false, car_id = nil },
+    kit = { changing = false, body = nil, dressed = nil, own_look = nil, uniform_look = nil, armed = nil, given = {}, car = nil, car_real = false, car_id = nil },
 }
 
 local State = { now = state }
@@ -50,6 +50,7 @@ function State.restore(kept: any): boolean
         local mine = state.kit
         if type(kit.dressed) == "string" and type(kit.own_look) == "number" then
             mine.dressed, mine.own_look = kit.dressed, kit.own_look
+            mine.uniform_look = if type(kit.uniform_look) == "number" then kit.uniform_look else nil
         end
         if type(kit.armed) == "string" and type(kit.given) == "table" then
             mine.armed, mine.given = kit.armed, kit.given

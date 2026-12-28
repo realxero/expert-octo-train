@@ -52,6 +52,7 @@ export type State = {
         -- owner: duty/uniform
         dressed: string?, -- the ped who wears the uniform
         own_look: number?, -- outfit collection with their own clothes
+        uniform_look: number?, -- and one with the uniform on, to put it on again after a death
         -- owner: duty/gear
         armed: string?, -- the ped who got the weapons
         given: { number }, -- weapons handed out, not the ones they already had

@@ -5,9 +5,9 @@
 --
 -- The traffic stop (stop/stop) owns the one arrest there is and ends it; `release` gives everything back from any step.
 -- How the prisoner walks and is seated, and the numbers for it, are from Leonida First Responder, after Leonida Dispatch by
--- Fritix. The game's own way into a car frees both hands for the door (seen in game, 2026-12-27). So you open it for them
--- (stop/car_door), or it opens by itself when you already sit at the wheel. They climb in with their arms held back, and are put
--- in the seat when that fails. Putting them there, and the names of the doors, are from Florinida FR by ItsMK1. What the game
+-- Fritix. The game's own way into a car frees both hands for the door (seen in game, 2026-12-27). So you put them in yourself
+-- (stop/car_door), or it opens by itself when you already sit at the wheel. Then they climb in with their arms held back, and are
+-- put in the seat when that fails. Putting them there, and the names of the doors, are from Florinida FR by ItsMK1. What the game
 -- does with each call is written to the log.
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
@@ -15,12 +15,12 @@ local Log = require("lfr/core/log")
 local Text = require("lfr/core/text")
 local Places = require("lfr/duty/places")
 local Native = require("lfr/world/native")
+local Walking = require("lfr/world/walking")
 local Driving = require("lfr/stop/driving")
 local Prompt = require("lfr/stop/prompt")
 local Cuffing = require("lfr/stop/cuffing")
 local CarDoor = require("lfr/stop/car_door")
 local WalkIn = require("lfr/stop/walk_in")
-local Measure = require("lfr/stop/measure")
 
 local t = Text.t
 
@@ -77,7 +77,6 @@ export type Custody = {
     at_station: boolean,
     prompt: Prompt.Prompt,
     pair: Cuffing.Pair?, -- the animation of the cuffing
-    measure: Measure.Measure?, -- a test, see stop/measure
 }
 
 local shared = State.now.custody
@@ -140,7 +139,7 @@ end
 function Custody.begin(taken: Driving.Taken, name: string, charges: { string }): Custody
     local c: Custody = { taken = taken, name = name, charges = charges, step = "out", time = 0, check = 0, warped = false,
         cuffed = false, arms = false, again = false, task = 0, car = nil, seat = 1, spot = nil, open = nil, opened = nil, climbs = nil, put = nil,
-        hand = nil, used = nil, full = nil, at_station = false, prompt = Prompt.new(), pair = nil, measure = nil }
+        hand = nil, used = nil, full = nil, at_station = false, prompt = Prompt.new(), pair = nil }
     shared.on = true
     local ok = Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", taken.driver, 0, 0)
     Log.info("arrest: told to get out: " .. tostring(ok))
@@ -174,19 +173,6 @@ local function cuff(c: Custody, me: string)
     else
         put_cuffs(c)
     end
-end
-
--- The test from the F4 menu. False when this is not the moment.
-function Custody.begin_measure(c: Custody, me: string, far: number): boolean
-    if c.step ~= "follows" or far > WITH_M or Custody.lost(c) or Native.vehicle(me) ~= nil or Native.vehicle(c.taken.driver) ~= nil then
-        return false
-    end
-    c.measure = Measure.begin(me, c.taken.driver)
-    if c.measure ~= nil then
-        free_arms(c)
-        go(c, "measures")
-    end
-    return c.measure ~= nil
 end
 
 local function open_door(c: Custody, car: string)
@@ -235,7 +221,7 @@ local function booked(c: Custody): boolean
         return false
     end
     end_boarding(c)
-    if WalkIn.begin(ped, c.taken.driver_model, car or c.used) then
+    if WalkIn.begin(ped, c.taken.driver_model) then
         c.walks_in = true
     else
         Native.delete(ped) -- ours since the stop began
@@ -290,7 +276,7 @@ local function board(c: Custody, car: string)
     go(c, "boards")
     local spot = beside(car, SEATS[c.seat])
     c.spot = spot
-    CarDoor.walk_to(c.taken.driver, car, spot.x, spot.y, 1.5)
+    Walking.to_side(c.taken.driver, car, spot.x, spot.y, 1.5)
     hold_arms(c)
 end
 
@@ -407,6 +393,9 @@ local function boards(c: Custody, me: string): boolean
         Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, -1) -- not on to the door
         return false
     end
+    if hand ~= nil and CarDoor.busy(hand) then
+        return false
+    end
     if Native.in_seat(car, SEATS[c.seat]) == ped then
         Log.info(string.format("arrest: in seat %d after %.0f s", SEATS[c.seat], c.time))
         go(c, "aboard")
@@ -450,10 +439,11 @@ end
 -- Every tick while you put them in the car yourself.
 local function by_hand(c: Custody, hand: CarDoor.CarDoor, me: string, dt: number)
     local result = CarDoor.tick(hand, me, dt)
-    c.open = hand.door -- the one that really opened
     if result == "off" or not Native.exists(hand.car) then
         go(c, "follows")
         Native.call("TASK::TASK_STAND_STILL", "h,i32->", c.taken.driver, -1)
+    elseif result == "plays" then
+        free_arms(c) -- the clips have them behind their back
     elseif result == "ready" then
         climb(c, hand.car)
     end
@@ -480,13 +470,6 @@ function Custody.tick(c: Custody, me: string, far: number, dt: number): string?
     c.time += dt
     if c.step == "cuffing" then
         if c.pair == nil or Cuffing.tick(c.pair, me, dt) then
-            put_cuffs(c)
-        end
-        return nil
-    end
-    if c.step == "measures" then
-        if c.measure == nil or Measure.tick(c.measure, me, dt) then
-            c.measure = nil
             put_cuffs(c)
         end
         return nil
@@ -558,10 +541,6 @@ function Custody.cancel(c: Custody)
     Cuffing.drop_arms()
     if c.pair ~= nil then
         Cuffing.stop(c.pair)
-    end
-    if c.measure ~= nil then
-        Measure.stop(c.measure)
-        c.measure = nil
     end
 end
 

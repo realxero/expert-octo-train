@@ -33,7 +33,7 @@ local CHECK_S = 0.2
 local SEE_M, SIGN_M = 250, 40
 local BLIND_M = 60 -- the game does not say whether you see them: this close you do
 local TOP_SHARE, TOP_MIN, TOP_MAX, TOP_USUAL = 0.75, 22, 36, 30 -- of what the car can do, in m/s
-local DRIVE_AGAIN_S, RUN_AGAIN_S, HALT_AGAIN_S, OUT_AGAIN_S = 4, 3.5, 2.5, 3
+local DRIVE_AGAIN_S, RUN_AGAIN_S, HALT_AGAIN_S, OUT_AGAIN_S = 2, 3.5, 2.5, 3
 local STUCK_MPS, STILL_MPS, RUNS_MPS = 2, 1, 2
 local FLEE_STYLE = 18
 local GRAB_M, FALLEN_M, HELP_M = 2, 4, 1.8
@@ -226,7 +226,7 @@ local function sense(c: Chase, me: string, dt: number): Pursuit.Frame?
     local knows = c.parked or c.signalled
     return {
         distance = far, driver_speed = v, officer_speed = speed(Native.vehicle(me) or me), visible = c.seen,
-        damage = if driving then damage(car) else 0, in_vehicle = driving,
+        damage = if driving then damage(car) else 0, in_vehicle = driving or Native.vehicle(ped) == car, -- the game may not name the driver for a moment
         caught = c.held > HELD_S,
         surrendered = c.seen and state.action == "surrender" and c.action == "surrender" and c.since >= GIVES_UP_S and v < STILL_MPS,
         flight_observed = moves,
@@ -408,7 +408,9 @@ function Chase.tick(c: Chase, me: string, dt: number): string?
         c.time += dt
     end
     if state ~= before then
-        Log.info("chase: " .. before .. " -> " .. state)
+        Log.info(string.format("chase: %s -> %s%s", before, state, if frame == nil then "" else string.format(
+            ", %.0f s in, they do %.1f m/s, %.0f m away, seen %s, damage %.2f, at the wheel %s", c.time, frame.driver_speed,
+            frame.distance, tostring(frame.visible), frame.damage, tostring(frame.in_vehicle))))
         if state == "resisting" then
             return "resists"
         elseif before == "resisting" then

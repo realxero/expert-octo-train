@@ -15,6 +15,7 @@ local DATA={
         "Every moment has the same seeded 4–7 second response window; warning at a planned trigger is also noticed at the previous moment when that moment occurs. A successful calming choice there can avert the intent.",
         "At cuffing or transport, flight is always on foot. Vehicle context means the driver is at the wheel of their own car.",
         "Idle contact is untimed; active response and chase states retain content limits. Visible surrender timeouts resolve as surrendered, not lost. A bad-frame grace period does not reset deadlines.",
+        "Within early_flight_seconds of the start nobody gives up because the car stands or is wrecked: they leave it and run.",
         "Radio templates require every blank to be usable; otherwise rotate to a complete sentence with no blanks.",
     },
     personalities={
@@ -58,13 +59,13 @@ local DATA={
         {["id"]="call_backup",["calm_chance"]=0.45,["delay_seconds"]=2,["trigger_on_failure"]=false},
     },
     duration_bands={
-        {["id"]="short",["weight"]=0.72,["vehicle_seconds"]={12,28},["foot_seconds"]={5,12}},
-        {["id"]="medium",["weight"]=0.22,["vehicle_seconds"]={29,55},["foot_seconds"]={13,24}},
-        {["id"]="long",["weight"]=0.06,["vehicle_seconds"]={56,85},["foot_seconds"]={25,40}},
+        {["id"]="short",["weight"]=0.6,["vehicle_seconds"]={30,55},["foot_seconds"]={12,20}},
+        {["id"]="medium",["weight"]=0.28,["vehicle_seconds"]={56,90},["foot_seconds"]={21,32}},
+        {["id"]="long",["weight"]=0.12,["vehicle_seconds"]={91,150},["foot_seconds"]={33,45}},
     },
-    behavior={["risk_chance"]=0.18,["bail_chance"]=0.2,["hide_chance"]=0.15,["initial_delay_min"]=4,["initial_delay_max"]=7,["resistance_compliance_seconds"]=6,["stop_speed"]=1.0,["bail_damage"]=0.78,["lost_distance"]=90,["lost_visibility_seconds"]=7,["risk_relative_speed"]=3,["risk_distance"]=35,["stationary_seconds"]=5,["invalid_frame_grace_seconds"]=5},
-    state_limits={["pending"]=14,["resisting"]=15,["vehicle_fleeing"]=90,["vehicle_slowing"]=18,["vehicle_stopped"]=12,["vehicle_bailing"]=14,["foot_running"]=45,["foot_tiring"]=8,["foot_hiding"]=15,["foot_giving_up"]=12},
-    max_chase_seconds=160,
+    behavior={["risk_chance"]=0.18,["bail_chance"]=0.2,["hide_chance"]=0.15,["initial_delay_min"]=4,["initial_delay_max"]=7,["resistance_compliance_seconds"]=6,["stop_speed"]=1.0,["bail_damage"]=0.78,["lost_distance"]=90,["lost_visibility_seconds"]=7,["risk_relative_speed"]=3,["risk_distance"]=35,["stationary_seconds"]=8,["early_flight_seconds"]=25,["invalid_frame_grace_seconds"]=5},
+    state_limits={["pending"]=14,["resisting"]=15,["vehicle_fleeing"]=150,["vehicle_slowing"]=18,["vehicle_stopped"]=12,["vehicle_bailing"]=14,["foot_running"]=45,["foot_tiring"]=8,["foot_hiding"]=15,["foot_giving_up"]=12},
+    max_chase_seconds=240,
     offense_ids={["vehicle_flight"]="lfr.offense.fleeing",["obstruction"]="lfr.offense.resist_nonviolent"},
     calibration={
         {["id"]="clean",["weight"]=0.72,["facts"]={}},
@@ -719,7 +720,7 @@ T.test("early warning, equal ordinary waiting time and a chance to calm before t
     T.truthy(DATA.state_limits.pending>=DATA.behavior.initial_delay_max+4)
 end)
 
-T.test("stationary boxed-in car uses its original surrender or bail plan; movement resets timer", function()
+T.test("stationary boxed-in car: early they always leave it, later by plan; movement resets timer", function()
     local threshold=DATA.behavior.stop_speed
     local duration=DATA.behavior.stationary_seconds
     for _, bail in ipairs({true,false}) do
@@ -731,15 +732,32 @@ T.test("stationary boxed-in car uses its original surrender or bail plan; moveme
         T.equal(tick(0,{driver_speed=0}).state,"vehicle_fleeing")
         T.equal(tick(duration-.1,{driver_speed=0}).state,"vehicle_fleeing")
         local s=tick(.2,{driver_speed=0})
+        T.equal(s.state,"vehicle_bailing")
+        T.equal(s.action,"exit_vehicle")
+        T.equal(#c.findings(),0)
+        local late,lateTick,_,lateGo=make("flee","lights",{bail=bail,band=.99})
+        lateGo("lights",true)
+        lateTick(DATA.behavior.early_flight_seconds,{driver_speed=20})
+        lateTick(.1,{driver_speed=0})
+        s=lateTick(duration,{driver_speed=0})
         T.equal(s.state,bail and "vehicle_bailing" or "vehicle_stopped")
         T.equal(s.action,bail and "exit_vehicle" or "surrender")
-        T.equal(#c.findings(),0)
+        T.equal(late.status().terminal,false)
         T.wait(0)
     end
     local c,tick,_,go=make("flee","lights",{bail=false})
     go("lights",true)
+    T.equal(tick(0,{damage=1,driver_speed=0}).state,"vehicle_bailing")
+    T.equal(tick(.1,{in_vehicle=false,driver_speed=0}).state,"foot_running")
+    c,tick,_,go=make("flee","lights",{bail=false,band=.99})
+    go("lights",true)
+    tick(DATA.behavior.early_flight_seconds,{driver_speed=20})
     T.equal(tick(0,{damage=1,driver_speed=0}).state,"vehicle_slowing")
     T.equal(tick(.1,{damage=1,driver_speed=0}).state,"vehicle_stopped")
+    c,tick,_,go=make("flee","lights",{bail=false}) -- out of the car, however: they run
+    go("lights",true)
+    T.equal(tick(1,{in_vehicle=false,driver_speed=0}).state,"foot_running")
+    T.equal(c.status().terminal,false)
 end)
 
 T.test("bad frames are tolerated briefly, never extend deadlines and cannot establish loss", function()

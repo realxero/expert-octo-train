@@ -119,6 +119,14 @@ local function settle(t: Taken)
     Log.info("stop: driver told to wait at the wheel: " .. tostring(t.waits))
 end
 
+-- That order has no end, so it is taken back before the next one: a driver who still waits does not drive.
+local function wake(t: Taken)
+    if t.waits then
+        t.waits = false
+        Native.call("TASK::CLEAR_PED_TASKS", "h,b->", t.driver, true)
+    end
+end
+
 -- Reads the steering for the log. Only with the driver in the seat: some cars without one have no controls to read.
 local function watch_wheel(t: Taken, dt: number)
     local w = t.wheel
@@ -162,7 +170,8 @@ end
 local ESCAPE, ESCAPE_STYLE = 8, 0x00100014
 
 function Driving.flee(t: Taken, me: string, mps: number): boolean
-    t.pull, t.seek, t.braked, t.waits = nil, nil, false, false
+    wake(t)
+    t.pull, t.seek, t.braked = nil, nil, false
     Driving.handbrake(t.car, false)
     Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
     Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
@@ -189,13 +198,13 @@ end
 
 -- Sends the driver to that point.
 function Driving.go(t: Taken, x: number, y: number, z: number, mps: number): boolean
-    t.waits = false
+    wake(t)
     return (Native.call("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->", t.driver, t.car, x, y, z,
         mps, 1, 0, OBEY_TRAFFIC, 2.5, 12.0))
 end
 
 local function wander(t: Taken, mps: number): boolean
-    t.waits = false
+    wake(t)
     return (Native.call("TASK::TASK_VEHICLE_DRIVE_WANDER", "h,h,f32,u32,b->", t.driver, t.car, mps, OBEY_TRAFFIC, false))
 end
 

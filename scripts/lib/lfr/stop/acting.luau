@@ -35,6 +35,7 @@ local ROOM, ROOM_M = { 1.5, 3 }, 0.5 -- what the walking test needs free ahead o
 local SLIDE_M = 0.6 -- the last bit to the exact place, while everybody turns
 local HEAD, HAND, LEFT_HAND = vise.joaat("SKEL_Head"), vise.joaat("SKEL_R_Hand"), vise.joaat("SKEL_L_Hand")
 local LOOK_AT = 0.45 -- of the step: your hand is out then, and the log gets how far it is from their head
+local WAY_S = 2
 local AGAIN_S = 0.9 -- a clip that ends sooner than this does not work here
 local SWING_S, SHUT_RATIO = 0.8, 0.1
 
@@ -63,6 +64,7 @@ type Scene = {
     been: { number }, -- where the two of you were a moment ago
     slide: Slide?,
     measured: boolean,
+    told: number, -- when the log heard last where the driver walks
     began: number, -- your clip, in the time of this step
     short: boolean, -- it ended early and that was logged
     open: number?, -- the door that is open
@@ -153,7 +155,7 @@ function Acting.start(name: string, me: string, driver: string, car: string, car
     end
     local s: Scene = { name = name, steps = steps, me = me, driver = driver, car = car, car_model = car_model, outside = outside,
         done = done, at = 1, step = "loads", time = 0, look = 0, dicts = {}, spot = nil, via = nil, theirs_at = nil, door = nil,
-        been = {}, slide = nil, measured = false, began = 0, short = false, open = nil, mine = nil, theirs = nil,
+        been = {}, slide = nil, measured = false, told = 0, began = 0, short = false, open = nil, mine = nil, theirs = nil,
         thing = nil, released = false, swings = false }
     now = s
     for _, step in steps do
@@ -406,6 +408,16 @@ local function measure(s: Scene)
     end
 end
 
+-- Next to their car the driver must not walk into it: the log says where they are, seen by the car.
+local function tell_way(s: Scene)
+    s.told += WAY_S
+    local at, wide = where(s, s.driver), size(s)
+    if at ~= nil then
+        Log.info(string.format("stop: scene %s, %.0f s: the driver is %.2f m right and %.2f m ahead of the car, half as wide as %.2f m",
+            s.name, s.time, at.x, at.y, wide or 0))
+    end
+end
+
 -- Everybody turns the right way; the clips begin a moment later, or the turn does not stick.
 local function stand(s: Scene)
     local step = s.steps[s.at]
@@ -446,7 +458,7 @@ end
 local function play(s: Scene)
     local step = s.steps[s.at]
     go(s, "plays")
-    s.began, s.short, s.measured = 0, false, false
+    s.began, s.short, s.measured, s.told = 0, false, false, 0
     if step.you ~= nil then
         s.mine = step.you
         Clips.play(s.me, step.you.dict, step.you.clip, step.seconds, step.you.from)
@@ -552,6 +564,8 @@ function Acting.tick(me: string, dt: number)
         end
     elseif s.time >= step.seconds then
         next_step(s)
+    elseif step.out ~= nil and s.outside and s.time >= s.told then
+        tell_way(s)
     elseif step.exact and not s.measured and s.time >= step.seconds * LOOK_AT then
         measure(s)
     elseif s.time >= s.look and s.time < step.seconds - LOOK_S then

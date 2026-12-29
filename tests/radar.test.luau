@@ -246,8 +246,8 @@ T.test("signs: one right at your road is yours, whatever street the game names t
     world()
     street_of = function(x) return if x > 4 then 8 else 7 end
     run(1)
-    sign(SIGN, S25, 6, 5)
-    run(1)
+    sign(SIGN, S25, 6, 5) -- it comes while the car stands there: the same place is only gone through again after a while
+    run(6)
     T.equal(now.radar.limit, 25)
     things[MINE].y, things[A].y = 600, 620
     run(1)
@@ -292,6 +292,40 @@ T.test("signs: among very many objects one is found, a bounded number at a time"
     T.equal({ calls, sets }, { 120, 0 })
     run(0.75)
     T.equal(Signs.limit(0, 0, 0, 1, 7), 25)
+end)
+
+T.test("signs: the same place is gone through once, then again after a while", function()
+    world()
+    street_of = function() return 7 end
+    for i = 1, 150 do sign(T.handle(100 + i), "0x1", i % 10, i % 12) end
+    calls = 0
+    run(4)
+    T.equal(calls, 150) -- before 2026-12-29: 16 looks with up to 120 each
+    run(2)
+    T.equal(calls, 300)
+    things[MINE].y, things[A].y = 16, 36 -- on to the next circle
+    run(0.5)
+    T.truthy(calls > 300)
+end)
+
+T.test("signs: driving past at any speed, each sign at your road is found", function()
+    for _, mph in { 15, 30, 45, 70 } do
+        for from = 0, 14, 7 do
+            world()
+            street_of = function() return 7 end
+            things[A].y, things[B].y = 5000, 5000
+            sign(SIGN, S25, 10, 100)
+            sign(OTHER, S30, -10, 300)
+            for i = 1, 250 do sign(T.handle(100 + i), "0x1", i % 10 - 5, i * 2) end
+            things[MINE].y = from
+            while things[MINE].y < 420 do
+                things[MINE].y += mph / Street.MPH * 0.25
+                run(0.25)
+                vise.wait(0)
+            end
+            T.equal({ Signs.beside(0, 100, 0, 0, 1, 7), Signs.beside(0, 300, 0, 0, 1, 7) }, { 25, 30 }, `{mph} mph from {from} m`)
+        end
+    end
 end)
 
 T.test("signs: the street's name jumping on a crossing changes nothing", function()

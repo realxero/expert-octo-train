@@ -7,6 +7,10 @@
 -- model found none. A sign seems to point along the way of those it is for: 18 pointed the car's way, and of the 8 others 6
 -- stood on its left (same log).
 --
+-- Going through them costs four calls into the game for each object, up to 256 of them, which was more than all the rest of LFR
+-- together (counted offline, 2026-12-29). So one place is gone through once, then again only when the car is somewhere else or
+-- after a while, and what turned out to be no sign is not asked again.
+--
 -- A sign is remembered until the mod is reloaded, for the street the game names where it stands, or for yours if it stands right
 -- at your road. Highways have no name, and signs there count too: `beside` needs none.
 local Log = require("lfr/core/log")
@@ -36,12 +40,18 @@ local MAX = 200
 local OBJECTS = 3 -- the kind of entity, for the item set
 local AHEAD_M, LIST_M = 10, 22 -- the circle whose objects are gone through. Small, as a street is full of them
 local PER_LOOK = 120 -- objects gone through in one look, the others in the next ones
+local STEP_M = 15 -- the next circle is this far from the last one: they overlap, so each sign at your road is in at least one
+local REST = 20 -- looks before the same place is gone through again: objects come and go
+local MAX_PLAIN = 4000 -- so many objects are remembered as no signs
 local CAR_M, NEAR_M, APART_M, MAX_LISTS, MAX_LISTED, PER_LINE = 3.5, 12, 30, 8, 40, 7 -- the lists in the log
 
 type Sign = { x: number, y: number, z: number, fx: number, fy: number, mph: number, street: number? }
 local seen: { Sign } = {}
 
-local from = 0
+type Round = { x: number, y: number, z: number, from: number, done: boolean, looks: number } -- one circle, and how far we are in it
+local round: Round? = nil
+local plain: { [string]: boolean } = {} -- objects that are no signs
+local plain_count = 0
 local told: { [string]: boolean } = {}
 local lists: { { x: number, y: number } } = {}
 local around: { [string]: number }? = nil -- models near the car, for the log
@@ -73,11 +83,19 @@ end
 
 -- One object of the game's: remembers it if it is a sign.
 local function check(object: any, x: number, y: number, z: number, fx: number, fy: number, mine: number?)
-    if type(object) ~= "string" or not vise.native.handle_valid(object) or not Native.exists(object) then
+    if type(object) ~= "string" or (around == nil and plain[object]) or not vise.native.handle_valid(object) or not Native.exists(object) then
         return
     end
     local model = Native.model(object)
     local mph = if model ~= nil then MPH[model] else nil
+    if model ~= nil and mph == nil and not plain[object] then
+        if plain_count >= MAX_PLAIN then
+            table.clear(plain)
+            plain_count = 0
+        end
+        plain[object] = true
+        plain_count += 1
+    end
     if model == nil or (mph == nil and around == nil) then
         return
     end
@@ -111,8 +129,29 @@ local function check(object: any, x: number, y: number, z: number, fx: number, f
         sx, sy, ahead, right, fx * gx + fy * gy, sign.street or 0, mine or 0))
 end
 
+-- The circle to go through now: the one that is not done yet, or a new one. nil: nothing new here.
+local function next_round(x: number, y: number, z: number): Round?
+    local r = round
+    if r ~= nil then
+        r.looks += 1
+        local far = (r.x - x) ^ 2 + (r.y - y) ^ 2
+        if not r.done and far < (LIST_M * 2) ^ 2 then
+            return r -- to its end where it began, or objects would be left out
+        elseif r.done and r.looks < REST and far < STEP_M ^ 2 and math.abs(r.z - z) < HEIGHT_M then
+            return nil
+        end
+    end
+    local new: Round = { x = x, y = y, z = z, from = 0, done = false, looks = 0 }
+    round = new
+    return new
+end
+
 -- Goes through the game's objects around that place, all within this tick: what a list holds may be gone by the next one.
 local function go_through(x: number, y: number, z: number, fx: number, fy: number, mine: number?)
+    local r = next_round(x + fx * AHEAD_M, y + fy * AHEAD_M, z)
+    if r == nil then
+        return
+    end
     local ok, set = Native.call("ITEMSETS::CREATE_ITEMSET", "b->i32", true)
     if not ok or type(set) ~= "number" then
         return
@@ -121,14 +160,11 @@ local function go_through(x: number, y: number, z: number, fx: number, fy: numbe
     if not ok_v or valid ~= true then
         return
     end
-    Native.call("ENTITY::_GET_ENTITIES_NEAR_POINT", "v3,f32,i32,i32->i32", x + fx * AHEAD_M, y + fy * AHEAD_M, z, LIST_M, set, OBJECTS)
+    Native.call("ENTITY::_GET_ENTITIES_NEAR_POINT", "v3,f32,i32,i32->i32", r.x, r.y, r.z, LIST_M, set, OBJECTS)
     local ok_s, count = Native.call("ITEMSETS::GET_ITEMSET_SIZE", "i32->i32", set)
     local size = if ok_s and type(count) == "number" then count else 0
-    if from >= size then
-        from = 0
-    end
-    local stop = math.min(from + PER_LOOK, size)
-    for i = from, stop - 1 do
+    local stop = math.min(r.from + PER_LOOK, size)
+    for i = r.from, stop - 1 do
         local ok_i, item = Native.call("ITEMSETS::GET_INDEXED_ITEM_IN_ITEMSET", "i32,i32->i32", i, set)
         if ok_i and type(item) == "number" then
             local ok_e, object = Native.call("MISC::_GET_ENTITY_FROM_ITEM", "i32->h", item)
@@ -137,7 +173,7 @@ local function go_through(x: number, y: number, z: number, fx: number, fy: numbe
             end
         end
     end
-    from = stop
+    r.from, r.done = stop, stop >= size
     Native.call("ITEMSETS::DESTROY_ITEMSET", "i32->", set)
     local key = if size > 0 then "some" else "none"
     if not told[key] then
@@ -169,7 +205,7 @@ function Signs.look(x: number, y: number, z: number, fx: number, fy: number, str
     if still and #lists < MAX_LISTS and (last == nil or (last.x - x) ^ 2 + (last.y - y) ^ 2 > APART_M ^ 2) then
         table.insert(lists, { x = x, y = y })
         around = {}
-        from = 0
+        round = nil
     end
     go_through(x, y, z, fx, fy, street)
     tell_around(x, y)
@@ -213,7 +249,8 @@ function Signs.forget()
     table.clear(seen)
     table.clear(told)
     table.clear(lists)
-    around, from = nil, 0
+    table.clear(plain)
+    around, round, plain_count = nil, nil, 0
 end
 
 return Signs

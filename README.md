@@ -100,6 +100,7 @@ Uniform, weapons, the car at the station and the map badges can be switched off 
 - `scripts/lfr.luau` loads the modules in `scripts/lib/lfr/` and runs them. `core/types.luau` lists the shared state and who owns each part; `core/events.luau` lists the events.
 - Every line the player reads is in `text/en.luau`, every key in `data/keys.luau`.
 - `plugins-source/lfr_voice` holds the plugin and the helper that speak; who has which voice is in `data/voices.luau`. After a change to what dispatch says, run `tools/voice-words.py`.
+- `tools/scene-preview.py vise.log --draw DIR` draws the test scenes that the recorder (F4 menu, a test) wrote to the log, and says how far to stand.
 - `tools/check.sh <VISE folder> <luau-lsp program>` runs the type check and the other offline checks.
 - `vise-mod-test scripts --lib <VISE>/scripts/lib --natives <VISE>/profiles/natives.1.0.2.1.json --tests tests --seconds 300` runs the tests without the game.
 

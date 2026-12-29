@@ -1,0 +1,421 @@
+--!strict
+-- A test, started by hand in the F4 menu: plays every scene of the sobriety tests and searches once with a person made for it,
+-- and writes to the log where all their joints and the thing in the hand are, ten times a second.
+--
+-- From these lines tools outside the game can draw the scenes and work out the places to stand, so nobody has to guess a
+-- distance and try it again. Nothing about the places of the joints is in ragetools/vi-data, only names and lengths.
+-- The last takes try three ways to correct a scene while it plays, which nobody has seen work in this game yet.
+--
+--   makes -> [ sets -> plays ] for each take -> over
+--
+-- Lines, all numbers in millimetres seen from where you stood at the start (right, ahead, up), angles in milliradians:
+--   rec: take NAME near N seconds N you DICT CLIP them DICT CLIP
+--   rec: y1 MS PHASE | x y z heading | x y z of the joints ... (y: you, t: them; 1 and 2: the halves of BONES)
+--   rec: p MS | x y z | the ends of its x and its y axis, 100 mm long (the thing in the hand)
+local Events = require("lfr/core/events")
+local Log = require("lfr/core/log")
+local State = require("lfr/core/state")
+local People = require("lfr/calls/people")
+local Scenes = require("lfr/data/scenes")
+local Clips = require("lfr/world/clips")
+local InHand = require("lfr/world/in_hand")
+local Native = require("lfr/world/native")
+local Walking = require("lfr/world/walking")
+
+local EVERY_S = 0.1
+local LOAD_S, SET_S = 5, 0.6
+local LEVEL_M = 0.15 -- the ground may differ by this much
+local AWAY_M = 4 -- where they stand while nothing plays
+local AXIS_M = 0.1
+local WALK_M = 3
+local MOUTH_AHEAD_M, MOUTH_DOWN_M = 0.1, 0.02 -- from the middle of the head, a guess that the lines will correct
+local RIGHT_ARM, IK_MS = 4, 200 -- the arm's number as the older games have it
+local NUDGE_M_S = 0.05
+local BONES = { "SKEL_Pelvis", "SKEL_Spine3", "SKEL_Neck", "SKEL_Head", "SKEL_L_UpperArm", "SKEL_L_Forearm", "SKEL_L_Hand",
+    "SKEL_R_UpperArm", "SKEL_R_Forearm", "SKEL_R_Hand", "SKEL_L_Thigh", "SKEL_L_Calf", "SKEL_L_Foot", "SKEL_R_Thigh",
+    "SKEL_R_Calf", "SKEL_R_Foot" }
+local HALF = 8 -- of them in one line, which VISE cuts at 256 bytes
+local HEAD = vise.joaat("SKEL_Head")
+-- Your ways to move, aim and strike, as in stop/cuffing.
+local CONTROLS = {
+    0x4D8FB4C1, 0xFDA83190, 0x8FFC75D6, 0xD9D0E1C0, -- walk, sprint, jump
+    0x07CE1E61, 0xF84FA74F, 0xE30CD707, 0xCEFD9220, -- attack, aim, reload, get in
+    0xDB096B85, 0xB2F377E8, 0x215BD5F2, 0x72C288E6, -- crouch, melee, light and heavy attack
+}
+
+-- scene, at: whose clips. try: "arm" pulls the right hand to the mouth, "nudge" moves you while the clip plays,
+-- "walk" sends them somewhere. from: the part of the clips left out.
+type Take = { name: string, scene: string?, at: number?, seconds: number, try: string?, from: number?, away: boolean? }
+
+local TAKES: { Take } = {
+    { name = "eye", scene = "eye_signs", at = 1, seconds = 9.4 },
+    { name = "breath", scene = "breath", at = 1, seconds = 18.6 },
+    { name = "one_leg", scene = "one_leg", at = 1, seconds = 23.3 },
+    { name = "walk_turn", scene = "walk_turn", at = 1, seconds = 28.3, away = true },
+    { name = "reach", scene = "prisoner", at = 1, seconds = 2, away = true },
+    { name = "reach_low", scene = "prisoner", at = 2, seconds = 2, away = true },
+    { name = "breath_arm", scene = "breath", at = 1, seconds = 7, try = "arm", from = 0.25 },
+    { name = "breath_nudge", scene = "breath", at = 1, seconds = 4, try = "nudge", from = 0.25 },
+    { name = "walk", seconds = 5, try = "walk" },
+}
+
+type Origin = { x: number, y: number, z: number, fx: number, fy: number }
+type Run = {
+    me: string,
+    at: Origin,
+    group: People.Group,
+    ped: string?,
+    step: string,
+    time: number,
+    look: number,
+    take: number,
+    dicts: { [number]: boolean },
+    thing: InHand.Thing?,
+    mine: Scenes.Clip?,
+    theirs: Scenes.Clip?,
+    bones: { [string]: { number } }, -- of each of you, in the order of BONES, 0 for one the game does not have
+}
+
+local Recorder = { name = "recorder", start = nil :: any, tick = nil :: any, stop = nil :: any, takes = TAKES,
+    random = math.random :: () -> number }
+local now: Run? = nil
+
+local function tell(id: string)
+    Events.emit("notice", { topic = "recorder", id = id, slow = true })
+end
+
+local function mm(v: number): number
+    return math.round(v * 1000)
+end
+
+local function forward(ped: string): (number?, number?)
+    local ok, x, y = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", ped)
+    if not ok or type(x) ~= "number" or type(y) ~= "number" then
+        return nil, nil
+    end
+    local long = math.sqrt(x * x + y * y)
+    if long < 0.01 then
+        return nil, nil
+    end
+    return x / long, y / long
+end
+
+-- Seen from the start: right, ahead, up.
+local function seen(at: Origin, x: number, y: number, z: number): string
+    local dx, dy = x - at.x, y - at.y
+    return string.format("%d %d %d", mm(dx * at.fy - dy * at.fx), mm(dx * at.fx + dy * at.fy), mm(z - at.z))
+end
+
+-- Somebody goes to a place seen from the start and looks ahead (1) or back (-1).
+local function put(r: Run, ped: string, ahead: number, way: number)
+    local at = r.at
+    Native.place(ped, at.x + at.fx * ahead, at.y + at.fy * ahead, at.z)
+    Clips.face(ped, at.fx * way, at.fy * way)
+end
+
+-- As in stop/cuffing.
+local function put_weapon_away(me: string)
+    local ok, none = Native.call("WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH", "h->u32", me)
+    if ok and type(none) == "number" and none ~= 0 then
+        Native.call("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", me, none, true, 0, false, false, 0)
+    end
+end
+
+-- You stand where you are, for this tick.
+local function hold_controls()
+    for _, control in CONTROLS do
+        Native.call("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, control, true)
+    end
+end
+
+local function bones_of(ped: string): { number }
+    local list: { number } = {}
+    for i, name in BONES do
+        local ok, bone = Native.call("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", "h,u32->i32", ped, vise.joaat(name))
+        list[i] = if ok and type(bone) == "number" and bone > 0 then bone else 0
+    end
+    return list
+end
+
+local function end_clips(r: Run)
+    if r.mine ~= nil then
+        Clips.stop(r.me, r.mine.dict, r.mine.clip)
+    end
+    if r.theirs ~= nil and r.ped ~= nil then
+        Clips.stop(r.ped, r.theirs.dict, r.theirs.clip)
+    end
+    if r.thing ~= nil then
+        InHand.stop(r.thing)
+    end
+    r.mine, r.theirs, r.thing = nil, nil, nil
+end
+
+local function over(why: string, id: string)
+    local r = now
+    now = nil
+    if r == nil then
+        return
+    end
+    Log.info("rec: over, " .. why)
+    end_clips(r)
+    for dict in r.dicts do
+        Clips.drop(dict)
+    end
+    People.release(r.group)
+    tell(id)
+end
+
+local function step_of(take: Take): Scenes.Step?
+    local scene = if take.scene ~= nil then Scenes[take.scene] else nil
+    return if scene ~= nil then scene[take.at or 1] else nil
+end
+
+local function ask(r: Run, c: Scenes.Clip?): boolean
+    if c == nil or r.dicts[c.dict] then
+        return true
+    elseif not Clips.ask(c.dict) then
+        return false
+    end
+    r.dicts[c.dict] = true
+    return true
+end
+
+local function begin(me: string)
+    local x, y, z = Native.position(me)
+    local fx, fy = forward(me)
+    if x == nil or y == nil or z == nil or fx == nil or fy == nil then
+        return
+    end
+    local r: Run = { me = me, at = { x = x, y = y, z = z, fx = fx, fy = fy }, group = People.new(x, y, { "subject" }, Recorder.random),
+        ped = nil, step = "makes", time = 0, look = 0, take = 0, dicts = {}, thing = nil, mine = nil, theirs = nil, bones = {} }
+    now = r
+    for _, take in TAKES do
+        local step = step_of(take)
+        if step ~= nil and not (ask(r, step.you) and ask(r, step.driver)) then
+            over("a clip is not in this game: " .. take.name, "recorder.failed")
+            return
+        end
+    end
+    tell("recorder.begin")
+end
+
+local function next_take(r: Run)
+    end_clips(r)
+    r.take += 1
+    local take = TAKES[r.take]
+    local ped = r.ped
+    if take == nil or ped == nil then
+        over("done", "recorder.done")
+        return
+    end
+    r.step, r.time, r.look = "sets", 0, 0
+    local step = step_of(take)
+    put(r, r.me, 0, 1)
+    put(r, ped, if step ~= nil then step.near or 1 else 1, if take.away or step == nil then 1 else -1)
+    if step ~= nil and step.prop ~= nil then
+        r.thing = InHand.new(step.prop, r.me, step.grip, step.fingers)
+    end
+end
+
+local function name_of(c: Scenes.Clip?): string
+    return if c ~= nil then string.format("0x%08X 0x%08X", c.dict, c.clip) else "- -"
+end
+
+local function play(r: Run, ped: string)
+    local take = TAKES[r.take]
+    local step = step_of(take)
+    r.step, r.time, r.look = "plays", 0, 0
+    if step ~= nil then
+        r.mine, r.theirs = step.you, step.driver
+    end
+    -- no length given: the end comes from here
+    if r.mine ~= nil then
+        Clips.play(r.me, r.mine.dict, r.mine.clip, nil, take.from)
+    end
+    if r.theirs ~= nil then
+        Clips.play(ped, r.theirs.dict, r.theirs.clip, nil, take.from)
+    end
+    if take.try == "walk" then
+        local at, far = r.at, 1 + WALK_M
+        Walking.to(ped, at.x + at.fx * far, at.y + at.fy * far, at.z, 1, take.seconds)
+    end
+    Log.info(string.format("rec: take %s near %d seconds %.1f you %s them %s", take.name,
+        mm(if step ~= nil then step.near or 1 else 1), take.seconds, name_of(r.mine), name_of(r.theirs)))
+end
+
+local function write_body(r: Run, who: string, ped: string, c: Scenes.Clip?)
+    local x, y, z = Native.position(ped)
+    local fx, fy = forward(ped)
+    if x == nil or y == nil or z == nil or fx == nil or fy == nil then
+        return
+    end
+    local at = r.at
+    local phase = -1
+    if c ~= nil then
+        local ok, p = Native.call("ENTITY::GET_ENTITY_ANIM_CURRENT_TIME", "h,u32,u32->f32", ped, c.dict, c.clip)
+        phase = if ok and type(p) == "number" then mm(p) else -1
+    end
+    local turn = mm(math.atan2(at.fx * fy - at.fy * fx, at.fx * fx + at.fy * fy))
+    for half = 0, 1 do
+        local parts = { string.format("rec: %s%d %d %d | %s %d |", who, half + 1, mm(r.time), phase, seen(at, x, y, z), turn) }
+        for i = half * HALF + 1, (half + 1) * HALF do
+            local bone, text = r.bones[ped][i], "-"
+            if bone ~= 0 then
+                local ok, u, v, w = Native.call("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "h,i32->v3", ped, bone)
+                if ok and type(u) == "number" and type(v) == "number" and type(w) == "number" then
+                    text = seen(at, u, v, w)
+                end
+            end
+            table.insert(parts, text)
+        end
+        Log.info(table.concat(parts, " "))
+    end
+end
+
+local function write_thing(r: Run)
+    local h = if r.thing ~= nil then r.thing.made else nil
+    if h == nil or not Native.exists(h) then
+        return
+    end
+    local parts = { string.format("rec: p %d", mm(r.time)) }
+    for _, off in { { 0, 0 }, { AXIS_M, 0 }, { 0, AXIS_M } } do
+        local ok, x, y, z = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", h, off[1], off[2], 0)
+        if ok and type(x) == "number" and type(y) == "number" and type(z) == "number" then
+            table.insert(parts, seen(r.at, x, y, z))
+        end
+    end
+    Log.info(table.concat(parts, " | "))
+end
+
+-- Pulls your right hand to their mouth, for this tick.
+local function pull_arm(r: Run, ped: string)
+    local ok, bone = Native.call("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", "h,u32->i32", ped, HEAD)
+    if not ok or type(bone) ~= "number" or bone <= 0 then
+        return
+    end
+    local there, x, y, z = Native.call("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "h,i32->v3", ped, bone)
+    if there and type(x) == "number" then
+        local known, right, ahead, up = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", ped, x, y, z)
+        if known and type(right) == "number" then
+            Native.call("PED::SET_IK_TARGET", "h,i32,h,i32,v3,i32,i32,i32->", r.me, RIGHT_ARM, ped, -1,
+                right, ahead + MOUTH_AHEAD_M, up - MOUTH_DOWN_M, 0, IK_MS, IK_MS)
+        end
+    end
+end
+
+local function made(r: Run)
+    local ped = People.of(r.group, "subject")
+    if ped == nil then
+        over("nobody was made", "recorder.failed")
+        return
+    end
+    r.ped = ped
+    put(r, ped, AWAY_M, -1)
+    r.bones = { [r.me] = bones_of(r.me), [ped] = bones_of(ped) }
+    for who, list in r.bones do
+        local missing: { string } = {}
+        for i, bone in list do
+            if bone == 0 then
+                table.insert(missing, BONES[i])
+            end
+        end
+        Log.info(string.format("rec: %s are %s, joints not there: %s", if who == r.me then "you" else "they",
+            tostring(Native.model(who)), if #missing == 0 then "none" else table.concat(missing, " ")))
+    end
+    r.step, r.time = "loads", 0
+end
+
+function Recorder.tick(dt: number)
+    local r = now
+    if r == nil then
+        return
+    end
+    r.time += dt
+    if Native.player_ped() ~= r.me or Native.is_dead(r.me) or Native.vehicle(r.me) ~= nil or State.now.stop.driver ~= nil then
+        over("not possible here", "recorder.failed")
+        return
+    end
+    if r.step == "makes" then
+        local state = People.tick(r.group, r.me, dt)
+        if state == "ready" then
+            made(r)
+        elseif state == "failed" then
+            over("nobody could be made", "recorder.failed")
+        end
+        return
+    end
+    local ped = r.ped
+    if ped == nil or People.lost(r.group) then
+        over("the other one is gone", "recorder.failed")
+        return
+    end
+    hold_controls()
+    Native.call("ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", r.me, ped, true) -- for this tick
+    if r.thing ~= nil then
+        InHand.tick(r.thing, dt)
+    end
+    if r.step == "loads" then
+        local all = true
+        for dict in r.dicts do
+            all = all and Clips.here(dict)
+        end
+        if all and r.time >= SET_S then
+            local _, _, z = Native.position(ped)
+            if z == nil or math.abs(z - r.at.z) > LEVEL_M then
+                over("the ground is not level", "recorder.level")
+                return
+            end
+            put_weapon_away(r.me)
+            next_take(r)
+        elseif r.time >= LOAD_S then
+            over("the clips did not load", "recorder.failed")
+        end
+        return
+    end
+    local take = TAKES[r.take]
+    if r.step == "sets" then
+        if r.time >= SET_S then
+            play(r, ped)
+        end
+        return
+    end
+    if take.try == "arm" then
+        pull_arm(r, ped)
+    elseif take.try == "nudge" then
+        local x, y, z = Native.position(r.me)
+        if x ~= nil and y ~= nil and z ~= nil then
+            Native.place(r.me, x - r.at.fx * NUDGE_M_S * dt, y - r.at.fy * NUDGE_M_S * dt, z)
+        end
+    end
+    if r.time >= take.seconds then
+        next_take(r)
+    elseif r.time >= r.look then
+        r.look += EVERY_S
+        write_body(r, "y", r.me, r.mine)
+        write_body(r, "t", ped, r.theirs)
+        write_thing(r)
+    end
+end
+
+function Recorder.is_on(): boolean
+    return now ~= nil
+end
+
+function Recorder.start()
+    Events.on("recorder.toggle", function()
+        local me = Native.player_ped()
+        if now ~= nil then
+            over("stopped by hand", "recorder.stopped")
+        elseif me == nil or Native.is_dead(me) or Native.vehicle(me) ~= nil or State.now.stop.driver ~= nil then
+            tell("recorder.not_here")
+        else
+            begin(me)
+        end
+    end)
+end
+
+function Recorder.stop()
+    over("the script ends", "recorder.stopped")
+end
+
+return Recorder

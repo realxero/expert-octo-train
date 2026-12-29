@@ -231,6 +231,7 @@ function F4Menu.start()
             Settings.set(s.id, on)
         end)
     end
+    action(options, "recorder", text("menu.recorder"), t("menu.recorder.help"), "recorder.toggle")
     publish()
     for _, event in { "duty.changed", "car.chosen", "arrow.changed", "siren.changed", "setting.changed", "keys.changed" } do
         Events.on(event, changed)

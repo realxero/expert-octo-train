@@ -4,6 +4,7 @@
 local Types = require("lfr/core/types")
 local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
+local Pace = require("lfr/core/pace")
 
 local Runner = {}
 
@@ -46,9 +47,12 @@ function Runner.tick(dt: number)
     for _, e in entries do
         local tick = e.module.tick
         if tick ~= nil and not e.off then
+            local from = vise.time.clock()
             guard(e, "tick", tick, dt)
+            Pace.add(e.module.name, (vise.time.clock() - from) * 1000)
         end
     end
+    Pace.tick(dt)
 end
 
 -- Last module first, also the ones that were switched off: they may still have something to give back.

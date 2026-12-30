@@ -112,6 +112,7 @@ Uniform, weapons, the car at the station and the map badges can be switched off 
 - `scripts/lfr.luau` loads the modules in `scripts/lib/lfr/` and runs them. `core/types.luau` lists the shared state and who owns each part; `core/events.luau` lists the events.
 - Every line the player reads is in `text/en.luau`, every key in `data/keys.luau`.
 - `plugins-source/lfr_voice` holds the plugin and the helper that speak; who has which voice is in `data/voices.luau`. After a change to what dispatch says, run `tools/voice-words.py`.
+- `tools/scene-clips.py` turns our own scenes (`tools/own-scenes.py`, `tools/own-arrest-scenes.py`) into the clips in `mods/stream/addon`, and `tools/clip-view.py` draws them in Blender as the game would play them. Nothing in them comes from the game's files.
 - `tools/scene-preview.py vise.log --draw DIR` draws the test scenes that the recorder (F4 menu, a test) wrote to the log, and says how far to stand.
 - `tools/blender-scenes.py vise.log --out DIR` builds the same scenes in Blender to scale, with pictures from the front, side and top, and checks the way the driver walks against a car. `--movie` makes videos too.
 - `tools/own-scenes.py DIR` and `tools/own-arrest-scenes.py DIR` write our own sobriety tests, arrest and searches, made from scratch, for `blender-scenes.py` to draw. The second one also says where bodies go into each other or into the car. They are drafts with ordinary body sizes, not clips for the game yet.

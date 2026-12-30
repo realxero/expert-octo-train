@@ -4,7 +4,7 @@
     python3 tools/own-scenes.py DIR      writes own_breath.log, own_eye.log, own_one_leg.log and own_walk.log
     python3 tools/blender-scenes.py DIR/own_walk.log --out DIR --movie
 
-Nothing here comes from the game's files. The bodies have ordinary proportions (1.80 m and 1.75 m), not measured ones. Hands and
+Nothing here comes from the game's files. The bodies are as big as the two that were measured in the game on 2026-12-30. Hands and
 feet are given, arms and legs are worked out backwards from them. How the tests go is from the usual roadside tests: nine
 heel-to-toe steps, a turn and nine back; one foot held about 15 cm up; a pen about 33 cm from the eyes, a little above them.
 Drafts to look at: to become clips for the game they still need the game's skeleton (how long each bone is, how it turns).
@@ -13,11 +13,11 @@ import math
 import os
 import sys
 
-HERTZ = 10
-MOUTH_AHEAD, MOUTH_DOWN = 0.095, 0.07  # from the middle of the head: the eyes are level with it, the mouth is below them
-UPPER, FORE = 0.29, 0.27  # arm lengths
-THIGH, CALF = 0.43, 0.435
-FLOOR = -0.9  # the ankles of somebody who stands, seen from the middle of the body
+HERTZ = int(os.environ.get("LFR_HERTZ", "10"))  # 30 for scene-clips.py
+MOUTH_AHEAD, MOUTH_DOWN = 0.10, 0.05  # from the middle of the head: the eyes are level with it, the mouth is below them
+UPPER, FORE = 0.308, 0.266  # arm lengths
+THIGH, CALF = 0.458, 0.436
+FLOOR = -0.93  # the ankles of somebody who stands, seen from the middle of the body
 # The tester lies in the palm like a remote control: from the wrist to the mouthpiece, along it and across it.
 ALONG, ABOVE = 0.165, 0.028
 MIDDLE = 0.09  # from the mouthpiece back to the middle of the tester
@@ -65,15 +65,15 @@ def person(tall, lean=0.02, sway=0.0, hands=None, feet=None, drop=0.0, look_down
     hands, feet = hands or {}, feet or {}
 
     def top(x, y, z):
-        return (x + sway * (z + 0.9), y + lean * max(z, 0), z * k - 0.9 * (1 - k) - drop)
+        return (x + sway * (z + 0.9), y + lean * max(z, 0), z * k - 1.0 * (1 - k) - drop)
 
-    j = {"pelvis": top(0, 0, 0), "spine": top(0, 0, 0.32), "neck": top(0, 0.01, 0.53),
-         "head": top(0, 0.05 + 0.05 * look_down, 0.69 - 0.015 * look_down)}
+    j = {"pelvis": top(0, 0, 0.058), "spine": top(0, -0.03, 0.241), "neck": top(0, 0.01, 0.53),
+         "head": top(0, 0.03 + 0.05 * look_down, 0.655 - 0.015 * look_down)}
     for side, name in ((-1, "l"), (1, "r")):
-        shoulder = top(side * 0.18, 0, 0.47)
-        elbow, wrist = bend(shoulder, hands.get(name, top(side * 0.23, 0.04, -0.06)), UPPER, FORE, (side * 0.35, -0.25, -1))
-        hip = top(side * 0.1, 0, -0.04)
-        knee, ankle = bend(hip, feet.get(name, (side * 0.1, 0, FLOOR)), THIGH * k, CALF * k, (side * 0.05, 1, 0))
+        shoulder = top(side * 0.19, -0.02, 0.465)
+        elbow, wrist = bend(shoulder, hands.get(name, top(side * 0.26, 0.05, -0.09)), UPPER, FORE, (side * 0.35, -0.25, -1))
+        hip = top(side * 0.095, 0.02, -0.037)
+        knee, ankle = bend(hip, feet.get(name, (side * 0.1, 0, FLOOR * k - 1.0 * (1 - k))), THIGH * k, CALF * k, (side * 0.05, 1, 0))
         j.update({f"{name}_arm": shoulder, f"{name}_elbow": elbow, f"{name}_hand": wrist,
                   f"{name}_leg": hip, f"{name}_knee": knee, f"{name}_foot": ankle})
     return j

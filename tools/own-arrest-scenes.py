@@ -4,7 +4,7 @@
     python3 tools/own-arrest-scenes.py DIR    writes own_cuff.log, own_seat.log, own_patdown.log, own_front.log and own_trunk.log
     python3 tools/blender-scenes.py DIR/own_seat.log --out DIR --movie
 
-As in own-scenes.py nothing comes from the game's files, and the bodies and the car have ordinary sizes, not measured ones.
+As in own-scenes.py nothing comes from the game's files, the bodies are as big as those measured in it, and the car has an ordinary size.
 Each scene is checked while it is made: whether the hands and feet get where they should, and whether the bodies go into each
 other or into the car. Hands and forearms are left out of that, because they are meant to touch.
 """
@@ -18,8 +18,8 @@ own = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(own)
 ease, mix, unit, bend, world, text = own.ease, own.mix, own.unit, own.bend, own.world, own.text
 
-GROUND = -0.98
-ANKLE = GROUND + 0.08
+GROUND = -1.0
+ANKLE = GROUND + 0.07
 OFFICER, OTHER = 1.8, 1.75
 PALM = 0.05  # from the wrist's middle to what the hand lies on
 # What can bump into things: two joints and how thick it is between them
@@ -36,31 +36,31 @@ def keyed(t, keys):
 
 
 def standing(tall):
-    return 0.9 * (tall / 1.8 - 1)
+    return 1.0 * (tall / 1.8 - 1)
 
 
 def posed(tall, hips, turn, pitch, hands, feet, elbows=(0.5, -0.6, -0.8), knees=0.05, miss=None):
     """Joints in the world. hands, feet: places in the world, or for hands ("own", place seen by the leaning chest)."""
     k = tall / 1.8
     for side, h in ((-1, "l"), (1, "r")):  # the hips sink a little when a foot is far away, as in every step
-        x, y, _ = world((side * 0.1, 0, 0), hips, turn)
+        x, y, _ = world((side * 0.095, 0.02, 0), hips, turn)
         flat, leg = math.hypot(feet[h][0] - x, feet[h][1] - y), (own.THIGH + own.CALF) * k * 0.997
         if flat < leg:
-            hips = (hips[0], hips[1], min(hips[2], feet[h][2] + math.sqrt(leg ** 2 - flat ** 2) + 0.04 * k))
+            hips = (hips[0], hips[1], min(hips[2], feet[h][2] + math.sqrt(leg ** 2 - flat ** 2) + 0.037 * k))
     cp, sp = math.cos(pitch), math.sin(pitch)
 
     def chest(x, y, z):
         return world((x, y * cp + z * sp, z * cp - y * sp), hips, turn)[:2] + (hips[2] + (z * cp - y * sp) * k,)
 
-    j = {"pelvis": chest(0, 0, 0), "spine": chest(0, 0, 0.32), "neck": chest(0, 0.01, 0.53), "head": chest(0, 0.06, 0.69)}
+    j = {"pelvis": chest(0, 0, 0.058), "spine": chest(0, -0.03, 0.241), "neck": chest(0, 0.01, 0.53), "head": chest(0, 0.04, 0.655)}
     for side, s in ((-1, "l"), (1, "r")):
-        shoulder, want = chest(side * 0.18, 0, 0.47), hands[s]
+        shoulder, want = chest(side * 0.19, -0.02, 0.465), hands[s]
         if want[0] == "own":
             want = chest(*want[1])
         pole = world((side * elbows[0], elbows[1], elbows[2]), (0, 0), turn)
         elbow, wrist = bend(shoulder, want, own.UPPER, own.FORE, pole)
-        x, y, _ = world((side * 0.1, 0, 0), hips, turn)
-        hip = (x, y, hips[2] - 0.04 * k)
+        x, y, _ = world((side * 0.095, 0.02, 0), hips, turn)
+        hip = (x, y, hips[2] - 0.037 * k)
         knee, ankle = bend(hip, feet[s], own.THIGH * k, own.CALF * k, world((side * knees, 1, 0.1), (0, 0), turn))
         j.update({f"{s}_arm": shoulder, f"{s}_elbow": elbow, f"{s}_hand": wrist, f"{s}_leg": hip, f"{s}_knee": knee, f"{s}_foot": ankle})
         if miss is not None:
@@ -260,7 +260,7 @@ def cuff():
         x, y, turn = you_at(t)
         wrist = {h: them[f"{h}_hand"] for h in "lr"}
         hold = tuple(a + b for a, b in zip(wrist["l"], (-0.03, -0.045, 0.055)))  # the left hand holds their left forearm
-        rest = {h: world((d * 0.24, 0.06, -0.05), (x, y), turn) for d, h in ((-1, "l"), (1, "r"))}
+        rest = {h: world((d * 0.26, 0.06, -0.09), (x, y), turn) for d, h in ((-1, "l"), (1, "r"))}
         belt = (x + 0.215, y - 0.07, 0.06)
         first = tuple(a + b for a, b in zip(wrist["r"], (0.02, -0.085, -0.015)))
         second = tuple(a + b for a, b in zip(wrist["l"], (0.045, -0.085, -0.025)))
@@ -303,7 +303,7 @@ def seat():
         angle = 1.22 * (1 - ease(t, 9.0, 10.6))
         panel, end = door("rear_door", hinge, angle)
         ox, oy, oturn = you_at(t)
-        rest = {h: world((d * 0.24, 0.06, -0.05), (ox, oy), oturn) for d, h in ((-1, "l"), (1, "r"))}
+        rest = {h: world((d * 0.26, 0.06, -0.09), (ox, oy), oturn) for d, h in ((-1, "l"), (1, "r"))}
         arm = mix(them["l_arm"], them["l_elbow"], 0.55)
         arm = (arm[0] - 0.02, arm[1] - 0.075, arm[2])
         crown = (them["head"][0] - 0.05, them["head"][1] - 0.075, them["head"][2] + 0.115)  # between the head and the roof
@@ -335,7 +335,7 @@ def patdown():
         for side, h in ((-1, "l"), (1, "r")):
             limb = lambda p, q, share: mix(them[f"{h}_{p}"], them[f"{h}_{q}"], share)
             near = lambda p, dx, dy, dz: (p[0] + side * dx, p[1] + dy, p[2] + dz)
-            rest = (x + side * 0.24, y + 0.06, -0.05)
+            rest = (x + side * 0.26, y + 0.06, -0.09)
             keys = [(0.8, rest), (1.8, near(them[f"{h}_arm"], 0.06, -0.09, 0.0)),
                     (2.6, near(limb("elbow", "hand", 0.2), 0, -0.09, 0.0)), (3.4, near(limb("arm", "elbow", 0.4), 0, -0.09, -0.03)),
                     (4.0, (side * 0.19, -0.06, 0.33)), (5.0, (side * 0.2, -0.04, 0.08)), (5.7, (side * 0.09, -0.195, 0.02)),
@@ -362,7 +362,7 @@ def front():
     feet = steps(you_at, times, 0.11)
     for n, t in enumerate(times):
         x, y, turn = you_at(t)
-        rest = {h: world((d * 0.24, 0.06, -0.05), (x, y), turn) for d, h in ((-1, "l"), (1, "r"))}
+        rest = {h: world((d * 0.26, 0.06, -0.09), (x, y), turn) for d, h in ((-1, "l"), (1, "r"))}
         in_ = ease(t, 0.9, 2.2) - ease(t, 11.7, 13.0)
         low = ease(t, 6.3, 7.3) - ease(t, 8.9, 9.9)  # down to look under the seat
         prop = (-0.62, 0.46, up(0.74))  # the left hand leans on the seat
@@ -385,7 +385,7 @@ def trunk():
     for n, t in enumerate(times):
         x, y, turn = you_at(t)
         in_ = ease(t, 1.5, 2.6) - ease(t, 9.6, 10.8)
-        rest = {h: (x + d * 0.24, y + 0.06, -0.05) for d, h in ((-1, "l"), (1, "r"))}
+        rest = {h: (x + d * 0.26, y + 0.06, -0.09) for d, h in ((-1, "l"), (1, "r"))}
         aside = 0.36 * ease(t, 3.4, 4.6)
         bag = (-0.12 + aside, -2.05, up(0.87))
         side = {h: (bag[0] + d * 0.30, bag[1] - 0.06, bag[2] + 0.02) for d, h in ((-1, "l"), (1, "r"))}  # both hands on its ends

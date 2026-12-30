@@ -49,10 +49,10 @@ local scenes: { [string]: { Step } } = {
     eye_signs = { { walk = "driver", near = 1.3, facing = "you", exact = true, prop = PENCIL, fingers = true,
         you = { dict = PENCIL_TEST, clip = FOLLOW }, driver = { dict = PENCIL_TEST, clip = FOLLOWED }, seconds = 9.433 } },
     -- In the recording of 2026-12-30 the clip alone holds the tester next to the cheek, 0.11 m beside the middle of the head, from
-    -- second 5 to 11. The tester is 0.13 m high, its end sticks out 0.07 m on the side of its -x. Only next to the car: this arm goes out at the height of a standing head, so at a window it went over the roof or over a rider.
+    -- second 5 to 11. Its tube sticks out on the side of its -x, halfway up. Where the lips are is measured on Nate's video. Only next to the car: this arm goes out at the height of a standing head, so at a window it went over the roof or over a rider.
     breath = { { walk = "driver", near = 0.9, facing = "you", exact = true, prop = TESTER, you = { dict = BREATH, clip = OFFICER },
         driver = { dict = BREATH, clip = DRIVER }, seconds = 18.667,
-        mouth = { from = 4.4, to = 11.2, aim = { tip = { -0.074, 0.005, 0.1 }, ahead = 0.1, down = 0.05 } } } },
+        mouth = { from = 4.4, to = 11.2, aim = { tip = { -0.074, 0.005, 0.062 }, ahead = 0.1, down = 0.05 } } } },
     walk_turn = { { walk = "driver", near = 2, out = 1.3, facing = "aside", you = { dict = WALK_TURN, clip = OFFICER },
         driver = { dict = WALK_TURN, clip = DRIVER }, seconds = 28.333 } },
     one_leg = { { walk = "driver", near = 1.8, facing = "you", you = { dict = ONE_LEG, clip = OFFICER },

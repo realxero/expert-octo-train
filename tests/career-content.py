@@ -20,8 +20,10 @@ def lua(v):
 
 data = json.loads(Path("content/career.json").read_text(encoding="utf-8"))
 metrics = data["metrics"]
-assert data["schema_version"] == 2
-assert len(metrics) == 42 and len(set(metrics)) == len(metrics)
+assert data["schema_version"] == 3
+for key in ("reward_window_seconds", "commendation_min_seconds"):
+    assert type(data[key]) is int and 0 < data[key] <= 999999999
+assert len(metrics) == 43 and metrics[-1] == "qualified_shifts" and len(set(metrics)) == len(metrics)
 assert all(re.fullmatch(r"[a-z_]+", m) for m in metrics)
 ranks = data["ranks"]
 assert len(ranks) == 8 and ranks[0]["xp"] == 0
@@ -54,7 +56,7 @@ for r in ranks:
 for key in ("neutral_note", "empty_note"):
     line(data[key])
 line(data["reasons"]["penalty"])
-body = "--!strict\n-- Made from content/career.json by tests/career-content.py. Change the JSON, not this file.\nexport type Rank = {police: string, sheriff: string, xp: number}\nexport type Commendation = {id: string, title: string, text_en: string, scope: string, minimum: {[string]: number}, clean: boolean}\ntype Message = {metric: string, text: string}\ntype Data = {\n    schema_version: number, notes: {string}, normal_shift: {[string]: number}, metrics: {string}, ranks: {Rank},\n    rewards: {stop: {number}, arrest: {number}, call: {number}, chase: {number}, verdict: {number}, mistake: number, penalty_cap: number},\n    reasons: {[string]: string}, praise: {Message}, tips: {Message}, neutral_note: string, empty_note: string, commendations: {Commendation},\n}\nlocal data: Data = {\n"
+body = "--!strict\n-- Made from content/career.json by tests/career-content.py. Change the JSON, not this file.\nexport type Rank = {police: string, sheriff: string, xp: number}\nexport type Commendation = {id: string, title: string, text_en: string, scope: string, minimum: {[string]: number}, clean: boolean}\ntype Message = {metric: string, text: string}\ntype Data = {\n    schema_version: number, notes: {string}, normal_shift: {[string]: number}, metrics: {string}, ranks: {Rank},\n    reward_window_seconds: number, commendation_min_seconds: number,\n    rewards: {stop: {number}, arrest: {number}, call: {number}, chase: {number}, verdict: {number}, mistake: number, penalty_cap: number},\n    reasons: {[string]: string}, praise: {Message}, tips: {Message}, neutral_note: string, empty_note: string, commendations: {Commendation},\n}\nlocal data: Data = {\n"
 for key, value in data.items():
     if isinstance(value, list):
         body += "    [" + lua(key) + "] = {\n" + "".join("        " + lua(row) + ",\n" for row in value) + "    },\n"

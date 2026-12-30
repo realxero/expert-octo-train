@@ -90,7 +90,7 @@ T.test("all entry kinds and outcome names count; duplicate and invalid entries a
         arrest_released=1,escaped=1,calls=5,resolved=1,missed=1,cancelled=1,declined=1,abandoned=1,
         fit_calls=3,unknown_calls=1,misjudged_calls=1,chases=4,caught=1,surrendered=1,lost=1,
         called_off=1,verdicts=1,verdict_charges=6,paid=1,guilty_plea=1,plea_deal=1,guilty=1,dismissed=1,
-        not_guilty=1,upheld_cases=1,upheld_charges=4}) do T.equal(r.counts[key], value) end
+        not_guilty=1,upheld_cases=1,upheld_charges=3}) do T.equal(r.counts[key], value) end
     T.equal(r.rank.title, "Officer")
     T.equal(e.finish(), nil)
     T.equal(e.note(entries[1]), true) -- accepted ID remains a duplicate after shift end
@@ -110,9 +110,10 @@ T.test("late verdicts queue off duty, case dedup survives restore, and bounded w
     T.equal(ok, true); T.equal(status, "duplicate_case")
     ok, status = a.note(verdict(3, 101, {"guilty"}))
     T.equal(ok, true); T.equal(status, "duplicate")
-    for i = 1, 20 do assert(a.start("vcpd")); assert(a.finish()); T.wait(0) end
+    for i = 1, 20 do assert(a.start("vcpd")); clock.now += 1800; assert(a.finish()); T.wait(0) end
     assert(a.note(verdict(4, 2, {"plea_deal"}))) -- unseen, out of order, later shift
     assert(a.start("vcpd"))
+    clock.now += 1800
     local r = assert(a.finish())
     T.equal(r.counts.verdicts, 1)
     T.equal(points(r, "verdict"), 30)
@@ -148,12 +149,15 @@ T.test("equal warnings and citations, diminishing rewards, safety first and smal
         T.wait(0)
     end
     T.truthy(awards[1] > awards[3] and awards[3] > awards[5] and awards[5] > awards[7])
+    clock.now += 1800
     local warning = assert(e.finish())
     assert(e.start("vcpd"))
     for i = 1, 9 do id += 1; assert(e.note(stop(id, "citation", true, false, 8))) end
+    clock.now += 1800
     local ticket = assert(e.finish())
     T.equal(warning.xp, ticket.xp)
     assert(e.start("vcpd")); id += 1; assert(e.note(chase(id, "called_off")))
+    clock.now += 1800
     local safe = assert(e.finish())
     assert(e.start("vcpd")); id += 1; assert(e.note(chase(id, "caught")))
     T.equal(assert(e.finish()).xp, safe.xp)
@@ -166,6 +170,221 @@ T.test("equal warnings and citations, diminishing rewards, safety first and smal
     T.equal(bad.xp, 0)
     T.truthy(table.concat(bad.notes, " "):find("lawful search grounds"))
     T.equal(bad.rank.level, ticket.rank.level)
+end)
+
+T.test("paid charges are statistics only and leave the verdict reward available", function()
+    local clock = {now = 0}
+    local e = engine(clock)
+    assert(e.note(verdict(1, 1, {"paid", "paid"})))
+    local saved = e.save()
+    T.wait(0)
+    local copy = engine(clock)
+    T.equal(assert(copy.restore(saved)).accepted, 3)
+    T.wait(0)
+    assert(copy.start("vcpd"))
+    local paid = assert(copy.finish())
+    T.equal(paid.xp, 0)
+    T.equal(paid.counts.paid, 2)
+    T.equal(paid.counts.verdicts, 1)
+    T.equal(paid.counts.upheld_cases, 0)
+    T.equal(#paid.commendations, 0)
+    assert(copy.start("vcpd"))
+    assert(copy.note(verdict(2, 2, {"paid"})))
+    assert(copy.note(verdict(3, 3, {"paid", "dismissed"})))
+    assert(copy.note(verdict(4, 4, {"guilty", "paid", "guilty_plea"})))
+    local mixed = assert(copy.finish())
+    T.equal(points(mixed, "verdict"), 30)
+    T.equal(mixed.counts.upheld_cases, 1)
+    T.equal(mixed.counts.upheld_charges, 2)
+    T.equal(assert(copy.view()).lifetime.paid, 5)
+end)
+
+T.test("60 shifts without arrests: warnings keep pace with tickets paid later", function()
+    local clock = {now = 0}
+    local warnings, tickets = engine(clock), engine(clock)
+    local seq, case = 0, 0
+    for shift = 1, 60 do
+        -- Six separate cases from the previous shift arrive while off duty.
+        if shift > 1 then
+            for _ = 1, 6 do
+                seq += 1; case += 1
+                assert(tickets.note(verdict(seq, case, {"paid"})))
+            end
+        end
+        assert(warnings.start("vcpd")); assert(tickets.start("vcpd"))
+        -- Space the nine decisions five minutes apart, across the 30-minute mark.
+        for i = 1, 9 do
+            clock.now += DATA.normal_shift.seconds / 9
+            seq += 1
+            if i % 3 == 0 then
+                assert(warnings.note(call(seq, "resolved", true)))
+                assert(tickets.note(call(seq, "resolved", true)))
+            else
+                assert(warnings.note(stop(seq, "warning", true)))
+                assert(tickets.note(stop(seq, "citation", true)))
+            end
+        end
+        local w, t = assert(warnings.finish()), assert(tickets.finish())
+        T.equal(t.counts.paid, if shift > 1 then 6 else 0)
+        T.equal(points(t, "verdict"), 0)
+        T.equal(w.xp, 92); T.equal(t.xp, w.xp)
+        T.truthy(w.rank.level >= t.rank.level)
+        T.equal(w.total_xp, t.total_xp)
+        if shift == 3 then T.equal(w.promotion.level, 2); T.equal(t.promotion.level, 2) end
+        T.wait(0)
+    end
+    T.equal(assert(tickets.view()).lifetime.paid, 354)
+    for _, e in ipairs({warnings, tickets}) do
+        local v = assert(e.view())
+        T.equal(v.total_xp, 5520); T.equal(v.rank_level, 6)
+        T.equal(v.lifetime.arrests, 0)
+    end
+end)
+
+T.test("six one-minute shifts pay the same as six stops together across breaks and reloads", function()
+    local clock = {now = 0}
+    local fullShift = {now = 0}
+    local e, continuous = engine(clock), engine(fullShift)
+    assert(continuous.start("vcpd"))
+    for i, expected in ipairs({12, 12, 6, 6, 3, 3}) do
+        assert(e.start(if i % 2 == 0 then "mcso" else "vcpd"))
+        assert(e.note(stop(i, "warning", true)))
+        assert(continuous.note(stop(i, "warning", true)))
+        clock.now += 60
+        local r = assert(e.finish())
+        T.equal(r.seconds, 60); T.equal(r.counts.stops, 1); T.equal(r.xp, expected)
+        if i == 3 then
+            local saved = e.save()
+            T.wait(0)
+            clock.now += 86400
+            e = engine(clock)
+            T.equal(assert(e.restore(saved)).accepted, 3)
+            T.wait(0)
+        end
+    end
+    local v = assert(e.view())
+    fullShift.now = 2700
+    local full = assert(continuous.finish())
+    T.equal(full.seconds, 2700)
+    T.equal(v.total_xp, 42); T.equal(v.total_xp, full.xp)
+    T.equal(v.lifetime.seconds, 360); T.equal(v.lifetime.stops, 6)
+end)
+
+T.test("all five reward schedules pause off duty and reset after 1800 active seconds", function()
+    local clock = {now = 0}
+    local e = engine(clock)
+    local function work(id)
+        assert(e.note(stop(id, "warning", true)))
+        assert(e.note(arrest(id+1, "booked")))
+        assert(e.note(call(id+2, "resolved", true)))
+        assert(e.note(chase(id+3, "called_off")))
+        assert(e.note(verdict(id+4, id, {"guilty"})))
+    end
+    assert(e.start("vcpd"))
+    work(1); work(6)
+    clock.now += 900
+    local first = assert(e.finish())
+    T.equal(points(first, "verdict"), 30)
+    clock.now += 7200
+    assert(e.start("vcpd"))
+    clock.now += 800
+    assert(e.select("sandbox")); assert(e.start("mcso"))
+    clock.now += 3600
+    work(1)
+    T.equal(assert(e.finish()).xp, 87)
+    assert(e.select("career"))
+    local rows = e.save()
+    T.wait(0)
+    clock.now = 0
+    e = engine(clock)
+    T.equal(assert(e.restore(rows)).accepted, 3)
+    T.wait(0)
+    clock.now = 99
+    work(11)
+    local second = assert(e.finish())
+    T.equal(second.seconds, 899)
+    T.equal(points(second, "stop"), 6); T.equal(points(second, "arrest"), 3)
+    T.equal(points(second, "call"), 10); T.equal(points(second, "chase"), 2)
+    T.equal(points(second, "verdict"), 0)
+    assert(e.start("vcpd"))
+    clock.now += 1
+    work(16)
+    local third = assert(e.finish())
+    T.equal(third.seconds, 1); T.equal(third.xp, 87)
+end)
+
+T.test("a long shift keeps its own limits and leaves the next shift fresh", function()
+    local clock = {now = 0}
+    local e = engine(clock)
+    assert(e.start("vcpd"))
+    assert(e.note(verdict(1, 1, {"guilty"})))
+    clock.now = 1800
+    assert(e.note(verdict(2, 2, {"plea_deal"})))
+    clock.now = 2700
+    for i = 3, 8 do assert(e.note(stop(i, "warning", true))) end
+    local first = assert(e.finish())
+    T.equal(points(first, "verdict"), 30)
+    T.equal(points(first, "stop"), 42)
+    assert(e.note(verdict(9, 3, {"guilty_plea"})))
+    assert(e.start("vcpd"))
+    assert(e.note(stop(10, "warning", true)))
+    local second = assert(e.finish())
+    T.equal(points(second, "verdict"), 30)
+    T.equal(points(second, "stop"), 12)
+end)
+
+T.test("only individual shifts of at least 600 seconds count toward service commendations", function()
+    local clock = {now = 0}
+    local e = engine(clock)
+    local function shift(seconds)
+        assert(e.start("vcpd"))
+        clock.now += seconds
+        return assert(e.finish())
+    end
+    for i = 1, 60 do
+        T.equal(#shift(0).commendations, 0)
+        if i % 5 == 0 then T.wait(0) end
+    end
+    for _ = 1, 5 do T.equal(#shift(599).commendations, 0) end
+    for _ = 1, 4 do T.equal(#shift(600).commendations, 0) end
+    local saved = e.save()
+    T.wait(0)
+    e = engine(clock)
+    T.equal(assert(e.restore(saved)).accepted, 3)
+    T.wait(0)
+    local fifth = shift(600)
+    T.equal(fifth.commendations[1].id, "lfr.career.regular")
+    local v = assert(e.view())
+    T.equal(v.lifetime.shifts, 70)
+    T.equal(v.lifetime.qualified_shifts, 5)
+    T.equal(v.lifetime.seconds, 5995)
+end)
+
+T.test("reports use minutes, omit empty categories and distinguish tickets from stops", function()
+    local clock = {now = 0}
+    local e = engine(clock)
+    assert(e.start("vcpd"))
+    T.equal(#assert(e.finish()).lines, 0)
+    assert(e.start("vcpd"))
+    for i = 1, 6 do assert(e.note(stop(i, if i <= 4 then "warning" else "citation", true))) end
+    clock.now += 2700
+    local r = assert(e.finish())
+    reportLines(r)
+    T.equal(r.seconds, 2700)
+    T.equal(#r.lines, 3)
+    T.equal(r.lines[1], "Time on duty: 45 min")
+    T.equal(r.lines[2], "Six stops: four warnings, two tickets.")
+    T.equal(r.lines[3], "You earned 42 XP this shift.")
+
+    assert(e.start("vcpd"))
+    assert(e.note(stop(7, "citation", true, false, 3)))
+    assert(e.note(verdict(8, 1, {"paid", "paid", "dismissed"})))
+    clock.now += 30
+    r = assert(e.finish())
+    reportLines(r)
+    T.equal(r.lines[1], "Time on duty: under a minute")
+    T.equal(r.lines[2], "One stop: one driver cited (three tickets).")
+    T.equal(r.lines[3], "One case: two fines paid, one dismissal.")
 end)
 
 local function simulate(policy)
@@ -277,7 +496,7 @@ end)
 T.test("damaged rows preserve good profiles, legacy R1 keeps sequences and unknown versions fail", function()
     local clock = {now = 0}
     local e = engine(clock)
-    assert(e.start("vcpd")); assert(e.note(verdict(1,1,{"paid"}))); assert(e.finish())
+    assert(e.start("vcpd")); assert(e.note(verdict(1,1,{"guilty"}))); assert(e.finish())
     assert(e.select("sandbox")); assert(e.start("vcpd")); assert(e.note(stop(1,"warning",true))); assert(e.finish())
     local saved = e.save()
     T.wait(0)
@@ -292,6 +511,7 @@ T.test("damaged rows preserve good profiles, legacy R1 keeps sequences and unkno
     T.equal(assert(b.view("sandbox")).lifetime.warnings, 1)
     local fields = string.split(saved[2], "|")
     fields[1] = "R1"
+    fields[5] = string.sub(fields[5], 1, 42 * 8)
     local legacy = Codec.checked(table.concat(fields, "|", 1, 7))
     r = assert(b.restore({legacy, Codec.checked("R9|career"), "junk", [5]=saved[3], bad="bad"}))
     T.equal(r.accepted, 2); T.equal(#r.rejected, 2); T.equal(r.invalid_keys, true)
@@ -301,7 +521,52 @@ T.test("damaged rows preserve good profiles, legacy R1 keeps sequences and unkno
     local ok, dup = b.note(verdict(2,1,{"paid"}))
     T.equal(ok, true); T.equal(dup, "duplicate_case")
     T.equal(assert(b.view()).total_xp, 30)
-    T.truthy(b.save()[2]:find("^R2|"))
+    T.truthy(b.save()[2]:find("^R3|"))
+end)
+
+T.test("R2 restores earned XP and unfinished work without granting pending payments XP", function()
+    local p = Codec.profile()
+    p.xp, p.awards, p.life.shifts = 240, 1, 4
+    p.agency, p.kind = "vcpd", "police"
+    p.shift.stops, p.shift.warnings, p.shift.fair_stops = 2, 2, 2
+    p.shift.verdicts, p.shift.verdict_charges, p.shift.paid = 1, 2, 2
+    p.shift.upheld_cases, p.shift.upheld_charges = 1, 2
+    p.shift.seconds, p.points.stop, p.points.verdict = 120, 24, 30
+    Codec.mark(p.entries, 3); Codec.mark(p.cases, 1)
+    local fields = string.split(Codec.encode("career", p), "|")
+    fields[1] = "R2"
+    fields[5] = string.sub(fields[5], 1, 42 * 8)
+    fields[10] = string.sub(fields[10], 1, 42 * 8)
+    local legacy = Codec.checked(table.concat(fields, "|", 1, 11))
+    T.wait(0)
+    local e = engine({now = 0})
+    T.equal(assert(e.restore({legacy})).accepted, 1)
+    local r = assert(e.finish())
+    T.equal(r.counts.paid, 2); T.equal(r.counts.upheld_cases, 0)
+    T.equal(r.total_xp, 264); T.equal(r.seconds, 120)
+    T.equal(assert(e.view()).lifetime.qualified_shifts, 0)
+    T.equal(assert(e.view()).commendations[1], "lfr.career.first_contact")
+    assert(e.start("vcpd"))
+    assert(e.note(stop(4, "warning", true)))
+    assert(e.note(verdict(5, 2, {"guilty"})))
+    local nextShift = assert(e.finish())
+    T.equal(points(nextShift, "stop"), 6)
+    T.equal(points(nextShift, "verdict"), 30)
+end)
+
+T.test("invalid R3 window counters are rejected even with a valid checksum", function()
+    local e = engine({now = 0})
+    assert(e.start("vcpd")); assert(e.note(stop(1, "warning", true)))
+    local p = Codec.profile()
+    p.window.seconds = DATA.reward_window_seconds
+    local badTime = Codec.encode("career", p)
+    p.window.seconds = 0
+    p.window.verdict = #DATA.rewards.verdict + 1
+    local badCount = Codec.encode("career", p)
+    T.wait(0)
+    local r = assert(e.restore({badTime, badCount}))
+    T.equal(r.accepted, 0); T.equal(#r.rejected, 2)
+    T.equal(assert(e.finish()).xp, 12)
 end)
 
 T.test("maximum fixed-width profile rows stay within the full save budget", function()
@@ -310,7 +575,9 @@ T.test("maximum fixed-width profile rows stay within the full save budget", func
     profile.awards = 2 ^ #DATA.commendations - 1
     profile.agency = string.rep("a",32); profile.kind = "sheriff"
     for _, key in ipairs(DATA.metrics) do profile.life[key] = Codec.MAX; profile.shift[key] = Codec.MAX end
-    profile.shift.shifts = 0
+    profile.shift.shifts, profile.shift.qualified_shifts = 0, 0
+    profile.window.seconds = DATA.reward_window_seconds - 1
+    for _, key in ipairs({"stop", "arrest", "call", "chase", "verdict"}) do profile.window[key] = #DATA.rewards[key] end
     for _, key in ipairs(Codec.pointKeys) do
         if key == "penalty" then profile.points[key] = DATA.rewards.penalty_cap
         else for _, v in ipairs(DATA.rewards[key]) do profile.points[key] += v end end
@@ -329,9 +596,11 @@ T.test("maximum fixed-width profile rows stay within the full save budget", func
     local sandbox = Codec.encode("sandbox", profile)
     local rows = {Codec.selection("sandbox"), career, sandbox}
     local bytes = #career + #sandbox + #rows[1] + 10 -- JSON array overhead
-    T.truthy(bytes < 3000)
-    -- Even a maximum-length decimal checksum (10 digits) cannot exceed 2500 bytes.
-    T.truthy(bytes + 30 < 2500)
+    -- Use the maximum decimal checksum length for every row.
+    local bound = bytes
+    for _, row in ipairs(rows) do bound += 10 - #(assert(string.match(row, "%d+$"))) end
+    T.equal(bound, 2570)
+    T.truthy(bound < 3000)
     local b = engine({now=0})
     T.equal(assert(b.restore(rows)).accepted, 3)
     T.wait(0)
@@ -369,7 +638,7 @@ T.test("sequence windows retain exact boundaries and never reopen an evicted ID"
     T.wait(0)
     local empty = string.split(Codec.encode("career", Codec.profile()), "|")
     empty[6] = "00000000" .. "00000001" .. string.rep("00000000", Codec.ENTRY_WORDS - 1)
-    T.equal(Codec.decode(Codec.checked(table.concat(empty, "|", 1, 11))), nil)
+    T.equal(Codec.decode(Codec.checked(table.concat(empty, "|", 1, 12))), nil)
     local invalid = Codec.profile(); Codec.mark(invalid.cases, Codec.MAX)
     T.equal(Codec.decode(Codec.encode("career", invalid)), nil)
     T.wait(0)

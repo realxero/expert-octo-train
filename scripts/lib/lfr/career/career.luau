@@ -44,7 +44,7 @@ local stopResults: {[string]: string} = {released = "released", warning = "warni
 local arrestResults: {[string]: string} = {booked = "booked", released = "arrest_released", escaped = "escaped"}
 local callResults: {[string]: string} = {resolved = "resolved", missed = "missed", cancelled = "cancelled", declined = "declined", abandoned = "abandoned"}
 local chaseResults: {[string]: string} = {caught = "caught", surrendered = "surrendered", lost = "lost", called_off = "called_off"}
-local outcomes: {[string]: boolean} = {paid = true, guilty_plea = true, plea_deal = true, guilty = true, dismissed = false, not_guilty = false}
+local outcomes: {[string]: boolean} = {paid = false, guilty_plea = true, plea_deal = true, guilty = true, dismissed = false, not_guilty = false}
 
 local function name(v: any): ProfileName?
     if v == "career" then return "career" elseif v == "sandbox" then return "sandbox" end
@@ -116,9 +116,27 @@ local function add(c: Codec.Counts, key: string, value: number?)
     c[key] = math.min(Codec.MAX, c[key] + (value or 1))
 end
 
-local function reward(p: Codec.Profile, key: string, eligible: string, schedule: {number})
-    add(p.shift, eligible)
-    add(p.points, key, schedule[p.shift[eligible]] or 0)
+-- The carry contains completed short shifts only. Expiry drops their
+-- contribution without refreshing any rewards already used in this report.
+local function reward(p: Codec.Profile, key: string, count: number, schedule: {number})
+    if p.window.seconds + p.shift.seconds < Data.reward_window_seconds then
+        count += p.window[key]
+    end
+    add(p.points, key, schedule[count] or 0)
+end
+
+local function carryRewards(p: Codec.Profile)
+    local w, c = p.window, p.shift
+    w.seconds += c.seconds
+    if w.seconds >= Data.reward_window_seconds then
+        p.window = Codec.counts(Codec.windowKeys)
+        return
+    end
+    w.stop = math.min(w.stop + c.fair_stops, #Data.rewards.stop)
+    w.arrest = math.min(w.arrest + c.fair_arrests, #Data.rewards.arrest)
+    w.call = math.min(w.call + c.fit_calls, #Data.rewards.call)
+    w.chase = math.min(w.chase + c.caught + c.surrendered + c.called_off, #Data.rewards.chase)
+    w.verdict = math.min(w.verdict + c.upheld_cases, #Data.rewards.verdict)
 end
 
 local function mistake(p: Codec.Profile)
@@ -134,7 +152,10 @@ local function record(p: Codec.Profile, row: Entry)
         local supported = row.reason_established or row.result == "released"
         if not supported then add(c, "unsupported_stops"); mistake(p) end
         if row.improper_search then add(c, "improper_searches"); mistake(p) end
-        if supported and not row.improper_search then reward(p, "stop", "fair_stops", Data.rewards.stop) end
+        if supported and not row.improper_search then
+            add(c, "fair_stops")
+            reward(p, "stop", c.fair_stops, Data.rewards.stop)
+        end
     elseif row.kind == "arrest" then
         add(c, "arrests")
         add(c, arrestResults[row.result])
@@ -142,14 +163,16 @@ local function record(p: Codec.Profile, row: Entry)
         if row.improper_search then add(c, "improper_searches"); mistake(p)
         elseif row.result ~= "escaped" then
             if row.result == "booked" then add(c, "fair_bookings") end
-            reward(p, "arrest", "fair_arrests", Data.rewards.arrest)
+            add(c, "fair_arrests")
+            reward(p, "arrest", c.fair_arrests, Data.rewards.arrest)
         end
     elseif row.kind == "call" then
         add(c, "calls")
         add(c, callResults[row.result])
         if row.fits == true then
             if row.result == "declined" then add(c, "fit_declines") end
-            reward(p, "call", "fit_calls", Data.rewards.call)
+            add(c, "fit_calls")
+            reward(p, "call", c.fit_calls, Data.rewards.call)
         elseif row.fits == false then add(c, "misjudged_calls"); mistake(p)
         else add(c, "unknown_calls") end
     elseif row.kind == "chase" then
@@ -158,7 +181,7 @@ local function record(p: Codec.Profile, row: Entry)
         if row.result ~= "lost" then
             -- Safe termination and capture receive the same modest credit.
             local n = c.caught + c.surrendered + c.called_off
-            add(p.points, "chase", Data.rewards.chase[n] or 0)
+            reward(p, "chase", n, Data.rewards.chase)
         end
     elseif row.kind == "verdict" then
         add(c, "verdicts")
@@ -170,7 +193,8 @@ local function record(p: Codec.Profile, row: Entry)
         end
         if supported > 0 then
             add(c, "upheld_charges", supported)
-            reward(p, "verdict", "upheld_cases", Data.rewards.verdict)
+            add(c, "upheld_cases")
+            reward(p, "verdict", c.upheld_cases, Data.rewards.verdict)
         end
         -- Acquittals and dismissals are not proof of misconduct.
     end
@@ -197,6 +221,72 @@ end
 local function defaultKind(id: string): string?
     local agency = Agencies.get(id)
     return if agency ~= nil then agency.kind else nil
+end
+
+local smallNumbers = {"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"}
+
+local function quantity(n: number, singular: string, plural: string?): string
+    local label = if n == 1 then singular else plural or singular
+    return (smallNumbers[n] or tostring(n)) .. " " .. label
+end
+
+local function reportLines(counts: Codec.Counts, total: number): {string}
+    local lines: {string} = {}
+    local parts: {string} = {}
+    local function detail(n: number, singular: string, plural: string?)
+        if n > 0 then table.insert(parts, quantity(n, singular, plural)) end
+    end
+    local function summary(n: number, label: string)
+        if n > 0 then
+            local title = quantity(n, label, label .. "s")
+            local suffix = if #parts > 0 then ": " .. table.concat(parts, ", ") else ""
+            table.insert(lines, string.upper(string.sub(title, 1, 1)) .. string.sub(title, 2) .. suffix .. ".")
+        end
+        table.clear(parts)
+    end
+
+    if counts.seconds > 0 then
+        local minutes = math.floor(counts.seconds / 60)
+        table.insert(lines, if minutes == 0 then "Time on duty: under a minute" else "Time on duty: " .. tostring(minutes) .. " min")
+    end
+    detail(counts.warnings, "warning", "warnings")
+    if counts.citations > counts.cited then
+        local tickets = " (" .. quantity(counts.citations, "ticket", "tickets") .. ")"
+        detail(counts.cited, "driver cited" .. tickets, "drivers cited" .. tickets)
+    else
+        detail(counts.citations, "ticket", "tickets")
+    end
+    detail(counts.released, "driver released", "drivers released")
+    summary(counts.stops, "stop")
+
+    detail(counts.booked, "booked")
+    detail(counts.arrest_released, "released")
+    detail(counts.escaped, "escaped")
+    summary(counts.arrests, "arrest")
+
+    detail(counts.resolved, "resolved")
+    detail(counts.missed, "missed")
+    detail(counts.cancelled, "cancelled")
+    detail(counts.declined, "declined")
+    detail(counts.abandoned, "abandoned")
+    summary(counts.calls, "call")
+
+    detail(counts.caught, "suspect caught", "suspects caught")
+    detail(counts.surrendered, "surrender", "surrenders")
+    detail(counts.lost, "suspect lost", "suspects lost")
+    detail(counts.called_off, "called off")
+    summary(counts.chases, "chase")
+
+    detail(counts.paid, "fine paid", "fines paid")
+    detail(counts.guilty, "guilty verdict", "guilty verdicts")
+    detail(counts.guilty_plea, "guilty plea", "guilty pleas")
+    detail(counts.plea_deal, "plea deal", "plea deals")
+    detail(counts.dismissed, "dismissal", "dismissals")
+    detail(counts.not_guilty, "acquittal", "acquittals")
+    summary(counts.verdicts, "case")
+
+    if total > 0 then table.insert(lines, string.format("You earned %d XP this shift.", total)) end
+    return lines
 end
 
 function Career.new(clock: Clock, random: Random, agencyKind: AgencyKind?): Engine
@@ -269,6 +359,7 @@ function Career.new(clock: Clock, random: Random, agencyKind: AgencyKind?): Engi
         if p.agency == "" then return nil, "no_shift" end
         advance()
         p.shift.shifts = 1
+        p.shift.qualified_shifts = if p.shift.seconds >= Data.commendation_min_seconds then 1 else 0
         local counts = table.clone(p.shift)
         local experience: {Experience} = {}
         local total = 0
@@ -313,14 +404,9 @@ function Career.new(clock: Clock, random: Random, agencyKind: AgencyKind?): Engi
             if counts[message.metric] > 0 then tip = message.text; break end
         end
         table.insert(report.notes, tip)
-        report.lines = {
-            string.format("Time on duty: %ds. Stops: %d (released %d, warnings %d, cited %d).", counts.seconds, counts.stops, counts.released, counts.warnings, counts.cited),
-            string.format("Citations: %d. Arrests: %d (booked %d, released %d, escaped %d).", counts.citations, counts.arrests, counts.booked, counts.arrest_released, counts.escaped),
-            string.format("Calls: %d (resolved %d, missed %d, cancelled %d, declined %d, abandoned %d).", counts.calls, counts.resolved, counts.missed, counts.cancelled, counts.declined, counts.abandoned),
-            string.format("Chases: %d (caught %d, surrendered %d, lost %d, called off %d).", counts.chases, counts.caught, counts.surrendered, counts.lost, counts.called_off),
-            string.format("Verdicts: %d; supported charges: %d/%d. Shift XP: %d.", counts.verdicts, counts.upheld_charges, counts.verdict_charges, total),
-        }
-        if report.promotion ~= nil then table.insert(report.lines, "Promotion: " .. report.promotion.title .. ".") end
+        report.lines = reportLines(counts, total)
+        if report.promotion ~= nil then table.insert(report.lines, "Promoted to " .. report.promotion.title .. ".") end
+        carryRewards(p)
         p.agency, p.kind = "", ""
         p.shift, p.points = Codec.counts(Data.metrics), Codec.counts(Codec.pointKeys)
         anchor = nil

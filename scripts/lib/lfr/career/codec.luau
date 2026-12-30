@@ -8,11 +8,19 @@ Codec.CASE_WORDS = 32 -- 1024 court sequence numbers
 export type Counts = {[string]: number}
 export type Window = {high: number, words: {number}}
 export type Profile = {
-    xp: number, awards: number, life: Counts, shift: Counts, points: Counts,
+    xp: number, awards: number, life: Counts, shift: Counts, points: Counts, window: Counts,
     entries: Window, cases: Window, agency: string, kind: string,
 }
 local POINTS = {"stop", "arrest", "call", "chase", "verdict", "penalty"}
 Codec.pointKeys = POINTS
+local WINDOW = {"seconds", "stop", "arrest", "call", "chase", "verdict"}
+Codec.windowKeys = WINDOW
+local schedules: {[string]: {number}} = {
+    stop = Data.rewards.stop, arrest = Data.rewards.arrest, call = Data.rewards.call,
+    chase = Data.rewards.chase, verdict = Data.rewards.verdict,
+}
+local legacyMetrics = table.clone(Data.metrics)
+table.remove(legacyMetrics) -- R3 appends qualified_shifts
 
 function Codec.integer(v: any, low: number, high: number): boolean
     return type(v) == "number" and v == math.floor(v) and v >= low and v <= high
@@ -32,7 +40,8 @@ end
 
 function Codec.profile(): Profile
     return {xp = 0, awards = 0, life = Codec.counts(Data.metrics), shift = Codec.counts(Data.metrics),
-        points = Codec.counts(POINTS), entries = window(Codec.ENTRY_WORDS), cases = window(Codec.CASE_WORDS),
+        points = Codec.counts(POINTS), window = Codec.counts(WINDOW),
+        entries = window(Codec.ENTRY_WORDS), cases = window(Codec.CASE_WORDS),
         agency = "", kind = ""}
 end
 
@@ -153,24 +162,27 @@ function Codec.readSelection(row: any): string?
 end
 
 local function body(format: string, profile: string, p: Profile): string
-    local parts = {format, profile, hex(p.xp), hex(p.awards), encodeCounts(p.life, Data.metrics),
+    local metrics = if format == "R3" then Data.metrics else legacyMetrics
+    local parts = {format, profile, hex(p.xp), hex(p.awards), encodeCounts(p.life, metrics),
         encodeWindow(p.entries), encodeWindow(p.cases)}
-    if format == "R2" then
+    if format ~= "R1" then
         table.insert(parts, p.agency)
         table.insert(parts, p.kind)
-        table.insert(parts, encodeCounts(p.shift, Data.metrics))
+        table.insert(parts, encodeCounts(p.shift, metrics))
         table.insert(parts, encodeCounts(p.points, POINTS))
+        if format == "R3" then table.insert(parts, encodeCounts(p.window, WINDOW)) end
     end
     return table.concat(parts, "|")
 end
 
 function Codec.encode(profile: string, p: Profile): string
-    return Codec.checked(body("R2", profile, p))
+    return Codec.checked(body("R3", profile, p))
 end
 
 function Codec.decode(row: any): (string?, Profile?)
     local f, originalBody = fields(row)
-    if f == nil or not ((f[1] == "R2" and #f == 11) or (f[1] == "R1" and #f == 7)) or not name(f[2]) then
+    if f == nil or not ((f[1] == "R3" and #f == 12) or (f[1] == "R2" and #f == 11)
+        or (f[1] == "R1" and #f == 7)) or not name(f[2]) then
         return nil, nil
     end
     local xp, awards = tonumber(f[3], 16), tonumber(f[4], 16)
@@ -178,18 +190,25 @@ function Codec.decode(row: any): (string?, Profile?)
         or not Codec.integer(awards, 0, 2 ^ #Data.commendations - 1) or (f[2] == "sandbox" and xp ~= 0) then
         return nil, nil
     end
-    local life = decodeCounts(f[5], Data.metrics)
+    local metrics = if f[1] == "R3" then Data.metrics else legacyMetrics
+    local life = decodeCounts(f[5], metrics)
     local entries, cases = decodeWindow(f[6], Codec.ENTRY_WORDS), decodeWindow(f[7], Codec.CASE_WORDS)
     if life == nil or entries == nil or cases == nil or cases.high > Codec.MAX - 1 then return nil, nil end
     local p = Codec.profile()
     p.xp, p.awards, p.life, p.entries, p.cases = xp, awards, life, entries, cases
-    if f[1] == "R2" then
+    -- Older rows never stored individual shift lengths. Keep past awards
+    -- and raw totals without counting unverified shifts toward another award.
+    if f[1] ~= "R3" then life.qualified_shifts = 0 end
+    if life.qualified_shifts > life.shifts then return nil, nil end
+    if f[1] ~= "R1" then
         local agency, kind = f[8], f[9]
         if not ((agency == "" and kind == "") or (Codec.agency(agency) and (kind == "police" or kind == "sheriff"))) then
             return nil, nil
         end
-        local shift, points = decodeCounts(f[10], Data.metrics), decodeCounts(f[11], POINTS)
+        local shift, points = decodeCounts(f[10], metrics), decodeCounts(f[11], POINTS)
         if shift == nil or points == nil or shift.shifts ~= 0 then return nil, nil end
+        if f[1] == "R2" then shift.qualified_shifts = 0 end
+        if shift.qualified_shifts ~= 0 then return nil, nil end
         if agency == "" then
             -- Only verdicts may be queued outside a shift.
             for _, key in ipairs(Data.metrics) do
@@ -202,20 +221,30 @@ function Codec.decode(row: any): (string?, Profile?)
             end
         end
         if points.penalty > Data.rewards.penalty_cap then return nil, nil end
-        for _, key in ipairs(POINTS) do
-            if key ~= "penalty" then
-                local cap = 0
-                -- Content keys are fixed; do not accept arbitrary restored XP.
-                local schedule = if key == "stop" then Data.rewards.stop elseif key == "arrest" then Data.rewards.arrest
-                    elseif key == "call" then Data.rewards.call elseif key == "chase" then Data.rewards.chase else Data.rewards.verdict
-                for _, v in ipairs(schedule) do cap += v end
-                if points[key] > cap then return nil, nil end
-            end
+        for key, schedule in pairs(schedules) do
+            local cap = 0
+            for _, v in ipairs(schedule) do cap += v end
+            if points[key] > cap then return nil, nil end
         end
         p.agency, p.kind, p.shift, p.points = agency, kind, shift, points
     end
-    -- Enforce canonical spellings (including checksum) and reject malformed hex.
+    if f[1] == "R3" then
+        local counters = decodeCounts(f[12], WINDOW)
+        if counters == nil or counters.seconds >= Data.reward_window_seconds then return nil, nil end
+        for key, schedule in pairs(schedules) do
+            if counters[key] > #schedule then return nil, nil end
+        end
+        p.window = counters
+    end
+    -- Verify the original representation before migrating an unfinished shift.
     if body(f[1], f[2], p) ~= originalBody then return nil, nil end
+    if f[1] == "R2" then
+        local c = p.shift
+        -- R2 counted payments as supported. Only unfinished credit can change.
+        c.upheld_charges = math.min(Codec.MAX, c.guilty + c.guilty_plea + c.plea_deal)
+        c.upheld_cases = math.min(c.upheld_cases, c.upheld_charges)
+        if c.upheld_cases == 0 then p.points.verdict = 0 end
+    end
     return f[2], p
 end
 

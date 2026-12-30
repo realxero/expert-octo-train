@@ -5,17 +5,21 @@ export type Commendation = {id: string, title: string, text_en: string, scope: s
 type Message = {metric: string, text: string}
 type Data = {
     schema_version: number, notes: {string}, normal_shift: {[string]: number}, metrics: {string}, ranks: {Rank},
+    reward_window_seconds: number, commendation_min_seconds: number,
     rewards: {stop: {number}, arrest: {number}, call: {number}, chase: {number}, verdict: {number}, mistake: number, penalty_cap: number},
     reasons: {[string]: string}, praise: {Message}, tips: {Message}, neutral_note: string, empty_note: string, commendations: {Commendation},
 }
 local data: Data = {
-    ["schema_version"] = 2,
+    ["schema_version"] = 3,
     ["notes"] = {
         "Normal shift: 45 minutes; 6 justified stops (warnings or citations), 1 lawful booking, 3 fact-fitting calls, and one supported late verdict after the first shift.",
         "Entry sequence and case sequence windows reject stale IDs outside their retained range; never recycle IDs.",
-        "No unlocks. Diminishing returns apply within a shift; verdict XP rewards supported case work, not charge volume.",
+        "Only guilty verdicts, guilty pleas and plea deals earn court XP. Payments count toward statistics only.",
+        "Rewards diminish within each shift and across short shifts in the same on-duty interval. Only individual shifts meeting the minimum count for service awards.",
     },
     ["normal_shift"] = {["seconds"]=2700,["stops"]=6,["arrests"]=1,["calls"]=3,["verdicts"]=1},
+    ["reward_window_seconds"] = 1800,
+    ["commendation_min_seconds"] = 600,
     ["metrics"] = {
         "stops",
         "released",
@@ -59,6 +63,7 @@ local data: Data = {
         "upheld_charges",
         "shifts",
         "seconds",
+        "qualified_shifts",
     },
     ["ranks"] = {
         {["police"]="Officer",["sheriff"]="Deputy",["xp"]=0},
@@ -110,9 +115,9 @@ local data: Data = {
         {["id"]="lfr.career.bridge_builder",["title"]="Bridge Builder",["text_en"]="Combined fair traffic work with good dispatch judgment.",["scope"]="shift",["minimum"]={["fair_stops"]=1,["fit_calls"]=1},["clean"]=true},
         {["id"]="lfr.career.paper_trail",["title"]="Paper Trail",["text_en"]="A supported verdict arrived during a shift with fair traffic work.",["scope"]="shift",["minimum"]={["upheld_cases"]=1,["fair_stops"]=1},["clean"]=true},
         {["id"]="lfr.career.no_rush",["title"]="No Rush",["text_en"]="Called off a chase and still made a sound dispatch decision.",["scope"]="shift",["minimum"]={["called_off"]=1,["fit_calls"]=1},["clean"]=true},
-        {["id"]="lfr.career.regular",["title"]="Regular on the Radio",["text_en"]="Completed five shifts.",["scope"]="lifetime",["minimum"]={["shifts"]=5},["clean"]=false},
-        {["id"]="lfr.career.local_legend",["title"]="Local Legend",["text_en"]="Completed twenty shifts.",["scope"]="lifetime",["minimum"]={["shifts"]=20},["clean"]=false},
-        {["id"]="lfr.career.leonida_veteran",["title"]="Leonida Veteran",["text_en"]="Completed sixty shifts.",["scope"]="lifetime",["minimum"]={["shifts"]=60},["clean"]=false},
+        {["id"]="lfr.career.regular",["title"]="Regular on the Radio",["text_en"]="Completed five qualifying shifts on duty.",["scope"]="lifetime",["minimum"]={["qualified_shifts"]=5},["clean"]=false},
+        {["id"]="lfr.career.local_legend",["title"]="Local Legend",["text_en"]="Completed twenty qualifying shifts on duty.",["scope"]="lifetime",["minimum"]={["qualified_shifts"]=20},["clean"]=false},
+        {["id"]="lfr.career.leonida_veteran",["title"]="Leonida Veteran",["text_en"]="Completed sixty qualifying shifts on duty.",["scope"]="lifetime",["minimum"]={["qualified_shifts"]=60},["clean"]=false},
     },
 }
 return data

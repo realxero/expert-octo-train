@@ -1,9 +1,10 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "notes": [
     "Normal shift: 45 minutes; 6 justified stops (warnings or citations), 1 lawful booking, 3 fact-fitting calls, and one supported late verdict after the first shift.",
     "Entry sequence and case sequence windows reject stale IDs outside their retained range; never recycle IDs.",
-    "No unlocks. Diminishing returns apply within a shift; verdict XP rewards supported case work, not charge volume."
+    "Only guilty verdicts, guilty pleas and plea deals earn court XP. Payments count toward statistics only.",
+    "Rewards diminish within each shift and across short shifts in the same on-duty interval. Only individual shifts meeting the minimum count for service awards."
   ],
   "normal_shift": {
     "seconds": 2700,
@@ -12,6 +13,8 @@
     "calls": 3,
     "verdicts": 1
   },
+  "reward_window_seconds": 1800,
+  "commendation_min_seconds": 600,
   "metrics": [
     "stops",
     "released",
@@ -54,7 +57,8 @@
     "upheld_cases",
     "upheld_charges",
     "shifts",
-    "seconds"
+    "seconds",
+    "qualified_shifts"
   ],
   "ranks": [
     {
@@ -381,30 +385,30 @@
     {
       "id": "lfr.career.regular",
       "title": "Regular on the Radio",
-      "text_en": "Completed five shifts.",
+      "text_en": "Completed five qualifying shifts on duty.",
       "scope": "lifetime",
       "minimum": {
-        "shifts": 5
+        "qualified_shifts": 5
       },
       "clean": false
     },
     {
       "id": "lfr.career.local_legend",
       "title": "Local Legend",
-      "text_en": "Completed twenty shifts.",
+      "text_en": "Completed twenty qualifying shifts on duty.",
       "scope": "lifetime",
       "minimum": {
-        "shifts": 20
+        "qualified_shifts": 20
       },
       "clean": false
     },
     {
       "id": "lfr.career.leonida_veteran",
       "title": "Leonida Veteran",
-      "text_en": "Completed sixty shifts.",
+      "text_en": "Completed sixty qualifying shifts on duty.",
       "scope": "lifetime",
       "minimum": {
-        "shifts": 60
+        "qualified_shifts": 60
       },
       "clean": false
     }

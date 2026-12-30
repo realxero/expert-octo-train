@@ -558,6 +558,8 @@ T.test("calls: by themselves one comes within two minutes, and none with the set
     end
     T.equal(n, 1)
     Settings.set("callouts", false)
+    T.equal(over.result, "cancelled") -- disabling an unanswered offer is not abandoning an accepted call
+    T.truthy(was("call.passed"))
     run(200)
     clean()
     Settings.set("callouts", true)

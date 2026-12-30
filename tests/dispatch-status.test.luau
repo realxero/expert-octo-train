@@ -35,6 +35,13 @@ local function advance(s)
     Calls.tick(0.05)
 end
 
+local function load_dispatch()
+    for i = 1, 150 do
+        advance(0.05)
+        if i % 4 == 0 then T.wait(0) end
+    end
+end
+
 local facts = { vehicle = false, lights = false, stage = nil }
 local radio
 local function enabled(id)
@@ -56,10 +63,7 @@ T.test("dispatch: first shift shows real bindings and waits for an explicit chec
     T.equal(note.values.menu, Keybinds.label("menu", false))
     T.truthy(string.find(Text.t(note.id, note.values), "Alt + L", 1, true))
     T.equal(now.call.automatic, false)
-    for i = 1, 150 do
-        advance(0.05)
-        if i % 4 == 0 then T.wait(0) end
-    end
+    load_dispatch()
     advance(400)
     T.equal(now.call.stage, nil)
     duty(false)
@@ -71,6 +75,24 @@ T.test("dispatch: first shift shows real bindings and waits for an explicit chec
     T.truthy(string.find(Text.t(note.id, note.values), note.values.menu, 1, true))
 end)
 
+T.test("dispatch: a manual offer before check-in does not resume automatic calls after reload", function()
+    T.wait(0)
+    Rows.act("call_request")
+    T.equal(now.call.stage, "offered")
+    Events.emit("key.decline")
+    T.truthy(saved["lfr.callouts"])
+    table.clear(notices)
+    local on = Events.on
+    Events.on = function() end -- reuse the original handlers
+    Calls.start()
+    Events.on = on
+    T.equal(now.call.automatic, false)
+    T.equal(notices[1].id, "call.first_shift")
+    load_dispatch()
+    advance(400)
+    T.equal(now.call.stage, nil)
+end)
+
 T.test("dispatch: Busy skips the introduction and permits a requested call without resuming offers", function()
     T.wait(0)
     T.truthy(enabled("panel.radio.busy"))
@@ -79,6 +101,11 @@ T.test("dispatch: Busy skips the introduction and permits a requested call witho
     duty(false)
     duty(true)
     T.equal(#notices, 0)
+    now.custody.on = true
+    T.equal(enabled("call_request"), false)
+    Rows.act("call_request")
+    T.equal(now.call.stage, nil)
+    now.custody.on = false
     T.truthy(enabled("call_request"))
     Rows.act("call_request")
     T.equal(now.call.stage, "offered")

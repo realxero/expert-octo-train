@@ -151,7 +151,11 @@ local function apply_return(): boolean
     end
     local a, v = r.target, r.plate
     local plate = Plates.of(a.car)
-    if not CaseFile.matches(a.known, a.car, a.model) or (plate ~= nil and plate ~= v.plate) then
+    -- Talking first can put a fallback plate or an earlier car on file. A late read cannot change that contact.
+    local recorded = CaseFile.current() ~= nil
+    local car = if recorded then CaseFile.car() else nil
+    if not CaseFile.matches(a.known, a.car, a.model) or (plate ~= nil and plate ~= v.plate)
+        or (recorded and (car == nil or car.plate ~= v.plate)) then
         returned, Lookup.plate = nil, nil
         return false
     end

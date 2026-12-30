@@ -301,6 +301,25 @@ T.test("panel: a line stays until it is said, and as long as it takes to read wh
     T.equal(sees("COMMUNICATIONS"), false) -- whatever happens to the voice
 end)
 
+T.test("panel: a real return immediately replaces a voice test, including a silent preview", function()
+    fresh()
+    local Voice = require("lfr/voice/voice")
+    Voice.sample()
+    run(0.2)
+    T.truthy(sees(Text.t("lookup.say.sample")))
+    local line = { spoken = true, over = false }
+    Events.emit("speech", { title = "Radio", body = "Dispatch: Check the plate.", voices = { line } })
+    run(0.1)
+    T.truthy(sees("Check the plate.") and not sees(Text.t("lookup.say.sample")))
+    Events.emit("speech", { title = "Test", body = "Dispatch: Another sample.", preview = true })
+    line.spoken, line.over = false, true -- volume set to zero mid-sentence
+    run(1)
+    T.truthy(sees("Check the plate."))
+    T.wait(0)
+    run(2)
+    T.equal(sees("COMMUNICATIONS"), false)
+end)
+
 T.test("panel: a dispatch reply remains readable on a menu and in the sample editor", function()
     fresh()
     open()

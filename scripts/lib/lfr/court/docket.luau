@@ -175,13 +175,17 @@ function Docket.decode(raw: any): (Docket?, { any }, { any })
         if type(links) ~= "string" or #links % 19 ~= 0 or #links > 19 * (Codec.MAX_CASES + 4 + Docket.MAX_RESULTS) then
             return nil, {}, {}
         end
+        local owners: { [string]: string } = {}
         for i = 1, #links, 19 do
             local id = "c-" .. string.sub(links, i, i + 8)
             local tag = string.sub(links, i + 9, i + 9)
             local stop = "s-" .. string.sub(links, i + 10, i + 18)
-            if not Codec.id(id, "c") or not Codec.id(stop, "s") or (tag ~= "C" and tag ~= "S") or d.origins[id] ~= nil then
+            if not Codec.id(id, "c") or not Codec.id(stop, "s") or (tag ~= "C" and tag ~= "S") or d.origins[id] ~= nil
+                or (tonumber(string.sub(id, 3)) or 0) >= d.next_id or (tonumber(string.sub(stop, 3)) or 0) > d.last_stop
+                or (owners[stop] ~= nil and owners[stop] ~= tag) then
                 return nil, {}, {}
             end
+            owners[stop] = tag
             d.origins[id] = { stop = stop, profile = if tag == "C" then "career" else "sandbox" }
         end
     end

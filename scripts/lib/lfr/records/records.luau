@@ -212,7 +212,10 @@ local function preserves(old: Schema.Outcome, new: Schema.Outcome): boolean
     return true
 end
 
-function Records.new(store: Store, clock: Clock, random: Random)
+function Records.new(store: Store, clock: Clock, random: Random, lastIssued: number?)
+    -- A later stop can already be on disk in a different file. IDs for the person and
+    -- vehicle are allocated before the stop, all from the same sequence.
+    local firstFree = if lastIssued ~= nil and Schema.integer(lastIssued,0,Schema.MAX_SEQUENCE-1) then lastIssued+1 else 1
     local ok, raw = pcall(store.get,Records.KEY)
     local decoded: Schema.Save? = nil
     local loader: Schema.DecodeStep? = nil
@@ -393,6 +396,8 @@ function Records.new(store: Store, clock: Clock, random: Random)
         if vehicle ~= nil and type(vehicle) ~= "table" then return nil,"invalid_vehicle" end
         if knownId ~= nil and initialWarrant ~= nil then return nil,"known_warrant_update_requires_resolution" end
         local next = fork(data)
+        -- Apply on allocation, even when the records finished loading asynchronously.
+        next.next_id = math.max(next.next_id,firstFree)
         local p: Schema.Person?
         if knownId then
             p = editPerson(next,knownId)
@@ -530,7 +535,8 @@ function Records.new(store: Store, clock: Clock, random: Random)
     -- Update a cumulative outcome, optionally closing the contact. Persist
     -- actual actions at their occurrence; changing treatment can wait until
     -- finish. Never remove already issued warnings/citations/arrests.
-    local function record(stopId: string, outcome: Schema.Outcome, finish: boolean, completed: boolean, endedAt: number?): (boolean, string?)
+    local function record(stopId: string, outcome: Schema.Outcome, finish: boolean, completed: boolean,
+        endedAt: number?, servedReference: string?): (boolean, string?)
         if not writable then return false,loadState end
         local personId = openPerson
         if not openId or stopId ~= openId or not personId then return false,"stop_not_open" end
@@ -547,6 +553,15 @@ function Records.new(store: Store, clock: Clock, random: Random)
         -- occurs. A checkpointed arrest is historical even if it is cleared.
         if o.warrant_arrest and not h.outcome.warrant_arrest
             and (warrantConfirmedFor ~= stopId or p.warrant.status ~= "active") then return false,"warrant_not_confirmed" end
+        -- Booking serves only the warrant confirmed for this stop. Clearance and the
+        -- completed outcome must fit and commit together, or both are refused.
+        if servedReference ~= nil then
+            if not finish or not completed or not o.warrant_arrest or warrantConfirmedFor ~= stopId
+                or p.warrant.status ~= "active" or p.warrant.reference ~= servedReference then
+                return false,"warrant_not_confirmed"
+            end
+            p.warrant = {status="cleared",reference=servedReference}
+        end
         if not finish and preserves(o,h.outcome) and o.treatment == h.outcome.treatment then return true,nil end
         h.outcome = o
         if finish then
@@ -568,11 +583,11 @@ function Records.new(store: Store, clock: Clock, random: Random)
     -- A matching finish is terminal even if its proposed outcome is refused.
     -- Keep the last checkpoint, do not invent any new enforcement or memory.
     -- A stale/mismatched stop ID must never close a different current stop.
-    function API.finish(stopId: string, outcome: Schema.Outcome, completed: boolean): (boolean, string?)
+    function API.finish(stopId: string, outcome: Schema.Outcome, completed: boolean, servedReference: string?): (boolean, string?)
         local personId = openPerson
         if not openId or stopId ~= openId or not personId then return false,"stop_not_open" end
         local endedAt = now()
-        local saved, err = record(stopId,outcome,true,completed,endedAt)
+        local saved, err = record(stopId,outcome,true,completed,endedAt,servedReference)
         if saved then return true,nil end
 
         -- If a store write may have succeeded, do not overwrite an ambiguous

@@ -12,9 +12,14 @@ if type(kept) == "table" then
     Store.restore(kept.unsaved) -- and at the saved data, which the old version may not have written yet
 end
 local CareerOffice = require("lfr/career/office")
+local CourtOffice = require("lfr/court/office")
+if type(kept) == "table" then
+    CourtOffice.restore(kept.filings)
+end
 vise.hot.keep(function(): any
     local out = State.keep()
     CareerOffice.checkpoint()
+    out.filings = CourtOffice.keep()
     out.unsaved = Store.keep()
     return out
 end)
@@ -60,7 +65,7 @@ Runner.add(require("lfr/stop/stop"))
 Runner.add(require("lfr/stop/lookup"))
 Runner.add(require("lfr/calls/calls"))
 Runner.add(require("lfr/backup/backup"))
-Runner.add(require("lfr/court/office")) -- after the stop and the calls, whose cases it gets
+Runner.add(CourtOffice) -- after the stop and the calls, whose cases it gets
 Runner.add(CareerOffice) -- after all that counts toward a shift
 Runner.add(require("lfr/ui/f4_menu"))
 Runner.add(Panel)

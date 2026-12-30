@@ -208,8 +208,9 @@ local function confirmed(): boolean
     if call then
         table.insert(effects, Text.t("duty.confirm.call"))
     end
-    pending = { left = CONFIRM_S, officer = ped, driver = stop.driver, prisoner = prisoner,
+    local choice: Confirmation = { left = CONFIRM_S, officer = ped, driver = stop.driver, prisoner = now.custody.on,
         chase = stop.chase ~= nil, call = call, token = now.call.token }
+    pending = choice
     Events.emit("notice", { topic = "duty", id = "duty.confirm", slow = true,
         values = { effect = table.concat(effects, " "), seconds = CONFIRM_S } })
     return false

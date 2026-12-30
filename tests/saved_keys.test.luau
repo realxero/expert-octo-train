@@ -14,6 +14,7 @@ T.test("a saved key replaces the default one", function()
     T.press("F9")
     T.wait(200)
     T.logged("duty: on")
+    T.wait(2000) -- the shift is written, so that nothing is left to write over the next file
 end)
 
 T.test("saved keys that collide are not used", function()

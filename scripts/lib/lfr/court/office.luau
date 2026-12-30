@@ -188,6 +188,7 @@ local function file_one(e: Court.Engine, c: CaseFile.Closed, source: string, cha
     end
     docket.next_id += 1
     docket.names[id] = c.name
+    Events.emit("court.filed", id)
     Log.info(string.format("court: %s filed, %s of %s, %d charges, day %d", id, source, c.person, #charges, filed.case.court_day))
     return filed.case.court_day - today()
 end
@@ -289,6 +290,7 @@ local function hear(e: Court.Engine, book: CaseFile.Book): boolean
     behind = true
     Log.info(string.format("court: %s decided, %d of %d charges%s", r.id, won(v), #v.charges, if v.warrant then ", warrant" else ""))
     tell(v)
+    Events.emit("court.decided", v)
     return true
 end
 

@@ -23,7 +23,9 @@ Native.call = function(name)
     if name == "CLOCK::GET_CLOCK_MINUTES" then return tells, minute % 60 end
     return true, nil
 end
-local told = {}
+local told, filed, decided = {}, {}, {}
+Events.on("court.filed", function(id) table.insert(filed, id) end)
+Events.on("court.decided", function(v) table.insert(decided, v) end)
 Events.on("notice", function(e) table.insert(told, e) end)
 local seed = 1
 Office.random = function() seed = (seed * 16807) % 2147483647 return (seed - 1) / 2147483646 end
@@ -102,6 +104,7 @@ T.test("office: a citation is filed, heard when its day comes, told, and stays o
     T.equal(#Office.verdicts(), 0)
     days(2)
     T.equal(#Office.open(), 0); T.equal(#Office.verdicts(), 1); T.equal(#told, 2); T.equal(told[2].id, "court.verdict")
+    T.equal(decided[#decided].id, filed[#filed]); T.truthy(decided[#decided].charges[1].outcome ~= nil)
     T.truthy(string.find(t("court.verdict", told[2].values), "^Court, Ana Test: "))
     T.equal(string.find(t("court.verdict", told[2].values), "{", 1, true), nil)
     days(8); T.equal(#told, 2)

@@ -148,6 +148,10 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
     tell(why, values)
 end
 
+local function improper(case: Talk.Case): boolean
+    return case.checks ~= nil and Checks.improper(case.checks)
+end
+
 local function let_go()
     local s = now
     if s == nil then
@@ -163,7 +167,8 @@ local function let_go()
         end
         finish("stop.done", { warning = t(if case.warned then "stop.yes" else "stop.no"), count = #case.cited, sum = sum }, nil, true)
     end
-    Events.emit("stop.ended", { warned = case.warned, citations = case.cited })
+    Events.emit("stop.ended", { warned = case.warned, citations = case.cited, improper = improper(case),
+        reason = case.reason ~= nil or case.chosen ~= nil or #case.found > 0, arrested = if s.custody ~= nil then s.custody.charges else nil })
 end
 
 local function who_is(s: Current): string
@@ -352,6 +357,7 @@ local function call_off(s: Current, ch: Chase.Chase)
     if s.sure > 0 then
         Chase.radio(ch, "called_off")
         finish("chase.called_off", { name = who_is(s) })
+        Events.emit("chase.over", "called_off")
     else
         s.sure = SURE_S
         tell("chase.sure", { key = Keybinds.label("stop", State.now.pad) })
@@ -450,7 +456,7 @@ end
 local function booked(s: Current, c: Custody.Custody)
     s.case.charges, s.case.booked = c.charges, true
     finish("arrest.booked", { name = c.name, charges = names_of(c.charges, s.case.wanted) }, nil, true)
-    Events.emit("stop.booked", { charges = c.charges })
+    Events.emit("stop.booked", { charges = c.charges, improper = improper(s.case) })
 end
 
 local function hold_prisoner(s: Current, c: Custody.Custody, me: string, dt: number)
@@ -613,9 +619,11 @@ local function turn(s: Current, ch: Chase.Chase, what: string)
         tell(if Native.vehicle(s.taken.driver) == s.taken.car then "chase.refuses" else "chase.resists", { name = who_is(s) })
     elseif what == "surrendered" or what == "caught" then
         captured(s, ch, what)
+        Events.emit("chase.over", what)
     elseif s.runs ~= nil then
         Chase.radio(ch, "lost")
         finish("chase.lost", { name = who_is(s) })
+        Events.emit("chase.over", "lost")
     elseif s.resists then -- "complies", or nobody knows any more: the stop goes on
         s.resists = false
         Calm.stop(s.prompt)

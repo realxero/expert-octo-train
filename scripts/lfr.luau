@@ -60,6 +60,7 @@ Runner.add(require("lfr/calls/calls"))
 Runner.add(require("lfr/backup/backup"))
 Runner.add(require("lfr/services/host"))
 Runner.add(require("lfr/court/office")) -- after the stop and the calls, whose cases it gets
+Runner.add(require("lfr/career/office")) -- after all that counts toward a shift
 Runner.add(require("lfr/stop/recorder"))
 Runner.add(require("lfr/ui/f4_menu"))
 Runner.add(Panel)

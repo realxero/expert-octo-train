@@ -43,6 +43,7 @@
     "scripts/lib/lfr/career/career.luau",
     "scripts/lib/lfr/career/codec.luau",
     "scripts/lib/lfr/career/data.luau",
+    "scripts/lib/lfr/career/office.luau",
     "scripts/lib/lfr/core/device.luau",
     "scripts/lib/lfr/core/events.luau",
     "scripts/lib/lfr/core/keybinds.luau",

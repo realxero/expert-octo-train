@@ -111,6 +111,8 @@ GameUI.blip = function() table.insert(blips, true) return #blips end
 GameUI.remove_blip = function(id) blips[id] = false return true end
 Events.on("notice", function(e) table.insert(told, e.id) end)
 Events.on("speech", function(e) table.insert(spoken, e.body) end)
+local over = nil -- how the last call ended
+Events.on("call.over", function(e) over = e end)
 
 local function run(s)
     for i = 1, math.ceil(s / 0.05) do
@@ -257,6 +259,7 @@ for _, scene in Scenes do
             T.equal(list.rows[4].enabled, true)
             pick(if truth == 2 then 3 else 4)
             T.truthy(was(if truth == 2 then "call.cited" else "call.cleared"))
+            T.equal(over, { id = scene.id, result = "resolved", fits = true })
             clean()
             local recent = CaseFile.book().recent(32)
             T.equal(#recent, math.min(before + 1, 32))
@@ -506,7 +509,7 @@ T.test("calls: turned down, missed, and given up only at the second press", func
     clean()
     offer("drive_through")
     run(31)
-    T.truthy(was("call.missed"))
+    T.truthy(was("call.missed")); T.equal(over.result, "missed"); T.equal(over.fits, nil)
     clean()
     offer("drive_through")
     Events.emit("key.accept"); Events.emit("key.decline")
@@ -514,7 +517,7 @@ T.test("calls: turned down, missed, and given up only at the second press", func
     run(7); Events.emit("key.decline")
     T.equal(now.call.stage, "en_route")
     Events.emit("key.decline")
-    T.truthy(was("call.given_up"))
+    T.truthy(was("call.given_up")); T.equal(over.result, "abandoned")
     clean()
     Events.emit("key.accept")
     T.truthy(was("call.none"))
@@ -524,7 +527,7 @@ T.test("calls: none during a traffic stop, and one that is offered goes to someb
     offer("drive_through")
     Events.emit("stop.stage", "pulling_over")
     run(0.2)
-    T.truthy(was("call.passed"))
+    T.truthy(was("call.passed")); T.equal(over.result, "cancelled")
     clean()
     Events.emit("call.request")
     T.truthy(was("call.busy"))

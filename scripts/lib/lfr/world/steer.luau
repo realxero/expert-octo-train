@@ -48,21 +48,22 @@ function Steer.tick(arm: Arm, me: string, thing: string?, them: string, aim: Aim
         return
     end
     local left = { head.x + facing.x * aim.ahead - tip.x, head.y + facing.y * aim.ahead - tip.y, head.z - aim.down - tip.z }
-    arm.off = math.sqrt(left[1] ^ 2 + left[2] ^ 2 + left[3] ^ 2)
-    local from, by = arm.from, arm.by
+    local far = math.sqrt(left[1] ^ 2 + left[2] ^ 2 + left[3] ^ 2)
+    arm.off = far
+    local begins, by = arm.from == nil, arm.by
+    local from: { number } = arm.from or { hand.x, hand.y, hand.z }
+    arm.from = from
     arm.wait -= dt
-    if from == nil then
-        from = { hand.x, hand.y, hand.z }
-        arm.from = from
+    if begins then
         by[1] = left[1] - facing.y * BESIDE - facing.x * AHEAD
         by[2] = left[2] + facing.x * BESIDE - facing.y * AHEAD
         by[3] = left[3] - ABOVE
         arm.wait = WAIT_S
-        table.insert(arm.offs, string.format("%.2f", arm.off))
+        table.insert(arm.offs, string.format("%.2f", far))
     elseif arm.wait <= 0 then
         arm.wait = WAIT_S
-        table.insert(arm.offs, string.format("%.2f", arm.off))
-        if arm.off > CLOSE_M then
+        table.insert(arm.offs, string.format("%.2f", far))
+        if far > CLOSE_M then
             for i, v in left do
                 by[i] += v * SHARE
             end

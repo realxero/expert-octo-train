@@ -47,7 +47,6 @@ local SPEEDING_MPH = 85 -- too fast on any road there is; for a car the radar ha
 local SPEEDING = "lfr.offense.speeding"
 local PACE_MPH = 10 -- so far above the limit you see it yourself, without the radar
 local TALK_M = 5
-local RESIST = "lfr.offense.resist_nonviolent" -- for somebody who ran, when nothing else could be made out
 local WALK_BACK_S = 60 -- to get to somebody who gave up far from you
 local ORDER_M = 15 -- they hear you shout, with your gun drawn
 local GUN = 4 -- the game's kinds of weapons: anything that shoots
@@ -562,7 +561,7 @@ local function runs(s: Current, ch: Chase.Chase, mode: string)
         { name = who_is(s), key = Keybinds.label("stop", pad), backup = Keybinds.label("backup", pad) })
 end
 
--- They are yours, however it went: under arrest, or on with the arrest there was.
+-- Surrender ends the chase. Only findings or an existing arrest justify taking custody.
 local function captured(s: Current, ch: Chase.Chase, how: string)
     s.runs, s.resists, s.parked, s.sure, s.away = nil, false, true, 0, LEFT_S - WALK_BACK_S
     s.chase, State.now.stop.chase = nil, nil
@@ -576,8 +575,17 @@ local function captured(s: Current, ch: Chase.Chase, how: string)
     local c = s.custody
     local charges = if c ~= nil then c.charges else {}
     Talk.charge(s.case, charges, ids)
-    if #charges == 0 then
-        Talk.charge(s.case, charges, { RESIST })
+    if c == nil and #charges == 0 then
+        -- Keep the roadside options open, including dismissal. A driver on foot may be far from the original car.
+        Hands.drop()
+        s.at_gun, s.mark = false, 0
+        if Native.vehicle(s.taken.driver) == nil then
+            s.outside = Outside.fallen(s.taken)
+            s.outside.stands, s.case.out = true, true
+        end
+        parked(s)
+        tell("chase.no_arrest", { name = who_is(s) })
+        return
     end
     if c ~= nil then
         Custody.resume(c)
@@ -587,7 +595,7 @@ local function captured(s: Current, ch: Chase.Chase, how: string)
     end
     s.hands = how == "surrendered" and (c == nil or not c.cuffed)
     s.mark = 0
-    tell(if how == "caught" then "chase.held" else "chase.caught", { name = who_is(s), charges = names_of(charges) })
+    tell(if how == "caught" then "chase.held" else "chase.caught", { name = who_is(s), charges = names_of(charges, s.case.wanted) })
 end
 
 -- What the driver just did, see Chase.tick.

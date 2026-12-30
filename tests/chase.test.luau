@@ -229,7 +229,7 @@ end
 Stop.start()
 
 T.test("odds: raised, somebody runs who would not have, and only that draw changes", function()
-    T.truthy(TEST_ODDS >= 1)
+    T.equal(TEST_ODDS, 1)
     for _, odds in { 1, 6 } do
         Chase.odds = odds
         world(); local i = 0
@@ -248,6 +248,27 @@ T.test("lights: they drive off, slow down in the end, and it ends in the arrest 
     T.truthy(has("chase.caught")); T.equal(State.now.stop.chase, nil); T.equal(stages[#stages], "arrest")
     T.truthy(things[CAR].v < 1)
     T.truthy(table.find(to_booking(), "lfr.offense.fleeing"))
+end)
+
+T.test("a surrender without observed flight resumes the stop without inventing resistance", function()
+    plan("flee", 1); world(); State.now.lights.flashing = false
+    key(); run(56)
+    T.truthy(has("chase.no_arrest")); T.equal(State.now.stop.chase, nil)
+    T.equal(stages[#stages], "parked"); T.truthy(not has("arrest.begin"))
+    near(DRIVER); run(1); T.equal(prompt.text, "TALK")
+    key(); run(8); T.equal(#bookings, 0); clean()
+end)
+
+T.test("a failed sight check keeps a nearby foot pursuit playable without adding an offense", function()
+    plan("flee", 3); parked(); near(DRIVER); run(9)
+    refuse["ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY"] = true
+    prompt.press(); pick("Sobriety"); pick("step out"); run(6)
+    T.equal(State.now.stop.chase, "foot")
+    run(2); near(DRIVER); run(1)
+    T.truthy(has("chase.no_arrest")); T.equal(stages[#stages], "parked")
+    T.truthy(not has("arrest.begin")); T.truthy(not Hands.are_up(DRIVER))
+    near(DRIVER); run(1); T.equal(prompt.text, "TALK")
+    key(); run(20); clean()
 end)
 
 T.test("lights: being far away for long does not end the stop while they run", function()
@@ -338,6 +359,16 @@ T.test("cuffing: breaks free and runs, and the charges of the arrest stay", func
     run(2); near(DRIVER); run(1); T.truthy(has("chase.held"))
     local charges = to_booking()
     T.truthy(table.find(charges, "lfr.offense.reckless_driving")); T.truthy(table.find(charges, "lfr.offense.resist_nonviolent"))
+end)
+
+T.test("returning to custody with no new finding keeps only the original charge", function()
+    plan("flee", 4); arrested(); run(8)
+    near(DRIVER); run(3); prompt.press()
+    refuse["ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY"] = true
+    run(7); near(DRIVER); run(1)
+    T.truthy(has("chase.held")); T.equal(stages[#stages], "arrest")
+    local charges = to_booking()
+    T.equal(#charges, 1); T.equal(charges[1], "lfr.offense.reckless_driving")
 end)
 
 T.test("cuffing: whoever breaks off in the middle of it is not cuffed, and can be cuffed again", function()
@@ -444,7 +475,12 @@ T.test("a game that takes none of the orders still ends the chase", function()
     for _, name in { "TASK::TASK_VEHICLE_MISSION", "TASK::TASK_FLEE_PED", "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY",
         "VEHICLE::GET_VEHICLE_ENGINE_HEALTH", "VEHICLE::IS_VEHICLE_DRIVEABLE", "VEHICLE::BRING_VEHICLE_TO_HALT" } do
         plan("flee", 1, { bail = true }); world(); refuse[name] = true; key(); run(160)
-        T.equal(State.now.stop.chase, nil, name); T.truthy(has("chase.caught") or has("chase.lost"), name)
+        T.equal(State.now.stop.chase, nil, name); if name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY" then
+            T.truthy(has("chase.no_arrest") or has("chase.lost"), name)
+            T.truthy(not has("arrest.begin"))
+        else
+            T.truthy(has("chase.caught") or has("chase.lost"), name)
+        end
     end
 end)
 

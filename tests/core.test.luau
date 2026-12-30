@@ -82,6 +82,22 @@ local function faulty_store()
     return store, disk, calls, failures, logs
 end
 
+T.test("store: interruption survives revision, another successful key and reload until every write clears", function()
+    local store, disk, _, failures = faulty_store()
+    store.set("bad", "v1"); store.set("good", true)
+    T.equal(store.interrupted(), false)
+    failures.bad = "false"; store.tick(1)
+    T.equal(store.interrupted(), true)
+    store.set("bad", "v2"); store.tick(1)
+    T.equal(disk.good, true); T.equal(store.interrupted(), true)
+    local restored, after = faulty_store()
+    restored.restore(store.keep())
+    T.equal(restored.interrupted(), true)
+    restored.tick(1); T.equal(restored.interrupted(), false); T.equal(after.bad, "v2")
+    restored.set("ordinary", true); T.equal(restored.interrupted(), false)
+    failures.bad = nil; T.truthy(store.flush()); T.equal(store.interrupted(), false)
+end)
+
 T.test("store: a returned failure retains the newest value and retries with backoff", function()
     local store, disk, calls, failures = faulty_store()
     failures.name = "false"

@@ -4,6 +4,9 @@
 local lines: { [string]: string } = {
     ["mod.name"] = "Leonida First Responder",
 
+    ["save.interrupted"] = "LFR couldn't save your changes. Retrying. Stay in the game to avoid losing progress.",
+    ["save.recovered"] = "LFR has saved the waiting changes.",
+
     ["ready.title"] = "Leonida First Responder",
     ["ready.body"] = "Leonida First Responder is ready. Go on duty: {key}",
 
@@ -429,6 +432,7 @@ local lines: { [string]: string } = {
     ["chase.car"] = "The driver takes off! Follow the marker. {backup} calls for backup, {key} pressed twice calls the chase off.",
     ["chase.foot"] = "{name} runs! Go after them on foot and get right up to them. {backup} calls for backup.",
     ["chase.bails"] = "{name} is out of the car and runs. Get out and go after them on foot.",
+    ["chase.no_arrest"] = "The pursuit is over. No arrest was made. Speak to {name} or end the stop.",
     ["chase.caught"] = "{name} gives up and is under arrest. Charges: {charges}.",
     ["chase.held"] = "You have {name}. They are under arrest. Charges: {charges}.",
     ["chase.lost"] = "{name} got away. The chase is over.",
@@ -458,8 +462,6 @@ local lines: { [string]: string } = {
     ["way.w"] = "west",
     ["way.nw"] = "northwest",
 
-    ["menu.recorder"] = "Test: record the sobriety test animations",
-    ["menu.recorder.help"] = "On foot, on open and level ground, no stop going on. Takes two minutes and writes to the log. Once more ends it",
     ["recorder.begin"] = "Recording the animations. Leave the keys alone for two minutes.",
     ["recorder.done"] = "The animations are recorded. You can close the game now.",
     ["recorder.failed"] = "The recording did not work here. Try another open place.",

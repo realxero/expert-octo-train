@@ -232,7 +232,7 @@ function Court.new(clock: Clock, random: Random, data: any, offenses: any): (Eng
 
     -- The regular API still refuses a full court. The office can also keep a bounded waiting list.
     function engine.file(input: Input, allow_wait: boolean?): (Filing?, string?)
-        local wait = #cases >= Codec.MAX_CASES or #waiting > 0
+        local wait: boolean = #cases >= Codec.MAX_CASES or #waiting > 0
         if wait and (not allow_wait or #waiting >= Court.MAX_WAITING) then return nil, "court_full" end
         if type(input) ~= "table" or not Codec.id(input.id, "c") or not Codec.id(input.person_id, "p")
             or (input.source ~= "citation" and input.source ~= "arrest") or type(input.improper_search) ~= "boolean"

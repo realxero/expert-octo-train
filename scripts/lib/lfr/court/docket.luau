@@ -107,7 +107,7 @@ function Docket.encode(d: Docket, cases: { string }, waiting: { string }?): any
         left -= size(row)
     end
     table.sort(people)
-    local held = waiting or {}
+    local held: { string } = waiting or {}
     for _, row in cases do left -= size(row) end
     for _, row in held do left -= size(row) end
     local names: { [string]: string } = {}

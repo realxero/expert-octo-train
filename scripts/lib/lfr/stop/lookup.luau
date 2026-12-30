@@ -144,7 +144,8 @@ end
 
 -- A return can beat the stop, or the stop can beat the return. Wait for a fresh plate read on that same car.
 local function apply_return(): boolean
-    local r, case = returned, CaseFile.case()
+    local r = returned
+    local case = CaseFile.case()
     if r == nil or case == nil then
         return true
     end

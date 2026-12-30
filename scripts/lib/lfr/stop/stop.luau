@@ -580,8 +580,9 @@ local function captured(s: Current, ch: Chase.Chase, how: string)
         Hands.drop()
         s.at_gun, s.mark = false, 0
         if Native.vehicle(s.taken.driver) == nil then
-            s.outside = Outside.fallen(s.taken)
-            s.outside.stands, s.case.out = true, true
+            local outside = Outside.fallen(s.taken)
+            outside.stands = true
+            s.outside, s.case.out = outside, true
         end
         parked(s)
         tell("chase.no_arrest", { name = who_is(s) })

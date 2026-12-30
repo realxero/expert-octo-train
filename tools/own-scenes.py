@@ -64,7 +64,7 @@ def person(tall, lean=0.02, sway=0.0, hands=None, feet=None, drop=0.0, look_down
     hands, feet = hands or {}, feet or {}
 
     def top(x, y, z):
-        return (x + sway * (z + 0.9), y + lean * max(z, 0), z * k - drop)
+        return (x + sway * (z + 0.9), y + lean * max(z, 0), z * k - 0.9 * (1 - k) - drop)
 
     j = {"pelvis": top(0, 0, 0), "spine": top(0, 0, 0.32), "neck": top(0, 0.01, 0.53),
          "head": top(0, 0.05 + 0.05 * look_down, 0.69 - 0.015 * look_down)}
@@ -72,7 +72,7 @@ def person(tall, lean=0.02, sway=0.0, hands=None, feet=None, drop=0.0, look_down
         shoulder = top(side * 0.18, 0, 0.47)
         elbow, wrist = bend(shoulder, hands.get(name, top(side * 0.23, 0.04, -0.06)), UPPER, FORE, (side * 0.35, -0.25, -1))
         hip = top(side * 0.1, 0, -0.04)
-        knee, ankle = bend(hip, feet.get(name, (side * 0.1, 0, FLOOR * k)), THIGH * k, CALF * k, (side * 0.05, 1, 0))
+        knee, ankle = bend(hip, feet.get(name, (side * 0.1, 0, FLOOR)), THIGH * k, CALF * k, (side * 0.05, 1, 0))
         j.update({f"{name}_arm": shoulder, f"{name}_elbow": elbow, f"{name}_hand": wrist,
                   f"{name}_leg": hip, f"{name}_knee": knee, f"{name}_foot": ankle})
     return j
@@ -177,7 +177,7 @@ def one_leg():
         shift = ease(t, 0.9, 1.7) - ease(t, 14.4, 15.3)  # the weight goes over the other foot first
         shake = up * (0.006 * math.sin(t * 2.1) + 0.004 * math.sin(t * 4.7))
         lean = -0.075 * shift
-        floor = FLOOR * 1.75 / 1.8
+        floor = FLOOR
         raised = (0.09, 0.30 * up, floor + 0.15 * up + shake)
         arms = {"l": (-0.25 - 0.05 * up + shake, 0.05, -0.05), "r": (0.25 + 0.05 * up + shake, 0.05, -0.05)}
         driver = person(1.75, 0.02, lean / 0.9 + shake * 0.6, arms, {"l": (-0.1, 0, floor), "r": raised}, look_down=up)
@@ -193,7 +193,7 @@ def walk():
     back = turned + 2.6
     end = back + steps * pace + 1.0
     s = Scene("own_walk", near, round(end, 1))
-    floor, narrow = FLOOR * 1.75 / 1.8, 1.0
+    floor, narrow = FLOOR, 1.0
     for t in s.times():
         # The two feet along the line, in metres from the first: which one moves, from where to where.
         going = min(max((t - out) / pace, 0), steps)

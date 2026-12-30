@@ -317,7 +317,7 @@ def ready(threads):
 def movie(take, frames, folder):
     """Every moment from the front and the side at an angle, as a video that plays at the real speed. Needs ffmpeg."""
     scene, camera = bpy.context.scene, bpy.context.scene.camera
-    scene.render.resolution_x, scene.render.resolution_y = 640, 400
+    scene.render.resolution_x, scene.render.resolution_y = 520, 390
     scene.cycles.samples, scene.cycles.max_bounces = 6, 1
     scene.render.use_persistent_data = True  # only what moves is read again
     pelvis = [f[w]["at"] for f in frames for w in "yt" if w in f]
@@ -325,9 +325,9 @@ def movie(take, frames, folder):
     walks = take["name"] in WALKS
     way = Vector((-1, 0.75 if walks else -0.35, 0.5 if walks else 0.25)).normalized()
     if "view" in take:
-        look(camera, Vector(take["view"][4:]), Vector(take["view"][:3]).normalized(), take["view"][3])
+        look(camera, Vector(take["view"][4:]), Vector(take["view"][:3]).normalized(), take["view"][3] * 1.3)
     else:
-        look(camera, (low + high) / 2 - Vector((0, 0, 0 if walks else -0.15)), way, max(2.6, (high - low).length * 1.2 + 1.8))
+        look(camera, (low + high) / 2 - Vector((0, 0, 0 if walks else -0.15)), way, max(3.1, (high - low).length * 1.2 + 2.2))
     spot = os.path.join(folder, take["name"] + "-frames")
     os.makedirs(spot, exist_ok=True)
     for n in range(len(frames)):
@@ -390,6 +390,7 @@ def main():
     ask.add_argument("log")
     ask.add_argument("--out", required=True)
     ask.add_argument("--movie", action="store_true", help="a video too")
+    ask.add_argument("--movie-only", action="store_true", help="only the video")
     ask.add_argument("--threads", type=int, default=0, help="to draw several scenes at once")
     ask.add_argument("--take", action="append", help="only this one")
     ask.add_argument("--near", action="append", default=[], metavar="TAKE=METRES")
@@ -412,8 +413,9 @@ def main():
             print(line)
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(folder, take["name"] + ".blend"))
         ready(args.threads)
-        pictures(take, frames, folder)
-        if args.movie:
+        if not args.movie_only:
+            pictures(take, frames, folder)
+        if args.movie or args.movie_only:
             movie(take, frames, folder)
 
 

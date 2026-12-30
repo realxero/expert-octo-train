@@ -970,7 +970,7 @@ T.test("a ready road result clears gear before reporting even after the car stop
             p.travel_time, p.distance, p.police_eta = 0, 600, 40
             report(e, id, "arrived", s)
             T.truthy(action(e.tick(s), "set_up"))
-            time.now += 15
+            time.now += 2
             p.distance, p.police_eta = 300, 25
             report(e, id, "ready", s)
             time.now += 15

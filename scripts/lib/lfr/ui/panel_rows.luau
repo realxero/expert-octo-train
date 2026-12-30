@@ -2,6 +2,7 @@
 -- What stands in our own menu, and what each row does. A row asks with the same events as the F4 menu and the keys, and
 -- shows what the module that owns the thing says.
 local State = require("lfr/core/state")
+local Services = require("lfr/services/host")
 local Events = require("lfr/core/events")
 local Keybinds = require("lfr/core/keybinds")
 local Settings = require("lfr/core/settings")
@@ -164,6 +165,30 @@ local function fill_radio(page: Menu.Page)
     })
 end
 
+-- What can be sent for besides patrol cars.
+local function fill_services(page: Menu.Page)
+    local function service(id: string, label: string, help: string, chase: boolean)
+        row(page, "service_" .. id, "button", label, help, {
+            text = function()
+                local stage = Services.stage(id)
+                return if stage ~= nil then t(stage) else ""
+            end,
+            enabled = function() return State.now.duty.on and (not chase or State.now.stop.chase == "vehicle" or Services.stage(id) ~= nil) end,
+            act = function() Events.emit("services.request", id) end, closes = true,
+        })
+    end
+    service("tow", t("services.tow"), t("services.tow.help"), false)
+    service("ems", t("services.ems"), t("services.ems.help"), false)
+    service("fire", t("services.fire"), t("services.fire.help"), false)
+    service("coroner", t("services.coroner"), t("services.coroner.help"), false)
+    service("helicopter", t("services.helicopter"), t("services.helicopter.help"), false)
+    service("roadblock", t("services.roadblock"), t("services.roadblock.help"), true)
+    service("spike_strip", t("services.spike_strip"), t("services.spike_strip.help"), true)
+    row(page, "services_dismiss", "button", t("services.dismiss"), t("services.dismiss.help"), {
+        enabled = function() return Services.busy() end, act = emit("services.dismiss"), closes = true,
+    })
+end
+
 -- reset_hud: puts the parts of the HUD back where they were at first.
 function Rows.pages(reset_hud: () -> ()): Menu.Pages
     table.clear(actions)
@@ -182,6 +207,7 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
     fill_stop(add("stop_page", t("panel.stop"), t("panel.stop.help")))
     local radio = add("radio_page", t("panel.radio"), t("panel.radio.help"))
     fill_radio(radio)
+    fill_services(add("services_page", t("panel.services"), t("panel.services.help")))
     row(root, "computer", "button", t("key.computer"), t("panel.computer.help", keys("computer")), {
         enabled = function(facts: Facts) return State.now.duty.on and facts.vehicle end, act = emit("key.computer"), closes = true,
     })

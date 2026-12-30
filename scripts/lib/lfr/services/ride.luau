@@ -1,0 +1,304 @@
+--!strict
+-- The car of a service, with its crew: made out of your sight, driven to the scene, and away again.
+--
+--   making -> en_route -> stopping -> there -> boarding -> leaving -> gone
+--
+-- What the crew does while it is "there" is up to services/work. How it drives and how it is braked is as in backup/unit, after
+-- Florinida FR by ItsMK1 (GPL-3.0). Nothing is deleted before your eyes: at the end the game takes it back in the traffic.
+local Log = require("lfr/core/log")
+local Units = require("lfr/data/service_units")
+local Maker = require("lfr/backup/maker")
+local Roads = require("lfr/backup/roads")
+local Signal = require("lfr/backup/unit")
+local Driving = require("lfr/stop/driving")
+local Native = require("lfr/world/native")
+
+local Ride = {}
+
+local CHECK_S = 0.25
+local HURRY, CALM = 786468, 786603 -- driving styles: as backup/unit, and as the traffic
+local SLOW_M, SLOW_MPS, STOP_RANGE_M = 45, 8, 3
+local BRAKE_S, BRAKE_MIN_M, BRAKE_MAX_M = 1.0, 4, 20
+local CLOSER_M, STUCK_S, MAX_TRIES = 2, 10, 3
+local WALK_M, FAR_WALK_M = 35, 80 -- it gets no closer: the crew walks this far at once, and further when nothing helps
+local STILL_MPS, HALT_MAX_S = 1, 12
+local BOARD_AGAIN_S, BOARD_S = 4, 10
+local AWAY_M, AWAY_S = 70, 14
+
+export type Goal = { x: number, y: number, z: number, heading: number }
+export type Ride = {
+    service: string,
+    spec: Units.Unit,
+    aim: () -> Goal?, -- where it is to stop
+    step: string,
+    time: number,
+    check: number,
+    maker: Maker.Maker?,
+    taken: Driving.Taken?,
+    crew: { string },
+    load: { string }, -- what it takes along: a car, a body, a patient
+    goal: Goal?,
+    slow: boolean,
+    best: number,
+    stuck: number,
+    tries: number,
+    task: number,
+    from: { x: number, y: number },
+}
+
+function Ride.new(service: string, aim: () -> Goal?): Ride
+    local spec = Units[service]
+    local more = table.clone(spec.crew)
+    local driver = table.remove(more, 1)
+    local maker = Maker.new({ id = service, name = service, model = spec.model }, driver,
+        { more = more, plain = { preset = spec.preset, parts = spec.parts }, where = "road" })
+    return { service = service, spec = spec, aim = aim, step = "making", time = 0, check = 0, maker = maker, taken = nil, crew = {}, load = {},
+        goal = nil, slow = false, best = math.huge, stuck = 0, tries = 0, task = 0, from = { x = 0, y = 0 } }
+end
+
+local function go(r: Ride, step: string)
+    Log.info(string.format("services: %s %s after %.0f s", r.service, step, r.time))
+    r.step, r.time, r.task = step, 0, 0
+end
+
+function Ride.car(r: Ride): string?
+    return if r.taken ~= nil then r.taken.car elseif r.maker ~= nil then r.maker.car else nil
+end
+
+local function order(r: Ride, t: Driving.Taken, goal: Goal)
+    Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
+    Driving.handbrake(t.car, false)
+    Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
+    Native.call("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->", t.driver, t.car, goal.x, goal.y, goal.z,
+        if r.slow then SLOW_MPS else r.spec.mps, 1, 0, if r.spec.siren then HURRY else CALM, STOP_RANGE_M, 0.0)
+end
+
+local function halt(t: Driving.Taken)
+    Native.call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", t.car, math.clamp(Driving.speed(t.car) * 1.2, 3, 20), 5, false, false)
+end
+
+local function drive(r: Ride, t: Driving.Taken, dt: number): string?
+    local x, y, z = Native.position(t.car)
+    if x == nil or y == nil or z == nil then
+        return nil
+    end
+    local known = r.goal
+    local goal = known or r.aim()
+    if goal == nil then
+        return if r.time > STUCK_S then "blocked" else nil
+    elseif known == nil then
+        r.goal, r.best, r.stuck = goal, math.huge, 0
+        order(r, t, goal)
+    end
+    local left, v = math.sqrt((x - goal.x) ^ 2 + (y - goal.y) ^ 2), Driving.speed(t.car)
+    if left < r.best - CLOSER_M then
+        r.best, r.stuck = left, 0
+    else
+        r.stuck += dt
+    end
+    local level = math.abs(z - goal.z) <= 5
+    if level and (left <= math.clamp(v * BRAKE_S, BRAKE_MIN_M, BRAKE_MAX_M) or (r.stuck >= STUCK_S and left <= WALK_M)) then
+        halt(t)
+        go(r, "stopping")
+    elseif not r.slow and left <= SLOW_M then
+        r.slow = true
+        order(r, t, goal)
+    elseif r.stuck >= STUCK_S then
+        r.tries += 1
+        if r.tries > MAX_TRIES then
+            if level and left <= FAR_WALK_M then
+                halt(t)
+                go(r, "stopping")
+                return nil
+            end
+            Log.info(string.format("services: %s gets no closer than %.0f m", r.service, r.best))
+            return "blocked"
+        end
+        r.goal, r.slow = nil, left <= SLOW_M
+    end
+    return nil
+end
+
+-- What it takes along when it leaves.
+function Ride.take(r: Ride, entity: string)
+    Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", entity, true, true)
+    if table.find(r.load, entity) == nil then
+        table.insert(r.load, entity)
+    end
+end
+
+-- Out of the car. True once they stand there.
+function Ride.get_out(r: Ride, ped: string, dt: number): boolean
+    if Native.vehicle(ped) == nil then
+        return true
+    end
+    r.task -= dt
+    if r.task <= 0 then
+        r.task = 3
+        Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", ped, 0, 0)
+    end
+    return false
+end
+
+local function let_all_go(r: Ride)
+    for i, ped in r.crew do
+        if i > 1 then
+            Native.let_go(ped)
+        end
+    end
+    for _, thing in r.load do
+        Native.let_go(thing)
+    end
+end
+
+local function seated(r: Ride, t: Driving.Taken): boolean
+    local all = true
+    for _, ped in r.crew do
+        if Native.exists(ped) and not Native.is_dead(ped) and Native.vehicle(ped) ~= t.car then
+            all = false
+        end
+    end
+    return all
+end
+
+local function board(r: Ride, t: Driving.Taken, dt: number)
+    if seated(r, t) then
+        if r.spec.siren then
+            Signal.signal(t.car, false, false)
+        end
+        Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
+        local x, y = Native.position(t.car)
+        r.from = { x = x or 0, y = y or 0 }
+        go(r, "leaving")
+        Driving.release(t) -- watched there until it rolls
+        return
+    end
+    r.task -= dt
+    local late = r.time >= BOARD_S
+    if r.task > 0 and not late then
+        return
+    end
+    r.task = BOARD_AGAIN_S
+    for i, ped in r.crew do
+        if Native.exists(ped) and not Native.is_dead(ped) and Native.vehicle(ped) ~= t.car then
+            if late then
+                Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", ped, t.car, i - 2)
+            else
+                Native.call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", ped, t.car, BOARD_S * 1000, i - 2, 2.0, 1)
+            end
+        end
+    end
+end
+
+-- Sends it away. More than once is no harm.
+function Ride.leave(r: Ride)
+    if r.step == "gone" or r.step == "boarding" or r.step == "leaving" then
+        return
+    elseif r.taken == nil then
+        if r.maker ~= nil then
+            Maker.cancel(r.maker)
+        end
+        go(r, "gone")
+        return
+    end
+    go(r, "boarding")
+end
+
+-- Everything goes back to the game at once: no more ticks will come.
+function Ride.drop(r: Ride)
+    local t = r.taken
+    if r.step == "gone" then
+        return
+    elseif t == nil then
+        Ride.leave(r)
+        return
+    end
+    if Native.exists(t.car) and r.spec.siren then
+        Signal.signal(t.car, false, false)
+    end
+    if r.step ~= "leaving" then
+        if Native.exists(t.car) then
+            Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
+        end
+        if Driving.lost(t) == nil then
+            Driving.release(t, true)
+        else
+            Driving.give_back(t)
+        end
+    end
+    let_all_go(r)
+    go(r, "gone")
+end
+
+-- "spawned", "arrived", "blocked", "crew_lost" and "gone", once each.
+function Ride.tick(r: Ride, me: string, dt: number): string?
+    r.time += dt
+    local m, t = r.maker, r.taken
+    if r.step == "gone" then
+        return nil
+    elseif t == nil then
+        if m == nil then
+            return nil
+        end
+        local taken = Maker.tick(m, me, dt)
+        if taken ~= nil then
+            r.taken, r.crew, r.maker = taken, m.crew, nil
+            go(r, "en_route")
+            if r.spec.siren then
+                Signal.signal(taken.car, true, true)
+            end
+            return "spawned"
+        elseif m.step == "failed" then
+            go(r, "gone")
+            return "blocked"
+        end
+        return nil
+    end
+    if r.step == "leaving" then
+        local x, y = Native.position(t.car)
+        if r.time >= AWAY_S or not Native.exists(t.car) or x == nil or y == nil or (x - r.from.x) ^ 2 + (y - r.from.y) ^ 2 >= AWAY_M ^ 2 then
+            let_all_go(r)
+            go(r, "gone")
+            return "gone"
+        end
+        return nil
+    end
+    local why = Driving.lost(t)
+    if why == "gone" or why == "dead" or (why == "out" and (r.step == "en_route" or r.step == "stopping")) then
+        Ride.drop(r)
+        return "crew_lost"
+    end
+    r.check += dt
+    if r.check < CHECK_S then
+        return nil
+    end
+    dt, r.check = r.check, 0
+    if r.step == "en_route" then
+        return drive(r, t, dt)
+    elseif r.step == "stopping" then
+        if Driving.speed(t.car) < STILL_MPS or r.time >= HALT_MAX_S then
+            Driving.handbrake(t.car, true)
+            Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", t.car, true)
+            if r.spec.siren then
+                Signal.signal(t.car, true, false)
+            end
+            go(r, "there")
+            return "arrived"
+        end
+        r.task += dt
+        if r.task >= 2.5 then
+            r.task = 0
+            halt(t)
+        end
+    elseif r.step == "boarding" then
+        board(r, t, dt)
+    end
+    return nil
+end
+
+-- At the side of the road next to a point, a car's length short of it.
+function Ride.beside(x: number, y: number, z: number): Goal?
+    return Roads.scene(x, y, z, nil, 1)
+end
+
+return Ride

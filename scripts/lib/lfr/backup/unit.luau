@@ -100,6 +100,8 @@ local function signal(car: string, on: boolean, loud: boolean)
     Native.call("VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS", "h,b->", car, on)
 end
 
+Unit.signal = signal
+
 local function keep_signal(u: Unit, car: string, dt: number)
     u.siren -= dt
     if u.siren > 0 then

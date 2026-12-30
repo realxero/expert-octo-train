@@ -29,6 +29,8 @@
 --   backup.request      somebody wants another unit: the menu, the key or a chase
 --   backup.dismiss      all units can go
 --   backup.stage        { stage: string?, units: number }: State.now.backup changed
+--   services.request    the id of a service in content/services.json: the player asks for a tow truck, an ambulance and so on
+--   services.dismiss    all of those can go
 --   radio.run           "plate" or "name": the player asks dispatch to run it
 --   radio.wait          how many seconds the player keeps the radio in hand for an answer
 --   setting.changed     { id: string, value: boolean }

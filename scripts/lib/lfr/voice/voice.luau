@@ -108,12 +108,18 @@ local function speaker(part: string): (string, string, string?)
     elseif radio ~= nil then
         return "dispatcher", radio, nil
     end
+    local crew = starts_with(part, "call.crew")
+    if crew ~= nil then
+        return "crew", crew, nil
+    end
     return "person", starts_with(part, "talk.driver") or part, State.now.call.with or State.now.stop.driver
 end
 
 local function voice_for(role: string, ped: string?): Cast.Voice?
     if role == "dispatcher" then
         return dispatcher
+    elseif role == "crew" then -- over the radio too, so it is the one who has no shift
+        return if dispatcher == Cast.dispatcher[1] then Cast.dispatcher[2] else Cast.dispatcher[1]
     elseif ped == nil or not Native.exists(ped) then
         return nil
     end
@@ -204,7 +210,7 @@ end
 -- Where a line is heard from. nil: whoever says it is gone.
 local function place(line: Line): (number?, number?, number?)
     local x, y, z = Ears.listen(Voice.audio)
-    if line.role == "dispatcher" then -- the radio is in your ear
+    if line.role == "dispatcher" or line.role == "crew" then -- the radio is in your ear
         return x, y, z
     elseif line.ped ~= nil and Native.exists(line.ped) and not Native.is_dead(line.ped) then
         return Native.position(line.ped)
@@ -297,7 +303,7 @@ local function speak(dt: number)
     elseif left > 0 then
         return
     end
-    local ok, id = pcall(Voice.audio.play_at, piece.file, x, y, z, if line.role == "dispatcher" then RADIO else PERSON)
+    local ok, id = pcall(Voice.audio.play_at, piece.file, x, y, z, if line.role == "dispatcher" or line.role == "crew" then RADIO else PERSON)
     if not ok or type(id) ~= "number" then
         fails += 1
         Log.info("voice: could not play " .. piece.file

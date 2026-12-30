@@ -68,6 +68,10 @@ Not in this repository and not in the zip. `get-voices.ps1` downloads it from th
 - the voices of dispatch: [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) v1.0 by hexgrad (Apache-2.0), in ONNX format by the onnx-community. The script adds a description of the model to the end of the file, which the library reads
 - the voices of everybody else: [Supertonic 3](https://huggingface.co/Supertone/supertonic-3), Copyright (c) 2026 Supertone Inc., converted for sherpa-onnx. Its [licence, OpenRAIL-M](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE), allows free use but forbids certain uses, for example to deceive or to harm people. Whoever changes or passes on the voices has to keep to it. LFR says openly that its voices are AI speech
 
+Added with the services (tow truck, ambulance, fire engine, coroner, helicopter, roadblock, tire strip):
+
+- the models, their versions and parts (`data/service_units.luau`), the winch and the place on the flatbed, how medics revive and heal, how a fire is put out, how a body is carried and laid into the van (`services/work.luau`), how the helicopter follows and when it sees somebody (`services/air.luau`), how a place on the road ahead is looked for (`services/route.luau`) and that the script bursts the tires where they cross the strip (`services/roadwork.luau`) follow Florinida FR 1.0.0 by ItsMK1 and contributors (GPL-3.0), rewritten in Luau; the simpler steps, the numbers not named there and all else are new
+
 Added with the backup:
 
 - how a unit looks for a start on roads out of your sight (`backup/roads.luau`), the orders to its driver, how an arriving car is braked, and lights without the siren at the scene (`backup/unit.luau`) follow Florinida FR by ItsMK1 and contributors (GPL-3.0), rewritten in Luau

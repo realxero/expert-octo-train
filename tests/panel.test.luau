@@ -153,7 +153,7 @@ end)
 T.test("panel: the button that opened it does not move the marker, and works no key when it closes", function()
     fresh()
     T.pad_hold("RB") run(0.1) T.pad_hold("DPAD_DOWN") run(1)
-    T.truthy(menu_is_open() and sees("1 / 8"))
+    T.truthy(menu_is_open() and sees("1 / 9"))
     open() -- closed by key, while the pad button is still down
     T.truthy(Panel.has_buttons())
     T.pad_release("DPAD_DOWN") T.pad_release("RB") run(0.5)
@@ -191,7 +191,7 @@ end)
 T.test("panel: another key for the menu, from its settings", function()
     fresh()
     open()
-    for _ = 1, 6 do key("DOWN") end
+    for _ = 1, 7 do key("DOWN") end
     key("RETURN") key("DOWN") key("RETURN")
     T.truthy(sees(Text.t("key.menu")) and sees("Alt + O"))
     key("RETURN")
@@ -307,7 +307,7 @@ T.test("panel: a dispatch reply remains readable on a menu and in the sample edi
     Events.emit("speech", { title = "Radio", body = "Dispatch: Stand by for a plate return." })
     run(0.2)
     T.truthy(menu_is_open() and sees("Dispatch") and sees("Stand by for a plate return."))
-    for _ = 1, 6 do key("DOWN") end
+    for _ = 1, 7 do key("DOWN") end
     T.wait(0)
     key("RETURN") key("RETURN")
     T.wait(0)
@@ -321,7 +321,7 @@ T.test("panel: a part of the HUD that was moved is saved, and can be put back", 
     T.wait(0)
     fresh()
     open()
-    for _ = 1, 6 do key("DOWN") end
+    for _ = 1, 7 do key("DOWN") end
     key("RETURN") key("RETURN") key("RETURN") -- settings, HUD, unit status
     T.truthy(sees("HUD PREVIEW  /  SAMPLE DATA"))
     key("DOWN") key("LEFT")
@@ -396,7 +396,7 @@ end)
 T.test("panel: the computer has a row that opens it, only in a car", function()
     fresh()
     open()
-    for _ = 1, 5 do key("DOWN") end
+    for _ = 1, 6 do key("DOWN") end
     T.truthy(sees(Text.t("key.computer")))
     key("RETURN")
     T.equal(got, { "key.computer" })
@@ -404,7 +404,7 @@ T.test("panel: the computer has a row that opens it, only in a car", function()
     fresh()
     car = nil
     open()
-    for _ = 1, 5 do key("DOWN") end
+    for _ = 1, 6 do key("DOWN") end
     key("RETURN")
     T.equal(got, {})
 end)

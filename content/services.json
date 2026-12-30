@@ -17,13 +17,13 @@
     "queue_idle": 180,
     "done": 5,
     "leaving": 30,
-    "setting_up": 20,
+    "setting_up": 3,
     "ready": 25,
     "passed": 5
   },
   "road": {
-    "setup_s": 20,
-    "safety_margin_s": 5,
+    "setup_s": 3,
+    "safety_margin_s": 1,
     "min_width": 5,
     "min_lanes": 2,
     "max_traffic": 2,

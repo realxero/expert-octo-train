@@ -62,10 +62,11 @@ local function clean()
 end
 
 T.test("recorder: every take is played and written down, and nothing is left", function()
-    world(); press(); run(125)
+    world(); press(); run(140)
     T.equal(notices[1], "recorder.begin"); T.equal(notices[2], "recorder.done"); clean()
     for _, take in Recorder.takes do T.equal(has("rec: take " .. take.name .. " near"), 1, take.name) end
     T.truthy(has("rec: y1 ") > 900 and has("rec: y1 ") == has("rec: t2 ") and has("rec: p ") > 200)
+    T.equal(has("rec: j y SKEL_"), 23); T.equal(has("rec: j t SKEL_"), 23); T.equal(has("rec: j t PH_R_Hand"), 1) -- not the neck
     T.truthy(has("joints not there: SKEL_Neck") == 2 and arm > 100)
 end)
 

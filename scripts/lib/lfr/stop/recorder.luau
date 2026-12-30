@@ -11,6 +11,7 @@
 -- Lines, all numbers in millimetres seen from where you stood at the start (right, ahead, up), angles in milliradians:
 --   rec: take NAME near N seconds N you DICT CLIP them DICT CLIP
 --   rec: y1 MS PHASE | x y z heading | x y z of the joints ... (y: you, t: them; 1 and 2: the halves of BONES)
+--   rec: j WHO JOINT | x y z | the ends of its x and its y axis, 1000 mm long (how that joint is turned)
 --   rec: p MS | x y z | the ends of its x and its y axis, 100 mm long (the thing in the hand)
 local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
@@ -34,6 +35,13 @@ local NUDGE_M_S = 0.05
 local BONES = { "SKEL_Pelvis", "SKEL_Spine3", "SKEL_Neck", "SKEL_Head", "SKEL_L_UpperArm", "SKEL_L_Forearm", "SKEL_L_Hand",
     "SKEL_R_UpperArm", "SKEL_R_Forearm", "SKEL_R_Hand", "SKEL_L_Thigh", "SKEL_L_Calf", "SKEL_L_Foot", "SKEL_R_Thigh",
     "SKEL_R_Calf", "SKEL_R_Foot" }
+-- How these are turned, for clips of our own. An axis of a joint cannot be asked for in a way whose order of angles is known,
+-- so the thing in the hand is put on one joint after the other and shows it.
+local JOINTS = { "SKEL_ROOT", "SKEL_Pelvis", "SKEL_Spine0", "SKEL_Spine1", "SKEL_Spine2", "SKEL_Spine3", "SKEL_Neck", "SKEL_Head",
+    "SKEL_L_Clavicle", "SKEL_L_UpperArm", "SKEL_L_Forearm", "SKEL_L_Hand", "SKEL_R_Clavicle", "SKEL_R_UpperArm", "SKEL_R_Forearm",
+    "SKEL_R_Hand", "PH_R_Hand", "SKEL_L_Thigh", "SKEL_L_Calf", "SKEL_L_Foot", "SKEL_L_Toe", "SKEL_R_Thigh", "SKEL_R_Calf",
+    "SKEL_R_Foot", "SKEL_R_Toe" }
+local JOINT_S, JOINT_AXIS_M = 0.2, 1
 local HALF = 8 -- of them in one line, which VISE cuts at 256 bytes
 local HEAD = vise.joaat("SKEL_Head")
 -- Your ways to move, aim and strike, as in stop/cuffing.
@@ -44,7 +52,7 @@ local CONTROLS = {
 }
 
 -- scene, at: whose clips. try: "arm" pulls the right hand to the mouth, "nudge" moves you while the clip plays,
--- "walk" sends them somewhere. from: the part of the clips left out.
+-- "walk" sends them somewhere, "joints" shows how the joints are turned while both just stand. from: the part of the clips left out.
 type Take = { name: string, scene: string?, at: number?, seconds: number, try: string?, from: number?, away: boolean? }
 
 local TAKES: { Take } = {
@@ -57,6 +65,7 @@ local TAKES: { Take } = {
     { name = "breath_arm", scene = "breath", at = 1, seconds = 7, try = "arm", from = 0.25 },
     { name = "breath_nudge", scene = "breath", at = 1, seconds = 4, try = "nudge", from = 0.25 },
     { name = "walk", seconds = 5, try = "walk" },
+    { name = "joints", scene = "breath", at = 1, seconds = JOINT_S * (2 * #JOINTS + 1) + 1, try = "joints" },
 }
 
 type Origin = { x: number, y: number, z: number, fx: number, fy: number }
@@ -73,6 +82,7 @@ type Run = {
     thing: InHand.Thing?,
     mine: Scenes.Clip?,
     theirs: Scenes.Clip?,
+    joint: number, -- the one the thing is on, first yours, then theirs
     bones: { [string]: { number } }, -- of each of you, in the order of BONES, 0 for one the game does not have
 }
 
@@ -187,7 +197,7 @@ local function begin(me: string)
         return
     end
     local r: Run = { me = me, at = { x = x, y = y, z = z, fx = fx, fy = fy }, group = People.new(x, y, { "subject" }, Recorder.random),
-        ped = nil, step = "makes", time = 0, look = 0, take = 0, dicts = {}, thing = nil, mine = nil, theirs = nil, bones = {} }
+        ped = nil, step = "makes", time = 0, look = 0, take = 0, dicts = {}, thing = nil, mine = nil, theirs = nil, joint = 0, bones = {} }
     now = r
     for _, take in TAKES do
         local step = step_of(take)
@@ -224,8 +234,8 @@ end
 local function play(r: Run, ped: string)
     local take = TAKES[r.take]
     local step = step_of(take)
-    r.step, r.time, r.look = "plays", 0, 0
-    if step ~= nil then
+    r.step, r.time, r.look, r.joint = "plays", 0, 0, 0
+    if step ~= nil and take.try ~= "joints" then
         r.mine, r.theirs = step.you, step.driver
     end
     -- no length given: the end comes from here
@@ -272,19 +282,51 @@ local function write_body(r: Run, who: string, ped: string, c: Scenes.Clip?)
     end
 end
 
-local function write_thing(r: Run)
+local function write_axes(r: Run, head: string, long: number)
     local h = if r.thing ~= nil then r.thing.made else nil
     if h == nil or not Native.exists(h) then
         return
     end
-    local parts = { string.format("rec: p %d", mm(r.time)) }
-    for _, off in { { 0, 0 }, { AXIS_M, 0 }, { 0, AXIS_M } } do
+    local parts = { head }
+    for _, off in { { 0, 0 }, { long, 0 }, { 0, long } } do
         local ok, x, y, z = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", h, off[1], off[2], 0)
         if ok and type(x) == "number" and type(y) == "number" and type(z) == "number" then
             table.insert(parts, seen(r.at, x, y, z))
         end
     end
     Log.info(table.concat(parts, " | "))
+end
+
+-- Writes down the joint the thing is on and puts it on the next one.
+local function next_joint(r: Run, ped: string)
+    local h = if r.thing ~= nil then r.thing.made else nil
+    if h == nil or not Native.exists(h) or r.time < r.look then
+        return
+    end
+    r.look = r.time + JOINT_S
+    local function of(n: number): (string, string, string?)
+        local mine = n <= #JOINTS
+        return if mine then "y" else "t", if mine then r.me else ped, JOINTS[if mine then n else n - #JOINTS]
+    end
+    if r.joint > 0 then
+        local who, _, name = of(r.joint)
+        if name ~= nil then
+            write_axes(r, "rec: j " .. who .. " " .. name, JOINT_AXIS_M)
+        end
+    end
+    repeat
+        r.joint += 1
+        local _, whose, name = of(r.joint)
+        if name ~= nil then
+            local ok, bone = Native.call("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", "h,u32->i32", whose, vise.joaat(name))
+            if ok and type(bone) == "number" and bone >= 0 and (bone > 0 or name == "SKEL_ROOT") then
+                Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", h, whose, bone, 0, 0, 0, 0, 0, 0,
+                    false, false, false, false, 2)
+                return
+            end
+        end
+    until name == nil
+    r.look = math.huge
 end
 
 -- Pulls your right hand to their mouth, for this tick.
@@ -389,11 +431,13 @@ function Recorder.tick(dt: number)
     end
     if r.time >= take.seconds then
         next_take(r)
+    elseif take.try == "joints" then
+        next_joint(r, ped)
     elseif r.time >= r.look then
         r.look += EVERY_S
         write_body(r, "y", r.me, r.mine)
         write_body(r, "t", ped, r.theirs)
-        write_thing(r)
+        write_axes(r, string.format("rec: p %d", mm(r.time)), AXIS_M)
     end
 end
 

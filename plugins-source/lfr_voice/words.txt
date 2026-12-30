@@ -3,9 +3,11 @@
 A	ˈA
 A&L	ˈA ænd ˈɛl
 APD	ˌApˌidˈi
+Are you following?	ˌɑɹ ju fˈɑlOɪŋ?
 B	bˈi
 BPD	bˌipˌidˈi
 Bar staff report a loud one-person concert that will not end.	bˈɑɹ stˈæf ɹəpˈɔɹt ɐ lˈWd wˌʌnpˈɜɹsᵊn kˈɑnsəɹt ðæt wɪl nˌɑt ˈɛnd.
+Bar staff report a one-person club on the patio.	bˈɑɹ stˈæf ɹəpˈɔɹt ɐ wˌʌnpˈɜɹsᵊn klˈʌb ˌɔn ðə pˈæTiO.
 C	sˈi
 CPD	sˌipˌidˈi
 Copy, that call is closed.	kˈɑpi, ðæt kˈɔl ɪz klˈOzd.
@@ -18,6 +20,7 @@ G	ʤˈi
 H	ˈAʧ
 HPD	ˌAʧpˌidˈi
 I	ˌI
+Is that seven or is that four again?	ˌɪz ðˈæt sˈɛvən ɔɹ ɪz ðˈæt fˈɔɹ əɡˈɛn?
 J	ʤˈA
 K	kˈA
 KCSO	kˌAsˌiˌɛsˈO
@@ -89,12 +92,12 @@ apartment	əpˈɑɹtmənt
 apartments	əpˈɑɹtmənts
 aralia	əɹˈAljə
 arcadian	ɑɹkˈAdiən
-are	ˌɑɹ
+are	ɑɹ
 arguing	ˈɑɹɡjuɪŋ
 ariel	ˈɛɹiəl
 arrest	əɹˈɛst
-arrow	ˈɛɹO
 arrests	əɹˈɛsts
+arrow	ˈɛɹO
 as	æz
 assigned	əsˈInd
 assignment	əsˈInmənt
@@ -112,6 +115,7 @@ bargain	bˈɑɹɡᵊn
 bay	bˈA
 bayside	bˈAsId
 beach	bˈiʧ
+beak	bˈik
 been	bˌɪn
 belville	bˈɛlvɪl
 bennett	bˈɛnət
@@ -121,9 +125,8 @@ board	bˈɔɹd
 boat	bˈOt
 bomb	bˈɑm
 both	bˈOθ
-buck's	bˈʌks
-burger	bˈɜɹɡəɹ
-burgers	bˈɜɹɡəɹz
+bucket	bˈʌkət
+buttons	bˈʌtnz
 by	bI
 cabrera	kəbɹˈɛɹə
 cafe	kæfˈA
@@ -140,6 +143,8 @@ cars	kˈɑɹz
 casey	kˈAsi
 center	sˈɛntəɹ
 chacey's	kˈAsˌIz
+chair	ʧˈɛɹ
+charge	ʧˈɑɹʤ
 check	ʧˈɛk
 checking	ʧˈɛkɪŋ
 checks	ʧˈɛks
@@ -161,9 +166,11 @@ confirmation	kˌɑnfəɹmˈAʃən
 confirmed	kənfˈɜɹmd
 confirms	kənfˈɜɹmz
 copy	kˈɑpi
+count	kˈWnt
 county	kˈWnti
 courant	kʊɹˈɑnt
 court	kˈɔɹt
+cover	kˈʌvəɹ
 cross	kɹˈɔs
 crosstown	kɹˈɔstˌWn
 crystal	kɹˈɪstᵊl
@@ -180,26 +187,28 @@ description	dəskɹˈɪpʃən
 devon	dˈɛvᵊn
 different	dˈɪfəɹənt
 direction	dəɹˈɛkʃən
+dispute	dɪspjˈut
 disputed	dɪspjˈuTᵻd
 disregard	dˌɪsɹəɡˈɑɹd
 district	dˈɪstɹɪkt
 do	dˈu
 don't	dˈOnt
-downtown	dˌWntˈWn
+down	dˌWn
 drive	dɹˈIv
 driver	dɹˈIvəɹ
 driver's	dɹˈIvəɹz
 driveway	dɹˈIvwˌA
 dunk's	dˈʌŋks
 duty	dˈuTi
+earl	ˈɜɹᵊl
 earlier	ˈɜɹliəɹ
 eight	ˈAt
 eighteen	ˌAtˈin
 eighty	ˈATi
 eleven	əlˈɛvᵊn
 ellison	əlˈIsᵊn
-emerald	ˈɛməɹəld
 else	ˈɛls
+emerald	ˈɛməɹəld
 emerson	əmˈɜɹsᵊn
 en	ˈɛn
 end	ˈɛnd
@@ -284,6 +293,7 @@ kowalski	kˌWəlskˈi
 la	lˌɑ
 lane	lˈAn
 lanes	lˈAnz
+laugh	lˈæf
 lefebvre	ləfˈɛbvəɹ
 left	lˈɛft
 lento	lˈɛntO
@@ -291,6 +301,7 @@ license	lˈIsᵊns
 links	lˈɪŋks
 listed	lˈɪstᵻd
 little	lˈɪTᵊl
+lizard	lˈɪzəɹd
 located	lˈOkˌATᵻd
 lofts	lˈɔfts
 logged	lˈɔɡd
@@ -301,6 +312,7 @@ lot	lˈɑt
 loud	lˈWd
 maddox	mˈædəks
 mall	mˈɔl
+mangoes	mˈæŋɡOz
 mannequin	mˈænəkən
 marbles	mˈɑɹbəlz
 mariposa	mˌɛɹɪpˈOsə
@@ -309,7 +321,6 @@ mark	mˈɑɹk
 marked	mˈɑɹkt
 market	mˈɑɹkət
 marley	mˈɑɹli
-marshland	mˈɑɹʃlˌænd
 mart	mˈɑɹt
 match	mˈæʧ
 may	mˈA
@@ -358,15 +369,16 @@ park	pˈɑɹk
 parking	pˈɑɹkɪŋ
 parlor	pˈɑɹləɹ
 pass	pˈæs
+patio	pˈæTiO
 paying	pˈAɪŋ
 pegassi	pəɡˈæsi
 pelican	pˈɛləkᵊn
 pending	pˈɛndɪŋ
+people	pˈipᵊl
 perle	pˈɜɹl
 person	pˈɜɹsᵊn
-pete	pˈit
 physical	fˈɪzəkᵊl
-pizza	pˈitsə
+pieces	pˈisᵻz
 plate	plˈAt
 port	pˈɔɹt
 possible	pˈɑsəbᵊl
@@ -405,7 +417,9 @@ run	ɹˈʌn
 running	ɹˈʌnɪŋ
 rutledge	ɹˈʌtləʤ
 salton	sˈɔltᵊn
+sandcastle	sˈændkˌæsᵊl
 sands	sˈændz
+sandwich	sˈændwˌɪʧ
 santana	sæntˈɑnə
 scene	sˈin
 second	sˈɛkənd
@@ -416,9 +430,8 @@ service	sˈɜɹvəs
 seven	sˈɛvən
 seventeen	sˌɛvəntˈin
 seventy	sˈɛvənti
-shack	ʃˈæk
 shady	ʃˈAdi
-shot	ʃˈɑt
+shirt	ʃˈɜɹt
 shows	ʃˈOz
 signed	sˈInd
 six	sˈɪks
@@ -433,8 +446,10 @@ spicy	spˈIsi
 spraying	spɹˈAɪŋ
 springs	spɹˈɪŋz
 sprinkler	spɹˈɪŋkᵊləɹ
+squeegee	skwˈiʤˌi
 staff	stˈæf
 stand	stˈænd
+star	stˈɑɹ
 station	stˈAʃən
 status	stˈATəs
 still	stˈɪl
@@ -468,6 +483,7 @@ thrift	θɹˈɪft
 through	θɹˈu
 tied	tˈId
 tiki	tˈɪki
+tile	tˈIl
 tipsy	tˈɪpsi
 tisha	tˈɪʃə
 to	tʊ

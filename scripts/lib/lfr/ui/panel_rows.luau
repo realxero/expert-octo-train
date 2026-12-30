@@ -14,6 +14,7 @@ local Career = require("lfr/career/office")
 local CareerData = require("lfr/career/data")
 local Siren = require("lfr/duty/siren")
 local Lookup = require("lfr/stop/lookup")
+local Voice = require("lfr/voice/voice")
 local Menu = require("lfr/ui/kit/menu")
 local KitPages = require("lfr/ui/kit/pages")
 
@@ -79,6 +80,27 @@ local function setting(page: Menu.Page, id: string)
     row(page, "setting." .. id, "switch", t("setting." .. id), t("setting." .. id .. ".help"), {
         value = function() return Settings.get(id) end,
         act = function(on: any) Settings.set(id, on == true) end,
+    })
+end
+
+local function voice_controls(page: Menu.Page)
+    local levels: { string } = {}
+    for n = 0, 100, 10 do
+        table.insert(levels, tostring(n) .. "%")
+    end
+    row(page, "voice.volume", "choice", t("voice.volume"), t("voice.volume.help"), {
+        value = function() return Voice.volume() / 10 + 1 end,
+        act = function(i: any)
+            if type(i) == "number" then
+                Voice.set_volume((i - 1) * 10)
+            end
+        end,
+    })
+    page.rows[#page.rows].options = levels
+    row(page, "voice.sample", "button", t("voice.sample"), t("voice.sample.help"), {
+        enabled = on_duty,
+        text = function() return Voice.sample_label() end,
+        act = function() Voice.sample() end,
     })
 end
 
@@ -156,6 +178,15 @@ local function fill_radio(page: Menu.Page)
     row(page, "radio_name", "button", t("panel.radio.name"), t("panel.radio.name.help"), {
         enabled = function() return Lookup.holds() ~= nil and Lookup.busy() == nil end, act = function() Events.emit("radio.run", "name") end, closes = true,
     })
+    local function status(id: string, help: string, on: boolean)
+        row(page, id, "button", t(id), t(help), {
+            enabled = function() return State.now.duty.on and Settings.get("callouts") end,
+            text = function() return if call.automatic == on then t("panel.radio.current") else "" end,
+            act = function() Events.emit("call.availability", on) end,
+        })
+    end
+    status("panel.radio.available", "panel.radio.available.help", true)
+    status("panel.radio.busy", "panel.radio.busy.help", false)
     setting(page, "callouts")
     local backup = State.now.backup
     row(page, "backup_request", "button", t("panel.radio.backup"), t("panel.radio.backup.help", keys("backup")), {
@@ -265,6 +296,9 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
     for _, s in List do
         if not elsewhere[s.id] then
             setting(options, s.id)
+            if s.id == "voices" then
+                voice_controls(options)
+            end
         end
     end
     fill_career(add("career_page", t("panel.career"), t("panel.career.help")), pages)

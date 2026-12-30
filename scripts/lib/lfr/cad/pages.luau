@@ -5,6 +5,7 @@ local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Settings = require("lfr/core/settings")
 local Text = require("lfr/core/text")
+local Paint = require("lfr/ui/kit/paint")
 local Agencies = require("lfr/data/agencies")
 local Docket = require("lfr/court/docket")
 local Office = require("lfr/court/office")
@@ -39,7 +40,7 @@ local WORDS: { [string]: { string } } = {
 local ALERTS: { [string]: string } = {
     ["license.suspended"] = "cad.alert.suspended", ["license.suspended_unaware"] = "cad.alert.suspended",
     ["license.none"] = "cad.alert.no_license", ["registration.expired"] = "cad.alert.expired",
-    ["insurance.none"] = "cad.alert.uninsured", ["warrant.active"] = "cad.alert.warrant",
+    ["insurance.none"] = "cad.alert.uninsured", ["warrant.active"] = "cad.alert.confirmed",
     ["warrant.possible"] = "cad.alert.warrant", ["stolen.stolen"] = "cad.alert.stolen",
 }
 local STAGES: { [string]: string } = { offered = "cad.call.offered", en_route = "panel.call.en_route", on_scene = "panel.call.on_scene" }
@@ -107,6 +108,37 @@ local function problem(book: Book?): string?
     return if state == "loading" then "loading" elseif state == "write_uncertain" then "stopped" else "unreadable"
 end
 
+-- The CAD redraws every quarter second. A previous row must never answer a different offer.
+local function call_details(rows: { Row })
+    local now, call = State.now, State.now.call
+    local token, stage, deadline = call.token, call.stage, call.deadline
+    local left = if stage == "offered" and deadline ~= nil then math.max(0, math.ceil(deadline - now.clock)) else nil
+    local timer = if left ~= nil then t("cad.call.seconds", { seconds = left }) else nil
+    action(rows, t("panel.radio.accept"), timer, stage == "offered" and (left == nil or left > 0), function()
+        if call.token == token and call.stage == stage then Events.emit("key.accept") end
+    end)
+    action(rows, t("panel.radio.decline"), nil, true, function()
+        if call.token == token and call.stage == stage then Events.emit("key.decline") end
+    end)
+    if call.place ~= nil then
+        add(rows, "field", t("call.where", { place = call.place }))
+    end
+    if call.line ~= nil then
+        -- Full-width rows on the computer have 1094 logical pixels for text.
+        for _, line in Paint.wrap(t("call.dispatch", { line = call.line }), 1060, 18, 3) do
+            add(rows, "note", line)
+        end
+    end
+    if stage == "on_scene" then
+        local people: { string } = {}
+        for _, title in call.pending do
+            table.insert(people, title)
+        end
+        table.sort(people)
+        add(rows, "field", if #people > 0 then t("cad.call.pending", { people = table.concat(people, ", ") }) else t("cad.call.heard"))
+    end
+end
+
 local function calls_page(): View
     local now = State.now
     local rows: { Row } = {}
@@ -115,15 +147,15 @@ local function calls_page(): View
     add(rows, "head", t("cad.unit"))
     add(rows, "field", t("cad.unit.name"), t("call.unit", { agency = if agency ~= nil then agency.short else "LFR" }))
     add(rows, "field", t("cad.unit.status"), t(if CaseFile.case() ~= nil then "panel.busy"
-        elseif call.stage ~= nil and call.stage ~= "offered" then "panel.on_call" else "cad.available"))
+        elseif call.stage ~= nil and call.stage ~= "offered" then "panel.on_call"
+        elseif now.custody.on or not call.automatic or not Settings.get("callouts") then "panel.radio.busy" else "cad.available"))
     add(rows, "head", t("cad.call"))
     if call.stage ~= nil and call.title ~= nil then
         add(rows, "field", call.title, t(STAGES[call.stage] or "cad.unknown"), "warn")
-        action(rows, t("panel.radio.accept"), nil, call.stage == "offered", function() Events.emit("key.accept") end)
-        action(rows, t("panel.radio.decline"), nil, true, function() Events.emit("key.decline") end)
+        call_details(rows)
     else
         add(rows, "note", t("cad.call.none"))
-        action(rows, t("panel.radio.request"), nil, CaseFile.case() == nil and Settings.get("callouts") == true,
+        action(rows, t("panel.radio.request"), nil, CaseFile.case() == nil and not now.custody.on and Settings.get("callouts") == true,
             function() Events.emit("call.request") end)
     end
     return { title = t("cad.tab.calls"), rows = rows }
@@ -175,12 +207,14 @@ local function name_page(book: Book?): View
     end
     local p = Lookup.person
     if not searching(rows, "name") and p ~= nil then
+        local file = if p.id ~= nil and book ~= nil and problem(book) == nil then book.getPerson(p.id) else nil
+        local warrant = if file ~= nil then CaseFile.warrant(file) else "unknown"
         add(rows, "head", t("cad.return", { what = p.name }))
-        alerts(rows, { "warrant." .. p.warrant, p.license })
+        alerts(rows, { "warrant." .. warrant, p.license })
         add(rows, "field", t("cad.name"), p.name)
         add(rows, "field", t("cad.age"), tostring(p.age))
         status(rows, t("cad.license"), p.license)
-        status(rows, t("cad.warrant"), "warrant." .. p.warrant)
+        status(rows, t("cad.warrant"), "warrant." .. warrant)
         local b = p.before
         if b ~= nil then
             add(rows, "field", t("cad.before.stops"), tostring(b.stops))
@@ -188,10 +222,10 @@ local function name_page(book: Book?): View
             add(rows, "field", t("cad.before.citations"), tostring(b.citations))
             add(rows, "field", t("cad.before.arrests"), tostring(b.arrests), if b.arrests > 0 then "warn" else nil)
         else
-            add(rows, "field", t("cad.before.stops"), t("cad.none"))
+            add(rows, "field", t("cad.before.stops"), t(if file ~= nil then "cad.none" else "cad.unknown"))
         end
-        if p.id ~= nil and book ~= nil and problem(book) == nil and book.getPerson(p.id) ~= nil then
-            link(rows, t("cad.open_file"), nil, "person." .. p.id)
+        if file ~= nil then
+            link(rows, t("cad.open_file"), nil, "person." .. file.id)
         end
     end
     return { title = t("cad.tab.name"), rows = rows }
@@ -221,6 +255,7 @@ end
 local function stop_rows(rows: { Row }, stop: Schema.Stop, latest: boolean)
     local o = stop.outcome
     add(rows, "head", t(if latest then "cad.stop.latest" else "cad.stop.earlier"), t(ENDS[stop.status] or "cad.unknown"))
+    add(rows, "field", t("cad.incident"), stop.id)
     for _, c in o.citations do
         add(rows, "field", offense(c.id), t("cad.fine", { fine = c.fine }))
     end
@@ -302,6 +337,8 @@ local function court_case_page(id: string): View
     local rows: { Row } = {}
     for _, o in Office.open() do
         if o.view.id == id then
+            local stop = Office.incident(id)
+            if stop ~= nil then add(rows, "field", t("cad.incident"), stop) end
             add(rows, "field", t("cad.court.kind"), t(if o.view.source == "arrest" then "cad.court.arrest" else "cad.court.citation"))
             add(rows, "field", t("cad.court.hearing"), hearing(o))
             add(rows, "head", t("cad.court.evidence"))
@@ -330,7 +367,11 @@ local function verdict_page(id: string): View
     local rows: { Row } = {}
     for _, v in Office.verdicts() do
         if v.id == id then
-            if v.warrant then
+            if v.stop ~= nil then add(rows, "field", t("cad.incident"), v.stop) end
+            local book = CaseFile.book()
+            if book ~= nil and problem(book) == nil and book.getPerson(v.person) == nil then
+                add(rows, "note", t("court.said.archived"))
+            elseif v.warrant then
                 add(rows, "alert", t("cad.court.warrant"))
             end
             add(rows, "field", t("cad.court.kind"), t(if v.source == "arrest" then "cad.court.arrest" else "cad.court.citation"))
@@ -377,10 +418,11 @@ local function person_page(book: Book, id: string): View
         add(rows, "note", t("cad.gone"))
         return { title = t("cad.tab.history"), rows = rows }
     end
-    alerts(rows, { "warrant." .. p.warrant.status, p.license })
+    local warrant = CaseFile.warrant(p)
+    alerts(rows, { "warrant." .. warrant, p.license })
     add(rows, "field", t("cad.age"), tostring(p.age))
     status(rows, t("cad.license"), p.license)
-    status(rows, t("cad.warrant"), "warrant." .. p.warrant.status)
+    status(rows, t("cad.warrant"), "warrant." .. warrant)
     add(rows, "field", t("cad.convictions"), tostring(Office.convictions(id)))
     if Office.in_jail(id) then
         add(rows, "field", t("cad.in_jail"), t("cad.yes"), "warn")

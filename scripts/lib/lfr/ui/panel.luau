@@ -166,7 +166,8 @@ local function snapshot(): Hud.Snapshot?
         vehicle = facts.lights,
         unit = t("call.unit", { agency = if agency ~= nil then agency.short else "LFR" }),
         pursuit = stage == "chase",
-        status = t(if stage ~= nil then "panel.busy" elseif call ~= nil and call ~= "offered" then "panel.on_call" else "panel.on_duty"),
+        status = t(if stage ~= nil then "panel.busy" elseif call ~= nil and call ~= "offered" then "panel.on_call"
+            elseif now.custody.on or not now.call.automatic or not Settings.get("callouts") then "panel.radio.busy" else "panel.on_duty"),
         lights = if now.lights.red_blue then "on" else "off",
         siren = if now.lights.siren then "on" else "off",
         direction = SIDES[now.lights.yellow],

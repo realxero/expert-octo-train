@@ -11,8 +11,10 @@ local resumed = State.restore(kept) -- before the modules load, they may look at
 if type(kept) == "table" then
     Store.restore(kept.unsaved) -- and at the saved data, which the old version may not have written yet
 end
+local CareerOffice = require("lfr/career/office")
 vise.hot.keep(function(): any
     local out = State.keep()
+    CareerOffice.checkpoint()
     out.unsaved = Store.keep()
     return out
 end)
@@ -59,8 +61,7 @@ Runner.add(require("lfr/stop/lookup"))
 Runner.add(require("lfr/calls/calls"))
 Runner.add(require("lfr/backup/backup"))
 Runner.add(require("lfr/court/office")) -- after the stop and the calls, whose cases it gets
-Runner.add(require("lfr/career/office")) -- after all that counts toward a shift
-Runner.add(require("lfr/stop/recorder"))
+Runner.add(CareerOffice) -- after all that counts toward a shift
 Runner.add(require("lfr/ui/f4_menu"))
 Runner.add(Panel)
 Runner.add(Cad) -- after the menu, which can open it

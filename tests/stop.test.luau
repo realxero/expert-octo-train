@@ -632,6 +632,33 @@ T.test("records: a warning and a citation are written at once, and the stop is c
     T.equal(CaseFile.book().getVehicle(p.history[1].vehicle_id).model, "0xE")
 end)
 
+T.test("records: the eighth action fits and a ninth is unavailable at the window", function()
+    for _, warning in { true, false } do
+        T.wait(0)
+        no_records(); clean_driver()
+        local c = CaseFile.case()
+        for _, id in { "red_light", "stop_sign", "careless_driving", "unsafe_lane_change", "no_signal", "following_close", "wrong_way" } do
+            table.insert(c.cited, { id = "lfr.offense." .. id, fine = 120 })
+        end
+        pick("Pick the reason"); pick("Speeding")
+        T.truthy(row("Give a warning").enabled); T.truthy(row("Write a citation").enabled)
+        if warning then
+            pick("Give a warning")
+        else
+            pick("Write a citation"); pick("Speeding")
+        end
+        T.wait(0)
+        pick("Reason for the stop"); pick("Reckless driving")
+        T.equal(row("Give a warning").enabled, false)
+        T.equal(row("Write a citation").enabled, false)
+        T.equal(row("Arrest the driver").enabled, false)
+        pick("Let the driver go"); run(5); clean()
+        local h = people()[1].history[1]
+        T.equal(h.status, "completed")
+        T.equal(#h.outcome.citations + #h.outcome.warnings, 8)
+    end
+end)
+
 T.test("records: what ends a stop without you is an interruption, and the next stop is recorded again", function()
     for _, ending in {
         function() things[CAR], things[DRIVER] = nil, nil; run(1) end,
@@ -765,6 +792,7 @@ T.test("records: a file that cannot be used does not touch the stop", function()
     T.equal(usable, false)
     new_driver(); stop_once({ "license and registration", "Give a warning", "Let the driver go" }); run(4); clean()
     T.equal(told[#told], "stop.done")
+    T.truthy(table.find(told, "records.no_stop"))
     T.equal(Store.get("lfr.records"), { version = 99 }) -- left as it is
     no_records()
 end)
@@ -1223,6 +1251,10 @@ T.test("court: a warrant comes back with the name, is enough for an arrest, and 
     CaseFile.book().setWarrant(people()[1].id, { status = "active", reference = "c-000000007" })
     pick("license and registration"); T.equal(row("Arrest the driver").enabled, false)
     run_name(); T.equal(shown["talk.can_arrest"].offense, "Active warrant")
+    local answer = string.lower(spoken[#spoken])
+    T.truthy(string.find(answer, "license is valid", 1, true) and string.find(answer, "confirm", 1, true))
+    T.equal(string.find(answer, "possible", 1, true), nil)
+    T.equal(string.find(answer, "no flags", 1, true), nil)
     table.clear(closed)
     pick("Arrest the driver"); pick("Active warrant"); run(1)
     step_up(); prompt.press(); run(0.5); get_behind_wheel(); run(2)
@@ -1231,6 +1263,65 @@ T.test("court: a warrant comes back with the name, is enough for an arrest, and 
     local p = people()[1]
     T.equal(p.warrant, { status = "cleared", reference = "c-000000007" })
     T.equal(p.history[1].outcome.warrant_arrest, true); T.equal(p.history[1].outcome.charges, {}); T.equal(closed, {})
+end)
+
+T.test("warrants: a possible match or a changed reference never unlocks an arrest", function()
+    T.wait(0)
+    no_records(); clean_driver(); pick("license and registration")
+    local b, id = CaseFile.book(), people()[1].id
+    b.setWarrant(id, { status = "possible", reference = "A" })
+    run_name()
+    local answer = spoken[#spoken]
+    T.truthy(string.find(answer, "license is valid", 1, true) and string.find(answer, "not confirmed", 1, true))
+    T.equal(row("Arrest the driver").enabled, false)
+    b.setWarrant(id, { status = "active", reference = "A" })
+    Lookup.run("name", "radio"); run(1)
+    b.setWarrant(id, { status = "active", reference = "B" }); run(4)
+    T.equal(Lookup.person.warrant, "possible")
+    T.equal(row("Arrest the driver").enabled, false)
+    run_name(); pick("Arrest the driver")
+    b.setWarrant(id, { status = "cleared", reference = "B" })
+    pick("Active warrant") -- the old row still on the screen must recheck the warrant
+    T.equal(State.now.custody.on, false)
+    T.equal(row("Arrest the driver").enabled, false)
+    run_name()
+    T.equal(Lookup.person.warrant, "cleared")
+    T.truthy(string.find(spoken[#spoken], "No active warrant", 1, true))
+    pick("Let the driver go"); run(4)
+end)
+
+T.test("warrants: a changed subject gets no return and a late clearance prevents a warrant-only booking", function()
+    T.wait(0)
+    no_records(); clean_driver(); pick("license and registration")
+    local b, id = CaseFile.book(), people()[1].id
+    b.setWarrant(id, { status = "active", reference = "A" })
+    Lookup.run("name", "radio"); run(1)
+    local c = CaseFile.case()
+    local original = c.person
+    c.person = table.clone(original) -- even somebody with the same name and age must run separately
+    run(4)
+    T.equal(Lookup.person, nil); T.equal(c.ran.name, nil)
+    c.person = original
+    run_name(); pick("Arrest the driver"); pick("Active warrant"); run(1)
+    step_up(); prompt.press(); run(0.5); get_behind_wheel(); run(2)
+    drive_to(Places.list[1].x, Places.list[1].y); step_up(); prompt.press()
+    local n = #booked
+    b.setWarrant(id, { status = "cleared", reference = "A" }); run(3)
+    T.equal(told[#told], "arrest.warrant_changed"); T.equal(#booked, n)
+    T.equal(count("delete", DRIVER), 0); T.equal(State.now.custody.on, false)
+    T.equal(people()[1].history[1].outcome.warrant_arrest, false)
+end)
+
+T.test("warrants: booking on another charge does not serve an unchecked warrant", function()
+    T.wait(0)
+    aboard()
+    local id = people()[1].id
+    CaseFile.book().setWarrant(id, { status = "active", reference = "B" })
+    drive_to(Places.list[1].x, Places.list[1].y); step_up(); prompt.press(); run(3)
+    local p = people()[1]
+    T.equal(p.warrant, { status = "active", reference = "B" })
+    T.equal(p.history[1].outcome.warrant_arrest, false)
+    T.equal(p.history[1].outcome.charges, { SUSPENDED })
 end)
 
 -- the animation of the cuffing --------------------------------------------------------------------------------------------
@@ -1846,6 +1937,47 @@ T.test("lookup: the car ahead before you stop it, on the computer without a word
     key(); run(5); plates[CAR] = nil
 end)
 
+T.test("lookup: a radio return after the stop waits for a matching plate and records the reason once", function()
+    T.wait(0)
+    local done = carries({ registration = "registration.expired" })
+    plates[CAR] = "FWA 75V"
+    Lookup.run("plate", "radio"); run(0.5); done()
+    plates[CAR] = nil
+    key(); run(4)
+    local c = CaseFile.case()
+    T.equal(c.ran.plate, nil)
+    local hex = string.gsub(CAR, ".", function(ch) return string.format("%02x", string.byte(ch)) end)
+    vise.events.emit("lfr:plate.answer", hex .. " FWA 75V"); run(4)
+    T.truthy(c.ran.plate); T.equal(c.reason, "lfr.offense.expired_registration")
+    T.equal(c.found, { c.reason }); T.equal(c.proof[c.reason], { "record" })
+    key(); run(4)
+end)
+
+T.test("lookup: a late return is discarded on a different car, changed plate or cancellation", function()
+    for _, change in { "car", "plate", "cancel" } do
+        T.wait(0)
+        local done = carries({ insurance = "insurance.none" })
+        plates[CAR], plates[OTHER] = "FWA 75V", "FWA 75V"
+        Lookup.run("plate", "radio"); run(0.5); done()
+        if change == "car" then
+            things[OTHER] = table.clone(things[CAR])
+            get_in(DRIVER, OTHER, -1)
+            things[CAR].y = 300
+        elseif change == "plate" then
+            plates[CAR] = "DIFF 2"
+        else
+            key(); run(0.5); key(); run(5)
+            things[CAR].x, things[CAR].y, things[MINE].y = 0, 15, 0
+            things[CAR].mission, things[CAR].task = false, nil
+        end
+        key(); run(6)
+        T.equal(CaseFile.case().ran.plate, nil, change)
+        T.equal(has("lfr.offense.no_insurance_coverage"), false, change)
+        key(); run(5)
+        plates[CAR], plates[OTHER] = nil, nil
+    end
+end)
+
 T.test("lookup: a card that is missing, and what the name check makes of it", function()
     for license, id in { ["license.none"] = "lfr.offense.no_license", ["license.not_carried"] = "lfr.offense.license_not_carried" } do
         local done = carries({ license = license })
@@ -1868,6 +2000,7 @@ T.test("lookup: nobody ahead, a plate that is not read, off duty, and forgotten 
     Lookup.hold({ name = "Ana Test", age = 41, license = "license.valid" })
     table.clear(spoken); Lookup.run("name", "radio"); run(5)
     T.equal(#spoken, 2); T.truthy(string.find(spoken[1], "Ana Test", 1, true)); T.equal(Lookup.person.id, nil)
+    T.equal(Lookup.person.warrant, "unknown"); T.truthy(string.find(spoken[2], "not available", 1, true))
     Events.emit("duty.changed", { on = false }); T.equal(Lookup.holds(), nil); T.equal(Lookup.person, nil)
     State.now.duty.on = false; Lookup.run("plate", "radio"); T.equal(told[#told], "car.off_duty")
     State.now.duty.on = true

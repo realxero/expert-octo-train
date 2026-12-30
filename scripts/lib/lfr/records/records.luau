@@ -73,10 +73,13 @@ end
 
 -- Eviction never removes active or possible warrant holders. Preserve owner
 -- name as a snapshot if their person record is pruned; never invent an owner.
-local function evictPerson(d: Schema.Save, protected: string?, keepLast: boolean): boolean
+-- Keep defendants before other eligible records. If every eligible identity has a pending case,
+-- the oldest is archived and the court still holds its ID and name for the verdict.
+type Pending = { [string]: boolean }
+local function evictPerson(d: Schema.Save, protected: string?, keepLast: boolean, pending: Pending): boolean
     local oldest, index = math.huge, 0
     for i, p in ipairs(d.people) do
-        local seq = lastSeen(p)
+        local seq = lastSeen(p) + (if pending[p.id] then Schema.MAX_SEQUENCE else 0)
         if p.id ~= protected and (not keepLast or p.id ~= d.last_person_id)
             and p.warrant.status ~= "active" and p.warrant.status ~= "possible" and seq < oldest then
             oldest,index = seq,i
@@ -95,16 +98,16 @@ local function evictPerson(d: Schema.Save, protected: string?, keepLast: boolean
     return true
 end
 
-local function makePersonRoom(d: Schema.Save, protected: string?): boolean
+local function makePersonRoom(d: Schema.Save, protected: string?, pending: Pending): boolean
     if #d.people < Schema.MAX_PEOPLE then return true end
-    return evictPerson(d,protected,false)
+    return evictPerson(d,protected,false,pending)
 end
 
 -- First discard the oldest historical stops globally, keeping each person's
 -- newest contact for identity/recency. Only then evict the least recent
 -- unprotected person. The last person (and an explicitly edited person)
 -- must survive the mutation. Work on the fork, not the committed state.
-local function fit(d: Schema.Save, protected: string?, previousSizes: Schema.RowSizes): (Schema.Encoded?, string?, Schema.RowSizes?)
+local function fit(d: Schema.Save, protected: string?, previousSizes: Schema.RowSizes, pending: Pending): (Schema.Encoded?, string?, Schema.RowSizes?)
     -- Only changed immutable rows need their escaped byte counts rescanned.
     -- Copy the previous accepted cache so a failed mutation cannot retain
     -- rows. Restrict the returned cache to the accepted snapshot.
@@ -139,7 +142,7 @@ local function fit(d: Schema.Save, protected: string?, previousSizes: Schema.Row
             d.people[index] = copy
             packed.people[index] = Schema.encodePerson(copy)
         else
-            if not evictPerson(d,protected,true) then return nil,"people_full_protected",nil end
+            if not evictPerson(d,protected,true,pending) then return nil,"people_full_protected",nil end
             packed = Schema.encode(d)
         end
     end
@@ -228,13 +231,19 @@ function Records.new(store: Store, clock: Clock, random: Random)
     local rolled = false
     local API = {}
     local rowSizes: Schema.RowSizes = {}
+    local pending: Pending = {}
+
+    -- Derived from the court file on load and after each change. Never duplicate this in the records save.
+    function API.setPending(ids: Pending)
+        pending = table.clone(ids)
+    end
 
     -- Queue an immutable whole snapshot once per logical mutation. Core Store
     -- coalesces writes and owns actual disk retries/flush. No disk-success claim.
     -- Failure could occur after enqueueing: freeze this instance, do not retry
     -- over an ambiguous state. Host must reopen from the authoritative store.
     local function commit(next: Schema.Save, protected: string?): (boolean, string?)
-        local packed, reason, sizes = fit(next,protected,rowSizes)
+        local packed, reason, sizes = fit(next,protected,rowSizes,pending)
         if not packed then return false,reason end
         local success, result = pcall(store.set,Records.KEY,packed)
         if not success or result == false then
@@ -400,7 +409,7 @@ function Records.new(store: Store, clock: Clock, random: Random)
                     if existing then preserve = existing.owner_id end
                 end
             end
-            if not makePersonRoom(next,preserve) then return nil,"people_full_protected" end
+            if not makePersonRoom(next,preserve,pending) then return nil,"people_full_protected" end
             local id = allocate(next,"p")
             if not id then return nil,"id_exhausted" end
             local created: Schema.Person = {id=id,name=candidate.name,age=candidate.age,personality=candidate.personality,

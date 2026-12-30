@@ -14,6 +14,7 @@ local RadioLines = require("lfr/data/radio_lines")
 local Native = require("lfr/world/native")
 local CaseFile = require("lfr/stop/case_file")
 local Known = require("lfr/stop/known")
+local Person = require("lfr/stop/person")
 local Plates = require("lfr/stop/plates")
 local Talk = require("lfr/stop/talk")
 local Target = require("lfr/stop/target")
@@ -29,10 +30,11 @@ export type Name = {
     id: string?, name: string, age: number, license: string, warrant: string,
     before: { stops: number, warnings: number, citations: number, arrests: number }?,
 }
+type Ahead = { car: string, model: string, known: CaseFile.Known }
 type Job = {
     what: string, by: string, wait: number,
-    reading: { car: string, model: string, known: CaseFile.Known }?, -- its plate is not read yet
-    case: Talk.Case?, known: CaseFile.Known?, car: string?,
+    ahead: Ahead?, -- a check started before the stop
+    case: Talk.Case?, subject: Types.Person?, reference: string?,
     plate: CaseFile.Car?, person: Name?,
 }
 
@@ -44,6 +46,7 @@ local Lookup = {
 }
 
 local job: Job? = nil
+local returned: { target: Ahead, plate: CaseFile.Car }? = nil -- one return, consumed by the next stop
 local held: Types.Person? = nil -- whose license you have at a callout
 
 local function tell(id: string)
@@ -52,6 +55,9 @@ end
 
 -- The license you were shown at a callout. nil: the call is over.
 function Lookup.hold(person: Types.Person?)
+    if held ~= person then
+        Lookup.person = nil
+    end
     held = person
 end
 
@@ -113,14 +119,50 @@ end
 local function answer_name(p: Name): { string }
     local values = { unit = unit(), name = p.name }
     local suspended = p.license == "license.suspended" or p.license == "license.suspended_unaware"
-    local wanted = p.warrant == "active" or p.warrant == "possible"
-    local out = { (if p.license == "license.none" then nil else line_for(if suspended then "license_suspended" else "license_clear", values))
-        or t("lookup.say.no_license", values) }
-    if wanted then
-        table.insert(out, line_for("warrant_hit", values) or "")
+    local license = if p.license == "license.none" then t("lookup.say.no_license", values)
+        elseif suspended then line_for("license_suspended", values)
+        elseif p.warrant == "none" then line_for("license_clear", values)
+        else t("lookup.say.valid", values)
+    local out: { string } = { license or "" }
+    if p.warrant == "active" then
+        table.insert(out, line_for("warrant_confirmed", values) or t("talk.warrant"))
+    elseif p.warrant == "possible" then
+        table.insert(out, t("lookup.say.pending"))
+    elseif p.warrant == "cleared" then
+        table.insert(out, t("lookup.say.cleared", values))
+    elseif p.warrant == "unknown" then
+        table.insert(out, t("lookup.say.unknown"))
+        return out
     end
-    table.insert(out, if p.before ~= nil then t("lookup.say.before", p.before) else t("lookup.say.no_before"))
+    if p.before ~= nil then
+        table.insert(out, t("lookup.say.before", p.before))
+    elseif p.warrant == "none" then
+        table.insert(out, t("lookup.say.no_before"))
+    end
     return out
+end
+
+-- A return can beat the stop, or the stop can beat the return. Wait for a fresh plate read on that same car.
+local function apply_return(): boolean
+    local r = returned
+    local case = CaseFile.case()
+    if r == nil or case == nil then
+        return true
+    end
+    local a, v = r.target, r.plate
+    local plate = Plates.of(a.car)
+    if not CaseFile.matches(a.known, a.car, a.model) or (plate ~= nil and plate ~= v.plate) then
+        returned, Lookup.plate = nil, nil
+        return false
+    end
+    if plate ~= nil then
+        returned = nil
+        Talk.checked(case, "plate", { v.registration, v.insurance })
+        if case.reason == nil then
+            case.reason = Person.proves(v.registration) or (if v.insurance == "insurance.none" then Person.proves(v.insurance) else nil)
+        end
+    end
+    return true
 end
 
 local function answer(j: Job)
@@ -128,18 +170,33 @@ local function answer(j: Job)
     local current = CaseFile.case()
     local parts: { string } = {}
     if v ~= nil then
-        Lookup.plate = v
-        local known = j.known
-        if known ~= nil and j.car ~= nil then
-            known.returned = { car = j.car, registration = v.registration, insurance = v.insurance }
-        end
-        if j.case ~= nil and j.case == current then
+        if j.ahead ~= nil then
+            returned = { target = j.ahead, plate = v }
+            if not apply_return() then
+                return
+            end
+        elseif j.case ~= nil and j.case == current then
             Talk.checked(j.case, "plate", { v.registration, v.insurance })
+        else
+            return
         end
+        Lookup.plate = v
         parts = answer_plate(v)
     elseif p ~= nil then
+        if j.case ~= current or j.subject ~= Lookup.holds() then
+            return
+        end
+        if j.case ~= nil and p.id ~= nil then
+            local person = CaseFile.confirm(j.case, p.id, j.reference)
+            if person == nil then
+                Lookup.person = nil
+                tell("lookup.no_name")
+                return
+            end
+            p.warrant, p.license = CaseFile.warrant(person), person.license
+        end
         Lookup.person = p
-        if j.case ~= nil and j.case == current then
+        if j.case ~= nil then
             Talk.checked(j.case, "name", { p.license, "warrant." .. p.warrant })
         end
         parts = answer_name(p)
@@ -155,7 +212,6 @@ end
 
 -- All is known that you ask with: say it, or wait for the screen.
 local function send(j: Job)
-    j.reading = nil
     j.wait = COMPUTER_S
     if j.by == "radio" then
         j.wait = RADIO_S
@@ -175,7 +231,8 @@ local function run_plate(by: string)
             tell("lookup.no_plate")
             return
         end
-        send({ what = "plate", by = by, wait = 0, reading = nil, case = case, known = nil, car = nil, plate = v, person = nil })
+        returned = nil
+        send({ what = "plate", by = by, wait = 0, case = case, plate = v })
         return
     end
     local me = State.now.player.ped
@@ -188,8 +245,8 @@ local function run_plate(by: string)
         return
     end
     Plates.ask(found.car)
-    job = { what = "plate", by = by, wait = READ_S, reading = { car = found.car, model = model, known = Known.of(found.driver, body, model) },
-        case = nil, known = nil, car = found.car, plate = nil, person = nil }
+    returned = nil
+    job = { what = "plate", by = by, wait = READ_S, ahead = { car = found.car, model = model, known = Known.of(found.driver, body, model) } }
 end
 
 local function run_name(by: string)
@@ -201,10 +258,11 @@ local function run_name(by: string)
     local case = CaseFile.case()
     local here, book = CaseFile.current(), CaseFile.book()
     local on_file = if case ~= nil and here ~= nil and book ~= nil then book.getPerson(here.person) else nil
-    send({ what = "name", by = by, wait = 0, reading = nil, case = case, known = nil, car = nil, plate = nil, person = {
+    send({ what = "name", by = by, wait = 0, case = case, subject = who,
+        reference = if on_file ~= nil and on_file.warrant.status == "active" then on_file.warrant.reference else nil, person = {
         id = if on_file ~= nil then on_file.id else nil, name = who.name, age = who.age,
         license = if on_file ~= nil then on_file.license else who.license,
-        warrant = if on_file ~= nil then on_file.warrant.status else "none",
+        warrant = "unknown",
         before = if case ~= nil then case.before else nil,
     } })
 end
@@ -227,21 +285,36 @@ function Lookup.start()
         Lookup.run(what, "radio")
     end)
     Events.on("duty.changed", function()
-        job, held, Lookup.plate, Lookup.person = nil, nil, nil, nil
+        job, returned, held, Lookup.plate, Lookup.person = nil, nil, nil, nil, nil
+    end)
+    Events.on("stop.stage", function(stage: any)
+        if stage == nil then
+            job, returned = nil, nil
+        elseif stage == "pulling_over" then
+            Lookup.person = nil
+            local a = if job ~= nil then job.ahead else nil
+            if a ~= nil and not CaseFile.matches(a.known, a.car, a.model) then
+                job = nil
+            end
+            apply_return()
+        end
     end)
 end
 
 function Lookup.tick(dt: number)
+    if returned ~= nil then
+        apply_return()
+    end
     local j = job
     if j == nil then
         return
     end
     j.wait -= dt
-    local r = j.reading
-    if r ~= nil then
+    local r = j.ahead
+    if r ~= nil and j.plate == nil then
         local plate = Plates.of(r.car)
         if plate ~= nil then
-            j.known, j.plate = r.known, CaseFile.look_up(r.known, r.model, plate)
+            j.plate = CaseFile.look_up(r.known, r.model, plate)
             send(j)
         elseif j.wait <= 0 then
             job = nil

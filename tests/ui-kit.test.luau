@@ -17,6 +17,9 @@ local function fake(w, h)
 end
 
 local function open(w, h, pages)
+    -- VISE runs the whole file in one tick unless we yield between scenarios.
+    -- The standalone Lua preview runner has no tick scheduler.
+    if T.wait then T.wait(1) end
     local ui, calls = fake(w, h)
     local state = Kit.new(pages)
     Kit.resize(state, w, h)

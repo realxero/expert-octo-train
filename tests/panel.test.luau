@@ -310,7 +310,8 @@ T.test("panel: a dispatch reply remains readable on a menu and in the sample edi
     for _ = 1, 6 do key("DOWN") end
     key("RETURN") key("RETURN")
     T.truthy(sees("HUD PREVIEW  /  SAMPLE DATA") and sees("Stand by for a plate return."))
-    run(3)
+    -- Sixty frames of the editor, with time for VISE to run between batches.
+    for _ = 1, 10 do run(0.3) vise.wait(0) end
     T.equal(sees("Stand by for a plate return."), false)
     open()
 end)

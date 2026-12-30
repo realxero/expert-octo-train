@@ -12,6 +12,7 @@
 --   rec: take NAME near N seconds N you DICT CLIP them DICT CLIP
 --   rec: y1 MS PHASE | x y z heading | x y z of the joints ... (y: you, t: them; 1 and 2: the halves of BONES)
 --   rec: j WHO JOINT | x y z | the ends of its x and its y axis, 1000 mm long (how that joint is turned)
+--   rec: size | the lowest and the highest corner of the thing in the hand, seen by itself
 --   rec: p MS | x y z | the ends of its x and its y axis, 100 mm long (the thing in the hand)
 local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
@@ -43,8 +44,12 @@ local JOINTS = { "SKEL_ROOT", "SKEL_Pelvis", "SKEL_Spine0", "SKEL_Spine1", "SKEL
     "SKEL_R_Foot", "SKEL_R_Toe",
     -- where the mouth and the eyes are, by the names the older games have for them: not known to be there in this one
     "FB_Jaw_000", "FB_UpperLip_000", "FB_LowerLip_000", "FB_L_Eye_000", "FB_R_Eye_000", "FACIAL_jaw", "FACIAL_L_eyeball",
-    "FACIAL_R_eyeball", "FACIAL_L_lipCorner", "FACIAL_R_lipCorner" }
-local JOINT_S, JOINT_AXIS_M = 0.2, 1
+    "FACIAL_R_eyeball", "FACIAL_L_lipCorner", "FACIAL_R_lipCorner",
+    -- the fingers that hold things, thumb first, by the same names
+    "SKEL_R_Finger00", "SKEL_R_Finger01", "SKEL_R_Finger02", "SKEL_R_Finger10", "SKEL_R_Finger11", "SKEL_R_Finger12",
+    "SKEL_R_Finger20", "SKEL_R_Finger21", "SKEL_R_Finger22", "SKEL_R_Finger30", "SKEL_R_Finger31", "SKEL_R_Finger32",
+    "SKEL_R_Finger40", "SKEL_R_Finger41", "SKEL_R_Finger42" }
+local JOINT_S, JOINT_AXIS_M = 0.1, 1
 local HALF = 8 -- of them in one line, which VISE cuts at 256 bytes
 local HEAD = vise.joaat("SKEL_Head")
 -- Your ways to move, aim and strike, as in stop/cuffing.
@@ -300,6 +305,17 @@ local function write_axes(r: Run, head: string, long: number)
     Log.info(table.concat(parts, " | "))
 end
 
+local function write_size(h: string)
+    local model = Native.model(h)
+    local low, high = buffer.create(16), buffer.create(16)
+    if model ~= nil and Native.call("MISC::GET_MODEL_DIMENSIONS", "u64,buf,buf->", model, low, high) then
+        local function corner(b: buffer): string
+            return string.format("%d %d %d", mm(buffer.readf32(b, 0)), mm(buffer.readf32(b, 4)), mm(buffer.readf32(b, 8)))
+        end
+        Log.info("rec: size | " .. corner(low) .. " | " .. corner(high))
+    end
+end
+
 -- Writes down the joint the thing is on and puts it on the next one.
 local function next_joint(r: Run, ped: string)
     local h = if r.thing ~= nil then r.thing.made else nil
@@ -311,7 +327,9 @@ local function next_joint(r: Run, ped: string)
         local mine = n <= #JOINTS
         return if mine then "y" else "t", if mine then r.me else ped, JOINTS[if mine then n else n - #JOINTS]
     end
-    if r.joint > 0 then
+    if r.joint == 0 then
+        write_size(h)
+    else
         local who, _, name = of(r.joint)
         if name ~= nil then
             write_axes(r, "rec: j " .. who .. " " .. name, JOINT_AXIS_M)

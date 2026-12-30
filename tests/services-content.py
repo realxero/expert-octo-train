@@ -10,11 +10,14 @@ SERVICES = {"police", "supervisor", "k9", "helicopter", "tow", "ems",
 GROUPS = {"request", "en_route", "arrived", "finished", "delayed", "cancelled", "unavailable", "crew"}
 HEADER = """--!strict
 -- Made from content/services.json by tests/services-content.py. Change the JSON, not this file.
-export type Service = {label: string, priority: number, vehicles: number, people: number}
-export type Line = {id: string, service: string, situation: string, text_en: string}
+export type Service = {label: string, priority: number, vehicles: number, people: number, work_s: number?}
+export type Speaker = "officer" | "dispatcher" | "crew"
+export type Message = {speaker: Speaker, text_en: string}
+export type Line = {id: string, service: string, situation: string, speaker: Speaker, text_en: string}
 export type Data = {
     schema_version: number, limits: {[string]: number}, timeouts: {[string]: number},
-    road: {[string]: number}, services: {[string]: Service}, lines: {Line}, messages: {[string]: string},
+    road: {[string]: number}, services: {[string]: Service}, lines: {Line}, messages: {[string]: Message},
+    suggestions: {[string]: string},
 }
 local data: Data = {
 """
@@ -32,18 +35,26 @@ def lua(v):
         return "{" + ",".join("[" + lua(k) + "]=" + lua(x) for k, x in v.items()) + "}"
     raise ValueError(v)
 
+def check_speech(line):
+    assert line["speaker"] in {"officer", "dispatcher", "crew"}
+    text = line["text_en"]
+    assert re.fullmatch(r"[A-Z][ -~]{1,158}[.!?]", text) and ":" not in text
+    assert not re.search(r"\b(?:service slot|approved|assigned)\b", text, re.I)
+
 def validate(d):
     assert d["schema_version"] == 1
     assert set(d["messages"]) == {
         "wait_vehicle_care", "wait_vehicle_fire", "wait_scene_fire", "wait_medical", "wait_fire",
-        "wait_person", "wait_capacity", "strip_hit", "air_fuel", "air_sighting", "air_lost", "air_clear",
-        "suggest_fire", "suggest_ems", "suggest_coroner", "suggest_tow", "suggest_helicopter",
-        "suggest_supervisor", "suggest_police", "suggest_k9", "suggest_road",
+        "wait_person", "wait_capacity", "need_fire", "strip_hit", "air_fuel", "air_sighting", "air_lost", "air_clear",
     }
+    for message in d["messages"].values():
+        check_speech(message)
+        assert not any(c in message["text_en"] for c in "{}")
+    assert set(d["suggestions"]) == (SERVICES - {"roadblock", "spike_strip"}) | {"road"}
     assert all(re.fullmatch(r"[A-Z][ -~]{1,158}[.!?]", t) and not any(c in t for c in ":{}")
-               for t in d["messages"].values())
+               for t in d["suggestions"].values())
     assert set(d["services"]) == SERVICES
-    assert set(d["timeouts"]) == {"requested", "en_route", "on_scene", "working",
+    assert set(d["timeouts"]) == {"requested", "en_route", "on_scene", "queue_idle",
                                  "done", "leaving", "setting_up", "ready", "passed"}
     assert set(d["limits"]) == {"active", "queue", "vehicles", "people", "attempts",
                                "patrol_units", "road_cooldown_s", "max_scene_items"}
@@ -55,7 +66,13 @@ def validate(d):
     assert d["timeouts"]["setting_up"] == d["road"]["setup_s"]
     assert d["limits"]["patrol_units"] == 2 and d["limits"]["queue"] <= len(SERVICES)
     for s, row in d["services"].items():
-        assert set(row) == {"label", "priority", "vehicles", "people"}
+        fields = {"label", "priority", "vehicles", "people"}
+        if s not in {"roadblock", "spike_strip"}:
+            fields.add("work_s")
+            seconds = row["work_s"]
+            assert type(seconds) is int and 0 <= seconds <= 1000
+            assert (seconds == 0) == (s in {"police", "supervisor"})
+        assert set(row) == fields
         assert isinstance(row["label"], str) and row["label"]
         assert all(type(row[k]) is int and row[k] >= 0 for k in ("priority", "vehicles", "people"))
         assert row["vehicles"] <= d["limits"]["vehicles"] and row["people"] <= d["limits"]["people"]
@@ -71,7 +88,7 @@ def validate(d):
         assert ident not in ids and text not in groups[s, g]
         ids.add(ident)
         groups[s, g].add(text)
-        assert re.fullmatch(r"[A-Z][ -~]{1,158}[.!?]", text) and ":" not in text
+        check_speech(line)
         remainder = re.sub(r"\{(?:unit|area|plate)\}", "", text)
         assert "{" not in remainder and "}" not in remainder
     assert all(len(lines) >= (3 if group == "crew" else 4) for (_, group), lines in groups.items())

@@ -81,7 +81,12 @@ local function reach(e, id, s, goal)
     if goal == "on_scene" then return end
     e.tick(s)
     if goal == "working" or goal == "setting_up" then return end
-    if r.service == "roadblock" or r.service == "spike_strip" then
+    if r.service == "police" or r.service == "supervisor" then
+        assert(goal == "leaving")
+        local ok, actions = e.cancel(id)
+        T.truthy(ok and action(actions, if r.service == "police" then "dismiss_backup" else "leave"))
+        return
+    elseif r.service == "roadblock" or r.service == "spike_strip" then
         report(e, id, "ready", s)
         if goal == "ready" then return end
         report(e, id, "avoided", s)
@@ -103,6 +108,9 @@ T.test("services content has all stable IDs and unique spoken lines with complet
     for _, line in Data.lines do
         T.truthy(not seen[line.id])
         seen[line.id] = true
+        T.truthy(line.speaker == "officer" or line.speaker == "dispatcher" or line.speaker == "crew")
+        if line.situation == "request" then T.equal(line.speaker, "officer") end
+        if line.situation == "crew" then T.equal(line.speaker, "crew") end
         T.truthy(line.id:find("^lfr%.services%."))
         T.truthy(#line.text_en <= 160 and line.text_en:match("^[A-Z].*[%.!?]$"))
         T.equal(line.text_en:find(":"), nil)
@@ -120,7 +128,31 @@ T.test("services content has all stable IDs and unique spoken lines with complet
     end
 end)
 
-T.test("all services finish, leave, and are removed, patrols remain delegated", function()
+T.test("every say action uses the speaker of its selected line or special message", function()
+    local lines = {}
+    for _, line in Data.lines do lines[line.id] = line end
+    local function check(actions, role)
+        local a = assert(action(actions, "say"))
+        T.equal(a.speaker, role)
+        if a.line_id then T.equal(a.speaker, lines[a.line_id].speaker) end
+        T.equal(a.text:find("[{}]"), nil)
+    end
+    for _, roll in {0, 0.99} do
+        T.wait(0)
+        local e, s = engine({now = 0}, function() return roll end), fixture("helicopter")
+        local id, actions = ask(e, "helicopter", s)
+        check(actions, "officer")
+        check(report(e, id, "spawned", s), if roll == 0 then "dispatcher" else "crew")
+        check(report(e, id, "arrived", s), "crew")
+        check(e.tick(s), "crew")
+        check(report(e, id, "area_clear", s, "area-1"), "crew")
+        local _, cancelled = e.cancel(id)
+        check(cancelled, "dispatcher")
+        e.clear()
+    end
+end)
+
+T.test("all services leave without redundant removal, patrols remain delegated", function()
     for _, service in ids do
         T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         local time = {now = 0}
@@ -136,13 +168,14 @@ T.test("all services finish, leave, and are removed, patrols remain delegated", 
         T.equal(view(e, id).stage, "leaving")
         if service == "police" then s.backup_units, s.backup_stage = 0, nil end
         local final = report(e, id, "gone", s)
-        T.equal(action(final, "state").stage, "gone")
-        if service ~= "police" then T.truthy(action(final, "remove")) end
+        local standing = service == "police" or service == "supervisor"
+        T.equal(action(final, "state").stage, if standing then "cancelled" else "gone")
+        T.equal(action(final, "remove"), nil)
         T.equal(#e.list(), 0)
     end
 end)
 
-T.test("timeouts on every nonterminal stage and exactly three arrival attempts", function()
+T.test("timeouts on every bounded stage and exactly three arrival attempts", function()
     for _, goal in {"requested", "en_route"} do
         T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         local time, s = {now = 0}, fixture("supervisor")
@@ -155,26 +188,40 @@ T.test("timeouts on every nonterminal stage and exactly three arrival attempts",
             T.equal(r.attempt, attempt)
             time.now = r.deadline
             local actions = e.tick(s)
-            T.truthy(action(actions, "remove"))
             if attempt < 3 then
+                T.truthy(action(actions, "remove"))
                 T.truthy(action(actions, "spawn"))
                 T.equal(view(e, id).attempt, attempt + 1)
             else
-                T.equal(action(actions, "state").stage, "failed")
+                T.equal(action(actions, "remove"), nil)
+                T.truthy(action(actions, "leave"))
+                T.equal(action(actions, "spawn"), nil)
+                local final = report(e, id, "gone", s)
+                T.equal(action(final, "state").stage, "failed")
+                T.equal(action(final, "state").result, "arrival_timeout")
                 T.equal(#e.list(), 0)
             end
         end
     end
     for _, goal in {"on_scene", "working", "done", "leaving", "setting_up", "ready", "passed"} do
         T.wait(0) -- keep independent cases within VISE's per-tick execution budget
-        local service = if goal == "setting_up" or goal == "ready" or goal == "passed" then "roadblock" else "supervisor"
+        local service = if goal == "setting_up" or goal == "ready" or goal == "passed" then "roadblock" else "tow"
         local time, s = {now = 0}, fixture(service)
         local e = engine(time)
         local id = ask(e, service, s)
         reach(e, id, s, goal)
         time.now = view(e, id).deadline
         local out = e.tick(s)
+        if goal ~= "leaving" then
+            T.equal(action(out, "remove"), nil)
+            T.truthy(action(out, "leave"))
+            if goal == "setting_up" or goal == "ready" then T.equal(out[1].kind, "clear_road") end
+            T.equal(view(e, id).stage, "leaving")
+            time.now = view(e, id).deadline
+            out = e.tick(s)
+        end
         T.truthy(action(out, "remove"))
+        T.equal(action(out, "leave"), nil)
         T.equal(#e.list(), 0)
     end
 end)
@@ -207,7 +254,10 @@ T.test("blocked retry cleans old attempt, rejects duplicate and late reports", f
     T.equal(e.report(id, "arrived", old, s), false)
     T.equal(e.report("unknown", "arrived", 1, s), false)
     report(e, id, "blocked", s)
-    report(e, id, "blocked", s)
+    local last = report(e, id, "blocked", s)
+    T.truthy(action(last, "leave"))
+    T.equal(action(last, "spawn"), nil)
+    T.equal(action(report(e, id, "gone", s), "state").result, "blocked")
     T.equal(#e.list(), 0)
     T.equal(e.report(id, "gone", 1, s), false)
 end)
@@ -228,10 +278,13 @@ T.test("priority queues reserve capacity and promote fire before EMS", function(
     local fire = ask(e, "fire", s)
     T.truthy(view(e, ems).queued and view(e, fire).queued)
     e.cancel(a)
+    T.equal(action(e.tick(s), "spawn"), nil) -- departure still reserves the last place
+    report(e, a, "gone", s)
     local out = e.tick(s)
     T.equal(action(out, "spawn").request_id, fire)
     T.truthy(view(e, ems).queued)
     e.cancel(b); e.cancel(c)
+    report(e, b, "gone", s); report(e, c, "gone", s)
     e.tick(s)
     T.truthy(view(e, ems).queued)
     reach(e, fire, s, "working")
@@ -261,8 +314,15 @@ T.test("queued timeout and external patrol reservation prevent additional entiti
     s.target_id = "patient"
     local ems = ask(e, "ems", s)
     T.truthy(view(e, ems).queued)
-    time.now = view(e, ems).deadline
+    T.equal(view(e, ems).deadline, math.huge)
+    time.now = Data.timeouts.requested
     e.tick(s)
+    T.truthy(view(e, ems).queued and view(e, fire).queued)
+    e.cancel(fire)
+    e.tick(s)
+    T.equal(view(e, ems).deadline, time.now + Data.timeouts.queue_idle)
+    time.now = view(e, ems).deadline
+    T.equal(action(e.tick(s), "state").result, "queue_timeout")
     T.equal(view(e, ems), nil)
     e.clear()
 end)
@@ -332,12 +392,17 @@ T.test("tow and coroner are conservative and safety is rechecked before work", f
     reach(e, id, s, "on_scene")
     s.people[1].dead, s.people[1].death_confirmed = false, false
     local out = e.tick(s)
-    T.truthy(action(out, "remove")); T.equal(action(out, "work_on"), nil)
+    T.truthy(action(out, "leave")); T.equal(action(out, "work_on"), nil)
+    T.equal(action(out, "remove"), nil)
+    T.equal(action(report(e, id, "gone", s), "state").result, "death_not_confirmed")
     local towScene = fixture("tow")
     id = ask(e, "tow", towScene)
     reach(e, id, towScene, "working")
     towScene.vehicles[1].occupants = 1
-    T.equal(e.report(id, "work_finished", view(e, id).token, towScene, "tow-car"), false)
+    local ok, why, leave = e.report(id, "work_finished", view(e, id).token, towScene, "tow-car")
+    T.equal(ok, false); T.equal(why, "unsafe_scene")
+    T.truthy(action(leave, "leave")); T.equal(action(leave, "remove"), nil)
+    T.equal(action(report(e, id, "gone", towScene), "state").result, "occupied_vehicle")
     T.equal(#e.list(), 0)
 end)
 
@@ -415,12 +480,17 @@ T.test("route changes move once and chase end or police proximity clears road im
         T.equal(view(e, id).place_id, "elsewhere")
         s.chase.places = {place("third")}
         out = e.tick(s)
-        T.truthy(action(out, "clear_road")); T.equal(#e.list(), 0)
+        T.equal(out[1].kind, "clear_road"); T.equal(out[2].kind, "leave")
+        T.equal(action(out, "remove"), nil)
+        report(e, id, "gone", s)
+        T.equal(#e.list(), 0)
         e = engine({now = 0}); s = fixture(service)
         id = ask(e, service, s); reach(e, id, s, "setting_up")
         s.chase = nil
         out = e.tick(s)
-        T.truthy(action(out, "clear_road") and action(out, "remove"))
+        T.equal(out[1].kind, "clear_road"); T.equal(out[2].kind, "leave")
+        T.equal(action(out, "remove"), nil)
+        T.equal(action(report(e, id, "gone", s), "state").result, "chase_ended")
         T.equal(#e.list(), 0)
     end
     local s = fixture("spike_strip")
@@ -428,7 +498,9 @@ T.test("route changes move once and chase end or police proximity clears road im
     local id = ask(e, "spike_strip", s)
     reach(e, id, s, "ready")
     s.chase.police_near = true
-    T.truthy(action(e.tick(s), "clear_road"))
+    local close = e.tick(s)
+    T.equal(close[1].kind, "clear_road"); T.equal(close[2].kind, "leave")
+    report(e, id, "gone", s)
     T.equal(#e.list(), 0)
 end)
 
@@ -451,13 +523,18 @@ end)
 T.test("cancel every stage and cut all services on off duty death travel or clock reset", function()
     for _, goal in {"requested", "en_route", "on_scene", "working", "done", "leaving", "setting_up", "ready", "passed"} do
         T.wait(0) -- keep independent cases within VISE's per-tick execution budget
-        local service = if goal == "setting_up" or goal == "ready" or goal == "passed" then "spike_strip" else "supervisor"
+        local service = if goal == "setting_up" or goal == "ready" or goal == "passed" then "spike_strip" else "tow"
         local e, s = engine({now = 0}), fixture(service)
         local id = ask(e, service, s)
         reach(e, id, s, goal)
         local ok, out = e.cancel(id)
-        T.truthy(ok and action(out, "remove"))
-        if goal == "setting_up" or goal == "ready" then T.truthy(action(out, "clear_road")) end
+        T.equal(ok, goal ~= "leaving")
+        T.equal(action(out, "remove"), nil)
+        if goal == "leaving" then T.equal(#out, 0) else T.truthy(action(out, "leave")) end
+        if goal == "setting_up" or goal == "ready" then T.equal(out[1].kind, "clear_road") end
+        T.equal(e.cancel(id), false)
+        local final = report(e, id, "gone", s)
+        T.equal(action(final, "state").result, if goal == "leaving" then "gone" else "player_cancelled")
         T.equal(#e.list(), 0)
         T.equal(e.cancel(id), false)
     end
@@ -494,7 +571,8 @@ T.test("suggest is nonmutating; inputs and malformed updates fail closed", funct
     s = fixture("tow")
     local id = ask(e, "tow", s)
     s.vehicles[1].id = "changed"
-    T.truthy(action(e.tick(s), "remove"))
+    T.truthy(action(e.tick(s), "leave"))
+    T.equal(action(report(e, id, "gone", s), "state").result, "target_gone")
     T.equal(view(e, id), nil)
     for _, mutate in {
         function(x) x.on_duty = "true" end,
@@ -528,9 +606,11 @@ T.test("patrol goal counts existing officers and reports the existing aggregate 
     s.backup_stage = "on_scene"
     report(e, id, "backup_stage", s)
     e.tick(s)
-    report(e, id, "work_finished", s)
-    out = e.tick(s)
-    T.truthy(action(out, "dismiss_backup"))
+    T.equal(e.report(id, "work_finished", view(e, id).token, s), false)
+    local ok
+    ok, out = e.cancel(id)
+    T.truthy(ok and action(out, "dismiss_backup"))
+    T.equal(action(e.tick(s), "dismiss_backup"), nil)
     T.equal(action(out, "remove"), nil)
     s.backup_units, s.backup_stage = 0, nil
     report(e, id, "gone", s)
@@ -566,11 +646,18 @@ T.test("external patrol growth evicts a lower priority service, queued cancellat
     local s, time = fixture("roadblock"), {now = 0}
     s.serious = true
     local e = engine(time)
-    ask(e, "roadblock", s); ask(e, "helicopter", s); ask(e, "supervisor", s)
+    ask(e, "roadblock", s); ask(e, "helicopter", s)
+    local supervisor = ask(e, "supervisor", s)
+    reach(e, supervisor, s, "working")
     s.backup_units, s.backup_stage = 2, "on_scene"
     local out = e.tick(s)
-    T.truthy(action(out, "remove"))
-    T.equal(action(out, "state").result, "capacity_changed")
+    local leaving = assert(action(out, "leave"))
+    T.equal(view(e, supervisor).stage, "working")
+    T.equal(leaving.service, "helicopter")
+    T.equal(action(out, "remove"), nil)
+    T.equal(action(e.tick(s), "leave"), nil)
+    T.equal(action(report(e, leaving.request_id, "gone", s), "state").result, "capacity_changed")
+    e.clear()
     local s2 = fixture("ems")
     s2.fires = {{id = "fire"}}
     e = engine(time)
@@ -610,14 +697,19 @@ T.test("water, off duty, invalid scene, no chase and high traffic are refused", 
 end)
 
 local function tracked(raw)
-    local owned, roads = {}, {}
+    local owned, roads, leaving = {}, {}, {}
     local backup = false
     local function apply(actions)
         for _, a in actions do
             local key = a.request_id .. "/" .. tostring(a.attempt)
             if a.kind == "spawn" then
                 T.truthy(not owned[key]); owned[key] = true
-            elseif a.kind == "remove" then owned[key] = nil
+            elseif a.kind == "leave" then
+                T.truthy(owned[key] and not roads[key] and not leaving[key])
+                leaving[key] = true
+            elseif a.kind == "remove" then
+                T.truthy(owned[key] and not roads[key])
+                owned[key], leaving[key] = nil, nil
             elseif a.kind == "set_up" then
                 T.truthy(owned[key]); roads[key] = true
             elseif a.kind == "clear_road" then roads[key] = nil
@@ -628,12 +720,23 @@ local function tracked(raw)
     end
     return {
         request = function(...) local id, why, a = raw.request(...); return id, why, apply(a) end,
-        report = function(...) local ok, why, a = raw.report(...); return ok, why, apply(a) end,
+        report = function(id, what, ...)
+            local ok, why, a = raw.report(id, what, ...)
+            if ok and what == "gone" then
+                local state = assert(action(a, "state"))
+                local key = id .. "/" .. tostring(state.attempt)
+                if state.service ~= "police" then
+                    T.truthy(owned[key] and leaving[key] and not roads[key])
+                    owned[key], leaving[key] = nil, nil
+                end
+            end
+            return ok, why, apply(a)
+        end,
         cancel = function(...) local ok, a = raw.cancel(...); return ok, apply(a) end,
         tick = function(...) return apply(raw.tick(...)) end,
         clear = function() return apply(raw.clear()) end,
         list = raw.list,
-        empty = function() return next(owned) == nil and next(roads) == nil and not backup end,
+        empty = function() return next(owned) == nil and next(roads) == nil and next(leaving) == nil and not backup end,
     }
 end
 
@@ -647,17 +750,28 @@ T.test("one thousand seeded runs drain every request and owned attempt", functio
         local id = ask(e, service, s)
         local goals = if service == "roadblock" or service == "spike_strip" then
             {"requested", "en_route", "on_scene", "setting_up", "ready", "passed", "done", "leaving"}
+            elseif service == "police" or service == "supervisor" then {"requested", "en_route", "on_scene", "working", "leaving"}
             else {"requested", "en_route", "on_scene", "working", "done", "leaving"}
         local goal = goals[math.floor(random() * #goals) + 1]
         reach(e, id, s, goal)
         assert(view(e, id))
         if random() < 0.5 then
             local ok, out = e.cancel(id)
-            T.truthy(ok)
-            if service ~= "police" then T.truthy(action(out, "remove")) end
+            T.equal(ok, goal ~= "leaving")
+            if ok then T.truthy(action(out, if service == "police" then "dismiss_backup" else "leave")) end
+            T.equal(action(out, "remove"), nil)
+            if service == "police" then s.backup_units, s.backup_stage = 0, nil end
+            report(e, id, "gone", s)
         else
             for _ = 1, 5 do
                 time.now += 1000
+                e.tick(s)
+            end
+            if (service == "police" or service == "supervisor") and (goal == "on_scene" or goal == "working") then
+                T.equal(view(e, id).stage, "working")
+                if service == "police" then s.backup_units, s.backup_stage = 0, nil end
+                e.cancel(id)
+                time.now += Data.timeouts.leaving
                 e.tick(s)
             end
         end
@@ -665,4 +779,281 @@ T.test("one thousand seeded runs drain every request and owned attempt", functio
         T.equal(#e.clear(), 0)
         T.truthy(e.empty())
     end
+end)
+
+local function startWork(e, id, s, time)
+    report(e, id, "spawned", s)
+    time.now += 60
+    report(e, id, "arrived", s)
+    T.equal(action(e.tick(s), "work_on").request_id, id)
+end
+
+T.test("a crash keeps EMS and tow queued across dispatch, travel and treatment", function()
+    local time, s = {now = 0}, fixture("ems")
+    local e = engine(time)
+    s.vehicles = {car("wreck")}
+    s.vehicles[1].occupants, s.people[1].vehicle_id = 1, "wreck"
+    s.fires = {{id = "flame", vehicle_id = "wreck"}}
+    local ems = ask(e, "ems", s)
+    s.target_id = "wreck"
+    local tow = ask(e, "tow", s)
+    s.target_id = "flame"
+    local fire = ask(e, "fire", s)
+    -- Dispatch takes a minute before the engine can roll.
+    time.now = 60
+    e.tick(s)
+    startWork(e, fire, s, time)
+    time.now += 90
+    T.equal(action(e.tick(s), "state"), nil)
+    T.truthy(view(e, ems).queued and view(e, tow).queued)
+    s.fires = {}
+    report(e, fire, "work_finished", s, "flame")
+    T.equal(action(e.tick(s), "spawn").request_id, ems)
+    report(e, fire, "gone", s)
+    T.wait(0)
+    startWork(e, ems, s, time)
+    time.now += 90
+    e.tick(s)
+    T.truthy(view(e, tow).queued)
+    s.people, s.vehicles[1].occupants = {}, 0
+    report(e, ems, "hospital", s, "patient")
+    T.equal(action(e.tick(s), "spawn").request_id, tow)
+    T.equal(view(e, tow).attempt, 1)
+    e.clear()
+end)
+
+T.test("missing fire rescue gets one reminder and unrelated supervision cannot defer queue timeout", function()
+    for _, service in {"ems", "tow"} do
+        T.wait(0)
+        local time, s = {now = 0}, fixture(service)
+        local e = engine(time)
+        s.serious = true
+        local supervisor = ask(e, "supervisor", s)
+        startWork(e, supervisor, s, time)
+        s.fires = {{id = "flame", vehicle_id = if service == "tow" then "tow-car" else nil}}
+        local id, out = ask(e, service, s)
+        local reminders = 0
+        for _, a in out do
+            if a.kind == "say" and a.text == Data.messages.need_fire.text_en then
+                T.equal(a.speaker, "dispatcher")
+                reminders += 1
+            end
+        end
+        T.equal(reminders, 1)
+        local deadline = time.now + Data.timeouts.queue_idle
+        for _, at in {time.now + 90, deadline - 1} do
+            time.now = at
+            T.equal(action(e.tick(s), "say"), nil)
+            T.truthy(view(e, id).queued)
+        end
+        time.now = deadline
+        local expired = e.tick(s)
+        T.equal(action(expired, "state").result, "queue_timeout")
+        T.equal(action(expired, "remove"), nil)
+        T.equal(view(e, id), nil)
+        T.equal(view(e, supervisor).stage, "working")
+        e.clear()
+    end
+end)
+
+T.test("patrol and supervisor stay on duty after the two minute mark until they leave", function()
+    local time, s = {now = 0}, fixture("supervisor")
+    local e = engine(time)
+    local patrol = ask(e, "police", s)
+    local supervisor = ask(e, "supervisor", s)
+    s.backup_units, s.backup_stage = 2, "en_route"
+    report(e, patrol, "backup_stage", s)
+    report(e, supervisor, "spawned", s)
+    time.now, s.backup_stage = 60, "on_scene"
+    report(e, patrol, "backup_stage", s)
+    report(e, supervisor, "arrived", s)
+    e.tick(s)
+    for _, elapsed in {90, 120, 121, 3600} do
+        time.now = 60 + elapsed
+        T.equal(#e.tick(s), 0)
+        for _, id in {patrol, supervisor} do
+            T.equal(view(e, id).stage, "working")
+            T.equal(view(e, id).deadline, math.huge)
+        end
+    end
+    for _, id in {patrol, supervisor} do
+        T.equal(e.report(id, "work_finished", view(e, id).token, s, s.id), false)
+        T.equal(view(e, id).stage, "working")
+    end
+    local out = report(e, supervisor, "gone", s)
+    T.equal(action(out, "remove"), nil)
+    T.equal(view(e, supervisor), nil)
+    s.backup_units, s.backup_stage = 0, nil
+    for _ = 1, 3 do T.equal(action(e.tick(s), "dismiss_backup"), nil) end
+    T.equal(#e.list(), 0)
+end)
+
+T.test("one patrol on scene stays when a second unit never arrives", function()
+    local time, s = {now = 0}, fixture("supervisor")
+    local e = engine(time)
+    local id, actions = ask(e, "police", s)
+    T.equal(action(actions, "ask_backup").count, 2)
+    s.backup_units, s.backup_stage = 1, "en_route"
+    e.tick(s)
+    time.now, s.backup_stage = 60, "on_scene"
+    e.tick(s)
+    for _, at in {90, 150, 240, 480} do
+        time.now = at
+        local out = e.tick(s)
+        T.equal(action(out, "dismiss_backup"), nil)
+        T.equal(action(out, "ask_backup"), nil)
+    end
+    T.equal(view(e, id).stage, "working")
+    local ok, out = e.cancel(id)
+    T.truthy(ok and action(out, "dismiss_backup"))
+    s.backup_units, s.backup_stage = 0, nil
+    T.equal(action(e.tick(s), "state").result, "player_cancelled")
+    T.equal(#e.list(), 0)
+end)
+
+T.test("tow waits for its own patient even while fire rescue has not been called", function()
+    local time, s = {now = 0}, fixture("ems")
+    local e = engine(time)
+    s.vehicles = {car("wreck")}
+    s.people[1].vehicle_id, s.vehicles[1].occupants = "wreck", 1
+    local ems = ask(e, "ems", s)
+    startWork(e, ems, s, time)
+    s.fires, s.target_id = {{id = "smoke", vehicle_id = "wreck"}}, "wreck"
+    local tow, out = ask(e, "tow", s)
+    T.equal(out[2].text, Data.messages.need_fire.text_en)
+    time.now += Data.timeouts.queue_idle
+    T.equal(#e.tick(s), 0)
+    T.equal(view(e, tow).deadline, math.huge)
+    s.people, s.vehicles[1].occupants = {}, 0
+    report(e, ems, "hospital", s, "patient")
+    e.tick(s)
+    T.equal(view(e, tow).deadline, time.now + Data.timeouts.queue_idle)
+    report(e, ems, "gone", s)
+    time.now += Data.timeouts.queue_idle
+    T.equal(action(e.tick(s), "state").result, "queue_timeout")
+    T.equal(#e.list(), 0)
+end)
+
+T.test("ready does not accept a different car or chase and still clears an unsafe road", function()
+    for _, change in {"chase", "vehicle", "observed"} do
+        T.wait(0)
+        local s = fixture("spike_strip")
+        local e = engine({now = 0})
+        local id = ask(e, "spike_strip", s)
+        reach(e, id, s, "ready")
+        s.chase.speed = 0
+        if change == "chase" then s.chase.id = "second"
+        elseif change == "vehicle" then s.chase.vehicle_id = "other" end
+        local ok, _, out = e.report(id, "hit", view(e, id).token, s, if change == "observed" then "other" else "wanted")
+        T.equal(ok, false)
+        T.equal(action(out, "result"), nil)
+        T.equal(out[1].kind, "clear_road"); T.equal(out[2].kind, "leave")
+        report(e, id, "gone", s)
+    end
+end)
+
+T.test("a ready road result clears gear before reporting even after the car stops in traffic", function()
+    for _, service in {"roadblock", "spike_strip"} do
+        for _, outcome in {"stopped", "hit", "avoided", "turned_around", "never_came"} do
+            T.wait(0)
+            local time, s = {now = 0}, fixture("ems")
+            local e = engine(time)
+            local ems = ask(e, "ems", s)
+            startWork(e, ems, s, time)
+            -- A road crew travels for 60 s while EMS works for 90 s.
+            s.chase = chase()
+            local p = s.chase.places[1]
+            p.travel_time, p.distance = 60, 1800
+            local id = ask(e, service, s)
+            report(e, id, "spawned", s)
+            time.now += 60
+            p.travel_time, p.distance, p.police_eta = 0, 600, 40
+            report(e, id, "arrived", s)
+            T.truthy(action(e.tick(s), "set_up"))
+            time.now += 15
+            p.distance, p.police_eta = 300, 25
+            report(e, id, "ready", s)
+            time.now += 15
+            s.chase.speed, s.chase.traffic = 0, 3
+            s.chase.people_nearby, s.chase.police_near, s.chase.places = true, true, {}
+            local token = view(e, id).token
+            T.equal(e.report(id, outcome, token - 1, s), false)
+            local out = report(e, id, outcome, s)
+            T.equal(out[1].kind, "clear_road")
+            T.equal(action(out, "result").result, outcome)
+            T.equal(action(out, "remove"), nil)
+            T.equal(view(e, id).stage, "passed")
+            T.equal(e.report(id, outcome, token, s), false)
+            report(e, ems, "treated", s, "patient")
+            e.clear()
+        end
+    end
+end)
+
+T.test("a visible crew leaves once and retains its cancellation reason until gone or timeout", function()
+    for _, why in {"not_hurt", "scene_changed", "player_cancelled"} do
+        T.wait(0)
+        local time, s = {now = 0}, fixture("ems")
+        local e = engine(time)
+        local id = ask(e, "ems", s)
+        startWork(e, id, s, time)
+        local old = view(e, id).token
+        time.now += 90
+        local out
+        if why == "player_cancelled" then
+            local ok, actions = e.cancel(id)
+            T.truthy(ok)
+            out = actions
+        else
+            if why == "not_hurt" then s.people[1].hurt = false else s.id = "scene-2" end
+            out = e.tick(s)
+        end
+        T.equal(action(out, "remove"), nil)
+        T.equal(action(out, "state"), nil)
+        T.equal(action(out, "leave").token, view(e, id).token)
+        T.equal(view(e, id).stage, "leaving")
+        T.equal(e.report(id, "gone", old, s), false)
+        time.now += Data.timeouts.leaving - 1
+        local waiting = e.tick(s)
+        T.equal(action(waiting, "leave"), nil)
+        T.equal(action(waiting, "remove"), nil)
+        if why == "player_cancelled" then
+            time.now += 1
+            out = e.tick(s)
+            T.equal(action(out, "remove").request_id, id)
+        else
+            out = report(e, id, "gone", s)
+            T.equal(action(out, "remove"), nil)
+        end
+        T.equal(action(out, "state").stage, "cancelled")
+        T.equal(action(out, "state").result, why)
+        T.equal(#e.list(), 0)
+    end
+end)
+
+T.test("a new fire does not interrupt the medics treating their patient", function()
+    local time, s = {now = 0}, fixture("ems")
+    local e = engine(time)
+    local ems = ask(e, "ems", s)
+    startWork(e, ems, s, time)
+    local token = view(e, ems).token
+    time.now += 30
+    s.fires, s.target_id = {{id = "flame"}}, "flame"
+    T.equal(#e.tick(s), 0)
+    local fire = ask(e, "fire", s)
+    startWork(e, fire, s, time)
+    T.equal(view(e, ems).stage, "working")
+    T.equal(view(e, ems).target_id, "patient")
+    T.equal(view(e, ems).token, token)
+    s.people = {}
+    local out = report(e, ems, "hospital", s, "patient")
+    T.equal(action(out, "result").result, "hospital")
+    T.equal(action(e.tick(s), "leave").request_id, ems)
+    report(e, ems, "gone", s)
+    time.now += 90
+    s.fires = {}
+    report(e, fire, "work_finished", s, "flame")
+    T.equal(action(e.tick(s), "leave").request_id, fire)
+    report(e, fire, "gone", s)
+    T.equal(#e.list(), 0)
 end)

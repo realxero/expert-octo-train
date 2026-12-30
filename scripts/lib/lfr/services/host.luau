@@ -56,6 +56,7 @@ type Sent = {
     service: string,
     target: string?, -- the name services/services has for it
     entity: string?,
+    at: Scan.Point?, -- where the target was last
     ride: Ride.Ride?,
     air: Air.Air?,
     road: Roadwork.Roadwork?,
@@ -164,18 +165,23 @@ end
 
 local function aim(s: Sent): () -> Ride.Goal?
     return function()
-        if s.service == "fire" and s.entity == nil then
-            local at = Scan.fire(s.target)
-            return if at ~= nil then Ride.beside(at.x, at.y, at.z) else nil
-        end
         local entity = s.entity
-        if entity == nil or not Native.exists(entity) then
-            return nil
-        elseif s.service == "tow" then
-            return before(entity)
+        if entity ~= nil and Native.exists(entity) then
+            if s.service == "tow" then
+                return before(entity)
+            end
+            local x, y, z = Native.position(entity)
+            if x ~= nil and y ~= nil and z ~= nil then
+                s.at = { x = x, y = y, z = z }
+            end
+        elseif s.service == "fire" then -- a car that burned out can be gone, the fire is still there
+            s.at = (Scan.fire(s.target)) or s.at
         end
-        local x, y, z = Native.position(entity)
-        return if x ~= nil and y ~= nil and z ~= nil then Ride.beside(x, y, z) else nil
+        local at = s.at
+        if at == nil then
+            return nil
+        end
+        return Ride.beside(at.x, at.y, at.z) or { x = at.x, y = at.y, z = at.z, heading = 0 }
     end
 end
 
@@ -218,7 +224,7 @@ local function spawn(a: Services.Action)
     if before_it ~= nil then
         drop(before_it)
     end
-    local s: Sent = { id = a.request_id, service = a.service, target = a.target_id, entity = Scan.handle(a.target_id), ride = nil, air = nil, road = nil,
+    local s: Sent = { id = a.request_id, service = a.service, target = a.target_id, entity = Scan.handle(a.target_id), at = nil, ride = nil, air = nil, road = nil,
         work = nil, marker = nil }
     sent[s.id] = s
     if a.service == "helicopter" then
@@ -226,9 +232,11 @@ local function spawn(a: Services.Action)
     elseif a.service == "roadblock" or a.service == "spike_strip" then
         s.road = Roadwork.new(a.service, (Garage.chosen(State.now.duty.agency)))
     else
-        if a.service == "fire" and s.entity == nil then
-            local _, car = Scan.fire(a.target_id)
-            s.entity = car
+        if a.service == "fire" and a.target_id ~= nil then
+            Scan.held[a.target_id] = "fire" -- they come to look also when it burned out by itself
+            if s.entity == nil then
+                s.at, s.entity = Scan.fire(a.target_id)
+            end
         end
         s.ride = Ride.new(a.service, aim(s))
     end

@@ -446,6 +446,7 @@ function Unit.tick(u: Unit, me: string?, dt: number): string?
     end
     local why = Driving.lost(t) -- every tick: nothing below may ask about a car that is gone
     if why == "gone" or why == "dead" or (why == "out" and (u.step == "en_route" or u.step == "stopping")) then
+        Log.info("backup: the officer or the car is lost: " .. why)
         quiet(u)
         Driving.give_back(t)
         gone(u)

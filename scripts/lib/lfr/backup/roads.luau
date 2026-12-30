@@ -7,17 +7,23 @@ local Native = require("lfr/world/native")
 local Roads = {}
 
 export type Spot = { x: number, y: number, z: number, heading: number }
-export type Search = { x: number, y: number, z: number, asked: number, found: { { spot: Spot, cost: number } } }
+export type Search = {
+    x: number, y: number, z: number, asked: number, found: { { spot: Spot, cost: number } },
+    wide: boolean, none: number, off: number, unfit: number, -- the last three: why there is no start, for the log
+}
 
 local RINGS = { 90, 130, 170 }
 local WAYS = 8
+-- Where there are few roads, or they are higher or lower than you.
+local WIDE_RINGS = { 80, 110, 150, 200, 250 }
+local WIDE_PROBE_M, WIDE_LEVEL_M, WIDE_SLOPE = 120, 12, 0.2
 local ASK_A_TICK = 4
 local PROBE_M = 45 -- a road further than this from where it was looked for is another one's answer
 local FROM_ME_M = 70 -- never closer, or it would come out of nowhere
 local SAME_M = 5
 local LEVEL_M, SLOPE = 4, 0.1
 local CAR_M = 5
-local SEEN_COST = 400 -- more than any other cost: only when there is nothing out of sight
+Roads.SEEN_COST = 400 -- more than any other cost: only when there is nothing out of sight
 local WISH_M = 130
 local BEHIND_M = 9 -- from the middle of your car to the middle of theirs
 local MY_CAR_M = 40 -- your patrol car counts as the scene this close to you
@@ -41,10 +47,10 @@ function Roads.closest(x: number, y: number, z: number): Spot?
 end
 
 local function level(s: Search, spot: Spot, far: number): boolean
-    return math.abs(spot.z - s.z) <= LEVEL_M + far * SLOPE
+    return math.abs(spot.z - s.z) <= (if s.wide then WIDE_LEVEL_M + far * WIDE_SLOPE else LEVEL_M + far * SLOPE)
 end
 
-local function visible(spot: Spot): boolean
+function Roads.visible(spot: { x: number, y: number, z: number }): boolean
     local ok, seen = Native.call("CAMERA::IS_SPHERE_VISIBLE", "v3,f32->b", spot.x, spot.y, spot.z + 1, CAR_M)
     return not ok or seen ~= false
 end
@@ -57,17 +63,22 @@ local function cost(s: Search, spot: Spot, me: string): number?
         return nil
     end
     local towards = (-math.sin(spot.heading) * dx + math.cos(spot.heading) * dy) / far -- 1: straight at you
-    return (1 - towards) * 60 + math.abs(far - WISH_M) * 0.4 + (if visible(spot) then SEEN_COST else 0)
+    return (1 - towards) * 60 + math.abs(far - WISH_M) * 0.4 + (if Roads.visible(spot) then Roads.SEEN_COST else 0)
 end
 
-function Roads.search(x: number, y: number, z: number): Search
-    return { x = x, y = y, z = z, asked = 0, found = {} }
+function Roads.search(x: number, y: number, z: number, wide: boolean?): Search
+    return { x = x, y = y, z = z, asked = 0, found = {}, wide = wide == true, none = 0, off = 0, unfit = 0 }
+end
+
+function Roads.why(s: Search): string
+    return string.format("asked %d at %.0f, %.0f, %d without a road, %d too far off, %d too close, not level or taken, %d good",
+        s.asked, s.x, s.y, s.none, s.off, s.unfit, #s.found)
 end
 
 -- One tick of searching. True when it is done: s.found has the best start first, and is empty when there is none.
 function Roads.step(s: Search, me: string): boolean
     for _ = 1, ASK_A_TICK do
-        local r = RINGS[s.asked // WAYS + 1]
+        local r = (if s.wide then WIDE_RINGS else RINGS)[s.asked // WAYS + 1]
         if r == nil then
             table.sort(s.found, function(a, b) return a.cost < b.cost end)
             return true
@@ -76,7 +87,11 @@ function Roads.step(s: Search, me: string): boolean
         s.asked += 1
         local x, y = s.x + math.cos(a) * r, s.y + math.sin(a) * r
         local spot = Roads.closest(x, y, s.z)
-        if spot == nil or (spot.x - x) ^ 2 + (spot.y - y) ^ 2 > PROBE_M ^ 2 then
+        if spot == nil then
+            s.none += 1
+            continue
+        elseif (spot.x - x) ^ 2 + (spot.y - y) ^ 2 > (if s.wide then WIDE_PROBE_M else PROBE_M) ^ 2 then
+            s.off += 1
             continue
         end
         local known = false
@@ -86,6 +101,8 @@ function Roads.step(s: Search, me: string): boolean
         local c = if known then nil else cost(s, spot, me)
         if c ~= nil then
             table.insert(s.found, { spot = spot, cost = c })
+        elseif not known then
+            s.unfit += 1
         end
     end
     return false

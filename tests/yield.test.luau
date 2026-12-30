@@ -9,6 +9,7 @@ local Nearby = require("lfr/world/nearby")
 local GameUI = require("game_ui")
 local Yield = require("lfr/stop/yield")
 local Stop = require("lfr/stop/stop")
+local Chase = require("lfr/stop/chase")
 
 local ME, MINE = T.handle(1), T.handle(2)
 local things, calls, refuse, side = {}, {}, {}, nil
@@ -104,6 +105,7 @@ local function clean(h)
     T.equal(things[h].mission, false); T.equal(things[d].mission, false)
     T.equal(things[d].blocked, false); T.equal(things[h].brake, false)
 end
+Chase.random = function() return 0.999 end -- nobody runs here, see chase.test
 Yield.start(); Stop.start()
 
 T.test("in the way: ahead, on your side of the road and going your way", function()

@@ -80,12 +80,24 @@ int main(int argc, char **argv)
     if (failures != 0 || event == nullptr || tick == nullptr)
         return 1;
     ask("say 1 s5 98 Too early.");
+    // Starting a program takes Windows up to 0.1 s, and the game must not wait for it.
+    LARGE_INTEGER per_s, before, after;
+    QueryPerformanceFrequency(&per_s);
+    QueryPerformanceCounter(&before);
     ask("start");
+    QueryPerformanceCounter(&after);
+    const double took = 1000.0 * static_cast<double>(after.QuadPart - before.QuadPart) / static_cast<double>(per_s.QuadPart);
+    std::printf("asking for the start took %.2f ms\n", took);
+    CHECK(took < 8);
+    ask("start"); // asked again while it is on its way
     CHECK(wait(1, 90));
     if (std::string(argv[2]) == "off") {
         CHECK(!answers.empty() && answers[0].find("get-voices.cmd") != std::string::npos);
         answers.clear();
         ask("say 2 s5 98 Nobody hears this.");
+        CHECK(!wait(1, 1));
+        ask("start");
+        ask("stop"); // before it has begun
         CHECK(!wait(1, 1));
     } else {
         CHECK(!answers.empty() && answers[0] == "ready");

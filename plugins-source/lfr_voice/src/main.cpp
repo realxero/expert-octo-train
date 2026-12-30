@@ -101,23 +101,19 @@ public:
             return false;
         launcher_.join();
         why = why_;
-        if (why == nullptr)
-            reader_ = std::thread([this] { listen(); });
         return true;
     }
 
     void stop()
     {
-        if (starting()) { // right after the start: what it made has to be complete before it can be taken back
+        if (starting()) // right after the start: what it made has to be complete before it can be taken back
             launcher_.join();
-            if (why_ == nullptr)
-                reader_ = std::thread([this] { listen(); });
-        }
         if (process_ == nullptr)
             return;
         CloseHandle(write_);
         CloseHandle(job_); // ends it at once, which closes its side of the pipe
-        reader_.join();
+        if (reader_.joinable())
+            reader_.join();
         CloseHandle(read_);
         CloseHandle(process_);
         process_ = write_ = read_ = job_ = nullptr;
@@ -140,7 +136,8 @@ public:
         return std::exchange(lines_, {});
     }
     bool runs() const { return !starting() && process_ != nullptr; }
-    bool ended() const { return process_ != nullptr && WaitForSingleObject(process_, 0) == WAIT_OBJECT_0; }
+    // It closed its side of the pipe, and all it said is in heard(). The process alone can be gone before its last words are read.
+    bool ended() const { return process_ != nullptr && silent_; }
     void forgive() { starts_ = 0; }
 
     bool ready = false;
@@ -200,6 +197,8 @@ private:
         CloseHandle(pi.hThread);
         process_ = pi.hProcess;
         ++starts_;
+        silent_ = false;
+        reader_ = std::thread([this] { listen(); });
         return nullptr;
     }
 
@@ -220,12 +219,13 @@ private:
                 line.clear();
             }
         }
+        silent_ = true;
     }
 
     HANDLE process_ = nullptr, write_ = nullptr, read_ = nullptr, job_ = nullptr;
     int starts_ = 0;
     std::thread launcher_;
-    std::atomic<bool> launched_{false};
+    std::atomic<bool> launched_{false}, silent_{false};
     const char *why_ = nullptr;
     std::thread reader_;
     std::mutex lock_;

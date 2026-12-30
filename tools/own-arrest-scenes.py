@@ -1,0 +1,413 @@
+#!/usr/bin/env python3
+"""LFR's own arrest and searches, made from scratch: cuffing, a seat in the patrol car, a pat-down, a car search.
+
+    python3 tools/own-arrest-scenes.py DIR    writes own_cuff.log, own_seat.log, own_patdown.log, own_front.log and own_trunk.log
+    python3 tools/blender-scenes.py DIR/own_seat.log --out DIR --movie
+
+As in own-scenes.py nothing comes from the game's files, and the bodies and the car have ordinary sizes, not measured ones.
+Each scene is checked while it is made: whether the hands and feet get where they should, and whether the bodies go into each
+other or into the car. Hands and forearms are left out of that, because they are meant to touch.
+"""
+import importlib.util
+import math
+import os
+import sys
+
+spec = importlib.util.spec_from_file_location("own_scenes", os.path.join(os.path.dirname(os.path.abspath(__file__)), "own-scenes.py"))
+own = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(own)
+ease, mix, unit, bend, world, text = own.ease, own.mix, own.unit, own.bend, own.world, own.text
+
+GROUND = -0.98
+ANKLE = GROUND + 0.08
+OFFICER, OTHER = 1.8, 1.75
+PALM = 0.05  # from the wrist's middle to what the hand lies on
+# What can bump into things: two joints and how thick it is between them
+PARTS = [("pelvis", "spine", 0.14), ("spine", "neck", 0.12), ("neck", "head", 0.09)] + [
+    p for s in "lr" for p in ((f"{s}_arm", f"{s}_elbow", 0.045), (f"{s}_leg", f"{s}_knee", 0.075), (f"{s}_knee", f"{s}_foot", 0.05))]
+
+
+def keyed(t, keys):
+    """A place that goes from key to key: (time, place), smooth, and it stays before the first and after the last."""
+    for (a, p), (b, q) in zip(keys, keys[1:]):
+        if t < b:
+            return mix(p, q, ease(t, a, b))
+    return keys[-1][1]
+
+
+def standing(tall):
+    return 0.9 * (tall / 1.8 - 1)
+
+
+def posed(tall, hips, turn, pitch, hands, feet, elbows=(0.5, -0.6, -0.8), knees=0.05, miss=None):
+    """Joints in the world. hands, feet: places in the world, or for hands ("own", place seen by the leaning chest)."""
+    k = tall / 1.8
+    for side, h in ((-1, "l"), (1, "r")):  # the hips sink a little when a foot is far away, as in every step
+        x, y, _ = world((side * 0.1, 0, 0), hips, turn)
+        flat, leg = math.hypot(feet[h][0] - x, feet[h][1] - y), (own.THIGH + own.CALF) * k * 0.997
+        if flat < leg:
+            hips = (hips[0], hips[1], min(hips[2], feet[h][2] + math.sqrt(leg ** 2 - flat ** 2) + 0.04 * k))
+    cp, sp = math.cos(pitch), math.sin(pitch)
+
+    def chest(x, y, z):
+        return world((x, y * cp + z * sp, z * cp - y * sp), hips, turn)[:2] + (hips[2] + (z * cp - y * sp) * k,)
+
+    j = {"pelvis": chest(0, 0, 0), "spine": chest(0, 0, 0.32), "neck": chest(0, 0.01, 0.53), "head": chest(0, 0.06, 0.69)}
+    for side, s in ((-1, "l"), (1, "r")):
+        shoulder, want = chest(side * 0.18, 0, 0.47), hands[s]
+        if want[0] == "own":
+            want = chest(*want[1])
+        pole = world((side * elbows[0], elbows[1], elbows[2]), (0, 0), turn)
+        elbow, wrist = bend(shoulder, want, own.UPPER, own.FORE, pole)
+        x, y, _ = world((side * 0.1, 0, 0), hips, turn)
+        hip = (x, y, hips[2] - 0.04 * k)
+        knee, ankle = bend(hip, feet[s], own.THIGH * k, own.CALF * k, world((side * knees, 1, 0.1), (0, 0), turn))
+        j.update({f"{s}_arm": shoulder, f"{s}_elbow": elbow, f"{s}_hand": wrist, f"{s}_leg": hip, f"{s}_knee": knee, f"{s}_foot": ankle})
+        if miss is not None:
+            who = "officer" if tall == OFFICER else "other"
+            for what, far in ((f"{who} {s}_hand", math.dist(wrist, want)), (f"{who} {s}_foot", math.dist(ankle, feet[s]))):
+                miss.setdefault(what, []).append(far)
+    return j
+
+
+def steps(path, times, wide=0.1, take=0.4):
+    """Feet that follow a body: one at a time, and they stand still in between. path(t) = x, y, turn. One pair of places a time."""
+    def home(t, s):
+        x, y, turn = path(t)
+        return world((-wide if s == "l" else wide, 0, ANKLE), (x, y), turn)
+
+    down, going, out, last = {s: home(times[0], s) for s in "lr"}, None, [], "r"
+    for t in times:
+        if going and t >= going[1] + take - 1e-6:
+            down[going[0]], last, going = going[3], going[0], None
+        if not going:
+            for s in ("r", "l") if last == "l" else ("l", "r"):
+                to = home(t + take, s)
+                if math.dist(to, down[s]) > 0.05:
+                    going = (s, t, down[s], to)
+                    break
+        feet = dict(down)
+        if going:
+            p = (t - going[1]) / take
+            at = mix(going[2], going[3], ease(p, 0, 1))
+            feet[going[0]] = (at[0], at[1], ANKLE + 0.06 * math.sin(math.pi * p))
+        out.append(feet)
+    return out
+
+
+def between(p1, q1, p2, q2):
+    """How far two bones are apart."""
+    best = 9.0
+    for n in range(7):
+        a = mix(p1, q1, n / 6)
+        way = [q - p for p, q in zip(p2, q2)]
+        long = sum(v * v for v in way) or 1e-9
+        u = min(1, max(0, sum((x - p) * v for x, p, v in zip(a, p2, way)) / long))
+        best = min(best, math.dist(a, mix(p2, q2, u)))
+    return best
+
+
+class Box:
+    """Something solid. ahead: where its long side points."""
+
+    def __init__(self, name, color, at, size, ahead=(0, 1, 0), up=(0, 0, 1), kind="box", solid=True):
+        self.name, self.color, self.kind, self.solid = name, color, kind, solid
+        self.at, self.size, self.ahead, self.up = at, size, unit(ahead), unit(up)
+
+    def line(self, t):
+        return (f"rec: s {self.name} {self.kind} {self.color} {round(t * 1000)} | {text(self.at)} | {text(self.size)} | "
+                f"{text(self.ahead)} | {text(self.up)}")
+
+    def away(self, p):
+        a, u = self.ahead, self.up
+        right = (a[1] * u[2] - a[2] * u[1], a[2] * u[0] - a[0] * u[2], a[0] * u[1] - a[1] * u[0])
+        off = [x - y for x, y in zip(p, self.at)]
+        far = [abs(sum(x * y for x, y in zip(off, w))) - s / 2 for w, s in zip((right, a, u), self.size)]
+        return math.hypot(*(max(f, 0) for f in far)) if max(far) > 0 else max(far)
+
+
+class Scene(own.Scene):
+    def __init__(self, name, near, seconds, view, fixed=()):
+        super().__init__(name, near, seconds)
+        self.view, self.fixed = view, list(fixed)
+        self.lines.append("rec: view " + " ".join(str(round(v * 1000)) for v in view))
+        self.lines += [b.line(0) for b in self.fixed]
+        self.miss, self.close = {}, {}
+
+    def put(self, t, you, them, boxes=(), seat=()):
+        """you, them: joints and turn. seat: names of what the other one may sit on."""
+        for who, one in (("y", you), ("t", them)):
+            if one is None:
+                continue
+            j, turn = one
+            at = j["pelvis"]
+            put = [text(j[k]) for k in own.NAMES]
+            for half in (0, 1):
+                self.lines.append(f"rec: {who}{half + 1} {round(t * 1000)} -1 | {round(at[0] * 1000)} {round(at[1] * 1000)} "
+                                  f"{round(at[2] * 1000)} {round(turn * 1000)} | " + " ".join(put[half * 8:half * 8 + 8]))
+        self.lines += [b.line(t) for b in boxes]
+        for who, one in (("officer", you), ("other", them)):
+            for a, b, thick in PARTS if one else ():
+                for box in self.fixed + list(boxes):
+                    if box.solid and not (who == "other" and box.name in seat):
+                        far = min(box.away(mix(one[0][a], one[0][b], n / 5)) for n in range(6)) - thick
+                        self.note(f"{who} {b} to {box.name}", far, t)
+        for a, b, thick in PARTS if you and them else ():
+            for c, d, thin in PARTS:
+                self.note(f"officer {b} to other {d}", between(you[0][a], you[0][b], them[0][c], them[0][d]) - thick - thin, t)
+
+    def note(self, what, far, t):
+        if far < self.close.get(what, (9, 0))[0]:
+            self.close[what] = (far, t)
+
+    def report(self):
+        print(f"{self.name}: {self.seconds} s")
+        for what, far in self.miss.items():  # one for each moment
+            if max(far) > 0.02:
+                late = [n / own.HERTZ for n, v in enumerate(far) if v > 0.02]
+                print(f"  {what} misses its place by up to {max(far) * 100:.1f} cm at {far.index(max(far)) / own.HERTZ:.1f} s, "
+                      f"{len(late)} moments from {late[0]:.1f} to {late[-1]:.1f} s")
+        worst = [w for n, w in enumerate(sorted((far, t, what) for what, (far, t) in self.close.items())) if n < 2 or w[0] < -0.01]
+        for far, t, what in worst:
+            print(f"  {what}: {far * 100:+.1f} cm at {t:.1f} s{'  INTO EACH OTHER' if far < -0.01 else ''}")
+
+
+def up(z):
+    return GROUND + z
+
+
+def door(name, hinge, angle, long=0.95):
+    """A left door that is hinged at its front edge. Its panel, and the frame of its window."""
+    way = (-math.sin(angle), -math.cos(angle), 0)
+    middle = tuple(h + w * long / 2 for h, w in zip(hinge, way))
+    end = tuple(h + w * (long - 0.02) for h, w in zip(hinge, way))
+    return [Box(name, "car", (middle[0], middle[1], up(0.72)), (0.07, long, 0.64), way),
+            Box(name + "_top", "car", (middle[0], middle[1], up(1.62)), (0.04, long, 0.04), way),
+            Box(name + "_post", "car", (end[0], end[1], up(1.33)), (0.04, 0.04, 0.6), way)], end
+
+
+def car(front_door=True, rear_door=True, tail=True):
+    """A police SUV, 1.9 m wide, 4.8 m long and 1.7 m high, pointing ahead, its middle at 0, 0. The roof is left open to look in."""
+    b = [Box("floor", "car", (0, -0.1, up(0.33)), (1.84, 4.4, 0.14)),
+         Box("bonnet", "car", (0, 1.7, up(0.72)), (1.8, 1.4, 0.55)),
+         Box("dash", "dark", (0, 0.98, up(0.85)), (1.7, 0.16, 0.4)),
+         Box("seat_l", "seat", (-0.42, 0.3, up(0.6)), (0.5, 0.5, 0.16)),
+         Box("seat_l_back", "seat", (-0.42, 0.0, up(0.98)), (0.48, 0.12, 0.7), (0, 1, 0.2), (0, -0.2, 1)),
+         Box("seat_r", "seat", (0.42, 0.3, up(0.6)), (0.5, 0.5, 0.16)),
+         Box("seat_r_back", "seat", (0.42, 0.0, up(0.98)), (0.48, 0.12, 0.7), (0, 1, 0.2), (0, -0.2, 1)),
+         Box("bench", "seat", (0, -0.88, up(0.55)), (1.5, 0.5, 0.18)),
+         Box("bench_back", "seat", (0, -1.2, up(0.95)), (1.5, 0.12, 0.72), (0, 1, 0.2), (0, -0.2, 1)),
+         Box("trunk_floor", "dark", (0, -1.8, up(0.67)), (1.5, 1.05, 0.1)),
+         Box("bumper", "car", (0, -2.37, up(0.55)), (1.84, 0.1, 0.35)),
+         Box("side_r", "car", (0.92, -0.1, up(0.72)), (0.07, 2.2, 0.64))]
+    for x in (-0.89, 0.89):
+        side = "l" if x < 0 else "r"
+        b += [Box(f"rear_{side}", "car", (x, -1.8, up(0.8)), (0.1, 1.15, 0.8)),
+              Box(f"rail_{side}", "car", (x * 0.93, -0.7, up(1.68)), (0.06, 3.0, 0.05)),
+              Box(f"post_b_{side}", "car", (x * 0.97, -0.17, up(1.05)), (0.06, 0.08, 1.25)),
+              Box(f"post_c_{side}", "car", (x * 0.97, -1.25, up(1.4)), (0.06, 0.1, 0.55)),
+              Box(f"post_a_{side}", "car", (x * 0.95, 0.95, up(1.33)), (0.05, 0.06, 0.75), (0, 1, 0.35), (0, -0.35, 1))]
+        for y in (1.6, -1.6):
+            b.append(Box(f"wheel_{side}_{'f' if y > 0 else 'b'}", "dark", (x, y, up(0.36)), (0.36, 0.36, 0.24), (0, 1, 0), (1, 0, 0), "rod"))
+    if front_door:
+        b += door("front_door", (-0.92, 0.88), 0, 1.0)[0]
+    if rear_door:
+        b += door("rear_door", (-0.92, -0.22), 0)[0]
+    if tail:
+        b.append(Box("tail", "car", (0, -2.36, up(1.15)), (1.7, 0.08, 0.85)))
+    return b
+
+
+def own_hand(*p):
+    return ("own", p)
+
+
+def reach_from(start, goal, p):
+    """A hand on its way from one place in the world to another."""
+    return mix(start, goal, p)
+
+
+def cuffs(first, second, share):
+    """The two bracelets: on the first wrist and, when share is 1, on the second."""
+    (elbow1, wrist1), (elbow2, wrist2), hand = first, second, share[1]
+    a = tuple(w - 0.03 * v for w, v in zip(wrist1, unit([w - e for w, e in zip(wrist1, elbow1)]))) if share[0] >= 1 else hand
+    b = tuple(w - 0.03 * v for w, v in zip(wrist2, unit([w - e for w, e in zip(wrist2, elbow2)]))) if share[0] >= 2 else (
+        hand if share[0] == 1 else tuple(h + d for h, d in zip(hand, (0.03, 0, -0.05))))
+    out = []
+    for name, at, elbow, wrist, on in (("cuff_a", a, elbow1, wrist1, share[0] >= 1), ("cuff_b", b, elbow2, wrist2, share[0] >= 2)):
+        way = unit([w - e for w, e in zip(wrist, elbow)]) if on else (0, 1, 0.2)
+        out.append(Box(name, "steel", at, (0.056, 0.056, 0.022) if on else (0.04, 0.04, 0.015), (way[2], 0.3, -way[0]), way, "rod", False))
+    gap = [q - p for p, q in zip(a, b)]
+    out.append(Box("chain", "steel", mix(a, b, 0.5), (0.007, 0.007, max(math.hypot(*gap), 0.01)), (0.31, 0.2, 0.9) if abs(gap[2]) < 0.05 else (0, 1, 0),
+                   gap if math.hypot(*gap) > 0.01 else (1, 0, 0), "rod", False))
+    return out
+
+
+def cuff():
+    s = Scene("own_cuff", 1.0, 11.0, (-1, -0.2, 0.3, 2.3, 0, -0.3, -0.05))
+    times = s.times()
+    them_at = lambda t: (0, 0, math.pi * (1 - ease(t, 0.8, 2.6)))  # told to turn round
+    you_at = lambda t: (0.03, -1.0 + 0.47 * ease(t, 2.4, 3.4), 0)
+    them_feet, you_feet = steps(them_at, times), steps(you_at, times, 0.13)
+    for n, t in enumerate(times):
+        sway = 0.004 * math.sin(t * 1.7)
+        x, y, turn = them_at(t)
+        back = ease(t, 2.4, 3.3)
+        hands = {}
+        for side, h in ((-1, "l"), (1, "r")):  # from the sides, around the hips, behind the back
+            hands[h] = own_hand(*keyed(back, [(0, (side * 0.24, 0.04, -0.06)), (0.5, (side * 0.25, -0.16, -0.03)), (1, (side * 0.075, -0.225, -0.01))]))
+        them = posed(OTHER, (x + sway, y, standing(OTHER)), turn, 0.03 + 0.05 * back, hands, them_feet[n], (0.7, -0.9, -0.2), miss=s.miss)
+        x, y, turn = you_at(t)
+        wrist = {h: them[f"{h}_hand"] for h in "lr"}
+        hold = tuple(a + b for a, b in zip(wrist["l"], (-0.03, -0.045, 0.055)))  # the left hand holds their left forearm
+        rest = {h: world((d * 0.24, 0.06, -0.05), (x, y), turn) for d, h in ((-1, "l"), (1, "r"))}
+        belt = (x + 0.215, y - 0.07, 0.06)
+        first = tuple(a + b for a, b in zip(wrist["r"], (0.02, -0.085, -0.015)))
+        second = tuple(a + b for a, b in zip(wrist["l"], (0.045, -0.085, -0.025)))
+        arm = mix(them["r_arm"], them["r_elbow"], 0.7)
+        arm = (arm[0] + 0.05, arm[1] - 0.055, arm[2])
+        left = mix(rest["l"], hold, ease(t, 3.4, 4.0))
+        right = keyed(t, [(3.6, rest["r"]), (4.3, belt), (4.6, belt), (5.4, first), (6.0, first), (6.6, second), (7.2, second), (8.3, arm)])
+        if t < 3.4:
+            left = rest["l"]
+        you = posed(OFFICER, (x - sway, y, 0), turn, 0.02 + 0.14 * ease(t, 3.4, 4.2) - 0.06 * ease(t, 7.4, 8.4), {"l": left, "r": right},
+                    you_feet[n], (0.6, -0.5, -0.8), miss=s.miss)
+        on = 0 if t < 5.7 else 1 if t < 6.9 else 2
+        pouch = (you["pelvis"][0] + 0.145, you["pelvis"][1] - 0.04, 0.05)
+        there = pouch if t < 4.4 else tuple(a + b for a, b in zip(you["r_hand"], (-0.01, 0.075, 0.0)))
+        s.put(t, (you, 0), (them, them_at(t)[2]), cuffs((them["r_elbow"], wrist["r"]), (them["l_elbow"], wrist["l"]), (on, there)))
+    return s
+
+
+def seat():
+    s = Scene("own_seat", 0.6, 12.0, (-1, -0.12, 0.42, 3.1, -1.05, -0.75, -0.1), car(rear_door=False))
+    times, hinge = s.times(), (-0.92, -0.22)
+    # They stand with the back to the open door, take a small step back, sit down, turn and take the legs in.
+    walk = lambda t: (-1.32 + 0.25 * ease(t, 0.6, 1.9), -0.76, math.pi / 2)
+    you_at = lambda t: keyed(t, [(0.8, (-1.42, -1.36, -0.5)), (1.9, (-1.36, -1.34, -0.5)), (7.4, (-1.36, -1.34, -0.5)),
+                                 (8.6, (-1.90, -1.06, 0.05)), (9.0, (-1.90, -1.06, 0.05)), (10.4, (-1.36, -1.42, -0.62))])
+    out, you_feet = steps(walk, times), steps(you_at, times, 0.12)
+    for n, t in enumerate(times):
+        x, y, turn = walk(t)
+        down, round_ = ease(t, 2.3, 4.2), ease(t, 5.0, 7.0)
+        hips = (x, y, standing(OTHER))
+        hips = keyed(t, [(2.3, hips), (4.2, (-0.66, -0.76, up(0.785))), (5.0, (-0.66, -0.76, up(0.785))), (7.0, (-0.42, -0.90, up(0.785)))])
+        turn = math.pi / 2 * (1 - round_)
+        pitch = 0.03 + 0.78 * ease(t, 2.0, 3.4) - 0.62 * ease(t, 4.3, 5.6) - 0.27 * ease(t, 5.6, 7.0)
+        feet = dict(out[n])
+        for h, a, b, to in (("r", 4.7, 6.0, (-0.32, -0.36, up(0.485))), ("l", 5.7, 7.0, (-0.52, -0.36, up(0.485)))):
+            y = feet[h][1]  # up, over the sill and down
+            feet[h] = keyed(t, [(a, feet[h]), (a + 0.5, (feet[h][0] + 0.02, y, up(0.58))), (b - 0.3, (to[0] - 0.05, to[1] - 0.05, up(0.60))), (b, to)])
+        cuffed = {"l": own_hand(-0.06, -0.205, 0.02), "r": own_hand(0.06, -0.205, 0.02)}
+        them = posed(OTHER, hips, turn, pitch, cuffed, feet, (0.7, -0.9, -0.2), miss=s.miss)
+        angle = 1.22 * (1 - ease(t, 9.0, 10.6))
+        panel, end = door("rear_door", hinge, angle)
+        ox, oy, oturn = you_at(t)
+        rest = {h: world((d * 0.24, 0.06, -0.05), (ox, oy), oturn) for d, h in ((-1, "l"), (1, "r"))}
+        arm = mix(them["l_arm"], them["l_elbow"], 0.55)
+        arm = (arm[0] - 0.02, arm[1] - 0.075, arm[2])
+        crown = (them["head"][0] - 0.05, them["head"][1] - 0.075, them["head"][2] + 0.115)  # between the head and the roof
+        edge = (end[0] - 0.05 * math.cos(angle) - 0.03 * math.sin(angle), end[1] - 0.05, up(0.98))
+        left = keyed(t, [(3.0, arm), (4.0, rest["l"]), (8.2, rest["l"]), (8.9, edge), (10.1, edge), (11.1, rest["l"])])
+        right = keyed(t, [(2.2, rest["r"]), (3.4, crown), (5.4, crown), (6.4, rest["r"])])
+        lean = 0.05 + 0.22 * (ease(t, 1.6, 3.2) - ease(t, 5.4, 6.4)) + 0.17 * (ease(t, 8.3, 9.0) - ease(t, 10.7, 11.6))
+        you = posed(OFFICER, (ox, oy, 0), oturn, lean, {"l": left, "r": right}, you_feet[n], miss=s.miss)
+        s.put(t, (you, oturn), (them, turn), panel + cuffs((them["r_elbow"], them["r_hand"]), (them["l_elbow"], them["l_hand"]), (2, them["r_hand"])),
+              ("bench", "bench_back"))
+    return s
+
+
+def patdown():
+    s = Scene("own_patdown", 0.5, 19.5, (-0.8, -0.55, 0.3, 2.4, 0, -0.2, -0.02))
+    times = s.times()
+    wide = {"l": (-0.24, 0, ANKLE), "r": (0.24, 0, ANKLE)}
+    # From behind, then low next to the right leg, then low next to the left one
+    you_at = lambda t: (0.36 * (ease(t, 6.4, 7.6) - ease(t, 11.2, 13.0)) - 0.36 * (ease(t, 11.2, 13.0) - ease(t, 16.6, 17.8)),
+                        -0.95 + 0.45 * ease(t, 0.4, 1.4) - 0.3 * ease(t, 17.8, 19.0), 0)
+    you_feet = steps(you_at, times, 0.13)
+    for n, t in enumerate(times):
+        x, y, turn = you_at(t)
+        sway = 0.003 * math.sin(t * 1.4)
+        arms = {"l": (-0.71, -0.02, 0.50), "r": (0.71, -0.02, 0.50)}
+        them = posed(OTHER, (sway, 0, -0.045), 0, 0.02, arms, wide, (0, -0.2, -1), miss=s.miss)
+        low = ease(t, 7.4, 8.8) - ease(t, 10.8, 11.9) + ease(t, 12.6, 14.0) - ease(t, 16.0, 17.1)
+        hands = {}
+        for side, h in ((-1, "l"), (1, "r")):
+            limb = lambda p, q, share: mix(them[f"{h}_{p}"], them[f"{h}_{q}"], share)
+            near = lambda p, dx, dy, dz: (p[0] + side * dx, p[1] + dy, p[2] + dz)
+            rest = (x + side * 0.24, y + 0.06, -0.05)
+            keys = [(0.8, rest), (1.8, near(them[f"{h}_arm"], 0.06, -0.09, 0.0)),
+                    (2.6, near(limb("elbow", "hand", 0.2), 0, -0.09, 0.0)), (3.4, near(limb("arm", "elbow", 0.4), 0, -0.09, -0.03)),
+                    (4.0, (side * 0.19, -0.06, 0.33)), (5.0, (side * 0.2, -0.04, 0.08)), (5.7, (side * 0.09, -0.195, 0.02)),
+                    (6.6, (side * 0.2, -0.05, 0.0))]
+            ready = (x + side * 0.22, y + 0.25, 0.05 - 0.4 * low)
+            for leg, out, start in (("r", 1, 8.5), ("l", -1, 13.7)):  # one hand on the outside of the leg, one behind it
+                keys.append((start - 1.1, ready))
+                off = (out * 0.115, -0.04) if side == out else (-out * 0.01, -0.13)
+                for wait, joint, dz in ((0, "leg", -0.12), (0.8, "knee", 0.05), (1.7, "foot", 0.16), (2.1, "foot", 0.16)):
+                    q = them[f"{leg}_{joint}"]
+                    keys.append((start + wait, (q[0] + off[0], q[1] + off[1], q[2] + dz)))
+                keys.append((start + 3.3, ready))
+            hands[h] = keyed(t, keys + [(17.0, rest)])
+        you = posed(OFFICER, (x, y - 0.06 * low, -0.60 * low), 0, 0.05 + 0.10 * ease(t, 1.4, 2.0) * (1 - ease(t, 17.0, 18.0)) + 0.62 * low, hands,
+                    you_feet[n], (0.7, -0.4, -0.6), 0.55 * low + 0.05, s.miss)
+        s.put(t, (you, 0), (them, 0))
+    return s
+
+
+def front():
+    s = Scene("own_front", 0.6, 14.0, (-0.85, -0.6, 0.6, 2.7, -0.85, 0.25, 0.0), car(front_door=False) + door("front_door", (-0.92, 0.88), 1.42, 1.0)[0])
+    times = s.times()
+    you_at = lambda t: (-1.62 + 0.40 * (ease(t, 0.5, 1.7) - ease(t, 12.4, 13.6)) - 0.2 * (ease(t, 5.4, 6.3) - ease(t, 9.9, 10.8)), 0.36, -math.pi / 2)
+    feet = steps(you_at, times, 0.11)
+    for n, t in enumerate(times):
+        x, y, turn = you_at(t)
+        rest = {h: world((d * 0.24, 0.06, -0.05), (x, y), turn) for d, h in ((-1, "l"), (1, "r"))}
+        in_ = ease(t, 0.9, 2.2) - ease(t, 11.7, 13.0)
+        low = ease(t, 6.3, 7.3) - ease(t, 8.9, 9.9)  # down to look under the seat
+        prop = (-0.62, 0.46, up(0.74))  # the left hand leans on the seat
+        left = keyed(t, [(1.6, rest["l"]), (3.0, prop), (11.4, prop), (12.6, rest["l"])])
+        right = keyed(t, [(2.2, rest["r"]), (3.2, (-0.42, 0.16, up(0.74))), (4.0, (-0.30, 0.36, up(0.74))), (4.6, (-0.27, 0.24, up(0.70))),
+                          (5.2, (-0.30, 0.32, up(0.72))), (6.2, (-0.92, 0.30, up(0.80))), (7.2, (-0.74, 0.22, up(0.48))), (8.0, (-0.70, 0.16, up(0.48))), (8.8, (-0.70, 0.32, up(0.48))),
+                          (10.0, (-0.80, 0.26, up(0.90))), (11.2, (-0.50, 0.24, up(1.12))), (12.6, rest["r"])])
+        you = posed(OFFICER, (x + 0.25 * ease(t, 1.9, 3.0) - 0.25 * ease(t, 11.4, 12.3) - 0.25 * ease(t, 4.9, 6.0) + 0.25 * ease(t, 10.5, 11.3), y, -0.06 * in_ - 0.32 * low), turn, 0.03 + 0.97 * in_, {"l": left, "r": right}, feet[n],
+                    (0.05, -0.35, -0.6), miss=s.miss)
+        s.put(t, (you, turn), None)
+    return s
+
+
+def trunk():
+    fixed = car(tail=False) + [Box("tail", "car", (0, -2.62, up(1.98)), (1.7, 0.9, 0.08), (0, 1, -0.12), (0, 0.12, 1))]
+    s = Scene("own_trunk", 0.6, 12.0, (-0.8, -0.85, 0.6, 2.8, 0, -2.4, 0.05), fixed)
+    times = s.times()
+    you_at = lambda t: (0, -3.2 + 0.42 * (ease(t, 0.4, 1.6) - ease(t, 10.4, 11.6)), 0)
+    feet = steps(you_at, times, 0.13)
+    for n, t in enumerate(times):
+        x, y, turn = you_at(t)
+        in_ = ease(t, 1.5, 2.6) - ease(t, 9.6, 10.8)
+        rest = {h: (x + d * 0.24, y + 0.06, -0.05) for d, h in ((-1, "l"), (1, "r"))}
+        aside = 0.36 * ease(t, 3.4, 4.6)
+        bag = (-0.12 + aside, -2.05, up(0.87))
+        side = {h: (bag[0] + d * 0.30, bag[1] - 0.06, bag[2] + 0.02) for d, h in ((-1, "l"), (1, "r"))}  # both hands on its ends
+        left = keyed(t, [(1.7, rest["l"]), (3.0, side["l"]), (4.7, side["l"]), (5.5, (-0.34, -2.0, up(0.78))), (6.6, (-0.12, -1.98, up(0.78))),
+                         (7.4, (-0.40, -2.18, up(0.78))), (8.6, (-0.05, -2.18, up(0.78))), (9.6, (-0.2, -2.25, up(0.80))), (10.8, rest["l"])])
+        zip_ = (bag[0], bag[1] - 0.03, bag[2] + 0.185)
+        right = keyed(t, [(1.7, rest["r"]), (3.0, side["r"]), (4.7, side["r"]), (5.5, (zip_[0] - 0.12, zip_[1], zip_[2])),
+                          (6.6, (zip_[0] + 0.12, zip_[1], zip_[2])), (8.8, zip_), (9.6, zip_), (10.8, rest["r"])])
+        you = posed(OFFICER, (x, y + 0.12 * in_, -0.03 * in_), 0, 0.03 + 0.86 * in_, {"l": left, "r": right}, feet[n], (0.7, -0.3, -0.5), miss=s.miss)
+        s.put(t, (you, 0), None, [Box("bag", "bag", bag, (0.5, 0.28, 0.26))])
+    return s
+
+
+def main():
+    folder = sys.argv[1] if len(sys.argv) > 1 else "."
+    os.makedirs(folder, exist_ok=True)
+    for make in (cuff, seat, patdown, front, trunk):
+        s = make()
+        with open(os.path.join(folder, s.name + ".log"), "w", encoding="utf-8") as f:
+            f.write("\n".join(s.lines) + "\n")
+        s.report()
+
+
+if __name__ == "__main__":
+    main()

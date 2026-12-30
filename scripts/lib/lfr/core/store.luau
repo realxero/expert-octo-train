@@ -94,7 +94,7 @@ local function new(backend: Backend, clock: () -> number, log: (string) -> ())
         local out = {}
         for _, key in order do
             local ok, there = pcall(backend.get, key)
-            table.insert(out, { key = key, value = copy(waiting[key].value), seen = ok and there ~= nil, interrupted = unsaved })
+            table.insert(out, { key = key, value = copy(waiting[key].value), seen = ok and there ~= nil, interrupted = if unsaved then true else nil })
         end
         return out
     end

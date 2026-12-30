@@ -47,7 +47,13 @@ local made: Court.Engine? = nil -- its cases are not read yet
 local engine: Court.Engine? = nil
 local docket: Docket.Docket = Docket.empty()
 local status = "loading"
-local queue: { CaseFile.Closed } = {} -- to be filed, one each tick
+-- Only plain charge data crosses reload. The check object can still hold live methods.
+type Submission = {
+    profile: string?, stop: string, person: string, name: string,
+    tickets: { Court.ChargeInput }, booked: { Court.ChargeInput },
+}
+local queue: { Submission } = {} -- to be filed, one each tick
+local incoming: { Submission } = {}
 local check, pause = 0.0, 0.0
 local clock_at: number?, saved_at = nil, 0
 local behind = true -- the records may not say yet what the court decided
@@ -194,7 +200,40 @@ local function evidence(c: CaseFile.Closed, id: string): { Court.Finding }
     return out
 end
 
-local function file_one(e: Court.Engine, c: CaseFile.Closed, source: string, charges: { Court.ChargeInput }): Court.Filing?
+local function prepare(c: CaseFile.Closed): Submission
+    local tickets: { Court.ChargeInput }, booked: { Court.ChargeInput } = {}, {}
+    for _, x in c.citations do
+        table.insert(tickets, { id = x.id, evidence = evidence(c, x.id), fine = x.fine })
+    end
+    for _, id in c.charges do
+        table.insert(booked, { id = id, evidence = evidence(c, id) })
+    end
+    return { profile = c.profile, stop = c.stop, person = c.person, name = c.name, tickets = tickets, booked = booked }
+end
+
+-- Key presses run after the court tick. A just-closed stop may still be waiting for its first filing.
+function Office.keep(): { Submission }
+    -- The new script may itself reload before Runner starts the modules.
+    return table.clone(if #incoming > 0 then incoming else queue)
+end
+
+function Office.restore(rows: any)
+    table.clear(incoming)
+    local n = Schema.array(rows, 4)
+    if n == nil then return end
+    for i = 1, n do
+        local c = rows[i]
+        if type(c) == "table" and Schema.sequence(c.stop, "s") ~= nil and Schema.sequence(c.person, "p") ~= nil
+            and Schema.text(c.name, 80)
+            and (c.profile == nil or c.profile == "career" or c.profile == "sandbox")
+            and Schema.array(c.tickets, 8) ~= nil and Schema.array(c.booked, 8) ~= nil then
+            -- Court.file validates every charge and its evidence before it changes the docket.
+            table.insert(incoming, c)
+        end
+    end
+end
+
+local function file_one(e: Court.Engine, c: Submission, source: string, charges: { Court.ChargeInput }): Court.Filing?
     if #charges == 0 then
         return nil
     end
@@ -235,19 +274,13 @@ local function scheduled(name: string, case: Court.View)
 end
 
 -- Contacts close in sequence. Persist the last submitted stop alongside both case IDs so a replay cannot file either again.
-local function file(e: Court.Engine, c: CaseFile.Closed)
+local function file(e: Court.Engine, c: Submission)
     local seq = Schema.sequence(c.stop, "s")
     if seq ~= nil and seq <= docket.last_stop then
         Log.info("court: ignored replay of " .. c.stop)
         return
     end
-    local tickets: { Court.ChargeInput }, booked: { Court.ChargeInput } = {}, {}
-    for _, x in c.citations do
-        table.insert(tickets, { id = x.id, evidence = evidence(c, x.id), fine = x.fine })
-    end
-    for _, id in c.charges do
-        table.insert(booked, { id = id, evidence = evidence(c, id) })
-    end
+    local tickets, booked = c.tickets, c.booked
     local a, b = file_one(e, c, "citation", tickets), file_one(e, c, "arrest", booked)
     if a ~= nil or b ~= nil then
         docket.last_stop = seq or docket.last_stop
@@ -413,13 +446,13 @@ end
 function Office.start()
     made, engine, docket, status = nil, nil, Docket.empty(), "loading"
     clock_at, behind, check, pause = nil, true, 0, 0
-    table.clear(queue)
+    queue, incoming = incoming, {}
     Events.on("case.closed", function(c: any)
         if status == "unreadable" or #queue >= 4 then
             failed(c.name)
             return
         end
-        table.insert(queue, c)
+        table.insert(queue, prepare(c))
     end)
 end
 
@@ -437,7 +470,7 @@ function Office.tick(dt: number)
         end
     end
     if e ~= nil and #queue > 0 then
-        file(e, table.remove(queue, 1) :: CaseFile.Closed)
+        file(e, table.remove(queue, 1) :: Submission)
         return
     elseif check < CHECK_S then
         return
@@ -473,7 +506,11 @@ function Office.tick(dt: number)
     end
 end
 
-function Office.stop(_reason: string)
+function Office.stop(reason: string)
+    if reason == "reload" then
+        table.clear(queue) -- the new script has the snapshot and owns the save
+        return
+    end
     local e = engine
     if e ~= nil then
         for _, c in queue do -- the game may close right after a stop

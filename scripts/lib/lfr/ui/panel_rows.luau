@@ -164,7 +164,7 @@ end
 local function fill_radio(page: Menu.Page)
     local call = State.now.call
     row(page, "call_request", "button", t("panel.radio.request"), t("panel.radio.request.help"), {
-        enabled = function(facts: Facts) return State.now.duty.on and facts.stage == nil and call.stage == nil and Settings.get("callouts") end,
+        enabled = function(facts: Facts) return State.now.duty.on and facts.stage == nil and call.stage == nil and not State.now.custody.on and Settings.get("callouts") end,
         act = emit("call.request"), closes = true,
     })
     row(page, "call_accept", "button", t("panel.radio.accept"), t("panel.radio.accept.help", keys("accept")), {

@@ -80,7 +80,7 @@ local reach: { [string]: { Spots.Place } } = {} -- by kind, the closest first
 local look = 0.0
 local last: string? = nil -- the callout before
 local AUTO = "lfr.dispatch_available"
-local first_shift = false
+local first_shift: ("new" | "pending")? = nil
 
 local scenes: { [string]: Content.Scene } = {}
 for _, s in Scenes do
@@ -111,11 +111,16 @@ local function unit(): string
     return t("call.unit", { agency = if agency ~= nil then agency.short else "LFR" })
 end
 
--- Use the duty topic so signing off or checking in replaces any waiting instructions.
+-- Keep the duty announcement. Checking in replaces only the waiting dispatch instructions.
 local function brief(station: boolean)
     if first_shift and duty.on and dispatch ~= nil and Settings.get("callouts") then
+        if first_shift == "new" then
+            -- A requested call or stop can create history before the first radio check-in.
+            first_shift = "pending"
+            Store.set(AUTO, "pending")
+        end
         local id = if station and Settings.get("patrol_car") then "call.first_station" else "call.first_shift"
-        Events.emit("notice", { topic = "duty", id = id, values = { unit = unit(), menu = key("menu") }, slow = true })
+        Events.emit("notice", { topic = "call.availability", id = id, values = { unit = unit(), menu = key("menu") }, slow = true })
     end
 end
 
@@ -124,10 +129,10 @@ local function check_in(on: any)
         return
     end
     if first_shift or shared.automatic ~= on then
-        first_shift, shared.automatic = false, on
+        first_shift, shared.automatic = nil, on
         Store.set(AUTO, on)
     end
-    Events.emit("notice", { topic = "duty", id = if on then "call.available" else "call.paused" })
+    Events.emit("notice", { topic = "call.availability", id = if on then "call.available" else "call.paused" })
 end
 
 local function radio(d: typeof(assert(dispatch)), situation: string, place: string)
@@ -582,7 +587,8 @@ function Calls.start()
     -- Existing players keep automatic offers. A new patrol stays quiet until the officer checks in.
     local ok, saved = pcall(Store.get, AUTO)
     local book = CaseFile.book()
-    first_shift = ok and saved == nil and d.historyStatus() == "new" and (book == nil or book.status() == "new")
+    first_shift = if ok and saved == "pending" then "pending"
+        elseif ok and saved == nil and d.historyStatus() == "new" and (book == nil or book.status() == "new") then "new" else nil
     shared.automatic = if ok and type(saved) == "boolean" then saved else not first_shift
     brief(false) -- reloaded while on duty
     Log.info("calls: list of recent calls: " .. d.historyStatus())
@@ -605,7 +611,7 @@ function Calls.start()
             if e.value then
                 brief(false)
             else
-                cancel("player_cancelled")
+                cancel(if shared.stage == "offered" then "unavailable" else "player_cancelled")
             end
         end
     end)

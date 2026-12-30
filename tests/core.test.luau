@@ -203,7 +203,7 @@ T.test("store: a failed read at a reload keeps what is in the file", function()
     failures.name = "read"
     store.set("name", "made from defaults")
     local kept = store.keep()
-    T.equal(kept, { { key = "name", value = "made from defaults", seen = false, interrupted = false } })
+    T.equal(kept, { { key = "name", value = "made from defaults", seen = false } })
     local after, disk2, _, failures2 = faulty_store()
     disk2.name = "saved"
     after.restore(kept)

@@ -89,14 +89,17 @@ T.test("voice: the volume setting is restored and scales the next sentence witho
     T.equal(Store.get("voice_volume"), 50)
     for _, bad in { -1, 105, 3, 0 / 0, "bad" } do Voice.set_volume(bad) end
     T.equal(Voice.volume(), 50)
-    say("Dispatch: Copy.\nDriver: Okay.")
+    local voices = say("Dispatch: Copy.\nDriver: Okay.")
     made(1) made(2) run(0.1)
     T.equal(heard[1].options, { volume = 0.4, near = 8, far = 60 })
     Voice.set_volume(80)
     on[1] = nil run(0.5)
     T.equal(heard[2].options, { volume = 0.8, near = 4, far = 30 })
     T.equal(heard[1].options.volume, 0.4)
+    T.truthy(voices[2].spoken and not voices[2].over)
     Voice.set_volume(0)
+    T.truthy(voices[1].spoken and voices[1].over)
+    T.truthy(not voices[2].spoken and voices[2].over) -- the HUD keeps this caption readable
     T.equal(stopped, 1)
     T.equal(say("Driver: Caption only."), nil)
     T.equal(#asked, 2)

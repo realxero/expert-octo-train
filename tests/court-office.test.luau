@@ -173,6 +173,14 @@ T.test("office: a mixed incident retains its record and profile through both hea
         T.equal(find(Pages.view("court", "verdict." .. v.id), t("cad.incident")).value, incident)
     end
     local legacy = saved()
+    local links = legacy.links
+    T.equal(#links, 38)
+    legacy.links = string.sub(links, 1, 9) .. "C" .. string.sub(links, 11)
+    T.equal(Docket.decode(legacy), nil)
+    legacy.links = "999999998" .. string.sub(links, 10)
+    T.equal(Docket.decode(legacy), nil)
+    legacy.links = string.sub(links, 1, 10) .. "999999998" .. string.sub(links, 20)
+    T.equal(Docket.decode(legacy), nil)
     legacy.links = nil
     local d = Docket.decode(legacy)
     T.equal(d.verdicts[1].profile, nil)
@@ -393,12 +401,42 @@ T.test("office: a rejected booking does not hide a filed ticket or cause another
     T.equal(#Office.open(), 1); T.equal(#told, 1)
 end)
 
+T.test("office: a reload after closing the contact keeps both filings and no live methods", function()
+    T.wait(0)
+    fresh()
+    local id = stop("Last button", {}, {}, "observation")
+    local c = { stop = "s-000000090", person = id, name = "Last button", profile = "sandbox",
+        citations = { { id = SPEEDING, fine = 120 } }, charges = { RECKLESS }, proof = { [SPEEDING] = { "measurement" } },
+        checks = { case = { findings = function() return {} end } } }
+    Events.emit("case.closed", c)
+    local kept = Office.keep()
+    T.equal(#kept, 1); T.equal(kept[1].checks, nil)
+    Office.stop("reload")
+    Office.restore(kept)
+    T.equal(#Office.keep(), 1)
+    Office.restore(Office.keep()) -- another reload before the first tick
+    restart()
+    T.equal(#Office.open(), 2)
+    T.equal(#Office.keep(), 0)
+    for _, row in Office.open() do
+        if row.view.source == "citation" then T.equal(row.view.charges[1].score, 7) end
+        T.equal(Office.incident(row.view.id), c.stop)
+    end
+    T.wait(0)
+    Office.restore(kept)
+    restart()
+    T.equal(#Office.open(), 2)
+    Office.restore({ { stop = "bad", person = id, name = "Broken" } })
+    restart()
+    T.equal(#Office.open(), 2)
+end)
+
 T.test("office: old saves load and a failed contact close sends nothing to court", function()
     T.wait(0)
     fresh()
     stop("Before upgrade", { SPEEDING }, {}, "measurement")
     local previous = saved()
-    previous.waiting, previous.last_stop = nil, nil
+    previous.waiting, previous.last_stop, previous.links = nil, nil, nil
     Store.set("lfr.court", previous)
     restart()
     T.equal(#Office.open(), 1)
@@ -436,6 +474,12 @@ T.test("office: the file stays small, also when the court is full", function()
     count(saved())
     T.truthy(bytes < 16000, tostring(bytes)); T.truthy(values < 1024)
     T.truthy(Store.flush())
+    T.wait(0)
+    restart()
+    T.wait(0)
+    T.equal(#Office.open(), 40)
+    T.equal(#saved().waiting, 4)
+    for _, row in Office.open() do T.truthy(Office.incident(row.view.id)) end
 end)
 
 T.test("pages: open cases with their evidence, verdicts with all that came of them, and the file of the person", function()

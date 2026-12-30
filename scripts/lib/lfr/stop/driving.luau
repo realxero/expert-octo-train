@@ -51,6 +51,7 @@ export type Taken = {
     total: number, -- since it was taken
     steered: boolean, -- the driver took the order to drive to the side
     braked: boolean,
+    halted: boolean?, -- LFR sent a halt command on this car
     timer: number,
     waits: boolean, -- the driver was told to do nothing
     wheel: Wheel?,
@@ -173,7 +174,7 @@ function Driving.flee(t: Taken, me: string, mps: number): boolean
     wake(t)
     t.pull, t.seek, t.braked = nil, nil, false
     Driving.handbrake(t.car, false)
-    Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
+    if Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car) then t.halted = false end
     Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
     obey(t.driver, true)
     local mine = Native.vehicle(me)
@@ -185,14 +186,27 @@ function Driving.flee(t: Taken, me: string, mps: number): boolean
         ESCAPE_STYLE, -1.0, -1.0, true))
 end
 
+local function halt(t: Taken, distance: number)
+    if Native.call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", t.car, distance, 5, false, false) then
+        t.halted = true
+    end
+end
+
+-- Releasing the handbrake alone does not withdraw a separate order to stop.
+local function clear_halt(t: Taken)
+    if t.halted and Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car) then
+        t.halted = false
+    end
+end
+
 -- Brakes from whatever speed, within a length that fits it.
 function Driving.halt(t: Taken)
-    Native.call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", t.car, math.clamp(Driving.speed(t.car) * 1.6, 5, 45), 5, false, false)
+    halt(t, math.clamp(Driving.speed(t.car) * 1.6, 5, 45))
 end
 
 local function brake(t: Taken)
     t.braked, t.timer = true, 0
-    Native.call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", t.car, 10.0, 5, false, false)
+    halt(t, 10.0)
     Driving.handbrake(t.car, true)
 end
 
@@ -366,6 +380,7 @@ function Driving.pull_over(t: Taken, dt: number): string?
             if miss >= 0 then "left" else "right", t.total, if t.again then ", second try" else ""))
         if t.steered and miss > MISS_M and not t.stay and not t.again and t.timer < LATE_S then
             t.again = true
+            clear_halt(t)
             Driving.handbrake(t.car, false)
             if steer(t, AGAIN_M, true) then
                 return nil
@@ -409,6 +424,7 @@ local leaving: { { taken: Taken, wait: number, tries: number, walks: boolean, wa
 local WALK_S, SEATED_S = 15, 1
 
 local function drive_on(t: Taken)
+    clear_halt(t)
     obey(t.driver, false)
     Driving.handbrake(t.car, false)
     Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
@@ -419,6 +435,7 @@ end
 -- Both belong to the game again, now. Only what is still what we took is touched.
 function Driving.give_back(t: Taken)
     if car_ok(t) then
+        clear_halt(t)
         Driving.handbrake(t.car, false)
         Native.let_go(t.car)
     end
@@ -447,6 +464,7 @@ end
 function Driving.leave_car(t: Taken)
     Driving.window(t, false)
     if car_ok(t) then
+        clear_halt(t)
         Driving.handbrake(t.car, false)
         Native.let_go(t.car)
     end

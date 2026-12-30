@@ -192,6 +192,11 @@ function Voice.set_volume(percent: number)
     volume = percent
     Store.set(VOLUME, percent)
     if percent == 0 then
+        -- An interrupted line still needs its reading time, just like a line without audio.
+        local active = waiting[1]
+        if active ~= nil then
+            active.token.spoken = false
+        end
         hush()
     end
 end
@@ -211,7 +216,7 @@ function Voice.sample()
         return
     end
     next_sample = clock + SAMPLE_GAP_S
-    local e: any = { title = t("voice.sample"), body = t("call.dispatch", { line = t("lookup.say.sample") }) }
+    local e: any = { preview = true, title = t("voice.sample"), body = t("call.dispatch", { line = t("lookup.say.sample") }) }
     Events.emit("speech", e)
     sample = if e.voices ~= nil then e.voices[1] else nil
 end

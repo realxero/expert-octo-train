@@ -47,7 +47,7 @@ local vise_menu_at = -math.huge
 local draw_error: string? = nil
 
 -- What people say, the first one is on the screen. voice: from voice/voice, when somebody is heard saying it.
-type Line = { speaker: string, text: string, voice: { over: boolean, spoken: boolean }? }
+type Line = { speaker: string, text: string, preview: boolean, voice: { over: boolean, spoken: boolean }? }
 local lines: { Line } = {}
 local line_left = 0.0
 
@@ -286,13 +286,20 @@ function Panel.start()
         if not now.subtitles then
             return
         end
+        -- A voice test has the HUD to itself or gives way immediately, even while its audio is loading.
+        local first = lines[1]
+        if first ~= nil and first.preview then
+            table.clear(lines)
+        elseif first ~= nil and e.preview then
+            return
+        end
         for i, part in string.split(e.body, "\n") do
             if #lines < MAX_LINES then
                 local who, said = string.match(part, "^([^:]+): (.+)$")
                 local text = said or part
                 -- the driver goes by the name on the licence once you have seen it, which is the title
                 local driver = who == nil or who .. ": " == t("talk.driver", { line = "" })
-                table.insert(lines, { speaker = if driver then e.title else who :: string, text = text,
+                table.insert(lines, { speaker = if driver then e.title else who :: string, text = text, preview = e.preview == true,
                     voice = if e.voices ~= nil then e.voices[i] else nil })
                 if #lines == 1 then
                     line_left = math.max(LINE_MIN_S, #text * LINE_CHAR_S)

@@ -698,8 +698,8 @@
       "title": "The Mango Audit",
       "priority": "low",
       "location_type": "residential",
-      "dispatch_line": "Caller reports a customer and staff arguing at a food stand.",
-      "setup": "A homeowner with a small fruit stand and a customer disagree about a bag of mangoes. Establish payment and intent.",
+      "dispatch_line": "Caller reports six missing mangoes. Stand by for a description of all six.",
+      "setup": "A customer left a front yard stand with six mangoes. The vendor can describe every one, right down to the one shaped like a duck.",
       "people_involved": [
         {
           "id": "customer",
@@ -715,7 +715,7 @@
       "outcomes": [
         {
           "id": "lfr.callout.fruit_stand.outcome.01",
-          "description": "The vendor received payment but forgot to record it.",
+          "description": "The vendor finds the customer's twelve dollars under the scale.",
           "record_updates": [
             {
               "person_id": "customer",
@@ -728,7 +728,7 @@
         },
         {
           "id": "lfr.callout.fruit_stand.outcome.02",
-          "description": "The customer knowingly took the vendor's fruit worth twelve dollars without permission to keep it.",
+          "description": "The customer ignored the vendor's demand for payment and took all twelve dollars' worth of mangoes to make drinks.",
           "record_updates": [
             {
               "person_id": "customer",
@@ -748,8 +748,8 @@
       "title": "The Tile Critic",
       "priority": "low",
       "location_type": "clothing_store",
-      "dispatch_line": "Store staff report a customer arguing over store decor.",
-      "setup": "A shopper and a store manager discuss damage to the store's painted sign. Establish intent and repair cost.",
+      "dispatch_line": "Store reports a missing beak. The flamingo is on a tile.",
+      "setup": "The flamingo on a hand-painted tile outside a clothing store has lost its beak. A shopper has pink paint under one thumbnail.",
       "people_involved": [
         {
           "id": "shopper",
@@ -765,7 +765,7 @@
       "outcomes": [
         {
           "id": "lfr.callout.tile_critic.outcome.01",
-          "description": "The manager authorized the shopper to remove paint from the sign.",
+          "description": "The manager asked the shopper to scrape off a bad touch-up so the flamingo could get a new beak.",
           "record_updates": [
             {
               "person_id": "shopper",
@@ -778,7 +778,7 @@
         },
         {
           "id": "lfr.callout.tile_critic.outcome.02",
-          "description": "The shopper deliberately scraped off the store's paint out of spite, causing forty dollars in damage.",
+          "description": "After a coupon was refused, the shopper scraped the beak off the store's flamingo tile in retaliation. Repainting costs forty dollars.",
           "record_updates": [
             {
               "person_id": "shopper",
@@ -798,8 +798,8 @@
       "title": "The Patio Clubhouse",
       "priority": "low",
       "location_type": "bar",
-      "dispatch_line": "Bar staff request assistance with a customer at the bar.",
-      "setup": "A bar manager and a customer disagree over whether the customer may remain on the private patio.",
+      "dispatch_line": "Bar staff report a one-person club on the patio. The bar is closed.",
+      "setup": "The bar has closed. A customer waiting for a ride has declared the patio a private club with a membership of one.",
       "people_involved": [
         {
           "id": "customer",
@@ -815,7 +815,7 @@
       "outcomes": [
         {
           "id": "lfr.callout.patio_clubhouse.outcome.01",
-          "description": "The manager allowed the customer to wait outside after closing.",
+          "description": "The manager let the customer wait on the patio for a ride after closing.",
           "record_updates": [
             {
               "person_id": "customer",
@@ -828,7 +828,7 @@
         },
         {
           "id": "lfr.callout.patio_clubhouse.outcome.02",
-          "description": "The customer knowingly remains on private bar property after the authorized manager clearly withdrew permission.",
+          "description": "The customer heard the manager order them off the bar's patio and past the rope to the sidewalk, but stayed inside.",
           "record_updates": [
             {
               "person_id": "customer",
@@ -848,8 +848,8 @@
       "title": "Chair of the Year",
       "priority": "low",
       "location_type": "beach_parking",
-      "dispatch_line": "Caller reports a disputed return near the beach parking lot.",
-      "setup": "A rental vendor and a beachgoer dispute a chair that has already been returned to the vendor.",
+      "dispatch_line": "Two people at the beach arguing over Earl. Earl is a chair.",
+      "setup": "A beachgoer brought a folding chair back to a rental stand after the vendor called out. The chair still says RENTAL. The beachgoer calls it Earl.",
       "people_involved": [
         {
           "id": "beachgoer",
@@ -865,7 +865,7 @@
       "outcomes": [
         {
           "id": "lfr.callout.chair_holiday.outcome.01",
-          "description": "The vendor sold the chair to the beachgoer before the mix-up.",
+          "description": "The vendor sold the chair for twenty dollars and forgot to take off the rental tag.",
           "record_updates": [
             {
               "person_id": "beachgoer",
@@ -878,7 +878,7 @@
         },
         {
           "id": "lfr.callout.chair_holiday.outcome.02",
-          "description": "The beachgoer knowingly took the vendor's twenty dollar chair without permission, intending to keep it.",
+          "description": "The beachgoer took the vendor's twenty-dollar chair to bolt down at home after the vendor said no. The chair was returned.",
           "record_updates": [
             {
               "person_id": "beachgoer",
@@ -898,8 +898,8 @@
       "title": "The Lizard Tour",
       "priority": "low",
       "location_type": "residential",
-      "dispatch_line": "Caller reports neighbors arguing at a house.",
-      "setup": "A homeowner and a neighbor disagree over permission to remain in the private front yard.",
+      "dispatch_line": "Neighbors arguing over a lizard count. Is that seven or is that four again?",
+      "setup": "A neighbor is counting lizards inside a fenced front yard. Number seven looks a lot like number four.",
       "people_involved": [
         {
           "id": "neighbor",
@@ -915,7 +915,7 @@
       "outcomes": [
         {
           "id": "lfr.callout.lizard_tour.outcome.01",
-          "description": "The homeowner invited the neighbor into the yard to look for lizards.",
+          "description": "The owner invited the neighbor into the yard for a lizard count.",
           "record_updates": [
             {
               "person_id": "neighbor",
@@ -928,7 +928,7 @@
         },
         {
           "id": "lfr.callout.lizard_tour.outcome.02",
-          "description": "The neighbor knowingly remains within the private yard after the owner explicitly told them to leave.",
+          "description": "The neighbor heard the owner tell them to leave the fenced yard and stayed inside to finish counting.",
           "record_updates": [
             {
               "person_id": "neighbor",
@@ -948,8 +948,8 @@
       "title": "One Star Squeegee",
       "priority": "low",
       "location_type": "gas_station",
-      "dispatch_line": "Station staff report a customer arguing with a clerk.",
-      "setup": "A clerk and a customer discuss a broken window cleaner. Establish whether it broke accidentally or deliberately.",
+      "dispatch_line": "Dispute at a gas station. One squeegee, two pieces, one star.",
+      "setup": "A customer gave the station one star and brought the clerk both halves of a squeegee.",
       "people_involved": [
         {
           "id": "customer",
@@ -965,7 +965,7 @@
       "outcomes": [
         {
           "id": "lfr.callout.squeegee_review.outcome.01",
-          "description": "The station's window cleaner broke from ordinary use.",
+          "description": "A cracked handle broke during a normal wipe. The customer gave the station one star for the equipment.",
           "record_updates": [
             {
               "person_id": "customer",
@@ -978,7 +978,7 @@
         },
         {
           "id": "lfr.callout.squeegee_review.outcome.02",
-          "description": "The customer intentionally snapped the station's window cleaner out of spite, costing eighteen dollars to replace.",
+          "description": "The customer snapped the station's squeegee over a knee to get even for a refused refill. A new one costs eighteen dollars.",
           "record_updates": [
             {
               "person_id": "customer",
@@ -998,8 +998,8 @@
       "title": "The Human Turnstile",
       "priority": "low",
       "location_type": "bar",
-      "dispatch_line": "Bar staff report a person at the entry and request assistance.",
-      "setup": "A patron and bar staff discuss a one-person door policy. Establish whether access was actually obstructed.",
+      "dispatch_line": "Bar staff report a disputed cover charge. One laugh.",
+      "setup": "A patron is collecting laughs at the bar door. How far can you get with a straight face?",
       "people_involved": [
         {
           "id": "patron",
@@ -1015,7 +1015,7 @@
       "outcomes": [
         {
           "id": "lfr.callout.human_turnstile.outcome.01",
-          "description": "The patron offered jokes while standing clear of the entrance.",
+          "description": "The patron told jokes beside the door. Everyone was free to walk past.",
           "record_updates": [
             {
               "person_id": "patron",
@@ -1028,7 +1028,7 @@
         },
         {
           "id": "lfr.callout.human_turnstile.outcome.02",
-          "description": "The patron deliberately obstructed patrons entering and leaving a busy bar, physically blocking access and disrupting customers.",
+          "description": "The patron kept stepping in people's way at the only door, leaving customers stuck inside and outside the busy bar.",
           "record_updates": [
             {
               "person_id": "patron",
@@ -1048,8 +1048,8 @@
       "title": "The Button Tax",
       "priority": "low",
       "location_type": "clothing_store",
-      "dispatch_line": "A clerk requests assistance with a customer at a store.",
-      "setup": "A clerk and a shopper discuss buttons removed from a display garment. Establish permission, intent and cost.",
+      "dispatch_line": "Store reports a shirt missing six buttons. All six are with the customer.",
+      "setup": "A shopper has six pink buttons from a flamingo shirt. The shirt is still on the rack.",
       "people_involved": [
         {
           "id": "shopper",
@@ -1065,7 +1065,7 @@
       "outcomes": [
         {
           "id": "lfr.callout.button_tax.outcome.01",
-          "description": "The clerk authorized removing loose buttons from a damaged garment.",
+          "description": "The clerk asked the shopper to collect six loose buttons for a repair.",
           "record_updates": [
             {
               "person_id": "shopper",
@@ -1078,7 +1078,7 @@
         },
         {
           "id": "lfr.callout.button_tax.outcome.02",
-          "description": "The shopper deliberately tore buttons from the store's garment out of spite, causing fifteen dollars in repair costs.",
+          "description": "The shopper ripped six buttons off the store's shirt in retaliation for a refused discount. Repairs cost fifteen dollars.",
           "record_updates": [
             {
               "person_id": "shopper",
@@ -1098,8 +1098,8 @@
       "title": "The Lunch VIP",
       "priority": "low",
       "location_type": "gas_station",
-      "dispatch_line": "Caller reports a driver and another person arguing over parking at a gas station.",
-      "setup": "A driver and a station attendant discuss where the driver parked earlier outside the station. The driver is on foot now.",
+      "dispatch_line": "Parking dispute at a gas station. Driver calls it the sandwich lane.",
+      "setup": "The driver is on foot now. A station attendant remembers where the car was parked while the driver waited for a pressed Cuban.",
       "people_involved": [
         {
           "id": "driver",
@@ -1115,7 +1115,7 @@
       "outcomes": [
         {
           "id": "lfr.callout.vip_lunch.outcome.01",
-          "description": "The driver parked in a marked permitted space, not a prohibited fire lane.",
+          "description": "The driver parked in a marked space by the sandwich sign, beyond the fire lane.",
           "record_updates": [
             {
               "person_id": "driver",
@@ -1128,7 +1128,7 @@
         },
         {
           "id": "lfr.callout.vip_lunch.outcome.02",
-          "description": "The driver parked in a clearly marked no parking fire lane and left the vehicle unattended.",
+          "description": "The driver left the car unattended in a signed no-parking fire lane to wait for a sandwich.",
           "record_updates": [
             {
               "person_id": "driver",
@@ -1148,8 +1148,8 @@
       "title": "The Sand Tax",
       "priority": "low",
       "location_type": "beach_parking",
-      "dispatch_line": "Caller reports a visitor and another person arguing at the beach.",
-      "setup": "A beachgoer and another visitor discuss a damaged bucket used for making sand castles.",
+      "dispatch_line": "Dispute over a sandcastle at the beach. One bucket down.",
+      "setup": "A sandcastle builder and a beachgoer are arguing over a broken bucket. The castle has a swim-up bar and one very bad review.",
       "people_involved": [
         {
           "id": "visitor",
@@ -1165,7 +1165,7 @@
       "outcomes": [
         {
           "id": "lfr.callout.sandcastle_charge.outcome.01",
-          "description": "The bucket cracked by accident while the visitor was allowed to use it.",
+          "description": "The owner lent the visitor a bucket. Its cracked handle gave way under wet sand and the bucket split when it fell.",
           "record_updates": [
             {
               "person_id": "visitor",
@@ -1178,7 +1178,7 @@
         },
         {
           "id": "lfr.callout.sandcastle_charge.outcome.02",
-          "description": "The visitor deliberately crushed the beachgoer's bucket out of spite, causing ten dollars in damage.",
+          "description": "The visitor stomped the beachgoer's bucket flat in retaliation for a joke about the castle. A new bucket costs ten dollars.",
           "record_updates": [
             {
               "person_id": "visitor",

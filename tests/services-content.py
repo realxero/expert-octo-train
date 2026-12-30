@@ -14,7 +14,7 @@ export type Service = {label: string, priority: number, vehicles: number, people
 export type Line = {id: string, service: string, situation: string, text_en: string}
 export type Data = {
     schema_version: number, limits: {[string]: number}, timeouts: {[string]: number},
-    road: {[string]: number}, services: {[string]: Service}, lines: {Line},
+    road: {[string]: number}, services: {[string]: Service}, lines: {Line}, messages: {[string]: string},
 }
 local data: Data = {
 """
@@ -34,6 +34,14 @@ def lua(v):
 
 def validate(d):
     assert d["schema_version"] == 1
+    assert set(d["messages"]) == {
+        "wait_vehicle_care", "wait_vehicle_fire", "wait_scene_fire", "wait_medical", "wait_fire",
+        "wait_person", "wait_capacity", "strip_hit", "air_fuel", "air_sighting", "air_lost", "air_clear",
+        "suggest_fire", "suggest_ems", "suggest_coroner", "suggest_tow", "suggest_helicopter",
+        "suggest_supervisor", "suggest_police", "suggest_k9", "suggest_road",
+    }
+    assert all(re.fullmatch(r"[A-Z][ -~]{1,158}[.!?]", t) and not any(c in t for c in ":{}")
+               for t in d["messages"].values())
     assert set(d["services"]) == SERVICES
     assert set(d["timeouts"]) == {"requested", "en_route", "on_scene", "working",
                                  "done", "leaving", "setting_up", "ready", "passed"}

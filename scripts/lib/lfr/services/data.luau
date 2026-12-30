@@ -4,7 +4,7 @@ export type Service = {label: string, priority: number, vehicles: number, people
 export type Line = {id: string, service: string, situation: string, text_en: string}
 export type Data = {
     schema_version: number, limits: {[string]: number}, timeouts: {[string]: number},
-    road: {[string]: number}, services: {[string]: Service}, lines: {Line},
+    road: {[string]: number}, services: {[string]: Service}, lines: {Line}, messages: {[string]: string},
 }
 local data: Data = {
     ["schema_version"] = 1,
@@ -324,5 +324,6 @@ local data: Data = {
         {["id"]="lfr.services.spike_strip.crew.2",["service"]="spike_strip",["situation"]="crew",["text_en"]="We'll clear the equipment before other units arrive."},
         {["id"]="lfr.services.spike_strip.crew.3",["service"]="spike_strip",["situation"]="crew",["text_en"]="We'll abandon the setup if conditions change."},
     },
+    ["messages"] = {["wait_vehicle_care"]="Waiting for the rescue and medical crews to clear the vehicle.",["wait_vehicle_fire"]="Waiting for fire rescue to make the vehicle safe.",["wait_scene_fire"]="Waiting for fire rescue to make the scene safe.",["wait_medical"]="Waiting for medical assistance to finish.",["wait_fire"]="Waiting for fire rescue to finish.",["wait_person"]="Waiting for the person to be cared for.",["wait_capacity"]="Waiting for an available service slot.",["strip_hit"]="The wanted vehicle may be losing tire pressure.",["air_fuel"]="Air crew is leaving to refuel.",["air_sighting"]="Air crew has a sighting.",["air_lost"]="Air crew has lost visual contact.",["air_clear"]="Air crew has checked the assigned area.",["suggest_fire"]="A hazard needs fire rescue.",["suggest_ems"]="Someone needs medical care.",["suggest_coroner"]="A confirmed death needs transport.",["suggest_tow"]="A released vehicle can be recovered.",["suggest_helicopter"]="Air support could observe the chase or search area.",["suggest_supervisor"]="A serious scene needs coordination.",["suggest_police"]="More patrol officers can assist.",["suggest_k9"]="A canine team can help with the search.",["suggest_road"]="A suitable location is available."},
 }
 return data

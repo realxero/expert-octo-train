@@ -174,6 +174,19 @@ T.test("timeouts on every nonterminal stage and exactly three arrival attempts",
     end
 end)
 
+T.test("repeat for a removed target during departure returns the existing ID", function()
+    local e, s = engine({now = 0}), fixture("tow")
+    local id = ask(e, "tow", s)
+    reach(e, id, s, "working")
+    s.vehicles = {}
+    report(e, id, "work_finished", s, "tow-car")
+    e.tick(s)
+    local repeatId, _, actions = e.request("tow", s)
+    T.equal(repeatId, id); T.equal(#actions, 0)
+    report(e, id, "gone", s)
+    T.equal(#e.list(), 0)
+end)
+
 T.test("blocked retry cleans old attempt, rejects duplicate and late reports", function()
     local time, s = {now = 0}, fixture("tow")
     local e = engine(time)
@@ -461,6 +474,7 @@ T.test("suggest is nonmutating; inputs and malformed updates fail closed", funct
     local suggestions = e.suggest(s)
     T.truthy(#suggestions <= 2 and #suggestions > 0)
     T.equal(suggestions[1].service, "fire")
+    T.equal(suggestions[2].service, "ems")
     T.equal(#e.list(), 0)
     s = fixture("tow")
     local id = ask(e, "tow", s)

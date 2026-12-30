@@ -75,9 +75,13 @@ end
 
 -- Return an immediate refusal, or a dependency that may become clear later.
 -- Only the host can confirm a death or release evidence. Never infer either.
+local function waterBlocked(service: string, s: Scene): boolean
+    return s.water and service ~= "helicopter"
+end
+
 local function eligibility(service: string, target: Target, s: Scene): (string?, string?)
     if not s.on_duty or not s.alive or s.far then return "not_available", nil end
-    if s.water and service ~= "helicopter" then return "water_scene", nil end
+    if waterBlocked(service, s) then return "water_scene", nil end
     if roadServices[service] then return Road.allowed(service, s.chase, s.road, s.water, rules), nil end
     if service == "helicopter" then
         local c = s.chase
@@ -94,11 +98,11 @@ local function eligibility(service: string, target: Target, s: Scene): (string?,
                 if p.dead or p.hurt or p.trapped then waiting = true else return "occupied_vehicle", nil end
             end
         end
-        if waiting then return nil, "Waiting for the rescue and medical crews to clear the vehicle." end
+        if waiting then return nil, Data.messages.wait_vehicle_care end
         if v.occupants > 0 then return "occupied_vehicle", nil end
-        if v.unsafe then return nil, "Waiting for fire rescue to make the vehicle safe." end
+        if v.unsafe then return nil, Data.messages.wait_vehicle_fire end
         for _, f in s.fires do
-            if f.vehicle_id == v.id then return nil, "Waiting for fire rescue to make the vehicle safe." end
+            if f.vehicle_id == v.id then return nil, Data.messages.wait_vehicle_fire end
         end
     elseif service == "ems" or service == "coroner" then
         local p = Scene.person(s, target.id)
@@ -106,10 +110,10 @@ local function eligibility(service: string, target: Target, s: Scene): (string?,
         if service == "ems" then
             if p.dead or not p.hurt then return "not_hurt", nil end
         elseif not p.dead or not p.death_confirmed then return "death_not_confirmed", nil end
-        if #s.fires > 0 or p.trapped then return nil, "Waiting for fire rescue to make the scene safe." end
+        if #s.fires > 0 or p.trapped then return nil, Data.messages.wait_scene_fire end
         if service == "coroner" then
             for _, other in s.people do
-                if other.hurt and not other.dead then return nil, "Waiting for medical assistance to finish." end
+                if other.hurt and not other.dead then return nil, Data.messages.wait_medical end
             end
         end
     elseif service == "fire" then
@@ -131,6 +135,17 @@ local function eligibility(service: string, target: Target, s: Scene): (string?,
         end
     end
     return nil, nil
+end
+
+local function sameTarget(r: Request, s: Scene): boolean
+    local kind = r.target_kind
+    if kind == "scene" then return true end
+    if kind == "chase" then
+        local c = s.chase
+        return c ~= nil and c.id == r.chase_id and c.vehicle_id == r.target_id
+    end
+    if kind == "area" then return s.search_id == r.target_id end
+    return s.target_id == nil or s.target_id == r.target_id
 end
 
 function Services.new(clock: () -> number, random: () -> number): Engine
@@ -295,7 +310,7 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         local a = emit(out, r, "result")
         a.result = what
         if r.service == "spike_strip" and what == "hit" then
-            say(out, r, "finished", "The wanted vehicle may be losing tire pressure.")
+            say(out, r, "finished", Data.messages.strip_hit)
         end
     end
     local function checkRoad(out: {Action}, r: Request, s: Scene): boolean
@@ -339,14 +354,14 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         if r.service == "ems" or r.service == "coroner" then
             for _, other in requests do
                 if other ~= r and other.scene_id == s.id and other.service == "fire" and other.stage ~= "done" and other.stage ~= "leaving" then
-                    return "Waiting for fire rescue to finish."
+                    return Data.messages.wait_fire
                 end
             end
         end
         if r.service == "coroner" then
             for _, other in requests do
                 if other.service == "ems" and other.stage ~= "done" and other.stage ~= "leaving" then
-                    return "Waiting for medical assistance to finish."
+                    return Data.messages.wait_medical
                 end
             end
         elseif r.service == "tow" then
@@ -354,7 +369,7 @@ function Services.new(clock: () -> number, random: () -> number): Engine
                 if other.service == "ems" or other.service == "coroner" then
                     local p = Scene.person(s, other.target_id)
                     if p ~= nil and p.vehicle_id == r.target_id and other.stage ~= "done" and other.stage ~= "leaving" then
-                        return "Waiting for the person to be cared for."
+                        return Data.messages.wait_person
                     end
                 end
             end
@@ -392,7 +407,10 @@ function Services.new(clock: () -> number, random: () -> number): Engine
     local function step(out: {Action}, r: Request, s: Scene)
         if not safety(out, r, s) then return end
         if r.fuel ~= nil and now >= r.fuel then
-            if r.stage ~= "done" and r.stage ~= "leaving" then finish(out, r) end
+            if r.stage ~= "done" and r.stage ~= "leaving" then
+                advance(out, r, "done", nil)
+                say(out, r, "finished", Data.messages.air_fuel)
+            end
         end
         if r.queued then
             if now >= r.deadline then retire(out, r, "failed", "queue_timeout") end
@@ -406,7 +424,8 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         end
         if r.service == "police" and pollBackup(out, r, s) then return end
         if r.stage == "on_scene" then
-            if roadServices[r.service] then advance(out, r, "setting_up", "set_up")
+            if roadServices[r.service] then
+                advance(out, r, "setting_up", "set_up"); say(out, r, "crew")
             elseif r.service == "police" then advance(out, r, "working", nil)
             else advance(out, r, "working", "work_on"); say(out, r, "crew") end
         elseif r.stage == "passed" then finish(out, r)
@@ -459,14 +478,16 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         for _, r in table.clone(requests) do
             if r.scene_id ~= s.id then retire(out, r, "cancelled", "scene_changed") end
         end
-        local target, why = findTarget(service, s)
-        if target == nil then return nil, why, out end
+        -- An explicit repeat must still find its live request even after
+        -- work changed or removed the target (e.g. during departure).
         for _, r in requests do
             if r.service == service then
-                if r.target_id == target.id and r.target_kind == target.kind then return r.id, nil, out end
+                if sameTarget(r, s) then return r.id, nil, out end
                 return nil, "service_busy", out
             end
         end
+        local target, why = findTarget(service, s)
+        if target == nil then return nil, why, out end
         local reason, wait = eligibility(service, target, s)
         if reason ~= nil then return nil, reason, out end
         if clash(service) then return nil, "road_service_busy", out end
@@ -489,7 +510,7 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         table.insert(requests, r)
         say(out, r, "request")
         if admit then deploy(out, r, s)
-        else say(out, r, "delayed", wait or "Waiting for an available service slot.") end
+        else say(out, r, "delayed", wait or Data.messages.wait_capacity) end
         return r.id, nil, out
     end
     local function report(id: string, what: string, token: number, s: Scene, observed: string?): (boolean, string?, {Action})
@@ -506,7 +527,7 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         local completing = (what == "work_finished" or emsOutcome) and r.stage == "working" and r.service ~= "police"
         if completing then
             if observed ~= r.target_id then return false, "wrong_target", out end
-            if s.water and r.service ~= "helicopter" then
+            if waterBlocked(r.service, s) then
                 retire(out, r, "cancelled", "water_scene"); return false, "unsafe_scene", out
             end
             if r.service == "tow" and Scene.vehicle(s, r.target_id) ~= nil then
@@ -553,8 +574,8 @@ function Services.new(clock: () -> number, random: () -> number): Engine
             if observed ~= r.target_id or (what == "area_clear" and r.target_kind ~= "area") then return false, "wrong_target", out end
             r.token += 1 -- do not extend the fuel or work deadline
             local a = emit(out, r, "result"); a.result = what
-            say(out, r, "crew", if what == "sighting" then "Air crew has a sighting."
-                elseif what == "lost_visual" then "Air crew has lost visual contact." else "Air crew has checked the assigned area.")
+            say(out, r, "crew", if what == "sighting" then Data.messages.air_sighting
+                elseif what == "lost_visual" then Data.messages.air_lost else Data.messages.air_clear)
         elseif what == "gone" and r.stage == "leaving" then retire(out, r, "gone", nil)
         else return false, "wrong_stage", out end
         return true, nil, out
@@ -586,11 +607,11 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         if not Scene.valid(s, limits.max_scene_items) or not s.on_duty or not s.alive or s.far then return out end
         local scoped = table.clone(s)
         scoped.target_id = nil
-        local reasons: {[string]: string} = {fire = "A hazard needs fire rescue.", ems = "Someone needs medical care.",
-            coroner = "A confirmed death needs transport.", tow = "A released vehicle can be recovered.",
-            helicopter = "Air support could observe the chase or search area.", supervisor = "A serious scene needs coordination.",
-            police = "More patrol officers can assist.", k9 = "A canine team can help with the search.",
-            roadblock = "A suitable location is available.", spike_strip = "A suitable location is available."}
+        local reasons: {[string]: string} = {fire = Data.messages.suggest_fire, ems = Data.messages.suggest_ems,
+            coroner = Data.messages.suggest_coroner, tow = Data.messages.suggest_tow,
+            helicopter = Data.messages.suggest_helicopter, supervisor = Data.messages.suggest_supervisor,
+            police = Data.messages.suggest_police, k9 = Data.messages.suggest_k9,
+            roadblock = Data.messages.suggest_road, spike_strip = Data.messages.suggest_road}
         for _, service in {"fire", "ems", "coroner", "helicopter", "supervisor", "tow", "police", "k9", "roadblock", "spike_strip"} do
             local target = findTarget(service, scoped)
             if service == "k9" and s.target_id ~= nil then
@@ -604,10 +625,11 @@ function Services.new(clock: () -> number, random: () -> number): Engine
                 local why, wait = eligibility(service, target, scoped)
                 local c = scoped.chase
                 local roadOK = not roadServices[service] or (now >= cooldown and c ~= nil and Road.pick(service, c, rules, nil) ~= nil)
-                if why == nil and wait == nil and roadOK and (service ~= "police" or scoped.backup_units < (if scoped.serious or c ~= nil then 2 else 1))
+                if why == nil and (wait == nil or queuedServices[service]) and roadOK and (service ~= "police" or scoped.backup_units < (if scoped.serious or c ~= nil then 2 else 1))
                     and (service ~= "k9" or target.kind == "person" or s.target_id == target.id)
                     and (service ~= "police" or s.serious or c ~= nil or #s.fires > 0) then
-                    table.insert(out, {service = service, target_id = target.id, reason = reasons[service]})
+                    local suggestion: Suggestion = {service = service :: string, target_id = target.id, reason = wait or reasons[service]}
+                    table.insert(out, suggestion)
                     if #out >= 2 then break end
                 end
             end

@@ -64,6 +64,7 @@ type Now = {
     marker: number?,
     route: boolean,
     shots: boolean, -- they run from you
+    fits: boolean?, -- did you decide what fits, see core/events
     prompt: Prompt.Prompt,
     check: number,
     away: number,
@@ -250,7 +251,7 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
             return
         end
         local place = list[math.random(math.min(CLOSEST, #list))]
-        local n: Now = { token = e.token, call = call, place = place, case = nil, group = nil, things = nil, staged = false, marker = nil, route = false, shots = false,
+        local n: Now = { token = e.token, call = call, place = place, case = nil, group = nil, things = nil, staged = false, marker = nil, route = false, shots = false, fits = nil,
             prompt = Prompt.new(), check = 0, away = 0, sure = 0 }
         now, last = n, call.id
         set_stage(n, "offered")
@@ -283,6 +284,8 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
         tell("call.on_scene", nil, true)
     else -- it is over
         clean_up()
+        Events.emit("call.over", { id = n.call.id, fits = n.fits, result = if e.state == "resolved" or e.state == "declined" then e.state
+            elseif e.state == "expired" then "missed" elseif e.reason == "player_cancelled" and not n.shots then "abandoned" else "cancelled" })
         local id = if e.state == "resolved" or e.reason == nil then nil elseif n.shots then "call.shots" else ENDED[e.reason]
         if id ~= nil then
             tell(id)
@@ -333,6 +336,11 @@ local function settle(n: Now, decision: string)
         end
     end
     if event ~= nil then
+        if Interview.heard_all(case) or decision == "cite" then
+            n.fits = true -- whoever heard everybody may also let them go
+        elseif case.offense ~= nil then
+            n.fits = false -- sent home before the other side was heard
+        end
         on_event(d, event)
         local c = citations[1]
         local offense = if c ~= nil then Person.offense(c.id) else nil

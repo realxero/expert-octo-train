@@ -22,9 +22,16 @@
 --   speech              { title: string, body: string }: what somebody says, as it is.
 --                       voice/voice adds voices: { [number]: Spoken }, for each line of body that somebody is heard saying
 --   stop.stage          "pulling_over", "parked", "chase", "arrest", "transport" or nil: how far the traffic stop is
---   stop.ended          { warned: boolean, citations: { { id: string, fine: number } } }: you let a driver go
---   stop.booked         { charges: { string } }: the driver was arrested and is at the station
+--   stop.ended          { warned: boolean, citations: { { id: string, fine: number } }, reason: boolean, improper: boolean, arrested: { string }? }:
+--                       you let a driver go. reason: you knew of an offense. improper: you searched without a right to. arrested: they were
+--                       under arrest, for these charges
+--   stop.booked         { charges: { string }, improper: boolean }: the driver was arrested and is at the station
+--   chase.over          "caught", "surrendered", "lost" or "called_off"
 --   case.closed         CaseFile.Closed: citations or an arrest went on record and go to court
+--   call.over           { id: string, result: string, fits: boolean? }: a call ended "resolved", "missed", "cancelled", "declined" or
+--                       "abandoned". fits: did your decision fit what happened, nil = nobody can say
+--   court.filed         the id of a new case
+--   court.decided       Docket.Verdict
 --   call.request        the player asks dispatch for a call now
 --   backup.request      somebody wants another unit: the menu, the key or a chase
 --   backup.dismiss      all units can go

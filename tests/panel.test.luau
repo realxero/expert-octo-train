@@ -153,7 +153,7 @@ end)
 T.test("panel: the button that opened it does not move the marker, and works no key when it closes", function()
     fresh()
     T.pad_hold("RB") run(0.1) T.pad_hold("DPAD_DOWN") run(1)
-    T.truthy(menu_is_open() and sees("1 / 8"))
+    T.truthy(menu_is_open() and sees("1 / 9"))
     open() -- closed by key, while the pad button is still down
     T.truthy(Panel.has_buttons())
     T.pad_release("DPAD_DOWN") T.pad_release("RB") run(0.5)

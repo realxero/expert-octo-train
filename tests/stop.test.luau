@@ -409,7 +409,7 @@ T.test("stop: the car goes to the right, stands, stays there, and drives on afte
     T.equal(#spoken, 4)
     T.equal(list.rows[1].enabled, false); T.equal(list.rows[4].enabled, false)
     pick("Let the driver go")
-    T.equal(#ended, 1); T.equal(ended[1].warned, true)
+    T.equal(#ended, 1); T.equal(ended[1].warned, true); T.equal(ended[1].improper, false); T.equal(ended[1].arrested, nil)
     run(4); T.truthy(things[CAR].v > 2); clean()
 end)
 
@@ -445,7 +445,7 @@ T.test("stop: a citation for what was found, once, with its fine", function()
         pick("Back")
     end
     pick("Let the driver go")
-    T.equal(ended[1].citations[1].id, "lfr.offense.speeding")
+    T.equal(ended[1].citations[1].id, "lfr.offense.speeding"); T.equal(ended[1].reason, true)
     T.truthy(ended[1].citations[1].fine >= 75)
     run(4); clean()
 end)

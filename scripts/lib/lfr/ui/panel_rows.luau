@@ -10,6 +10,8 @@ local List = require("lfr/data/settings")
 local Keys = require("lfr/data/keys")
 local Arrow = require("lfr/duty/arrow")
 local Garage = require("lfr/duty/garage")
+local Career = require("lfr/career/office")
+local CareerData = require("lfr/career/data")
 local Siren = require("lfr/duty/siren")
 local Lookup = require("lfr/stop/lookup")
 local Menu = require("lfr/ui/kit/menu")
@@ -38,6 +40,7 @@ local Rows = {}
 local SIDES = { [0] = "arrow.off", "arrow.left", "arrow.right", "arrow.both" }
 local BACKUP: { [string]: string } = { requested = "backup.stage.requested", en_route = "backup.stage.en_route", on_scene = "backup.stage.on_scene" }
 local actions: { [string]: Action } = {}
+local updates: { [Menu.Page]: () -> () } = {} -- pages that say something new each time
 
 local function keys(id: string): { [string]: string }
     local key, pad = Keybinds.label(id, false), Keybinds.label(id, true)
@@ -164,9 +167,69 @@ local function fill_radio(page: Menu.Page)
     })
 end
 
+-- The career. Its rows are for reading, so their text is made again while you look at them.
+local function fill_career(page: Menu.Page, pages: Menu.Pages)
+    local function info(on: Menu.Page, id: string, label: string, help: string): Menu.Row
+        local r: Menu.Row = { id = id, kind = "info", label = label, help = help, value = "" }
+        table.insert(on.rows, r)
+        return r
+    end
+    local rank = info(page, "career_rank", t("panel.career.rank"), "")
+    local xp = info(page, "career_xp", t("panel.career.xp"), "")
+    local shift = info(page, "career_shift", t("panel.career.shift"), t("panel.career.shift.help"))
+    local report: Menu.Page = { title = t("panel.career.last"), rows = {} }
+    local awards: Menu.Page = { title = t("panel.career.awards"), rows = {} }
+    pages.career_last, pages.career_awards = report, awards
+    table.insert(page.rows, { id = "career_last", kind = "folder", page = "career_last", label = report.title, help = t("panel.career.last.help") })
+    local folder: Menu.Row = { id = "career_awards", kind = "folder", page = "career_awards", label = awards.title, help = t("panel.career.awards.help") }
+    table.insert(page.rows, folder)
+    setting(page, "career")
+    updates[page] = function()
+        local book, status = Career.book(), Career.status()
+        rank.value, rank.help = t("panel.career.loading"), t("panel.career.rank.help")
+        xp.value, xp.help, shift.value, folder.value = "", "", t("panel.career.shift.off"), nil
+        if book == nil then
+            if status == "unreadable" then
+                rank.value, rank.help = t("panel.career.unreadable"), t("panel.career.unreadable.help")
+            end
+            return
+        end
+        if book.title ~= nil then
+            rank.value = string.upper(book.title)
+            xp.value = if book.next_xp ~= nil then string.format("%d / %d", book.xp or 0, book.next_xp) else tostring(book.xp)
+            xp.help = if book.next_title ~= nil then t("panel.career.xp.help", { title = book.next_title }) else t("panel.career.xp.top")
+        else
+            rank.value, rank.help = t("panel.career.sandbox"), t("panel.career.sandbox.help")
+        end
+        if book.on then
+            shift.value = t("panel.career.shift.time", { minutes = math.floor(book.seconds / 60) })
+        end
+        folder.value = t("panel.career.awards.count", { count = book.count, all = #CareerData.commendations })
+    end
+    updates[report] = function()
+        table.clear(report.rows)
+        for i, line in Career.last() do
+            info(report, "career_line_" .. i, line, line)
+        end
+        if #report.rows == 0 then
+            info(report, "career_line_0", t("panel.career.last.none"), "")
+        end
+    end
+    for _, a in CareerData.commendations do
+        info(awards, a.id, a.title, a.text_en)
+    end
+    updates[awards] = function()
+        local book = Career.book()
+        for _, r in awards.rows do
+            r.value = if book ~= nil and book.awards[r.id] then t("panel.career.earned") else "--"
+        end
+    end
+end
+
 -- reset_hud: puts the parts of the HUD back where they were at first.
 function Rows.pages(reset_hud: () -> ()): Menu.Pages
     table.clear(actions)
+    table.clear(updates)
     local pages: Menu.Pages = {}
     local root: Menu.Page = { title = t("panel.root"), rows = {} }
     pages.root = root
@@ -198,12 +261,13 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
             act = function() Keybinds.next_key(id) end,
         })
     end
-    local elsewhere: { [string]: boolean } = { patrol_car = true, any_car = true, glow = true, callouts = true }
+    local elsewhere: { [string]: boolean } = { patrol_car = true, any_car = true, glow = true, callouts = true, career = true }
     for _, s in List do
         if not elsewhere[s.id] then
             setting(options, s.id)
         end
     end
+    fill_career(add("career_page", t("panel.career"), t("panel.career.help")), pages)
     -- the pages for the parts of the HUD come with the kit
     for id, page in KitPages.make() do
         if id == "hud" or string.sub(id, 1, 4) == "hud." then
@@ -216,6 +280,10 @@ end
 
 -- What is true now for the rows of one page, as the kit wants it.
 function Rows.values(page: Menu.Page, facts: Facts): Menu.Values
+    local update = updates[page]
+    if update ~= nil then
+        update()
+    end
     local values: Menu.Values = {}
     for _, r in page.rows do
         local action = actions[r.id]

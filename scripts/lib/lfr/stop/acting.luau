@@ -418,7 +418,8 @@ local function measure(s: Scene)
         Log.info(string.format("stop: scene %s, your hand is %.2f m from their head, %.2f m higher, you stand %.2f m apart", s.name,
             math.sqrt((u - x) ^ 2 + (v - y) ^ 2), z - w, (apart(s.me, s.driver))))
         if s.arm ~= nil and s.arm.off ~= nil then
-            Log.info(string.format("stop: scene %s, its end is %.2f m from their mouth", s.name, s.arm.off))
+            Log.info(string.format("stop: scene %s, its end is %.2f m from their mouth, before: %s", s.name, s.arm.off,
+                table.concat(s.arm.offs, " ")))
         end
     end
 end

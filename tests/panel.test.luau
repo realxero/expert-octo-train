@@ -308,15 +308,17 @@ T.test("panel: a dispatch reply remains readable on a menu and in the sample edi
     run(0.2)
     T.truthy(menu_is_open() and sees("Dispatch") and sees("Stand by for a plate return."))
     for _ = 1, 6 do key("DOWN") end
+    T.wait(0)
     key("RETURN") key("RETURN")
+    T.wait(0)
     T.truthy(sees("HUD PREVIEW  /  SAMPLE DATA") and sees("Stand by for a plate return."))
-    -- Sixty frames of the editor, with time for VISE to run between batches.
-    for _ = 1, 10 do run(0.3) vise.wait(0) end
+    for _ = 1, 3 do run(1) T.wait(0) end
     T.equal(sees("Stand by for a plate return."), false)
     open()
 end)
 
 T.test("panel: a part of the HUD that was moved is saved, and can be put back", function()
+    T.wait(0)
     fresh()
     open()
     for _ = 1, 6 do key("DOWN") end

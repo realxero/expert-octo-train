@@ -32,7 +32,8 @@ with tempfile.TemporaryDirectory() as directory:
     runner.write_text(f'package.path="{out.as_posix()}/?.lua;"..package.path\n' + """
 local passed,failed=0,0
 package.preload.vise_test=function()
-    return {test=function(name,fn)
+    return {wait=function() end, -- synchronous runner, no VISE tick scheduler
+    test=function(name,fn)
         local ok,err=pcall(fn)
         if ok then passed=passed+1;print("PASS "..name)
         else failed=failed+1;print("FAIL "..name..": "..tostring(err)) end

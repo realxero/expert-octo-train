@@ -17,9 +17,6 @@ local function fake(w, h)
 end
 
 local function open(w, h, pages)
-    -- VISE runs the whole file in one tick unless we yield between scenarios.
-    -- The standalone Lua preview runner has no tick scheduler.
-    if T.wait then T.wait(1) end
     local ui, calls = fake(w, h)
     local state = Kit.new(pages)
     Kit.resize(state, w, h)
@@ -341,6 +338,7 @@ T.test("kit: default unit and stop positions are clear of upper-left tip region 
 end)
 
 T.test("kit: unconnected actual buttons show unavailable, connected intent is returned",function()
+    T.wait(0)
     local state=open(1920,1080)
     move(state,5); Kit.input(state,"select",{})
     Kit.prepareMenu(state,{})
@@ -372,6 +370,7 @@ T.test("kit: input block drains through the first confirmed release tick",functi
 end)
 
 T.test("kit: scaled equipment stacks without clipping or moving a manual anchor", function()
+    T.wait(0)
     for _, size in ipairs({{1280,720}, {1280,1024}, {1440,1080}, {1920,1080}, {5120,1440}}) do
         local w, h = size[1], size[2]
         local config = Hud.defaults()
@@ -402,6 +401,7 @@ T.test("kit: scaled equipment stacks without clipping or moving a manual anchor"
 end)
 
 T.test("kit: the previous saved layout keeps its anchors and clears the taller radar",function()
+    T.wait(0)
     local config = Hud.defaults()
     local legacy = {unit=0.27, lights=0, direction=0.12, stop=0.39, radar=0.515}
     for id, y in pairs(legacy) do Hud.set(config,id,"y",y) end
@@ -420,6 +420,7 @@ T.test("kit: the previous saved layout keeps its anchors and clears the taller r
 end)
 
 T.test("kit: idle equipment expands on command and releases its space on foot", function()
+    T.wait(0)
     local s = Kit.new()
     Kit.resize(s,1920,1080)
     local snap = {visible=true, vehicle=true, lights="off", siren="off", direction="off", unit="VCPD 12",
@@ -447,6 +448,7 @@ T.test("kit: idle equipment expands on command and releases its space on foot", 
 end)
 
 T.test("kit: hidden parts never leak into a combined header or idle strip",function()
+    T.wait(0)
     local s = Kit.new()
     Kit.resize(s,1920,1080)
     local snap = {visible=true, lights="off", siren="off", direction="off", unit="VCPD 12", status="BUSY",

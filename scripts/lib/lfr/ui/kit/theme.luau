@@ -25,7 +25,7 @@ return {
     widgets = {
         {id = "unit", title = "UNIT STATUS", w = 368, h = 50, x = 1, y = 0.075},
         {id = "lights", title = "LIGHTS / SIREN", w = 368, h = 60, x = 1, y = 0.125},
-        {id = "direction", title = "TURN SIGNAL", w = 368, h = 54, x = 1, y = 0.2},
+        {id = "direction", title = "ADVISOR", w = 368, h = 54, x = 1, y = 0.2},
         {id = "stop", title = "TRAFFIC STOP", w = 368, h = 66, x = 1, y = 0.475},
         {id = "radar", title = "RADAR / MPH", w = 368, h = 160, x = 1, y = 0.3},
         {id = "subtitle", title = "COMMUNICATIONS", w = 740, h = 136, x = 0.5, y = 0.94},

@@ -23,6 +23,7 @@ LINKS = [("pelvis", "spine"), ("spine", "neck"), ("neck", "head"), ("neck", "l_a
 # Ahead of and above the head joint. In our own scenes that joint is the middle of the head and the log says where the mouth is.
 # In the game's it is not known yet where in the head the joint sits, so this is a guess, as in the recorder.
 MOUTH = [0.10, -0.02]
+HELD = []  # not empty: the thing lies in the right palm like a remote control, as in our own breath test
 FEET = 1.0  # how far below a body's middle the pictures end
 
 
@@ -42,6 +43,9 @@ def read(path):
             own = re.match(r"mouth (-?\d+) (-?\d+)", text)
             if own:
                 MOUTH[:] = int(own[1]) / 1000, int(own[2]) / 1000
+                continue
+            if text == "held":
+                HELD[:] = [True]
                 continue
             head = re.match(r"take (\S+) near (\d+) seconds ([\d.]+)", text)
             if head:

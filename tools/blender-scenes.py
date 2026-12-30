@@ -17,7 +17,7 @@ import math
 import os
 
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from PIL import Image, ImageDraw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -26,11 +26,12 @@ preview = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(preview)
 
 FPS = 10
-THICK = {"pelvis": 0.13, "spine": 0.15, "neck": 0.06, "head": 0.1, "l_leg": 0.09, "r_leg": 0.09, "l_knee": 0.06, "r_knee": 0.06}
+THICK = {"pelvis": 0.13, "spine": 0.15, "neck": 0.06, "head": 0.1, "l_leg": 0.09, "r_leg": 0.09, "l_knee": 0.06, "r_knee": 0.06,
+         "l_hand": 0.032, "r_hand": 0.032}
 LIMB = 0.045
 EYES_UP = 0.075  # above the mouth
 WALKS = {"walk_turn"}  # takes where the driver needs room along the car
-MOMENTS = 8
+MOMENTS = 6
 CLOSE = 0.95  # metres across the picture of the heads
 GAP_M = 0.25  # half a body: closer to the car than this, an arm or a leg can touch it
 
@@ -126,6 +127,41 @@ def face(who, frames, white, dark, skin):
         key(parts["lips"], n + 1, mouth, (0.028, 0.008, 0.008), turn)
 
 
+def held(frames, green, dark, skin):
+    """The tester in the right hand: it lies in the palm, the fingers close around its left side and the thumb over it."""
+    def part(kind, name, mat, middle, size, way=None):
+        return solid(kind, name, mat), Vector(middle), size, way
+
+    # seen by the tester: ahead, left, up, from its middle
+    parts = [part("box", "tester", green, (0, 0, 0), (0.12, 0.05, 0.024)),
+             part("rod", "mouthpiece", dark, (0.075, 0, 0), (0.007, 0.007, 0.03), (1, 0, 0)),
+             part("box", "screen", dark, (0.02, 0, 0.0125), (0.035, 0.034, 0.002)),
+             part("ball", "palm", skin, (-0.02, 0, -0.026), (0.052, 0.042, 0.015))]
+
+    def bone(name, a, b, thick):
+        a, b = Vector(a), Vector(b)
+        parts.append(part("rod", name, skin, (a + b) / 2, (thick, thick, (b - a).length), tuple(b - a)))
+        parts.append(part("ball", name + " end", skin, b, (thick,) * 3))
+
+    for i in range(4):
+        x = 0.026 - i * 0.019
+        bone(f"finger {i}a", (x, 0.02, -0.026), (x, 0.036, -0.010), 0.009)
+        bone(f"finger {i}b", (x, 0.036, -0.010), (x, 0.033, 0.013), 0.008)
+        bone(f"finger {i}c", (x, 0.033, 0.013), (x, 0.016, 0.021), 0.0075)
+    bone("thumb a", (-0.045, -0.025, -0.024), (-0.03, -0.037, 0.0), 0.012)
+    bone("thumb b", (-0.03, -0.037, 0.0), (-0.012, -0.022, 0.021), 0.010)
+    for n, f in enumerate(frames):
+        if len(f.get("thing", ())) != 3:
+            continue
+        at, x, y = f["thing"]
+        ahead = (x - at).normalized()
+        left = ((y - at) - ahead * (y - at).dot(ahead)).normalized()
+        frame = Matrix((ahead, left, ahead.cross(left))).transposed().to_quaternion()
+        for o, middle, size, way in parts:
+            turn = frame @ Vector(way).to_track_quat("Z", "Y") if way else frame
+            key(o, n + 1, at + frame @ middle, size, turn)
+
+
 def car_box(first, side, away, size):
     """The car next to somebody who looks along it: its middle, on their right (1) or left (-1)."""
     fx, fy = preview.ahead(first["turn"])
@@ -166,12 +202,14 @@ def build(take, near, away, size):
     white = material("eyes", (1, 1, 1))
     face("y", frames, white, black, blue)
     face("t", frames, white, black, red)
+    if preview.HELD:
+        held(frames, green, black, material("skin", (0.75, 0.45, 0.3)))
     thing = solid("rod", "thing", green)
     for n, f in enumerate(frames):
-        if "thing" in f and len(f["thing"]) == 3:
+        if "thing" in f and len(f["thing"]) == 3 and not preview.HELD:
             at, x, _ = f["thing"]
             key(thing, n + 1, at, (0.02, 0.02, 0.15), (x - at).to_track_quat("Z", "Y"))
-    if not any(len(f.get("thing", ())) == 3 for f in frames):
+    if preview.HELD or not any(len(f.get("thing", ())) == 3 for f in frames):
         bpy.data.objects.remove(thing)
     low = floor_of(frames)
     ground = solid("box", "ground", grey)
@@ -209,7 +247,7 @@ def pictures(take, frames, folder):
     scene.render.engine = "CYCLES"  # the only one that needs no graphics card
     scene.cycles.device, scene.cycles.samples = "CPU", 12
     scene.render.resolution_x, scene.render.resolution_y = 420, 420
-    sheet = Image.new("RGB", (420 * MOMENTS, 420 * 4), "white")
+    sheet = Image.new("RGB", (420 * MOMENTS, 420 * 5), "white")
     pen = ImageDraw.Draw(sheet)
     spots = [f[w]["at"] for f in frames for w in "yt" if w in f]
     reach = max(max(p[i] for p in spots) - min(p[i] for p in spots) for i in (0, 1))
@@ -220,8 +258,10 @@ def pictures(take, frames, folder):
         scene.frame_set(at + 1)
         heads = [frames[at][w]["bones"]["head"] for w in "yt" if w in frames[at] and "head" in frames[at][w]["bones"]]
         between = sum(heads, Vector()) / len(heads) - Vector((0, 0, 0.1)) if heads else middle
+        hand = frames[at]["thing"][0] if "thing" in frames[at] else frames[at]["y"]["bones"].get("r_hand", middle)
         for row, (name, way, to, across) in enumerate((("front", Vector((0, -1, 0)), middle, wide), ("side", Vector((-1, 0, 0)), middle, wide),
-                                                       ("top", Vector((0, 0, 1)), middle, wide), ("close, side", Vector((-1, 0, 0)), between, CLOSE))):
+                                                       ("top", Vector((0, 0, 1)), middle, wide), ("close, side", Vector((-1, 0, 0)), between, CLOSE),
+                                                       ("the hand", Vector((-0.75, -0.35, 0.55)).normalized(), hand, 0.34))):
             look(camera, to, way, across)
             scene.render.filepath = os.path.join(folder, "one.png")
             bpy.ops.render.render(write_still=True)

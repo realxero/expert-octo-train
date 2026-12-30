@@ -40,7 +40,10 @@ local BONES = { "SKEL_Pelvis", "SKEL_Spine3", "SKEL_Neck", "SKEL_Head", "SKEL_L_
 local JOINTS = { "SKEL_ROOT", "SKEL_Pelvis", "SKEL_Spine0", "SKEL_Spine1", "SKEL_Spine2", "SKEL_Spine3", "SKEL_Neck", "SKEL_Head",
     "SKEL_L_Clavicle", "SKEL_L_UpperArm", "SKEL_L_Forearm", "SKEL_L_Hand", "SKEL_R_Clavicle", "SKEL_R_UpperArm", "SKEL_R_Forearm",
     "SKEL_R_Hand", "PH_R_Hand", "SKEL_L_Thigh", "SKEL_L_Calf", "SKEL_L_Foot", "SKEL_L_Toe", "SKEL_R_Thigh", "SKEL_R_Calf",
-    "SKEL_R_Foot", "SKEL_R_Toe" }
+    "SKEL_R_Foot", "SKEL_R_Toe",
+    -- where the mouth and the eyes are, by the names the older games have for them: not known to be there in this one
+    "FB_Jaw_000", "FB_UpperLip_000", "FB_LowerLip_000", "FB_L_Eye_000", "FB_R_Eye_000", "FACIAL_jaw", "FACIAL_L_eyeball",
+    "FACIAL_R_eyeball", "FACIAL_L_lipCorner", "FACIAL_R_lipCorner" }
 local JOINT_S, JOINT_AXIS_M = 0.2, 1
 local HALF = 8 -- of them in one line, which VISE cuts at 256 bytes
 local HEAD = vise.joaat("SKEL_Head")

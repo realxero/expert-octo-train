@@ -21,7 +21,8 @@ FLOOR = -0.9  # the ankles of somebody who stands, seen from the middle of the b
 # The tester lies in the palm like a remote control: from the wrist to the mouthpiece, along it and across it.
 ALONG, ABOVE = 0.165, 0.028
 MIDDLE = 0.09  # from the mouthpiece back to the middle of the tester
-PEN_BACK, PEN_DOWN = 0.13, 0.05  # from the pen to the wrist
+PEN_FROM_WRIST = (-0.015, 0.115, 0.055)  # from the wrist to where the fingers hold the pen: right, ahead, up
+PEN_UP = 0.115  # from there to its tip
 STEP = 0.28  # a foot long: heel to toe
 
 NAMES = ["pelvis", "spine", "neck", "head", "l_arm", "l_elbow", "l_hand", "r_arm", "r_elbow", "r_hand",
@@ -143,7 +144,7 @@ def breath():
 
 
 def eye():
-    near = 0.85
+    near = 1.0
     s = Scene("own_eye", near, 16.0, "pen")
     for t in s.times():
         sway = 0.002 * math.sin(t * 1.3)
@@ -151,15 +152,18 @@ def eye():
         head = world(driver["head"], (0, near), math.pi)
         up = ease(t, 0.5, 1.6) - ease(t, 14.6, 15.8)
         # to one side and to the other, twice, two seconds from the middle to the end
-        side = 0.24 * math.sin((min(max(t, 2.4), 14.4) - 2.4) * math.tau / 6) if t < 14.4 else 0
-        pen = (side, head[1] - 0.085 - 0.33, head[2] + 0.04)
-        pen = mix((0.25, 0.22, 0.02), pen, up)
-        wrist = (pen[0] + 0.03, pen[1] - PEN_BACK, pen[2] - PEN_DOWN)
-        officer = person(1.8, 0.02 + 0.03 * up, -sway, {"r": wrist})
-        real = tuple(w + d for w, d in zip(officer["r_hand"], (-0.03, PEN_BACK, PEN_DOWN)))
-        s.worst = max(s.worst, math.dist(real, pen))
-        # it points up, and its side is the officer's left
-        s.add(t, (officer, (0, 0), 0), (driver, (0, near), math.pi), ((real[0], real[1], real[2] + 0.03), (0, 0, 1), (-1, 0, 0)))
+        side = 0.19 * math.sin((min(max(t, 2.4), 14.4) - 2.4) * math.tau / 6) if t < 14.4 else 0
+        # the tip is just above the eyes, the fingers hold the lower end, so the hand is below the officer's own face
+        grip = mix((0.24, 0.24, -0.02), (side, head[1] - 0.085 - 0.33, head[2] + 0.02 - PEN_UP), up)
+        turn, officer = 0.0, {}
+        for _ in range(6):  # the hand points where the forearm points
+            wrist = tuple(g - d for g, d in zip(grip, world(PEN_FROM_WRIST, (0, 0), turn)))
+            officer = person(1.8, 0.02 + 0.06 * up, -sway, {"r": wrist})
+            way = [h - e for h, e in zip(officer["r_hand"], officer["r_elbow"])]
+            turn = 0.7 * math.atan2(-way[0], way[1])
+        real = tuple(w + d for w, d in zip(officer["r_hand"], world(PEN_FROM_WRIST, (0, 0), turn)))
+        s.worst = max(s.worst, math.dist(real, grip))
+        s.add(t, (officer, (0, 0), 0), (driver, (0, near), math.pi), (real, (0, 0, 1), (-math.cos(turn), -math.sin(turn), 0)))
     return s, "the pen from its way"
 
 

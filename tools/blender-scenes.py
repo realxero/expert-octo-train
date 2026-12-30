@@ -155,19 +155,23 @@ def held(kind, frames, green, dark, skin):
         a, b = Vector(a), Vector(b)
         parts.append(part("rod", name, skin, (a + b) / 2, (thick, thick, (b - a).length), tuple(b - a)))
         parts.append(part("ball", name + " end", skin, b, (thick,) * 3))
+        parts.append(part("ball", name + " start", skin, a, (thick,) * 3))
 
-    if kind == "pen":  # ahead is up here, up is towards the officer. The hand is below and behind
-        parts += [part("rod", "pen", green, (0, 0, 0), (0.0045, 0.0045, 0.145), (1, 0, 0)),
-                  part("rod", "tip", dark, (0.078, 0, 0), (0.003, 0.003, 0.012), (1, 0, 0)),
-                  part("ball", "palm", skin, (-0.065, -0.02, 0.085), (0.03, 0.036, 0.045))]
-        bone("first a", (-0.052, 0.005, 0.05), (-0.022, 0.014, 0.028), 0.0085)
-        bone("first b", (-0.022, 0.014, 0.028), (-0.03, 0.009, 0.002), 0.0075)
-        bone("thumb a", (-0.07, -0.035, 0.07), (-0.05, -0.028, 0.028), 0.0105)
-        bone("thumb b", (-0.05, -0.028, 0.028), (-0.032, -0.010, 0.003), 0.009)
-        for i in range(3):
-            x, y = -0.068 - i * 0.014, -0.004 - i * 0.008
-            bone(f"finger {i}a", (x, y + 0.012, 0.055), (x, y + 0.006, 0.02), 0.0085)
-            bone(f"finger {i}b", (x, y + 0.006, 0.02), (x - 0.004, y - 0.02, 0.03), 0.008)
+    if kind == "pen":  # from where the fingers hold it: ahead is up here, up is towards the officer. The wrist is at -0.055, -0.015, 0.115
+        parts += [part("rod", "pen", green, (0.035, 0, 0), (0.0045, 0.0045, 0.145), (1, 0, 0)),
+                  part("rod", "tip", dark, (0.111, 0, 0), (0.003, 0.003, 0.010), (1, 0, 0)),
+                  part("ball", "palm", skin, (-0.036, -0.012, 0.078), (0.040, 0.019, 0.048), (-0.35, -0.05, 1))]
+        bone("first a", (-0.022, 0.002, 0.058), (0.012, 0.016, 0.026), 0.0088)  # over the pen's left side
+        bone("first b", (0.012, 0.016, 0.026), (0.004, 0.009, -0.004), 0.0075)
+        bone("second a", (-0.022, 0.006, 0.046), (-0.012, 0.018, 0.014), 0.0085)
+        bone("second b", (-0.012, 0.018, 0.014), (-0.016, 0.003, -0.011), 0.0075)  # its tip is in front of the pen
+        bone("thumb a", (-0.042, -0.026, 0.066), (-0.018, -0.027, 0.032), 0.0105)
+        bone("thumb b", (-0.018, -0.027, 0.032), (0.0, -0.011, 0.004), 0.009)  # against its right side
+        for i in range(2):  # the other two are curled into the palm
+            x = -0.040 - i * 0.017
+            bone(f"finger {i}a", (x, 0.004, 0.050), (x - 0.004, 0.016, 0.022), 0.0085)
+            bone(f"finger {i}b", (x - 0.004, 0.016, 0.022), (x - 0.010, -0.004, 0.018), 0.008)
+            bone(f"finger {i}c", (x - 0.010, -0.004, 0.018), (x - 0.012, -0.014, 0.036), 0.0075)
     for i in range(4 if kind == "remote" else 0):
         x = 0.026 - i * 0.019
         bone(f"finger {i}a", (x, 0.02, -0.026), (x, 0.036, -0.010), 0.009)

@@ -69,7 +69,7 @@ function Panel.draw(ui: any)
     local ok, err = pcall(function()
         screen = ui
         view_w, view_h = ui.viewport_size()
-        if Kit.draw(k, ui) then
+        if Kit.draw(k, ui, now.computer) then
             drawn_at = now.clock
         end
     end)
@@ -135,18 +135,17 @@ local function radar_car(r: Types.RadarReading?): Hud.RadarCar?
         return nil
     end
     local fast = r.limit ~= nil and r.line ~= nil and r.mph > r.line -- traffic that is only above the sign stays plain
-    return { mph = r.mph, over = if fast and r.limit ~= nil then r.mph - r.limit else nil, speeding = r.over }
+    return { mph = r.mph, over = if fast and r.limit ~= nil then r.mph - r.limit else nil, speeding = r.over,
+        limit = r.limit, posted = r.posted }
 end
 
--- One limit is on the screen: that of a car that is speeding, or of the street you are on.
+-- A crossing car may have a different limit, or none at all.
 local function radar(): Hud.Radar?
     local r = now.radar
     if not r.on then
         return nil
     end
-    local front, rear = r.front, r.rear
-    local worst = if front ~= nil and front.over then front elseif rear ~= nil and rear.over then rear else nil
-    return { limit = if worst ~= nil then worst.limit else r.limit, posted = if worst ~= nil then worst.posted else r.posted, front = radar_car(front), rear = radar_car(rear) }
+    return { limit = r.limit, posted = r.posted, front = radar_car(r.front), rear = radar_car(r.rear) }
 end
 
 local function call_stage(call: string?): string?
@@ -165,7 +164,8 @@ local function snapshot(): Hud.Snapshot?
     return {
         visible = true,
         vehicle = facts.lights,
-        unit = if agency ~= nil then agency.short else "LFR",
+        unit = t("call.unit", { agency = if agency ~= nil then agency.short else "LFR" }),
+        pursuit = stage == "chase",
         status = t(if stage ~= nil then "panel.busy" elseif call ~= nil and call ~= "offered" then "panel.on_call" else "panel.on_duty"),
         lights = if now.lights.red_blue then "on" else "off",
         siren = if now.lights.siren then "on" else "off",
@@ -333,8 +333,9 @@ function Panel.tick(dt: number)
         refresh = REFRESH_S
         look()
         local shown = snapshot()
-        if shown == nil then
+        if shown == nil or not k.hud.subtitle.visible then
             table.clear(lines)
+            line_left = 0
         end
         now.subtitles = shown ~= nil and not broken and k.hud.subtitle.visible and now.clock - drawn_at < UNSEEN_S
         Kit.prepareHud(k, shown)

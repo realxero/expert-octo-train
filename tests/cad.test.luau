@@ -111,6 +111,31 @@ T.test("cad: it opens in your standing patrol car, with the clock, and the key c
     T.equal(is_open(), false); T.equal(now.computer, false); T.equal(Cad.has_buttons(), false)
 end)
 
+T.test("cad: the first frame keeps captions below the computer and clears the patrol stack", function()
+    fresh()
+    w, h = 1440, 1080
+    now.lights.car = CAR
+    Panel.draw(screen) -- report the new size, then draw at that size before accepting speech
+    run(0.2)
+    Panel.draw(screen)
+    T.truthy(sees("ADVISOR"))
+    run(0.2)
+    T.truthy(now.subtitles)
+    Events.emit("speech", { title = "Radio", body = "Dispatch: Traffic is clear." })
+    run(0.2)
+    Events.emit("key.computer", {})
+    run(0.05) -- Panel.tick ran before Cad.tick opened the computer
+    T.truthy(is_open() and now.computer)
+    local count = #boxes
+    Panel.draw(screen)
+    T.truthy(#boxes > count and sees("Traffic is clear.") and not sees("ADVISOR"))
+    for i = count + 1, #boxes do
+        T.truthy(boxes[i][2] >= 870 * Screen.scale(w, h))
+    end
+    now.lights.car = nil
+    press()
+end)
+
 T.test("cad: not on foot, in another car, while driving or off duty, and it says why", function()
     for id, how in {
         ["cad.not_in_car"] = function() car = nil end,

@@ -145,7 +145,12 @@ Calls.start()
 
 -- Asks for a call at a certain kind of place: you stand 500 m from the first one, and nothing else is near.
 local real = table.clone(Places)
-local function offer(kind)
+local wanted = {}
+for _, s in Scenes do
+    for _, c in Callouts do if c.id == s.id then wanted[c.location_type] = wanted[c.location_type] or c.id end end
+end
+local function title(id) for _, c in Callouts do if c.id == id then return c.title end end return nil end
+local function offer(kind, id)
     table.clear(told); table.clear(spoken); table.clear(world.people); table.clear(world.things); prompt = nil
     world.room, world.stand, world.slope, world.tilt, world.taken, world.shooting = nil, nil, false, false, nil, false
     world.wall, world.no_things, world.physics, world.absent, world.collision = false, false, true, nil, true
@@ -155,8 +160,18 @@ local function offer(kind)
     for _, p in real do if p.kind == kind and place == nil then place = p; table.insert(Places, p) end end
     world.me = { x = place.x + 500, y = place.y, z = 4 }
     run(1.1)
+    local want = title(id or wanted[kind])
     Events.emit("call.request")
+    for _ = 1, 60 do
+        if now.call.title == want then break end
+        Events.emit("key.decline")
+        run(0.1)
+        T.wait(0)
+        table.clear(told); table.clear(spoken)
+        Events.emit("call.request")
+    end
     T.equal(now.call.stage, "offered")
+    T.equal(now.call.title, want)
     return place
 end
 local function arrive(place)
@@ -203,7 +218,7 @@ for _, scene in Scenes do
     for truth = 1, 2 do
         T.test(string.format("calls: %s from start to finish, truth %d", scene.id, truth), function()
             local new_case = Interview.new_case
-            local place = offer(call.location_type)
+            local place = offer(call.location_type, call.id)
             Interview.new_case = function(c, s)
                 local case = new_case(c, s, math.random)
                 case.truth = c.outcomes[truth].id
@@ -244,7 +259,7 @@ for _, scene in Scenes do
             T.truthy(was(if truth == 2 then "call.cited" else "call.cleared"))
             clean()
             local recent = CaseFile.book().recent(32)
-            T.equal(#recent, before + 1)
+            T.equal(#recent, math.min(before + 1, 32))
             local stop = recent[1].history[1]
             T.equal(stop.status, "completed"); T.equal(stop.vehicle_id, nil)
             T.equal(#stop.outcome.citations, truth - 1)
@@ -439,7 +454,7 @@ T.test("calls: every object lies on the ground, as far from its person as it sho
             if thing.kind == "object" and thing.only == nil then
                 local kind
                 for _, c in Callouts do if c.id == id then kind = c.location_type end end
-                arrive(offer(kind))
+                arrive(offer(kind, id))
                 run(3)
                 local one, close = things("object")[1], math.huge
                 T.equal(one.model, thing.models[1])

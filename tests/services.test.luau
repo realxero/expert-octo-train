@@ -112,6 +112,7 @@ T.test("services content has all stable IDs and unique spoken lines with complet
         counts[group] = (counts[group] or 0) + 1
     end
     for _, service in ids do
+        T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         T.truthy(Data.services[service])
         for _, group in {"request", "en_route", "arrived", "finished", "delayed", "cancelled", "unavailable", "crew"} do
             T.truthy(counts[service .. "." .. group] >= (if group == "crew" then 3 else 4))
@@ -121,6 +122,7 @@ end)
 
 T.test("all services finish, leave, and are removed, patrols remain delegated", function()
     for _, service in ids do
+        T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         local time = {now = 0}
         local e, s = engine(time), fixture(service)
         local id, actions = ask(e, service, s)
@@ -142,10 +144,12 @@ end)
 
 T.test("timeouts on every nonterminal stage and exactly three arrival attempts", function()
     for _, goal in {"requested", "en_route"} do
+        T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         local time, s = {now = 0}, fixture("supervisor")
         local e = engine(time)
         local id = ask(e, "supervisor", s)
         for attempt = 1, 3 do
+            T.wait(0) -- keep independent cases within VISE's per-tick execution budget
             reach(e, id, s, goal)
             local r = view(e, id)
             T.equal(r.attempt, attempt)
@@ -162,6 +166,7 @@ T.test("timeouts on every nonterminal stage and exactly three arrival attempts",
         end
     end
     for _, goal in {"on_scene", "working", "done", "leaving", "setting_up", "ready", "passed"} do
+        T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         local service = if goal == "setting_up" or goal == "ready" or goal == "passed" then "roadblock" else "supervisor"
         local time, s = {now = 0}, fixture(service)
         local e = engine(time)
@@ -308,6 +313,7 @@ end)
 
 T.test("tow and coroner are conservative and safety is rechecked before work", function()
     for _, field in {"player", "police", "evidence", "occupants"} do
+        T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         local s = fixture("tow")
         s.vehicles[1][field] = if field == "occupants" then 1 else true
         local e = engine({now = 0})
@@ -337,17 +343,21 @@ end)
 
 T.test("road place restrictions, vehicle exclusions, best candidate and result coverage", function()
     for _, service in {"roadblock", "spike_strip"} do
+        T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         for _, flag in {"bridge", "tunnel", "junction", "curve", "near_people", "gap", "crew_clear"} do
+            T.wait(0) -- keep independent cases within VISE's per-tick execution budget
             local s = fixture(service)
             s.chase.places[1][flag] = flag ~= "gap" and flag ~= "crew_clear"
             T.equal(engine({now = 0}).request(service, s), nil)
         end
         for _, field in {"distance", "width", "lanes", "travel_time"} do
+            T.wait(0) -- keep independent cases within VISE's per-tick execution budget
             local s = fixture(service)
             s.chase.places[1][field] = if field == "travel_time" then 600 elseif field == "lanes" then 1 else 1
             T.equal(engine({now = 0}).request(service, s), nil)
         end
         for _, result in {"hit", "avoided", "stopped", "turned_around", "never_came"} do
+            T.wait(0) -- keep independent cases within VISE's per-tick execution budget
             local s, time = fixture(service), {now = 0}
             local e = engine(time)
             local air = ask(e, "helicopter", s)
@@ -368,11 +378,13 @@ T.test("road place restrictions, vehicle exclusions, best candidate and result c
         end
     end
     for _, kind in {"motorcycle", "bicycle", "large_truck", "bus", "unknown"} do
+        T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         local s = fixture("spike_strip")
         s.chase.vehicle_type = kind
         T.equal(engine({now = 0}).request("spike_strip", s), nil)
     end
     for _, flag in {"hostage", "child", "police_near", "people_nearby"} do
+        T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         local s = fixture("spike_strip")
         s.chase[flag] = true
         T.equal(engine({now = 0}).request("spike_strip", s), nil)
@@ -391,6 +403,7 @@ end)
 
 T.test("route changes move once and chase end or police proximity clears road immediately", function()
     for _, service in {"roadblock", "spike_strip"} do
+        T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         local s = fixture(service)
         local e = engine({now = 0})
         local id = ask(e, service, s)
@@ -437,6 +450,7 @@ end)
 
 T.test("cancel every stage and cut all services on off duty death travel or clock reset", function()
     for _, goal in {"requested", "en_route", "on_scene", "working", "done", "leaving", "setting_up", "ready", "passed"} do
+        T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         local service = if goal == "setting_up" or goal == "ready" or goal == "passed" then "spike_strip" else "supervisor"
         local e, s = engine({now = 0}), fixture(service)
         local id = ask(e, service, s)
@@ -448,6 +462,7 @@ T.test("cancel every stage and cut all services on off duty death travel or cloc
         T.equal(e.cancel(id), false)
     end
     for _, reason in {"off", "death", "travel", "reset"} do
+        T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         local s, time = fixture("roadblock"), {now = 100}
         s.serious = true
         local e = engine(time)
@@ -530,6 +545,7 @@ T.test("fire can work on trapped people or unsafe cars, K9 can search for a miss
         {service = "k9", kind = "person", p = person("missing", false, false)},
     }
     for _, case in cases do
+        T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         local s = scene()
         if case.v then case.v.unsafe = true; s.vehicles = {case.v}; s.target_id = case.v.id
         else
@@ -568,6 +584,7 @@ end)
 
 T.test("water, off duty, invalid scene, no chase and high traffic are refused", function()
     for _, service in ids do
+        T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         local s = fixture(service)
         s.on_duty = false
         T.equal(engine({now = 0}).request(service, s), nil)
@@ -575,6 +592,7 @@ T.test("water, off duty, invalid scene, no chase and high traffic are refused", 
         if service ~= "helicopter" then T.equal(engine({now = 0}).request(service, s), nil) end
     end
     for _, service in {"roadblock", "spike_strip"} do
+        T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         local s = fixture(service)
         s.chase.traffic = 3
         T.equal(engine({now = 0}).request(service, s), nil)
@@ -622,6 +640,7 @@ end
 T.test("one thousand seeded runs drain every request and owned attempt", function()
     local random = seeded(4201)
     for i = 1, 1000 do
+        T.wait(0) -- keep independent cases within VISE's per-tick execution budget
         local service = ids[math.floor(random() * #ids) + 1]
         local time, s = {now = 0}, fixture(service)
         local e = tracked(engine(time, random))
@@ -645,6 +664,5 @@ T.test("one thousand seeded runs drain every request and owned attempt", functio
         T.equal(#e.list(), 0)
         T.equal(#e.clear(), 0)
         T.truthy(e.empty())
-        if i % 10 == 0 then T.wait(0) end
     end
 end)

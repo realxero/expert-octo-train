@@ -315,9 +315,10 @@ T.test("maximum fixed-width profile rows stay within the full save budget", func
         if key == "penalty" then profile.points[key] = DATA.rewards.penalty_cap
         else for _, v in ipairs(DATA.rewards[key]) do profile.points[key] += v end end
     end
-    for _, w in ipairs({profile.entries, profile.cases}) do
+    for index, w in ipairs({profile.entries, profile.cases}) do
         local size = #w.words * 32
-        for i = Codec.MAX - size + 1, Codec.MAX do
+        local limit = if index == 1 then Codec.MAX else Codec.MAX - 1
+        for i = limit - size + 1, limit do
             Codec.mark(w, i)
             if i % 32 == 0 then T.wait(0) end
         end
@@ -365,4 +366,17 @@ T.test("sequence windows retain exact boundaries and never reopen an evicted ID"
     T.equal(Codec.seen(decoded.entries, 1536), "duplicate")
     T.equal(Codec.seen(decoded.cases, 3072), "duplicate")
     T.equal(Codec.seen(decoded.cases, 2048), "stale")
+    T.wait(0)
+    local empty = string.split(Codec.encode("career", Codec.profile()), "|")
+    empty[6] = "00000000" .. "00000001" .. string.rep("00000000", Codec.ENTRY_WORDS - 1)
+    T.equal(Codec.decode(Codec.checked(table.concat(empty, "|", 1, 11))), nil)
+    local invalid = Codec.profile(); Codec.mark(invalid.cases, Codec.MAX)
+    T.equal(Codec.decode(Codec.encode("career", invalid)), nil)
+    T.wait(0)
+    local rows = {[16] = row}
+    for i = 17, 100 do rows[i] = "ignored" end
+    local e = engine({now=0})
+    local result = assert(e.restore(rows))
+    T.equal(result.accepted, 1); T.equal(result.invalid_keys, true)
+    T.equal(assert(e.view()).case_high, 3072)
 end)

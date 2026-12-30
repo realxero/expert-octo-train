@@ -347,16 +347,19 @@ function Career.new(clock: Clock, random: Random, agencyKind: AgencyKind?): Engi
     local function restore(rows: any): (RestoreReport?, string?)
         if type(rows) ~= "table" then return nil, "invalid_rows" end
         local result: RestoreReport = {accepted = 0, rejected = {}, invalid_keys = false}
-        local indices: {number} = {}
+        -- Inspect at most 17 keys, then read the supported row positions
+        -- directly in order. Excess keys never crowd out good rows.
+        local scanned = 0
         for k in pairs(rows) do
-            if type(k) == "number" and Codec.integer(k, 1, 16) then table.insert(indices, k)
-            else result.invalid_keys = true end
+            scanned += 1
+            if not Codec.integer(k, 1, 16) then result.invalid_keys = true end
+            if scanned > 16 then result.invalid_keys = true; break end
         end
-        table.sort(indices)
         local replacements: {[string]: Codec.Profile} = {}
         local newSelection: ProfileName? = nil
-        for _, i in ipairs(indices) do
+        for i = 1, 16 do
             local row = rows[i]
+            if row == nil then continue end
             local accepted = false
             if type(row) == "string" and string.sub(row, 1, 1) == "S" then
                 local n = name(Codec.readSelection(row))

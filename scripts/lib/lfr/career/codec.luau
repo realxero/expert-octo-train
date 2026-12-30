@@ -110,9 +110,12 @@ local function decodeWindow(s: string, size: number): Window?
     end
     if high > 0 and Codec.seen(w, high) ~= "duplicate" then return nil end
     if high < size * 32 then
-        for pos = high + 1, size * 32 do
-            local i, mask = slot(w, pos)
-            if bit32.band(w.words[i], mask) ~= 0 then return nil end
+        -- Before the ring has wrapped, only its first high bits can be set.
+        -- Validate entire words rather than walking up to 1024 individual bits.
+        local full, partial = math.floor(high / 32), high % 32
+        for i = full + 1, size do
+            local allowed = if i == full + 1 then 2 ^ partial - 1 else 0
+            if bit32.band(w.words[i], bit32.bnot(allowed)) ~= 0 then return nil end
         end
     end
     return w
@@ -128,11 +131,11 @@ function Codec.checked(body: string): string
     return body .. "|" .. checksum(body)
 end
 
-local function fields(row: any): {string}?
-    if type(row) ~= "string" or #row > 1450 then return nil end
+local function fields(row: any): ({string}?, string?)
+    if type(row) ~= "string" or #row > 1450 then return nil, nil end
     local body, check = string.match(row, "^(.*)|(%d+)$")
-    if body == nil or check ~= checksum(body) then return nil end
-    return string.split(body, "|")
+    if body == nil or check ~= checksum(body) then return nil, nil end
+    return string.split(body, "|"), body
 end
 
 local function name(v: string): boolean
@@ -166,7 +169,7 @@ function Codec.encode(profile: string, p: Profile): string
 end
 
 function Codec.decode(row: any): (string?, Profile?)
-    local f = fields(row)
+    local f, originalBody = fields(row)
     if f == nil or not ((f[1] == "R2" and #f == 11) or (f[1] == "R1" and #f == 7)) or not name(f[2]) then
         return nil, nil
     end
@@ -177,7 +180,7 @@ function Codec.decode(row: any): (string?, Profile?)
     end
     local life = decodeCounts(f[5], Data.metrics)
     local entries, cases = decodeWindow(f[6], Codec.ENTRY_WORDS), decodeWindow(f[7], Codec.CASE_WORDS)
-    if life == nil or entries == nil or cases == nil then return nil, nil end
+    if life == nil or entries == nil or cases == nil or cases.high > Codec.MAX - 1 then return nil, nil end
     local p = Codec.profile()
     p.xp, p.awards, p.life, p.entries, p.cases = xp, awards, life, entries, cases
     if f[1] == "R2" then
@@ -212,7 +215,7 @@ function Codec.decode(row: any): (string?, Profile?)
         p.agency, p.kind, p.shift, p.points = agency, kind, shift, points
     end
     -- Enforce canonical spellings (including checksum) and reject malformed hex.
-    if Codec.checked(body(f[1], f[2], p)) ~= row then return nil, nil end
+    if body(f[1], f[2], p) ~= originalBody then return nil, nil end
     return f[2], p
 end
 

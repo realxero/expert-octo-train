@@ -253,3 +253,17 @@ T.test("duty: taking the mod out of the folder mid-shift gives everything back",
     T.equal(T.calls("PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b")[1][2], false)
     T.equal(T.calls("MISC::SET_MISSION_FLAG", "b")[1][1], false)
 end)
+
+T.test("pace: says which part was slow, and once a minute what all of it costs", function()
+    local Pace, Log = require("lfr/core/pace"), require("lfr/core/log")
+    Pace.tick(60) -- what the tests before left
+    local info, lines = Log.info, {}
+    Log.info = function(line) table.insert(lines, line) end
+    Pace.add("quick", 0.2)
+    Pace.add("snail", 131)
+    Pace.tick(59)
+    Pace.add("quick", 0.2)
+    Pace.tick(1)
+    Log.info = info
+    T.equal(lines, { "pace: snail took 131 ms", "pace: 65.70 ms a tick, the longest 131.2, most of it: snail 65.500, quick 0.200" })
+end)

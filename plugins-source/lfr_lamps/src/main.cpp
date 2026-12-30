@@ -1,16 +1,19 @@
 // lfr_lamps.asi: what a script cannot do for Leonida First Responder. GPL-3.0, see NOTICE.md.
 //   the turn signals on the light bar (lamps.hpp)
 //   the list of doors and gates around you (doors.hpp)
+//   the text on a car's number plate (plates.hpp)
 //   a guard for one crash of the game, see guard() below
 //
 // The script asks with the VISE event "lfr:lamps":  "hello"  or  "<side 0-3> <0-3: 1 the whole bar, 2 the other way round> <the car's handle, 32 hex digits>"
 // Legacy answers are bare words. Version 2 adds a session, generation and car; see lamp_wire.hpp.
 // "lfr:doors" (any payload) is answered by "lfr:doors.answer" with the text of doors().
+// "lfr:plate" with a car's handle is answered by "lfr:plate.answer":  "<handle> <plate>",  or only the handle without a plate.
 //
 // Finding a car's light component follows VIbrant 0.15.5 by Proper (GPL-3.0): two functions of the game, checked byte by
 // byte first. On another version of the game nothing matches and the plugin says "off".
 #include "doors.hpp"
 #include "lamp_wire.hpp"
+#include "plates.hpp"
 
 #include <vise.h>
 
@@ -53,6 +56,10 @@ constexpr uint32_t FLAGS_OF_PERSON = 0x04EF6280, HANDLE_OF_OBJECT = 0x01FBBAC0, 
 constexpr uint8_t FLAGS_CODE[] = {0x89, 0xc8, 0x25, 0x00, 0x00, 0x3e, 0x00, 0x3d, 0x00, 0x00, 0x06, 0x00};
 constexpr uint8_t HANDLE_CODE[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0xc5, 0xf8, 0x57, 0xc0};
 constexpr uint8_t JOIN_CODE[] = {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x85, 0xd2};
+
+// A car's plate and its text. Their code is not known here, so it is not compared: the version of the game has to do, and VISE's
+// trainer calls the same two. What they start with goes to the log once, to compare it from then on.
+constexpr uint32_t PLATE_OF_OWNER = 0x0037D880, TEXT_OF_PLATE = 0x012941F0;
 
 const vise_host_api_v1 *g_host = nullptr;
 uint64_t g_base = 0;  // 0 = not checked yet, or not our version of the game
@@ -142,7 +149,7 @@ struct Game {
         return out;
     }
     bool exists(Car car) { return static_cast<uint32_t>(native(DOES_ENTITY_EXIST, car, 0, 0, 2)) != 0; }
-    uint64_t lights(Car car)
+    uint32_t vehicle(Car car) // its number, 0 when it is not a vehicle
     {
         if (!exists(car))
             return 0;
@@ -153,8 +160,15 @@ struct Game {
             return 0;
         if ((id & 0x003E0000u) != 0x00040000u) // not a vehicle
             return 0;
-        return reinterpret_cast<uint64_t (*)(uint32_t)>(g_base + LIGHTS_OF_ENTITY)(id);
+        return id;
     }
+    uint64_t lights(Car car)
+    {
+        const uint32_t id = vehicle(car);
+        return id != 0 ? reinterpret_cast<uint64_t (*)(uint32_t)>(g_base + LIGHTS_OF_ENTITY)(id) : 0;
+    }
+    uint64_t plate_data(uint64_t owner) { return reinterpret_cast<uint64_t (*)(uint64_t)>(g_base + PLATE_OF_OWNER)(owner); }
+    uint64_t plate_text(uint64_t data) { return reinterpret_cast<uint64_t (*)(uint64_t)>(g_base + TEXT_OF_PLATE)(data); }
     bool group_on(Car car, uint32_t group) { return static_cast<uint32_t>(native(GET_LIGHTS_STATE, car, group, 0, 3)) != 0; }
     void set_group(Car car, uint32_t group, bool on) { native(SET_LIGHTS_STATE, car, group, on ? 1 : 0, 6); }
     void release_group(Car car, uint32_t group)
@@ -173,7 +187,7 @@ struct Game {
 
 Game g_game;
 lfr::Lamps<Game> g_lamps(g_game);
-vise_handle_t g_tick{}, g_event{}, g_door_event{}, g_hook{};
+vise_handle_t g_tick{}, g_event{}, g_door_event{}, g_plate_event{}, g_hook{};
 
 // The game crashed once while people around a shot looked at each other (2026-12-24, reading 0x15 at 0x62569D). The
 // function asks whether one person would join in with another. It takes the settings of the first one and reads them
@@ -204,6 +218,48 @@ void VISE_CALL on_doors(void *, vise_str_view_t, vise_str_view_t)
         return;
     const std::string json = "\"" + lfr::doors(g_game, g_base) + "\"";
     g_host->emit_event(g_host->ctx, view("lfr:doors.answer"), {json.data(), json.size()}, VISE_EVENT_EMIT_DEFERRED | VISE_EVENT_EMIT_EXCLUDE_SELF);
+}
+
+bool executable(uint32_t offset)
+{
+    MEMORY_BASIC_INFORMATION m{};
+    return region(g_base + offset, 16, m) && (m.Protect & PAGE_GUARD) == 0 &&
+           (m.Protect & (PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
+}
+
+bool plates_ready()
+{
+    static int state = 0; // 1 yes, -1 no
+    if (state != 0)
+        return state > 0;
+    state = executable(PLATE_OF_OWNER) && executable(TEXT_OF_PLATE) ? 1 : -1;
+    std::string line = state > 0 ? "plates: can be read," : "plates: off, the game's code is not there";
+    for (const uint32_t offset : {PLATE_OF_OWNER, TEXT_OF_PLATE}) {
+        uint8_t code[16];
+        if (state < 0 || !load(g_base + offset, code, sizeof(code)))
+            continue;
+        char two[4];
+        line += ' ';
+        for (const uint8_t b : code) {
+            std::snprintf(two, sizeof(two), "%02x", b);
+            line += two;
+        }
+    }
+    log_line(VISE_LOG_INFO, line.c_str());
+    return state > 0;
+}
+
+void VISE_CALL on_plate(void *, vise_str_view_t, vise_str_view_t json)
+{
+    Car car;
+    if (g_base == 0 || json.data == nullptr)
+        return;
+    const std::string handle = lfr::plate_question({json.data, json.len}, car);
+    if (handle.empty() || !plates_ready())
+        return;
+    const std::string text = lfr::plate(g_game, g_base, car);
+    const std::string out = "\"" + handle + (text.empty() ? "" : " " + text) + "\"";
+    g_host->emit_event(g_host->ctx, view("lfr:plate.answer"), {out.data(), out.size()}, VISE_EVENT_EMIT_DEFERRED | VISE_EVENT_EMIT_EXCLUDE_SELF);
 }
 
 bool has(const vise_host_api_v1 *host, const char *capability)
@@ -327,6 +383,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
     vise_status_t st = host->subscribe_event(host->ctx, view("lfr:lamps"), on_event, nullptr, &g_event);
     if (st == VISE_OK)
         st = host->subscribe_event(host->ctx, view("lfr:doors"), on_doors, nullptr, &g_door_event);
+    if (st == VISE_OK)
+        st = host->subscribe_event(host->ctx, view("lfr:plate"), on_plate, nullptr, &g_plate_event);
     if (st == VISE_OK) {
         st = host->register_tick(host->ctx, on_tick, nullptr, &g_tick);
         if (st != VISE_OK)
@@ -355,6 +413,7 @@ VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *host)
     host->unregister_tick(host->ctx, g_tick);
     host->unsubscribe_event(host->ctx, g_event);
     host->unsubscribe_event(host->ctx, g_door_event);
+    host->unsubscribe_event(host->ctx, g_plate_event);
     if (vise_handle_valid(g_hook))
         host->unregister_hook(host->ctx, g_hook);
     g_hook = {};

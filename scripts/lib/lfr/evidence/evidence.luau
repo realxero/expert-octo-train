@@ -35,6 +35,7 @@ export type Case = {
     findings: () -> { Finding },
     line: (string) -> (Content.Line?, string?),
     summary: () -> string,
+    risk: () -> { impaired: boolean, illegal_item: boolean },
     close: () -> (string, string?),
 }
 export type Engine = { begin: (string, boolean) -> (Case?, string?) }
@@ -341,6 +342,16 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
         end
         inspections[slot] = result
         return table.clone(result), nil
+    end
+
+    -- What the driver knows and you do not: only for how likely they are to run. Never show it or write it down.
+    function case.risk(): { impaired: boolean, illegal_item: boolean }
+        local illegal = false
+        for _, item in ipairs(hidden.items) do
+            local category = item.definition.category
+            illegal = illegal or (item.definition.offense_id ~= nil and (category == "drugs" or category == "weapon"))
+        end
+        return { impaired = hidden.bac >= 0.08 or hidden.drug_impaired, illegal_item = illegal }
     end
 
     function case.findings(): { Finding }

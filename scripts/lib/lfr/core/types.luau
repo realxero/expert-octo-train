@@ -26,6 +26,22 @@ export type State = {
     },
     -- owner: duty/lights. What the light bar shows, for the glow and the siren sounds.
     lights: { car: string?, flashing: boolean, red_blue: boolean, yellow: number, siren: boolean },
+    -- owner: stop/radar. on: you sit in your patrol car. limit: of the street you are on, in mph, nil = not known.
+    -- posted: a sign says so, else it is the game's number for its traffic
+    radar: { on: boolean, limit: number?, posted: boolean, front: RadarReading?, rear: RadarReading? },
+    -- owner: stop/custody. on: you have somebody under arrest. car: the one they ride in or get into, not to be removed
+    custody: { on: boolean, car: string? },
+    -- owner: stop/stop. The driver you stopped, also once they are under arrest. acting: you act out a
+    -- test or a search, so your hands are not free. chase: "vehicle" or "foot" while they run from you
+    stop: { driver: string?, acting: boolean, chase: string? },
+    -- owner: calls/calls (talking: calls/interview). stage: "offered", "en_route", "on_scene" or nil, title: of the callout,
+    -- with: who you talk to there, or talked to last
+    call: { stage: string?, title: string?, talking: boolean, with: string? },
+    -- owner: backup/backup. stage: "requested", "en_route", "on_scene" or nil, of the unit that got furthest, units: how many are
+    -- on the way or there, officers: those on foot
+    backup: { stage: string?, units: number, officers: { string } },
+    -- owner: cad/cad. The computer of the patrol car is on the screen
+    computer: boolean,
     -- owner: ui/panel. The HUD shows what people say, so the tip box need not.
     subtitles: boolean,
     -- What you were handed for the shift and give back afterwards.
@@ -36,6 +52,7 @@ export type State = {
         -- owner: duty/uniform
         dressed: string?, -- the ped who wears the uniform
         own_look: number?, -- outfit collection with their own clothes
+        uniform_look: number?, -- and one with the uniform on, to put it on again after a death
         -- owner: duty/gear
         armed: string?, -- the ped who got the weapons
         given: { number }, -- weapons handed out, not the ones they already had
@@ -44,6 +61,18 @@ export type State = {
         car_real: boolean, -- one of the game's own, which was parked there: never delete it
         car_id: string?, -- which choice of the garage it is
     },
+}
+
+-- What the radar measured of one car.
+export type RadarReading = {
+    car: string, -- a handle, good only while the car exists
+    side: string, -- "front" or "rear"
+    mph: number,
+    limit: number?, -- of the street that car is on, in mph. nil = not known
+    posted: boolean, -- the limit is from a sign
+    line: number?, -- faster than this is too fast for the limit and for the traffic there. nil without a limit
+    over: boolean, -- it is speeding: clearly above the line, not only above the limit. Never without a limit
+    at: number, -- State.now.clock
 }
 
 -- A module. `start` runs once on the first tick, `tick` every tick, `stop` when the script goes away.

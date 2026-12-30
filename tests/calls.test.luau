@@ -1,0 +1,618 @@
+--!nonstrict
+-- Callouts in a stand-in for the game: people who come late, unseen or not at all, roofs, roads, and a player who drives off.
+local T = require("vise_test")
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Native = require("lfr/world/native")
+local Nearby = require("lfr/world/nearby")
+local Settings = require("lfr/core/settings")
+local Places = require("lfr/data/callout_places")
+local Scenes = require("lfr/data/callout_scenes")
+local Things = require("lfr/data/callout_things")
+local Callouts = require("lfr/data/callouts")
+local Models = require("lfr/data/people_models")
+local CaseFile = require("lfr/stop/case_file")
+local Interview = require("lfr/calls/interview")
+local GameUI = require("game_ui")
+local Calls = require("lfr/calls/calls")
+
+local ME, CAR = T.handle(1), T.handle(2)
+local now = State.now
+local world = { me = { x = 0, y = 0, z = 4 }, car = nil, dead = false, people = {}, road = false, busy = 0, never = false, ground = 3, made = 0, things = {}, wall = false, no_things = false, late = nil, physics = true, absent = nil, collision = true }
+local told, spoken, list, prompt, blips, routes = {}, {}, nil, nil, {}, 0
+
+local GATOR, GATOR_2 = "0xD824844D21A18524", "0x2BAC3FDB15AB81A9" -- vise-validate: model-hash
+local function get(h) return world.people[h] or world.things[h] end
+Native.exists = function(h) return h == ME or get(h) ~= nil end
+Native.delete = function(h) world.people[h] = nil; world.things[h] = nil end
+Native.is_dead = function(h) return if h == ME then world.dead else world.people[h].dead == true end
+Native.model = function(h) return get(h) and get(h).model end
+Native.vehicle = function() return world.car end
+Native.position = function(h)
+    local o = if h == ME then world.me else get(h)
+    if o == nil then return nil, nil, nil end
+    return o.x, o.y, o.z
+end
+Native.place = function(h, x, y, z) local o = get(h); o.x, o.y, o.z = x, y, z end
+Native.let_go = function(h) get(h).ours = false end
+Nearby.people = function() local out = {} for h in world.people do table.insert(out, h) end return out end
+Nearby.vehicles = function() local out = {} for h, o in world.things do if o.kind == "car" then table.insert(out, h) end end return out end
+Native.call = function(name, _, ...)
+    local a = { ... }
+    local o = get(a[1])
+    if name == "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then
+        buffer.writef32(a[4], 0, world.ground + (if world.slope then a[1] * 0.3 % 1.9 else 0))
+        return true, true
+    elseif name == "PED::IS_PED_SHOOTING" then return true, world.shooting == true
+    elseif name == "TASK::TASK_FLEE_PED" then o.runs = a[2]
+    elseif name == "PATH::IS_POINT_ON_ROAD" then return true, world.road
+    elseif name == "INTERIOR::GET_INTERIOR_AT_COORDS" then return true, if world.room ~= nil and world.room(a[1], a[2]) then 7 else 0
+    elseif name == "INTERIOR::IS_COLLISION_MARKED_OUTSIDE" then return true, false
+    elseif name == "PATH::GET_SAFE_COORD_FOR_PED" then
+        if world.stand == nil then return true, false end
+        local x, y = world.stand(a[1], a[2])
+        buffer.writef32(a[5], 0, x); buffer.writef32(a[5], 4, y); buffer.writef32(a[5], 8, a[3])
+        return true, true
+    elseif name == "VEHICLE::IS_VEHICLE_ON_ALL_WHEELS" then return true, not o.tilted
+    elseif name == "ENTITY::SET_ENTITY_ROTATION" then o.tilted = false
+    elseif name == "GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD" then return true, false
+    elseif name == "STREAMING::HAS_MODEL_LOADED" then return true, a[1] ~= world.absent
+    elseif name == "ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY" then return true, world.collision
+    elseif name == "ENTITY::FREEZE_ENTITY_POSITION" then o.frozen = a[2]
+    elseif name == "VEHICLE::SET_VEHICLE_DOOR_BROKEN" then o.broken = a[2]
+    elseif name == "MISC::GET_HEADING_FROM_VECTOR_2D" then return true, 1
+    elseif name == "VISE::_CREATE_PED" then
+        if world.busy > 0 then world.busy -= 1 return true, 0 end
+        if not world.never then
+            world.made += 1
+            world.people[T.handle(100 + world.made)] = { x = a[2] + 1, y = a[3], z = a[4], model = a[1], gator = a[1] == GATOR or a[1] == GATOR_2 }
+        end
+        return true, 1
+    elseif name == "VISE::_CREATE_VEHICLE" or name == "VISE::_CREATE_OBJECT" then
+        if world.no_things then return true, if name == "VISE::_CREATE_OBJECT" then 0 else 2 end
+        world.made += 1
+        local where = world.late or world.things -- late: the game takes its time
+        where[T.handle(100 + world.made)] = { x = a[2], y = a[3], z = a[4], h = a[5], model = a[1],
+            kind = if name == "VISE::_CREATE_VEHICLE" then "car" else "object" }
+        return true, 1
+    elseif name == "OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then
+        for h, x in world.things do
+            if x.kind == "object" and x.model == a[5] and math.abs(x.x - a[1]) + math.abs(x.y - a[2]) < a[4] then return true, h end
+        end
+        return true, nil
+    elseif name == "MISC::GET_MODEL_DIMENSIONS" then buffer.writef32(a[2], 8, -0.2)
+    elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, world.taken ~= nil and world.taken()
+    elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD" then return true, not world.wall
+    elseif name == "VEHICLE::SET_VEHICLE_FORWARD_SPEED" then
+        if world.physics and not o.frozen and not o.speed then -- rolls into the one in front
+            o.x, o.y = o.x - math.sin(o.h) * 2, o.y + math.cos(o.h) * 2
+            o.tilted = world.tilt
+        elseif not world.physics then
+            o.z = 2.4 -- sinks in
+        end
+        o.speed = a[2]
+    elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then o.brake = a[2]
+    elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.ours = true
+    elseif name == "ENTITY::SET_ENTITY_VISIBLE" then o.visible = a[2]
+    elseif name == "VISE::_START_GPS_ROUTE" then routes += 1 return true, 1
+    elseif name == "PATH::_STOP_ROUTE_IN_GPS_SLOT" then routes -= 1 end
+    return true, nil
+end
+GameUI.menu = function(rows, opts) list = { rows = rows, opts = opts } return true end
+GameUI.close_menu = function() list = nil end
+GameUI.prompt_on = function(ped, text, _, press)
+    local p = { gone = false, press = press, ped = ped, text = text }
+    p.exists = function() return not p.gone end
+    p.remove = function() p.gone = true end
+    prompt = p
+    return p
+end
+GameUI.blip = function() table.insert(blips, true) return #blips end
+GameUI.remove_blip = function(id) blips[id] = false return true end
+Events.on("notice", function(e) table.insert(told, e.id) end)
+Events.on("speech", function(e) table.insert(spoken, e.body) end)
+
+local function run(s)
+    for i = 1, math.ceil(s / 0.05) do
+        now.clock += 0.05
+        CaseFile.tick()
+        Calls.tick(0.05)
+        if i % 20 == 0 then T.wait(1) end
+    end
+end
+local function anybody() for h, o in world.people do if not o.gator then return h, o end end return nil, nil end
+local function ours() local n = 0 for _, o in world.people do if o.ours and not o.gator then n += 1 end end return n end
+local function things(kind)
+    local out = {}
+    for _, o in world.people do if o.gator and kind == "gator" then table.insert(out, o) end end
+    for _, o in world.things do if o.kind == kind then table.insert(out, o) end end
+    return out
+end
+local function marks() local n = 0 for _, b in blips do if b then n += 1 end end return n end
+local function was(id) return table.find(told, id) ~= nil end
+local function pick(i) local l = list; list = nil; T.truthy(l.rows[i].enabled); l.opts.on_select(i) end
+local function clean()
+    T.equal(now.call.stage, nil); T.equal(now.call.talking, false)
+    T.equal(ours(), 0); T.equal(marks(), 0); T.equal(routes, 0)
+    T.truthy(prompt == nil or prompt.gone)
+    T.equal(list, nil)
+end
+
+now.player.ped, now.player.visible = ME, true
+now.duty.on, now.duty.agency = true, "vcpd"
+CaseFile.start()
+Calls.start()
+
+-- Asks for a call at a certain kind of place: you stand 500 m from the first one, and nothing else is near.
+local real = table.clone(Places)
+local function offer(kind)
+    table.clear(told); table.clear(spoken); table.clear(world.people); table.clear(world.things); prompt = nil
+    world.room, world.stand, world.slope, world.tilt, world.taken, world.shooting = nil, nil, false, false, nil, false
+    world.wall, world.no_things, world.physics, world.absent, world.collision = false, false, true, nil, true
+    world.car, world.dead, world.road, world.busy, world.never, world.ground = CAR, false, false, 0, false, 3
+    table.clear(Places)
+    local place
+    for _, p in real do if p.kind == kind and place == nil then place = p; table.insert(Places, p) end end
+    world.me = { x = place.x + 500, y = place.y, z = 4 }
+    run(1.1)
+    Events.emit("call.request")
+    T.equal(now.call.stage, "offered")
+    return place
+end
+local function arrive(place)
+    Events.emit("key.accept")
+    T.equal(now.call.stage, "en_route")
+    world.me = { x = place.x + 45, y = place.y, z = 4 }
+    run(5)
+    local _, one = anybody()
+    world.me = { x = one.x + 20, y = one.y, z = 4 }
+    run(0.5)
+    T.equal(now.call.stage, "on_scene")
+end
+local function walk_to(text)
+    world.car = nil
+    for _, o in world.people do
+        if o.ours and not o.gator then
+            world.me = { x = o.x + 0.5, y = o.y, z = 4 }
+            run(0.6)
+            if prompt ~= nil and not prompt.gone and prompt.text == text then return end
+        end
+    end
+    error("nobody to talk to: " .. text)
+end
+
+T.test("calls: the lists fit together", function()
+    run(8) -- the content loads a step per tick
+    local known = {}
+    for _, c in Callouts do known[c.id] = c end
+    for _, s in Scenes do
+        local kind, n = known[s.id].location_type, 0
+        for _, p in real do if p.kind == kind then n += 1 end end
+        T.truthy(n >= 5)
+    end
+    for _, p in real do
+        T.truthy(#p.name <= 48 and string.find(p.name, "[:{}\128-\255]") == nil)
+    end
+    local seen = {}
+    for _, m in Models do T.equal(seen[m], nil); seen[m] = true end
+end)
+
+for _, scene in Scenes do
+    local call
+    for _, c in Callouts do if c.id == scene.id then call = c end end
+    for truth = 1, 2 do
+        T.test(string.format("calls: %s from start to finish, truth %d", scene.id, truth), function()
+            local new_case = Interview.new_case
+            local place = offer(call.location_type)
+            Interview.new_case = function(c, s)
+                local case = new_case(c, s, math.random)
+                case.truth = c.outcomes[truth].id
+                case.offense = c.outcomes[truth].record_updates[1].offense_ids[1]
+                return case
+            end
+            T.truthy(string.find(spoken[1], call.dispatch_line, 1, true) ~= nil)
+            T.truthy(string.find(spoken[1], place.name, 1, true) ~= nil)
+            T.truthy(was("call.offered"))
+            arrive(place)
+            Interview.new_case = new_case
+            T.equal(ours(), 2); T.equal(marks(), 1); T.equal(routes, 0)
+            for _, o in world.people do T.equal(o.visible, true) end
+            local before = #CaseFile.book().recent(32)
+            local other
+            for id in scene.titles do if id ~= scene.subject then other = id end end
+            -- the subject first: nothing can be decided yet
+            walk_to("TALK: " .. scene.titles[scene.subject])
+            prompt.press()
+            T.equal(#list.rows, 5)
+            T.equal(list.rows[3].enabled, false); T.equal(list.rows[4].enabled, false)
+            pick(1); run(0.5)
+            T.equal(list.rows[4].enabled, false)
+            T.truthy(not was("call.summary"))
+            pick(5); run(0.5)
+            T.equal(now.call.talking, false)
+            walk_to("TALK: " .. scene.titles[other])
+            prompt.press()
+            T.equal(#list.rows, 3)
+            pick(1)
+            T.truthy(was("call.summary"))
+            run(0.5); pick(3)
+            walk_to("TALK: " .. scene.titles[scene.subject])
+            prompt.press()
+            T.equal(list.rows[3].enabled, truth == 2)
+            T.equal(list.rows[4].enabled, true)
+            pick(if truth == 2 then 3 else 4)
+            T.truthy(was(if truth == 2 then "call.cited" else "call.cleared"))
+            clean()
+            local recent = CaseFile.book().recent(32)
+            T.equal(#recent, before + 1)
+            local stop = recent[1].history[1]
+            T.equal(stop.status, "completed"); T.equal(stop.vehicle_id, nil)
+            T.equal(#stop.outcome.citations, truth - 1)
+            if truth == 2 then T.equal(stop.outcome.citations[1].id, call.outcomes[2].record_updates[1].offense_ids[1]) end
+        end)
+    end
+end
+
+T.test("calls: the alligator lies there, bites nobody, and goes once you are far away", function()
+    local place = offer("drive_through")
+    arrive(place)
+    run(3)
+    local gators = things("gator")
+    T.equal(#gators, 1)
+    T.truthy(gators[1].ours and gators[1].visible)
+    for _, o in world.people do
+        if not o.gator then T.truthy(math.sqrt((o.x - gators[1].x) ^ 2 + (o.y - gators[1].y) ^ 2) >= 3) end
+    end
+    gators[1].dead = true -- somebody shot it: the call goes on
+    run(1)
+    T.equal(now.call.stage, "on_scene")
+    Events.emit("key.decline"); Events.emit("key.decline")
+    clean()
+    run(3)
+    T.equal(#things("gator"), 1) -- not before your eyes
+    world.me = { x = place.x + 300, y = place.y, z = 4 }
+    run(1.2)
+    T.equal(#things("gator"), 0)
+end)
+
+T.test("calls: another alligator when the first model is not in the game", function()
+    world.absent = nil
+    local place = offer("drive_through")
+    world.absent = GATOR
+    arrive(place)
+    run(12)
+    T.equal(#things("gator"), 1)
+    T.equal(things("gator")[1].model, GATOR_2)
+    Calls.stop("reload")
+    clean()
+end)
+
+local function two_cars()
+    local cars = things("car")
+    T.equal(#cars, 2)
+    local front, back = cars[1], cars[2]
+    if front.speed ~= nil then front, back = back, front end
+    return front, back
+end
+
+T.test("calls: two cars wait unseen until you are near, then one runs into the back of the other", function()
+    local place = offer("shopping_center")
+    Events.emit("key.accept")
+    world.me = { x = place.x + 49, y = place.y, z = 4 }
+    run(6)
+    local cars = things("car")
+    if #cars == 2 then
+        local far = math.sqrt((cars[1].x - world.me.x) ^ 2 + (cars[1].y - world.me.y) ^ 2)
+        if far > 40 then T.truthy(cars[1].frozen and cars[1].visible == false and cars[1].speed == nil) end
+    end
+    local _, one = anybody()
+    world.me = { x = one.x + 20, y = one.y, z = 4 }
+    run(8)
+    local front, back = two_cars()
+    T.truthy(front.model ~= back.model and front.brake and back.brake and front.visible and back.visible)
+    T.truthy(not front.frozen and not back.frozen)
+    T.equal(front.speed, nil); T.equal(back.speed, 8)
+    -- in one line, bumper to bumper, the one behind facing the other
+    local dx, dy = front.x - back.x, front.y - back.y
+    T.near(math.sqrt(dx * dx + dy * dy), 4.9, 0.01)
+    T.near(-math.sin(back.h) * 4.9, dx, 0.01); T.near(math.cos(back.h) * 4.9, dy, 0.01)
+    T.near(front.z, 3.2, 0.01); T.near(back.z, 3.2, 0.01)
+    Calls.stop("reload")
+    T.equal(#things("car"), 0) -- a reload forgets them, so they go at once
+    clean()
+end)
+
+T.test("calls: when the push moves nothing and a car sinks in, both are put right by hand", function()
+    local place = offer("shopping_center")
+    world.physics, world.collision = false, false
+    arrive(place)
+    run(14)
+    local front, back = two_cars()
+    T.near(math.sqrt((front.x - back.x) ^ 2 + (front.y - back.y) ^ 2), 4.75, 0.01)
+    T.near(front.z, 3.2, 0.01); T.near(back.z, 3.2, 0.01)
+    T.truthy(back.frozen and front.visible and back.visible)
+    T.equal(front.broken, 5); T.equal(back.broken, 4)
+    Calls.stop("reload")
+    clean()
+end)
+
+T.test("calls: nobody and nothing is put into a room", function()
+    local place = offer("shopping_center")
+    world.room = function(x) return x > place.x + 7 end -- the side you come from
+    arrive(place)
+    for _, o in world.people do T.truthy(o.x <= place.x + 7) end
+    run(10)
+    T.equal(#things("car"), 2)
+    for _, o in things("car") do T.truthy(o.x <= place.x + 7) end
+    Calls.stop("reload")
+end)
+
+T.test("calls: people stand where the game lets them, next to each other", function()
+    local place = offer("shopping_center")
+    world.stand = function(x) return x, place.y + 4 end -- a sidewalk
+    arrive(place)
+    local seen = {}
+    for _, o in world.people do T.near(o.y, place.y + 4, 0.01); table.insert(seen, o.x) end
+    T.equal(#seen, 2)
+    T.near(math.abs(seen[1] - seen[2]), 2.2, 0.75)
+    Calls.stop("reload")
+end)
+
+T.test("calls: no crash on a slope, and a car on its nose is put on its wheels", function()
+    local place = offer("shopping_center")
+    arrive(place)
+    Calls.stop("reload")
+    place = offer("shopping_center")
+    world.tilt = true
+    arrive(place)
+    run(10)
+    T.equal(#things("car"), 2)
+    for _, o in things("car") do T.truthy(not o.tilted) end
+    Calls.stop("reload")
+    place = offer("shopping_center")
+    world.slope = true
+    arrive(place)
+    run(10)
+    T.equal(#things("car"), 0)
+    Calls.stop("reload")
+end)
+
+T.test("calls: with room for one car only, the one that was hit stands there", function()
+    local place = offer("shopping_center")
+    arrive(place)
+    Calls.stop("reload")
+    place = offer("shopping_center")
+    local n = 0
+    world.taken = function() n += 1; return n % 3 == 0 end -- never three free places in a row
+    arrive(place)
+    run(5)
+    T.equal(#things("car"), 0)
+    run(15)
+    local cars = things("car")
+    T.equal(#cars, 1)
+    T.equal(cars[1].broken, 5)
+    T.truthy(cars[1].visible and not cars[1].tilted)
+    Calls.stop("reload")
+end)
+
+T.test("calls: a shot near the people makes them run and ends the call", function()
+    local place = offer("shopping_center")
+    arrive(place)
+    world.car = nil
+    local _, one = anybody()
+    world.me = { x = one.x + 0.5, y = one.y, z = 4 }
+    run(0.6)
+    T.truthy(prompt ~= nil and not prompt.gone)
+    world.shooting = true
+    run(0.1)
+    world.shooting = false
+    T.truthy(was("call.shots")); T.equal(was("call.lost"), false)
+    local n = 0
+    for _, o in world.people do T.equal(o.runs, ME); n += 1 end
+    T.equal(n, 2)
+    clean()
+end)
+
+T.test("calls: a second bag only when it was a mix-up, standing on the ground", function()
+    local new_case = Interview.new_case
+    for truth = 1, 2 do
+        local place = offer("beach_parking")
+        Interview.new_case = function(c, s)
+            local case = new_case(c, s, math.random)
+            case.truth = c.outcomes[truth].id
+            return case
+        end
+        arrive(place)
+        Interview.new_case = new_case
+        run(3)
+        local bags = things("object")
+        T.equal(#bags, 3 - truth)
+        T.near(bags[1].z, 3.2, 0.01)
+        Calls.stop("reload")
+        T.equal(#things("object"), 0)
+    end
+end)
+
+T.test("calls: every object lies on the ground, as far from its person as it should be", function()
+    for id, list in Things do
+        for _, thing in list do
+            if thing.kind == "object" and thing.only == nil then
+                local kind
+                for _, c in Callouts do if c.id == id then kind = c.location_type end end
+                arrive(offer(kind))
+                run(3)
+                local one, close = things("object")[1], math.huge
+                T.equal(one.model, thing.models[1])
+                for _, o in world.people do
+                    if o.ours then close = math.min(close, math.sqrt((o.x - one.x) ^ 2 + (o.y - one.y) ^ 2)) end
+                end
+                T.near(close, thing.m or 0.7, 0.05)
+                Calls.stop("reload")
+                T.equal(#things("object"), 0)
+            end
+        end
+    end
+end)
+
+T.test("calls: a car that comes only after the call is over does not stay behind", function()
+    local place = offer("shopping_center")
+    world.late = {}
+    arrive(place)
+    run(2)
+    local h, car = next(world.late)
+    T.truthy(car ~= nil)
+    Events.emit("key.decline"); Events.emit("key.decline")
+    clean()
+    world.things[h] = car
+    world.late = nil
+    run(2)
+    T.equal(#things("car"), 1)
+    world.me = { x = place.x + 300, y = place.y, z = 4 }
+    run(1.2)
+    T.equal(#things("car"), 0)
+end)
+
+T.test("calls: without a free place or when the game makes none, the call goes on without its things", function()
+    for _, wrong in { "wall", "no_things" } do
+        local place = offer("shopping_center")
+        world[wrong] = true
+        arrive(place)
+        run(30)
+        T.equal(#things("car"), 0)
+        walk_to("TALK: Driver")
+        Calls.stop("reload")
+        clean()
+    end
+end)
+
+T.test("calls: turned down, missed, and given up only at the second press", function()
+    offer("drive_through")
+    Events.emit("key.decline")
+    clean()
+    offer("drive_through")
+    run(31)
+    T.truthy(was("call.missed"))
+    clean()
+    offer("drive_through")
+    Events.emit("key.accept"); Events.emit("key.decline")
+    T.equal(now.call.stage, "en_route"); T.truthy(was("call.sure"))
+    run(7); Events.emit("key.decline")
+    T.equal(now.call.stage, "en_route")
+    Events.emit("key.decline")
+    T.truthy(was("call.given_up"))
+    clean()
+    Events.emit("key.accept")
+    T.truthy(was("call.none"))
+end)
+
+T.test("calls: none during a traffic stop, and one that is offered goes to somebody else", function()
+    offer("drive_through")
+    Events.emit("stop.stage", "pulling_over")
+    run(0.2)
+    T.truthy(was("call.passed"))
+    clean()
+    Events.emit("call.request")
+    T.truthy(was("call.busy"))
+    run(200)
+    T.equal(now.call.stage, nil)
+    Events.emit("stop.stage", nil)
+    now.custody.on = true
+    run(200)
+    T.equal(now.call.stage, nil)
+    now.custody.on = false
+    run(5)
+    T.equal(now.call.stage, nil) -- not in the very moment you are free
+end)
+
+T.test("calls: by themselves one comes within two minutes, and none with the setting off or off duty", function()
+    offer("drive_through")
+    Events.emit("key.decline")
+    table.clear(Places)
+    for _, p in real do table.insert(Places, p) end
+    local n = 0
+    for _ = 1, 125 do
+        run(1)
+        if now.call.stage == "offered" then n = 1 break end
+    end
+    T.equal(n, 1)
+    Settings.set("callouts", false)
+    run(200)
+    clean()
+    Settings.set("callouts", true)
+    now.duty.on = false; Events.emit("duty.changed", { on = false })
+    run(200)
+    clean()
+    now.duty.on = true
+end)
+
+T.test("calls: no talk while a prisoner is with you or from the car", function()
+    local place = offer("beach_parking")
+    arrive(place)
+    walk_to("TALK: Beachgoer")
+    now.custody.on = true; run(0.5)
+    T.equal(prompt.gone, true)
+    now.custody.on = false; run(0.5)
+    T.equal(prompt.gone, false)
+    prompt.press()
+    T.equal(now.call.talking, true)
+    world.car = CAR; run(0.5)
+    T.equal(now.call.talking, false); T.equal(list, nil)
+    Calls.stop("reload")
+    clean()
+end)
+
+T.test("calls: only road, a roof, or nobody who comes: the call closes and nothing is left", function()
+    for _, wrong in { "road", "roof", "never" } do
+        local place = offer("drive_through")
+        Events.emit("key.accept")
+        if wrong == "road" then world.road = true elseif wrong == "roof" then world.ground = 12 else world.never = true end
+        world.me = { x = place.x + 45, y = place.y, z = 4 }
+        run(25)
+        T.truthy(was("call.nobody"))
+        clean()
+    end
+end)
+
+T.test("calls: the game is busy, and you drive past before anybody stands there", function()
+    local place = offer("drive_through")
+    world.busy, world.road = 5, true
+    Events.emit("key.accept")
+    world.me = { x = place.x + 45, y = place.y, z = 4 }; run(3)
+    world.me = { x = place.x + 400, y = place.y, z = 4 }; run(60)
+    T.equal(now.call.stage, "en_route")
+    world.road = false
+    world.me = { x = place.x + 45, y = place.y, z = 4 }; run(5)
+    T.equal(ours(), 2)
+    world.me = { x = place.x + 400, y = place.y, z = 4 }; run(9)
+    T.truthy(was("call.given_up"))
+    clean()
+end)
+
+T.test("calls: somebody dies or vanishes, you die, the shift ends", function()
+    local place = offer("drive_through"); arrive(place)
+    local _, one = anybody(); one.dead = true
+    run(0.1); T.truthy(was("call.lost")); clean()
+
+    place = offer("drive_through"); arrive(place)
+    world.people[anybody()] = nil
+    run(0.1); T.truthy(was("call.lost")); clean()
+
+    place = offer("drive_through"); arrive(place)
+    world.dead = true; run(0.1); clean()
+
+    place = offer("drive_through"); arrive(place)
+    now.duty.on = false; Events.emit("duty.changed", { on = false }); clean()
+    now.duty.on = true
+end)
+
+T.test("calls: without records the call ends and no citation is claimed", function()
+    local place = offer("drive_through"); arrive(place)
+    walk_to("TALK: Manager"); prompt.press(); pick(1); run(0.5); pick(3)
+    walk_to("TALK: Customer"); prompt.press(); pick(1); run(0.5)
+    local open_contact = CaseFile.open_contact
+    CaseFile.open_contact = function() return nil end
+    pick(4)
+    CaseFile.open_contact = open_contact
+    T.truthy(was("call.no_record")); T.truthy(not was("call.cleared"))
+    clean()
+end)

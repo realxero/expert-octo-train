@@ -37,7 +37,7 @@ end
 Native.exists = function(h) return world.gone[h] ~= true end
 Native.delete = function(h) world.gone[h] = true end
 Native.let_go = function(h) world.let_go[h] = true end
-Native.is_dead = function() return false end
+Native.is_dead = function(h) return world.dead == h end
 Native.model = function(h) return world.models[h] end
 Native.vehicle = function() return world.driving end
 Native.position = function(h)
@@ -248,7 +248,7 @@ T.test("stations: the nearest one, and a corrected spot is saved", function()
     Places.move(place, x, y, z)
 end)
 
-T.test("uniform: officer's clothes, own head and watch, officer deleted, nothing left in memory but the own look", function()
+T.test("uniform: officer's clothes, own head and watch, officer deleted, only that look and the own one stay in memory", function()
     fresh()
     shift(true, "hpd")
     run(Uniform, 3)
@@ -260,7 +260,7 @@ T.test("uniform: officer's clothes, own head and watch, officer deleted, nothing
     T.equal(kit.dressed, ME)
     local left = 0
     for _ in world.looks do left += 1 end
-    T.equal(left, 1)
+    T.equal(left, 2)
 end)
 
 T.test("uniform: own clothes come back after the shift", function()
@@ -269,6 +269,98 @@ T.test("uniform: own clothes come back after the shift", function()
     T.equal(#world.worn[ME], 6)
     T.equal(world.worn[ME][3], "0x00000001000000A3")
     T.equal(kit.dressed, nil)
+    T.equal(next(world.looks), nil)
+end)
+
+local UNIFORM_TOP, OWN_TOP = "0x00000001000000B3", "0x00000001000000A3"
+local function die_and_return(as)
+    T.wait(0) -- the steps a tick may take are counted
+    world.dead = ME
+    run(Uniform, 2)
+    State.now.player.visible = false
+    run(Uniform, 2)
+    world.dead, world.worn[as] = nil, { "0x00000001000000A1" } -- the game brings you back with only a body
+    State.now.player.ped = as
+    run(Uniform, 1)
+    T.equal(#world.worn[as], 1) -- not while the screen is dark
+    State.now.player.visible = true
+end
+
+T.test("uniform: after a death in uniform it goes on again, and your own clothes are still kept", function()
+    fresh()
+    shift(true, "hpd")
+    run(Uniform, 3)
+    for _ = 1, 2 do
+        die_and_return(ME)
+        run(Uniform, 1)
+        T.truthy(table.find(world.worn[ME], UNIFORM_TOP))
+    end
+    T.equal(calls["VISE::_CREATE_PED"], 1) -- the same uniform, no second officer
+    for _ = 1, 2 do
+        run(Uniform, 8)
+        world.worn[ME] = { "0x00000001000000A1" } -- the game takes them off a little later
+        run(Uniform, 3)
+        T.truthy(table.find(world.worn[ME], UNIFORM_TOP))
+        T.wait(0)
+    end
+    run(Uniform, 10)
+    world.worn[ME] = { "0x00000001000000A1" } -- later on it is none of our business
+    run(Uniform, 10)
+    T.equal(#world.worn[ME], 1)
+    shift(false)
+    run(Uniform, 1)
+    T.truthy(table.find(world.worn[ME], OWN_TOP))
+    T.equal(next(world.looks), nil)
+end)
+
+T.test("uniform: the game made you anew after a death", function()
+    fresh()
+    local AGAIN = T.handle(11)
+    shift(true, "hpd")
+    run(Uniform, 3)
+    world.dead = ME
+    run(Uniform, 1)
+    world.gone[ME] = true
+    die_and_return(AGAIN)
+    run(Uniform, 1)
+    T.equal(kit.dressed, AGAIN)
+    T.truthy(table.find(world.worn[AGAIN], UNIFORM_TOP))
+    shift(false)
+    run(Uniform, 1)
+    T.truthy(table.find(world.worn[AGAIN], OWN_TOP))
+    T.equal(next(world.looks), nil)
+end)
+
+T.test("uniform: the shift ends before you are back, or the uniform does not load again: never without clothes", function()
+    fresh()
+    shift(true, "hpd")
+    run(Uniform, 3)
+    die_and_return(ME)
+    shift(false)
+    run(Uniform, 1)
+    T.truthy(table.find(world.worn[ME], OWN_TOP))
+    T.equal(next(world.looks), nil)
+
+    fresh()
+    shift(true, "hpd")
+    run(Uniform, 3)
+    die_and_return(ME)
+    world.people, world.gone[OFFICER] = {}, nil -- the first officer is gone, another one can be made
+    local load, refused = answers["VISE::_LOAD_OUTFIT_COLLECTION"], false
+    answers["VISE::_LOAD_OUTFIT_COLLECTION"] = function(look)
+        if not refused then
+            refused = true
+            return false
+        end
+        return load(look)
+    end
+    run(Uniform, 0.2)
+    T.truthy(table.find(world.worn[ME], OWN_TOP)) -- first your own
+    run(Uniform, 3)
+    T.truthy(table.find(world.worn[ME], UNIFORM_TOP)) -- then a new uniform
+    answers["VISE::_LOAD_OUTFIT_COLLECTION"] = load
+    shift(false)
+    run(Uniform, 1)
     T.equal(next(world.looks), nil)
 end)
 
@@ -472,6 +564,19 @@ T.test("car: a new one replaces the old one", function()
     run(Car, 3)
     T.equal(kit.car, CAR)
     T.truthy(world.gone[OLD_CAR])
+    shift(false)
+end)
+
+T.test("car: the old one is not removed while a prisoner sits in it", function()
+    fresh()
+    kit.car, kit.car_real = OLD_CAR, false
+    State.now.custody.car = OLD_CAR
+    shift(true, "hpd", false)
+    Events.emit("car.bring")
+    run(Car, 3)
+    T.equal(kit.car, CAR)
+    T.truthy(not world.gone[OLD_CAR])
+    State.now.custody.car = nil
     shift(false)
 end)
 
@@ -748,7 +853,8 @@ end)
 T.test("state: the kit survives a reload", function()
     local kept = State.keep()
     T.truthy(kept.kit)
-    T.truthy(State.restore({ duty = { on = false }, kit = { dressed = ME, own_look = 12, armed = ME, given = { 1 }, car = CAR } }))
+    T.truthy(State.restore({ duty = { on = false }, kit = { dressed = ME, own_look = 12, uniform_look = 13, armed = ME, given = { 1 }, car = CAR } }))
     T.equal(kit.own_look, 12)
+    T.equal(kit.uniform_look, 13)
     T.equal(kit.car, CAR)
 end)

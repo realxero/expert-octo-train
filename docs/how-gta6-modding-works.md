@@ -52,6 +52,30 @@ not written.
   sent, and how far to the right it was when it was let go (`yield:`).
 - `_SET_VEHICLE_CAN_PULL_OVER` exists, but its name is a guess by VISE. Not used.
 
+## Speed limits
+
+- Every point of the road net has a speed limit in m/s: `GET_NTH_CLOSEST_VEHICLE_NODE_ID_WITH_HEADING`, then
+  `_GET_ROAD_NODE_SPEED_LIMIT(id, false)`, -1 for a wrong id. (read by VISE; seen once: 18 m/s, 40 mph, in the log of 2026-12-25)
+- **That is no speed limit by the signs.** It said 40 mph on nearly every city street, where the signs said 25, 30, 25, 30 and once
+  40; 50 to 55 on a trunk road. So it is for the game's traffic, which mostly drove 20 to 38 there, 41 at
+  most, and no faster where the number was 50. So `stop/radar` lets up to 40 pass as normal traffic under a lower sign. (video, 2026-12-25)
+- `_GET_SEGMENT_SPEED_LIMIT_FOR_VEHICLE(car, false)` gives m/s for a car; Sorry Officer! fines you by it. It is mostly the number of
+  the road, 60 on ramps and 10 in car parks, but twice 10 in the middle of a highway of 65. (log, 2026-12-26)
+- On that highway the signs say 55, and traffic drove up to 61. (video, 2026-12-26)
+- The signs are objects, `prop_am_sign_reg_speed_25_01a` and so on: 5, 10, 15, 25, 30, 35, 40 (two) and 55 are in Kerosene's list.
+- `GET_CLOSEST_OBJECT_OF_TYPE(at, 40 m, model, 0, flag)` found none of them in a whole session, though the car stood 3 m from one.
+- Going through all objects does find them: `CREATE_ITEMSET`, `_GET_ENTITIES_NEAR_POINT(at, radius, set, 3)`,
+  `GET_INDEXED_ITEM_IN_ITEMSET`, `_GET_ENTITY_FROM_ITEM`. 167 objects within 22 m in a car park; 26 signs for 30, 35 and 40 in a
+  session. (log, 2026-12-27)
+- A sign's forward vector seems to point the way of those it is for: in that log 18 of 26 pointed the car's way, also on the median.
+  Of the 8 others 6 stood 7 to 17 m to the left, for the other direction; two on the right are not explained.
+- `GET_STREET_NAME_AT_COORD` gives 0 on highways, ramps and in car parks. A sign for 30 was dropped for that. (log, 2026-12-27)
+  Streets in town have short pieces with 0 too, so `stop/radar` lets the street before go on there for up to 300 m. (log, 2026-12-27)
+- A model's number is the lower half of MurmurHash3 of its name (`vise.mm3_64`), so `world/signs` also knows names nobody has listed,
+  like `prop_am_sign_reg_speed_45_01a`, if they exist.
+- VISE cuts a line in its log at 256 letters.
+- The PS5 trigger's "reasonable speed for the road": what it goes by is not known, no function for it is.
+
 ## Light bars
 
 - `_SET_EMERGENCY_VEHICLE_SIREN_STATE` picks flash pattern 1 to 5; a car has only some of them.
@@ -103,6 +127,13 @@ not written.
 - `SET_ALL_NEUTRAL_RANDOM_PEDS_FLEE_THIS_FRAME`, every tick, makes the street run. (read)
 - A crash at `0x62569D` while people react to a shot: one of them has no settings (`0x04EF6280` gives nothing) and the game reads
   them all the same. The plugin catches that. (seen once, 2026-12-24)
+
+- A driver whose car was stopped by the brakes keeps the order to drive and goes on turning the wheel. (video, 2026-12-28) viDuty gives
+  them `TASK_VEHICLE_TEMP_ACTION(driver, car, 1, -1)`; ours not yet seen. `stop/driving` logs how far they still steer.
+- `TASK_LOOK_AT_ENTITY(who, at, ms, false, 2)` turns a head, also of people who sit. (claimed, ViceNET; ours, in a car, not yet seen)
+- `PLAY_FACIAL_ANIM(who, clip, dictionary)` moves a face without a word from the game. (Leonida Voices; ours not yet seen) The dictionary
+  `face@face_human@gen_male@moods@layering` has three talking mouths, `gm_talking_01_m` to `03_m`, 3.75, 3 and 1.33 s. (read, vi-data)
+  There is no function to give the game lip movement for a sound of ours.
 
 ## The game's program
 

@@ -1,0 +1,334 @@
+--!strict
+-- Speaks what the HUD shows: dispatch over the radio, you, and whoever you talk to, from where they stand.
+--
+-- A helper program makes the sound while you play (plugins-source/lfr_voice). It is asked over the plugin and answers one file
+-- for each sentence or two, so the first one is heard while the others are being made. Without the plugin, the helper or its
+-- voices the lines are only read, as before.
+local Types = require("lfr/core/types")
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Log = require("lfr/core/log")
+local Settings = require("lfr/core/settings")
+local Text = require("lfr/core/text")
+local Cast = require("lfr/data/voices")
+local Ears = require("lfr/world/ears")
+local Faces = require("lfr/world/faces")
+local Native = require("lfr/world/native")
+
+local t = Text.t
+
+local Voice = { name = "voice", start = nil :: any, tick = nil :: any, stop = nil :: any }
+
+local ASK, ANSWER = "lfr:voice", "lfr:voice.answer"
+local FOLDER = "lfr/voices/made/"
+local START_S, MAX_STARTS = 3, 30 -- the helper is asked to start this often until it answers: its voices take a while to load
+local GAP_S = 0.25 -- between two lines, and between two sentences
+local MAX_WAITING = 6 -- as many lines as the HUD keeps
+local MAX_KNOWN = 40
+local MAX_FAILS = 3 -- files that do not play, for example without a sound device
+local LATE_S = 8 -- a line whose next sentence takes longer than this is given up
+local LOST_S = 1 -- a sound that plays this much longer than it is long is given up
+-- Full loudness within near metres, silent from far. Guesses, not tried in the game yet.
+local PERSON = { volume = 1, near = 4, far = 30 }
+local RADIO = { volume = 0.8, near = 8, far = 60 }
+
+Voice.audio = vise.audio :: any -- the tests put a stand-in here
+Voice.random = math.random -- and here
+
+-- over: nobody says it any more, or never will. spoken: somebody was heard saying it.
+export type Spoken = { over: boolean, spoken: boolean }
+type Piece = { file: string, seconds: number }
+type Line = { id: string, role: string, ped: string?, pieces: { Piece }, count: number?, at: number, late: number, asked: number, made: number?, token: Spoken }
+
+local waiting: { Line } = {}
+local playing: number? = nil
+local left = 0.0 -- of the piece that plays, then of the gap after it
+local fails = 0 -- in a row
+
+local wanted, ready, given_up = false, false, false
+local starts, next_start = 0, 0.0
+local dispatcher: Cast.Voice = Cast.dispatcher[1]
+local clock = 0.0
+local session = ""
+local count = 0
+
+local chosen: { { ped: string, voice: Cast.Voice } } = {} -- who speaks in which voice, the newest one last
+
+local function sex_of(ped: string?): string
+    if ped ~= nil and Native.exists(ped) then
+        local ok, male = Native.call("PED::IS_PED_MALE", "h->b", ped)
+        if ok and type(male) == "boolean" then
+            return if male then "man" else "woman"
+        end
+        Log.once("voice.sex", "voice: the game does not say who is a man or a woman, everybody gets a man's voice")
+    end
+    return "man"
+end
+
+-- Somebody keeps their voice. A new face gets the one that was not heard for the longest time.
+local function voice_of(ped: string): Cast.Voice
+    local sex = sex_of(ped)
+    local list = Cast.person[sex]
+    for i, c in chosen do
+        if c.ped == ped and table.find(list, c.voice) ~= nil then -- a handle can come to stand for somebody else
+            table.insert(chosen, table.remove(chosen, i) :: any)
+            return c.voice
+        end
+    end
+    local best, best_at = list[1], math.huge
+    for _, v in list do
+        local at = 0
+        for i, c in chosen do
+            if c.voice == v then
+                at = i
+            end
+        end
+        if at < best_at then
+            best, best_at = v, at
+        end
+    end
+    table.insert(chosen, { ped = ped, voice = best })
+    if #chosen > MAX_KNOWN then
+        table.remove(chosen, 1)
+    end
+    Log.info("voice: a " .. sex .. " speaks as " .. best.id)
+    return best
+end
+
+local function starts_with(part: string, id: string): string?
+    local before = t(id, { line = "" })
+    return if string.sub(part, 1, #before) == before then string.sub(part, #before + 1) else nil
+end
+
+-- Who says it, what, and who in the game that is.
+local function speaker(part: string): (string, string, string?)
+    local mine, radio = starts_with(part, "talk.you"), starts_with(part, "call.dispatch")
+    if mine ~= nil then
+        return "officer", mine, State.now.player.ped
+    elseif radio ~= nil then
+        return "dispatcher", radio, nil
+    end
+    return "person", starts_with(part, "talk.driver") or part, State.now.call.with or State.now.stop.driver
+end
+
+local function voice_for(role: string, ped: string?): Cast.Voice?
+    if role == "dispatcher" then
+        return dispatcher
+    elseif ped == nil or not Native.exists(ped) then
+        return nil
+    end
+    return if role == "officer" then Cast.officer[sex_of(ped)][1] else voice_of(ped)
+end
+
+local function say(part: string): Spoken?
+    local role, text, ped = speaker(part)
+    if text == "" then
+        return nil
+    end
+    local full = #waiting >= MAX_WAITING
+    local voice = if full then nil else voice_for(role, ped)
+    if voice == nil then
+        Log.info("voice: " .. role .. " only read, " .. (if full then "too many lines wait" else "nobody there to say it"))
+        return nil
+    end
+    if role == "person" then
+        Faces.prepare()
+    end
+    count += 1
+    local id = session .. "-" .. count
+    local token: Spoken = { over = false, spoken = false }
+    table.insert(waiting, { id = id, role = role, ped = ped, pieces = {}, count = nil, at = 1, late = 0,
+        asked = clock, made = nil, token = token })
+    vise.events.emit(ASK, string.format("say %s %s %d %s", id, voice.id, voice.pace, text))
+    return token
+end
+
+local function drop_line()
+    local line = table.remove(waiting, 1)
+    if line ~= nil then
+        line.token.over = true
+    end
+end
+
+local function hush()
+    if playing ~= nil then
+        Voice.audio.stop(playing)
+        playing = nil
+    end
+    left = 0
+    if #waiting > 0 then
+        vise.events.emit(ASK, "drop")
+        Log.info("voice: " .. #waiting .. " waiting or playing dropped")
+    end
+    while #waiting > 0 do
+        drop_line()
+    end
+end
+
+local function answered(word: any)
+    if type(word) ~= "string" then
+        return
+    elseif word == "ready" then
+        if not ready then
+            Log.info("voice: ready")
+        end
+        ready = true
+        return
+    elseif string.sub(word, 1, 4) == "off " then
+        Log.info("voice: " .. word)
+        ready, given_up = false, true
+        hush()
+        return
+    end
+    local id, rest = string.match(word, "^(%S+) (.+)$")
+    for i, line in waiting do
+        if line.id == id then
+            local n, of, file, ms = string.match(rest :: string, "^(%d+) (%d+) (%x+%.wav) (%d+)$")
+            if tonumber(n) == #line.pieces + 1 then
+                line.count, line.late, line.made = tonumber(of), 0, line.made or clock
+                table.insert(line.pieces, { file = FOLDER .. file :: string, seconds = tonumber(ms) :: number / 1000 })
+            else
+                Log.info("voice: " .. line.role .. " cut short, the helper made " .. #line.pieces .. " of its pieces")
+                if i == 1 then
+                    line.count = #line.pieces -- what was made is still said
+                else
+                    line.token.over = true
+                    table.remove(waiting, i)
+                end
+            end
+            return
+        end
+    end
+end
+
+-- Where a line is heard from. nil: whoever says it is gone.
+local function place(line: Line): (number?, number?, number?)
+    local x, y, z = Ears.listen(Voice.audio)
+    if line.role == "dispatcher" then -- the radio is in your ear
+        return x, y, z
+    elseif line.ped ~= nil and Native.exists(line.ped) and not Native.is_dead(line.ped) then
+        return Native.position(line.ped)
+    end
+    return nil, nil, nil
+end
+
+-- The helper runs on duty only: its voices take memory.
+local function look_after_helper(dt: number)
+    local want = State.now.duty.on and Settings.get("voices") == true
+    if want and not wanted then
+        wanted, given_up, starts, next_start, fails = true, false, 0, 0, 0
+        dispatcher = Cast.dispatcher[Voice.random(1, #Cast.dispatcher)]
+    elseif not want and wanted and (#waiting == 0 or not Settings.get("voices")) then -- after dispatch said goodbye
+        hush()
+        wanted, ready = false, false
+        Faces.drop()
+        vise.events.emit(ASK, "stop")
+    end
+    if not wanted or ready or given_up then
+        return
+    end
+    next_start -= dt
+    if next_start > 0 then
+        return
+    end
+    next_start = START_S
+    starts += 1
+    if starts > MAX_STARTS then
+        given_up = true
+        Log.info("voice: no answer from lfr_voice.asi, the lines are only read")
+        return
+    end
+    vise.events.emit(ASK, "start")
+end
+
+function Voice.start()
+    session = string.format("%x", math.random(1, 0xFFFFFF)) -- answers to an earlier run of this script are not ours
+    vise.events.on(ANSWER, answered)
+    -- before ui/panel, which reads who is still speaking
+    Events.on("speech", function(e: any)
+        if not ready or fails >= MAX_FAILS or not Settings.get("voices") then
+            return
+        end
+        e.voices = {}
+        for i, part in string.split(e.body, "\n") do
+            e.voices[i] = say(part)
+        end
+    end)
+end
+
+local function speak(dt: number)
+    left -= dt
+    local line = waiting[1]
+    if line == nil then
+        return
+    elseif not State.now.player.visible then -- a loading screen
+        hush()
+        return
+    end
+    local x, y, z = place(line)
+    if playing ~= nil then
+        if Voice.audio.playing(playing) and left > -LOST_S and x ~= nil then
+            Voice.audio.move(playing, x, y, z)
+            if line.role == "person" and line.ped ~= nil then
+                Faces.talk(line.ped, left, dt)
+            end
+            return
+        end
+        Voice.audio.stop(playing)
+        playing = nil
+        left = GAP_S
+        line.at += 1
+    end
+    if x == nil and not line.token.spoken then
+        Log.info("voice: " .. line.role .. " not heard, gone before the line began")
+    end
+    if x == nil or (line.count ~= nil and line.at > line.count :: number) then
+        drop_line()
+        return
+    end
+    local piece = line.pieces[line.at]
+    if piece == nil then
+        line.late += dt
+        if line.late > LATE_S then
+            Log.info("voice: a line took too long to make")
+            drop_line()
+        end
+        return
+    elseif left > 0 then
+        return
+    end
+    local ok, id = pcall(Voice.audio.play_at, piece.file, x, y, z, if line.role == "dispatcher" then RADIO else PERSON)
+    if not ok or type(id) ~= "number" then
+        fails += 1
+        Log.info("voice: could not play " .. piece.file
+            .. (if fails >= MAX_FAILS then ", nobody speaks until your next shift" else ""))
+        drop_line()
+        return
+    end
+    playing, left, fails = id, piece.seconds, 0
+    Faces.begin()
+    if not line.token.spoken then
+        line.token.spoken = true
+        Log.info(string.format("voice: %s heard after %.1f s, made in %.1f s", line.role, clock - line.asked,
+            (line.made or clock) - line.asked))
+    end
+end
+
+function Voice.tick(dt: number)
+    clock += dt
+    look_after_helper(dt)
+    speak(dt)
+end
+
+function Voice.stop(reason: string)
+    hush()
+    if reason ~= "shutdown" then
+        Faces.drop()
+    end
+    if wanted then
+        vise.events.emit(ASK, "stop")
+    end
+    wanted, ready = false, false
+end
+
+return Voice :: typeof(Voice) & Types.Module

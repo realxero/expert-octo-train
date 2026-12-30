@@ -15,12 +15,13 @@ local Types = require("lfr/core/types")
 
 local list: { Types.Binding } = {
     -- step 1
-    -- Step 2 gives LB+DPAD_DOWN to the computer, with duty inside.
     -- No Alt+P: the game sees the P and pauses. Not F5 either: larp-more-better switches its mouse mode with it.
     { id = "duty", key = "F3", pad = "LB+DPAD_DOWN", ready = true },
     -- step 2: traffic stop
     { id = "stop", key = "Alt+R", pad = "LB+DPAD_UP", ready = true },
-    { id = "computer", key = "Alt+C", pad = nil, ready = false },
+    -- With your gun in hand. The left hand reaches it, and the game does not use the letter. Not Alt+Z: NVIDIA's overlay opens with it.
+    { id = "order", key = "Alt+T", pad = "RB+DPAD_UP", ready = true },
+    { id = "computer", key = "Alt+I", pad = nil, ready = true }, -- with a controller through the LFR menu
     -- L3 is the horn; in a police car on duty it works the lights instead (duty/lights keeps the game off it).
     { id = "lights", key = "Q", pad = "L3", ready = true },
     { id = "code3", key = nil, pad = "hold L3", ready = true },
@@ -32,14 +33,13 @@ local list: { Types.Binding } = {
     -- The game's own blinkers are on D-pad left and right, and the light bar follows them. Both sides at once:
     { id = "hazards", key = nil, pad = "double DPAD_DOWN", ready = true },
     -- step 3: arrest
-    { id = "transport", key = "Alt+T", pad = "RB+DPAD_RIGHT", ready = false },
+    { id = "transport", key = nil, pad = "RB+DPAD_RIGHT", ready = false },
     -- step 5: callouts
-    { id = "accept", key = "Alt+Y", pad = "LB+DPAD_RIGHT", ready = false },
-    { id = "decline", key = "Alt+N", pad = nil, ready = false }, -- LB+DPAD_LEFT while a call is offered, as before
-    { id = "end_call", key = "Alt+X", pad = "LB+DPAD_LEFT", ready = false },
+    { id = "accept", key = "Alt+Y", pad = "LB+DPAD_RIGHT", ready = true },
+    { id = "decline", key = "Alt+N", pad = "LB+DPAD_LEFT", ready = true }, -- also gives up a call you took, pressed twice
     -- step 6: backup and services
     { id = "radio", key = "F6", pad = nil, ready = false },
-    { id = "backup", key = "Alt+B", pad = nil, ready = false },
+    { id = "backup", key = "Alt+B", pad = nil, ready = true },
     -- step 8: HUD
     -- Alt does not keep the game from seeing the letter: M opens its map and pauses it, H is the headlights in a car.
     { id = "hud", key = "Alt+U", pad = nil, ready = true },
@@ -50,7 +50,7 @@ return {
     list = list,
     -- What the settings offer for a key, one after the other. The first one is the default.
     choices = {
-        { id = "menu", keys = { "Alt+O", "Alt+L", "Alt+I" } },
+        { id = "menu", keys = { "Alt+O", "Alt+L", "Alt+J" } },
         { id = "hud", keys = { "Alt+U", "Alt+K" } },
         { id = "duty", keys = { "F3", "Alt+J", "Alt+P" } },
     },

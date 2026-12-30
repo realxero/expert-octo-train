@@ -9,6 +9,7 @@
     "Every moment has the same seeded 4\u20137 second response window; warning at a planned trigger is also noticed at the previous moment when that moment occurs. A successful calming choice there can avert the intent.",
     "At cuffing or transport, flight is always on foot. Vehicle context means the driver is at the wheel of their own car.",
     "Idle contact is untimed; active response and chase states retain content limits. Visible surrender timeouts resolve as surrendered, not lost. A bad-frame grace period does not reset deadlines.",
+    "Within early_flight_seconds of the start nobody gives up because the car stands or is wrecked: they leave it and run.",
     "Radio templates require every blank to be usable; otherwise rotate to a complete sentence with no blanks."
   ],
   "personalities": [
@@ -167,38 +168,38 @@
   "duration_bands": [
     {
       "id": "short",
-      "weight": 0.72,
+      "weight": 0.6,
       "vehicle_seconds": [
-        12,
-        28
+        30,
+        55
       ],
       "foot_seconds": [
-        5,
-        12
+        12,
+        20
       ]
     },
     {
       "id": "medium",
-      "weight": 0.22,
+      "weight": 0.28,
       "vehicle_seconds": [
-        29,
-        55
+        56,
+        90
       ],
       "foot_seconds": [
-        13,
-        24
+        21,
+        32
       ]
     },
     {
       "id": "long",
-      "weight": 0.06,
+      "weight": 0.12,
       "vehicle_seconds": [
-        56,
-        85
+        91,
+        150
       ],
       "foot_seconds": [
-        25,
-        40
+        33,
+        45
       ]
     }
   ],
@@ -215,13 +216,14 @@
     "lost_visibility_seconds": 7,
     "risk_relative_speed": 3,
     "risk_distance": 35,
-    "stationary_seconds": 3,
+    "stationary_seconds": 8,
+    "early_flight_seconds": 25,
     "invalid_frame_grace_seconds": 5
   },
   "state_limits": {
     "pending": 14,
     "resisting": 15,
-    "vehicle_fleeing": 90,
+    "vehicle_fleeing": 150,
     "vehicle_slowing": 18,
     "vehicle_stopped": 12,
     "vehicle_bailing": 14,
@@ -230,7 +232,7 @@
     "foot_hiding": 15,
     "foot_giving_up": 12
   },
-  "max_chase_seconds": 160,
+  "max_chase_seconds": 240,
   "offense_ids": {
     "vehicle_flight": "lfr.offense.fleeing",
     "obstruction": "lfr.offense.resist_nonviolent"

@@ -1,0 +1,536 @@
+--!strict
+-- One unit of the backup, from the moment it is sent until it is back in the traffic.
+--
+--   making -> en_route -> stopping -> getting_out -> walking -> on_scene -> returning -> gone
+--                 \-------------\-------------\------------\------------------/
+--
+-- walking: only when the car could not get close, seen in game at a shop in a pedestrian area.
+--
+-- While somebody runs from you (State.now.stop.chase) it joins in: a car goes after a car, an officer who stands there gets
+-- back in for it (on_scene -> boarding -> en_route), or runs after somebody on foot.
+-- It drives to you, wherever you are by then. The orders to the driver, how an arriving car is braked, that a car which does
+-- not get any closer but is within a walk counts as arrived, and lights without the siren at the scene are after Florinida FR
+-- by ItsMK1 (GPL-3.0), and so are the orders for a chase. It leaves the way a car does that was let go (stop/driving).
+local Types = require("lfr/core/types")
+local State = require("lfr/core/state")
+local Log = require("lfr/core/log")
+local Driving = require("lfr/stop/driving")
+local Maker = require("lfr/backup/maker")
+local Roads = require("lfr/backup/roads")
+local Native = require("lfr/world/native")
+
+local Unit = {}
+
+local CHECK_S, SIREN_S = 0.25, 1
+local HURRY = 786468 -- the driving style: around the traffic, and not waiting at red lights
+local FAST_MPS, SLOW_MPS = 20, 10
+local STOP_RANGE_M = 4
+local SLOW_M = 50 -- from where it stops
+local MOVED_M, ORDER_S = 25, 3 -- so far you may go before it is sent on, and not more often than this
+local DRIVING_MPS = 5 -- you, on the move
+local BRAKE_S, BRAKE_MIN_M, BRAKE_MAX_M = 1.2, 6, 25
+local NEAR_ME_M = 14
+local CLOSER_M, STUCK_S, WALK_M, WALK_UP_M = 2, 12, 55, 5
+local MAX_TRIES = 4
+local STILL_STUCK_S, FAR_WALK_M = 6, 120 -- no closer after a second order: the officer walks this far
+local ON_FOOT_M, THERE_M, NO_WAY_S = 25, 8, 20
+local DONE_S = 3 -- you sit in your car and it is all over
+local TOO_FAR_M, TOO_LONG_S = 600, 240
+local STILL_MPS = 1
+local OUT_S, OUT_AGAIN_S, HALT_AGAIN_S, HALT_MAX_S = 8, 3, 2.5, 15
+local BESIDE_M, FOLLOW_M, HURRY_M, WALK_S = 3.5, 7, 15, 2.5
+local LEFT_M, LEFT_S = 150, 10
+local AT_CAR_M, RETURN_S = 5, 30
+local GAP_M = 15 -- behind the car they chase
+local CHASE_S, CHASE_AGAIN_S, CHASE_SLOW_MPS = 1, 5, 2 -- who is stuck is told again
+local BOARD_S, BOARD_AGAIN_S = 12, 4
+local RUN, RUN_S = 3.0, 1.5
+
+export type Unit = {
+    agency: Types.Agency,
+    step: string,
+    time: number, -- in this step
+    check: number,
+    maker: Maker.Maker?,
+    taken: Driving.Taken?, -- car and officer, once it is on the road
+    place: number, -- how many others stop before it
+    goal: Roads.Spot?,
+    anchor: { x: number, y: number }, -- where you were when the goal was chosen
+    since_order: number,
+    slow: boolean,
+    best: number, -- the closest it got to the goal
+    stuck: number,
+    tries: number,
+    siren: number, -- until it is looked at again
+    loud: boolean,
+    task: number,
+    looks_at: string?,
+    away: number,
+    after: string?, -- the driver they chase in the car
+    busy: boolean, -- there was a stop, an arrest or a call while it was here or on its way
+    done: number,
+    waits: boolean, -- the officer finds no way to you on foot
+}
+
+function Unit.new(agency: Types.Agency, choice: Types.Choice, officer: string, place: number): Unit
+    return { agency = agency, step = "making", time = 0, check = 0, maker = Maker.new(choice, officer), taken = nil, place = place,
+        goal = nil, anchor = { x = 0, y = 0 }, since_order = math.huge, slow = false, best = math.huge, stuck = 0, tries = 0, siren = 0,
+        loud = true, task = 0, looks_at = nil, away = 0, after = nil,
+        busy = false, done = 0, waits = false }
+end
+
+local function go(u: Unit, step: string)
+    Log.info(string.format("backup: %s %s after %.0f s", u.agency.short, step, u.time))
+    u.step, u.time, u.task = step, 0, 0
+end
+
+local function distance(a: string, b: string): number
+    local x, y, z = Native.position(a)
+    local p, q, r = Native.position(b)
+    if x == nil or y == nil or z == nil or p == nil or q == nil or r == nil then
+        return math.huge
+    end
+    return math.sqrt((x - p) ^ 2 + (y - q) ^ 2 + (z - r) ^ 2)
+end
+
+-- Light bar and siren as the game's own police use them.
+local function signal(car: string, on: boolean, loud: boolean)
+    Native.call("VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS", "h,b->", car, not on or not loud)
+    Native.call("VEHICLE::_SET_VEHICLE_AI_CAN_USE_SIREN", "h,b->", car, on)
+    Native.call("VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS", "h,b->", car, on)
+end
+
+local function keep_signal(u: Unit, car: string, dt: number)
+    u.siren -= dt
+    if u.siren > 0 then
+        return
+    end
+    u.siren = SIREN_S
+    local ok, lit = Native.call("VEHICLE::IS_VEHICLE_SIREN_ON", "h->b", car)
+    if not ok or lit ~= true then
+        signal(car, true, u.loud)
+    end
+end
+
+-- How fast you drive, 0 on foot.
+local function my_speed(me: string): number
+    local mine = Native.vehicle(me)
+    return if mine ~= nil then Driving.speed(mine) else 0
+end
+
+local function order(u: Unit, t: Driving.Taken, goal: Roads.Spot)
+    u.since_order = 0
+    Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
+    Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
+    Native.call("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->", t.driver, t.car, goal.x, goal.y, goal.z,
+        if u.slow then SLOW_MPS else FAST_MPS, 1, 0, HURRY, STOP_RANGE_M, 0.0)
+end
+
+-- Where to, now. While you drive it is simply sent after you.
+local function choose_goal(u: Unit, t: Driving.Taken, me: string, mine: number)
+    local x, y, z = Native.position(me)
+    if x == nil or y == nil or z == nil then
+        return
+    end
+    local goal = Roads.scene(x, y, z, if mine < DRIVING_MPS then State.now.kit.car else nil, u.place)
+        or { x = x, y = y, z = z, heading = 0 }
+    u.goal, u.anchor = goal, { x = x, y = y }
+    u.slow, u.best, u.stuck = false, math.huge, 0
+    order(u, t, goal)
+end
+
+-- After the driver who runs from you, in their car. False when the game does not take the order: then it drives to you.
+local function chase(u: Unit, t: Driving.Taken, dt: number): boolean
+    local who = State.now.stop.driver
+    if State.now.stop.chase ~= "vehicle" or who == nil or not Native.exists(who) then
+        if u.after ~= nil then
+            u.after, u.goal, u.time = nil, nil, 0 -- to you, from here
+        end
+        return false
+    end
+    u.since_order += dt
+    if u.after ~= who or (u.since_order >= CHASE_AGAIN_S and Driving.speed(t.car) < CHASE_SLOW_MPS) then
+        u.since_order = 0
+        Driving.handbrake(t.car, false)
+        Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
+        Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
+        Native.call("PED::SET_DRIVER_ABILITY", "h,f32->", t.driver, 1.0)
+        local ok = Native.call("TASK::TASK_VEHICLE_CHASE", "h,h,i32->", t.driver, who, 0)
+        if u.after ~= who then
+            Log.info(string.format("backup: %s joins the chase: %s", u.agency.short, tostring(ok)))
+        end
+        if not ok then
+            return false
+        end
+        Native.call("TASK::SET_TASK_VEHICLE_CHASE_IDEAL_PURSUIT_DISTANCE", "h,f32->", t.driver, GAP_M)
+        u.after = who
+    end
+    u.time = 0 -- however long it takes
+    return true
+end
+
+local function halt(u: Unit, t: Driving.Taken)
+    local v = Driving.speed(t.car)
+    Native.call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", t.car, math.clamp(v * 1.4, 4, 28), 5, false, false)
+end
+
+local function drive(u: Unit, t: Driving.Taken, me: string, dt: number): string?
+    local x, y, z = Native.position(t.car)
+    local mx, my, mz = Native.position(me)
+    if x == nil or y == nil or z == nil or mx == nil or my == nil or mz == nil then
+        return nil
+    end
+    local to_me, mine = distance(t.car, me), my_speed(me)
+    if to_me > TOO_FAR_M or u.time > TOO_LONG_S then
+        return "blocked"
+    elseif chase(u, t, dt) then
+        return nil
+    end
+    u.since_order += dt
+    if u.goal == nil or (u.since_order >= ORDER_S and (mx - u.anchor.x) ^ 2 + (my - u.anchor.y) ^ 2 > MOVED_M ^ 2) then
+        choose_goal(u, t, me, mine)
+    end
+    local goal = u.goal
+    if goal == nil then
+        return nil
+    end
+    local left, v = math.sqrt((x - goal.x) ^ 2 + (y - goal.y) ^ 2), Driving.speed(t.car)
+    if left < u.best - CLOSER_M then
+        u.best, u.stuck = left, 0
+    else
+        u.stuck += dt
+    end
+    if mine < DRIVING_MPS then
+        local level = math.abs(z - mz) <= WALK_UP_M
+        local braking = math.clamp(v * BRAKE_S, BRAKE_MIN_M, BRAKE_MAX_M)
+        if level and (left <= braking or to_me <= NEAR_ME_M or (u.stuck >= STUCK_S and v < STILL_MPS and to_me <= WALK_M)) then
+            halt(u, t)
+            go(u, "stopping")
+            return nil
+        elseif level and to_me <= FAR_WALK_M and u.stuck >= (if v < STILL_MPS then STILL_STUCK_S else STUCK_S) then
+            if u.tries > 0 then
+                Log.info(string.format("backup: stops %.0f m from you", to_me))
+                halt(u, t)
+                go(u, "stopping")
+                return nil
+            end
+            u.stuck = STUCK_S -- the second order, now
+        elseif not u.slow and left <= SLOW_M then
+            u.slow = true
+            order(u, t, goal)
+        end
+    end
+    if u.stuck >= STUCK_S then
+        u.tries += 1
+        Log.info(string.format("backup: no closer than %.0f m, order %d", u.best, u.tries))
+        if u.tries > MAX_TRIES then
+            return "blocked"
+        end
+        choose_goal(u, t, me, mine)
+    end
+    return nil
+end
+
+local function stop_car(u: Unit, t: Driving.Taken, dt: number)
+    if Driving.speed(t.car) < STILL_MPS or u.time >= HALT_MAX_S then
+        Driving.handbrake(t.car, true)
+        Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", t.car, true)
+        u.loud = false
+        signal(t.car, true, false)
+        go(u, "getting_out")
+        return
+    end
+    u.task += dt
+    if u.task >= HALT_AGAIN_S then
+        u.task = 0
+        halt(u, t)
+    end
+end
+
+-- True once the officer stands there.
+local function get_out(u: Unit, t: Driving.Taken, dt: number): boolean
+    if Native.vehicle(t.driver) == nil then
+        return true
+    elseif u.time >= OUT_S then
+        Log.info("backup: did not get out, putting them out")
+        Native.call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", t.driver)
+        u.time = 0
+        return false
+    end
+    u.task -= dt
+    if u.task <= 0 then
+        u.task = OUT_AGAIN_S
+        Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", t.driver, 0, 0)
+    end
+    return false
+end
+
+-- Back into the car, to go after somebody.
+local function board(u: Unit, t: Driving.Taken, dt: number)
+    if Native.driver(t.car) == t.driver then
+        u.loud, u.after = true, nil
+        signal(t.car, true, true)
+        u.goal, u.tries = nil, 0
+        Driving.handbrake(t.car, false)
+        go(u, "en_route")
+        return
+    end
+    u.task -= dt
+    if u.time >= BOARD_S then
+        Log.info("backup: did not get in, putting them in")
+        u.time = 0
+        Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", t.driver, t.car, -1)
+    elseif u.task <= 0 then
+        u.task = BOARD_AGAIN_S
+        Native.call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", t.driver, t.car, BOARD_S * 1000, -1, 2.0, 1)
+    end
+end
+
+-- True while there is somebody to run after.
+local function run_after(u: Unit, t: Driving.Taken, dt: number): boolean
+    local who = State.now.stop.driver
+    if State.now.stop.chase ~= "foot" or who == nil or not Native.exists(who) then
+        return false
+    end
+    u.task = math.min(u.task, RUN_S) - dt
+    if u.task <= 0 then
+        u.task, u.looks_at = RUN_S, nil
+        Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", t.driver, who, -1, 1.0, RUN)
+    end
+    return true
+end
+
+-- The rest of the way on foot. "on_scene" when they are with you, "waits" once when they get no closer.
+local function walk(u: Unit, t: Driving.Taken, me: string, dt: number): string?
+    local far = distance(t.driver, me)
+    if far <= THERE_M then
+        go(u, "on_scene")
+        return "on_scene"
+    end
+    if far < u.best - CLOSER_M then
+        u.best, u.stuck = far, 0
+    else
+        u.stuck += dt
+    end
+    u.task -= dt
+    if u.task <= 0 then
+        u.task = WALK_S
+        Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", t.driver, me, -1, BESIDE_M, 2.0)
+    end
+    if u.stuck >= NO_WAY_S and not u.waits then
+        u.waits = true
+        return "waits"
+    end
+    return nil
+end
+
+-- Is there anything the officer is here for?
+local function business(): boolean
+    local s = State.now
+    return s.stop.driver ~= nil or s.custody.on or s.call.stage == "on_scene"
+end
+
+-- True when it is all over and you are back in your car. On foot you may still want them.
+local function done(u: Unit, me: string, dt: number): boolean
+    if business() then
+        u.busy = true
+    end
+    u.done = if u.busy and not business() and Native.vehicle(me) ~= nil then u.done + dt else 0
+    return u.done >= DONE_S
+end
+
+-- Beside you, with an eye on whoever this is about. When you sit in your car they stay with a stopped driver, else they wait
+-- at their own car and not in front of yours.
+local function stand_by(u: Unit, t: Driving.Taken, me: string, dt: number)
+    u.task -= dt
+    if u.task > 0 then
+        return
+    elseif Native.vehicle(me) ~= nil then
+        if (State.now.stop.driver == nil or State.now.custody.on) and distance(t.driver, t.car) > AT_CAR_M then
+            u.task, u.looks_at = WALK_S, nil
+            Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", t.driver, t.car, -1, AT_CAR_M - 2, 1.0)
+        end
+        return
+    end
+    local far = distance(t.driver, me)
+    if far > FOLLOW_M or (u.looks_at == nil and far > BESIDE_M + 1) then
+        u.task, u.looks_at = WALK_S, nil
+        Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", t.driver, me, -1, BESIDE_M, if far > HURRY_M then 2.0 else 1.0)
+        return
+    end
+    local who = State.now.stop.driver or State.now.call.with
+    local at = if who ~= nil and Native.exists(who) then who else me
+    if at ~= u.looks_at then
+        u.looks_at, u.task = at, WALK_S
+        Native.call("TASK::TASK_TURN_PED_TO_FACE_ENTITY", "h,h,i32,f32,f32,f32->", t.driver, at, -1, 0, 0, 0)
+    end
+end
+
+local function quiet(u: Unit)
+    local t = u.taken
+    if t ~= nil and Native.exists(t.car) and not t.left then
+        signal(t.car, false, false)
+        Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
+        Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", t.car, false)
+    end
+end
+
+local function gone(u: Unit)
+    u.taken, u.maker = nil, nil
+    go(u, "gone")
+end
+
+-- Sends it away: the officer walks back to the car and drives on. More than once is no harm.
+function Unit.leave(u: Unit)
+    local m, t = u.maker, u.taken
+    if u.step == "gone" or u.step == "returning" then
+        return
+    elseif t == nil then
+        if m ~= nil then
+            Maker.cancel(m)
+        end
+        gone(u)
+        return
+    end
+    quiet(u)
+    if Driving.lost(t) == "out" then
+        go(u, "returning")
+        Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", t.driver, t.car, -1, AT_CAR_M - 2, 1.0)
+    else
+        Driving.release(t)
+        gone(u)
+    end
+end
+
+-- Gives everything back at once: no more ticks will come.
+function Unit.drop(u: Unit)
+    local m, t = u.maker, u.taken
+    if t ~= nil then
+        quiet(u)
+        if Driving.lost(t) == "out" then
+            Driving.give_back(t)
+        else
+            Driving.release(t, true)
+        end
+    elseif m ~= nil then
+        Maker.cancel(m)
+    end
+    gone(u)
+end
+
+-- Every tick. What happened, once each: "en_route" it is on the way, "on_scene" the officer stands there, "none" there is no
+-- unit, "walks" the car gets no closer and the officer comes on foot, "waits" they find no way either, "lost" the officer or the car is gone, "blocked" it cannot get to you, "left" you drove off without it,
+-- "done" it is over and you are back in your car. After "none" and the last four the unit is on its way out by itself. me: nil while you are dead or not there.
+function Unit.tick(u: Unit, me: string?, dt: number): string?
+    u.time += dt
+    local m, t = u.maker, u.taken
+    if u.step == "gone" then
+        return nil
+    elseif t == nil then
+        if m == nil or me == nil then
+            return nil
+        end
+        local taken = Maker.tick(m, me, dt)
+        if taken ~= nil then
+            u.taken, u.maker = taken, nil
+            go(u, "en_route")
+            signal(taken.car, true, true)
+            return "en_route"
+        elseif m.step == "failed" then
+            gone(u)
+            return "none"
+        end
+        return nil
+    end
+    local why = Driving.lost(t) -- every tick: nothing below may ask about a car that is gone
+    if why == "gone" or why == "dead" or (why == "out" and (u.step == "en_route" or u.step == "stopping")) then
+        quiet(u)
+        Driving.give_back(t)
+        gone(u)
+        return "lost"
+    end
+    u.check += dt
+    if u.check < CHECK_S then
+        return nil
+    end
+    dt, u.check = u.check, 0
+    if u.step == "returning" then
+        if distance(t.driver, t.car) <= AT_CAR_M or u.time >= RETURN_S then
+            Driving.walk_back(t)
+            gone(u)
+        end
+        return nil
+    end
+    keep_signal(u, t.car, dt)
+    if me == nil then
+        return nil
+    end
+    if done(u, me, dt) then -- also when it is still on its way
+        Unit.leave(u)
+        return "done"
+    end
+    if u.step == "en_route" then
+        local problem = drive(u, t, me, dt)
+        if problem ~= nil then
+            Unit.leave(u)
+        end
+        return problem
+    elseif u.step == "stopping" then
+        if State.now.stop.chase == "vehicle" then
+            u.goal, u.after = nil, nil
+            go(u, "en_route")
+            return nil
+        end
+        stop_car(u, t, dt)
+    elseif u.step == "boarding" then
+        board(u, t, dt)
+    elseif u.step == "getting_out" then
+        if get_out(u, t, dt) then
+            if distance(t.driver, me) > ON_FOOT_M then
+                go(u, "walking")
+                u.best, u.stuck = math.huge, 0
+                return "walks"
+            end
+            go(u, "on_scene")
+            return "on_scene"
+        end
+    elseif u.step == "walking" or u.step == "on_scene" then
+        if State.now.stop.chase == "vehicle" then
+            go(u, "boarding")
+            return nil
+        elseif run_after(u, t, dt) then
+            return nil
+        end
+        local what = nil :: string?
+        if u.step == "walking" then
+            what = walk(u, t, me, dt)
+        else
+            stand_by(u, t, me, dt)
+        end
+        u.away = if distance(t.driver, me) > LEFT_M then u.away + dt else 0
+        if u.away >= LEFT_S then
+            Unit.leave(u)
+            return "left"
+        end
+        return what
+    end
+    return nil
+end
+
+-- The officer on foot, who can hold somebody.
+function Unit.officer(u: Unit): string?
+    return if u.taken ~= nil and u.step == "on_scene" then u.taken.driver else nil
+end
+
+-- For the marker: the car on the way to you, or the officer who walks the rest.
+function Unit.marked(u: Unit): string?
+    local t = u.taken
+    if t == nil then
+        return nil
+    elseif u.step == "walking" then
+        return t.driver
+    end
+    return if u.step == "en_route" or u.step == "stopping" then t.car else nil
+end
+
+return Unit

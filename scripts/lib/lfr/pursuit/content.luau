@@ -155,7 +155,7 @@ local function build(data: any, offenses: any, personalities: any): Model
     for _, key in ipairs({"risk_chance", "bail_chance", "hide_chance", "bail_damage"}) do
         model.behavior[key] = num(data.behavior[key], 0, 1, key)
     end
-    for _, key in ipairs({"initial_delay_min", "initial_delay_max", "resistance_compliance_seconds", "lost_visibility_seconds", "stationary_seconds", "invalid_frame_grace_seconds"}) do
+    for _, key in ipairs({"initial_delay_min", "initial_delay_max", "resistance_compliance_seconds", "lost_visibility_seconds", "stationary_seconds", "early_flight_seconds", "invalid_frame_grace_seconds"}) do
         model.behavior[key] = num(data.behavior[key], 0.1, 180, key)
     end
     for _, key in ipairs({"stop_speed", "lost_distance", "risk_relative_speed", "risk_distance"}) do

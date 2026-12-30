@@ -1,0 +1,78 @@
+// The words between the script, the plugin and the helper. No Windows, no game.
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace lfr {
+
+constexpr size_t MAX_ASK = 1200;
+
+// The text inside a JSON string, as one line. Empty when it is no string or too long.
+inline std::string text_of(std::string_view json)
+{
+    if (json.size() < 2 || json.size() > 6 * MAX_ASK || json.front() != '"' || json.back() != '"')
+        return {};
+    std::string out;
+    const auto add = [&out](uint32_t c) {
+        if (c < 32)
+            out += ' ';
+        else if (c < 0x80)
+            out += static_cast<char>(c);
+        else if (c < 0x800) {
+            out += static_cast<char>(0xC0 | (c >> 6));
+            out += static_cast<char>(0x80 | (c & 63));
+        } else {
+            out += static_cast<char>(0xE0 | (c >> 12));
+            out += static_cast<char>(0x80 | ((c >> 6) & 63));
+            out += static_cast<char>(0x80 | (c & 63));
+        }
+    };
+    for (size_t i = 1; i + 1 < json.size(); ++i) {
+        const auto c = static_cast<unsigned char>(json[i]);
+        if (c == '"')
+            return {};
+        if (c != '\\') {
+            if (c < 32)
+                out += ' ';
+            else
+                out += json[i];
+            continue;
+        }
+        if (++i + 1 >= json.size())
+            return {};
+        const char e = json[i];
+        if (e != 'u') {
+            add(e == 'n' || e == 't' || e == 'r' || e == 'b' || e == 'f' ? ' ' : static_cast<unsigned char>(e));
+            continue;
+        }
+        if (i + 5 >= json.size())
+            return {};
+        uint32_t v = 0;
+        for (size_t k = 1; k <= 4; ++k) {
+            const char h = json[i + k];
+            const int d = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : h >= 'A' && h <= 'F' ? h - 'A' + 10 : -1;
+            if (d < 0)
+                return {};
+            v = v * 16 + static_cast<uint32_t>(d);
+        }
+        i += 4;
+        if (v < 0xD800 || v > 0xDFFF) // half of a pair: an emoji, nobody can say it
+            add(v);
+    }
+    return out.size() <= MAX_ASK ? out : std::string{};
+}
+
+// What the helper says goes to the script as it is, when it is made of nothing that JSON would have to escape.
+inline bool plain_line(std::string_view s)
+{
+    if (s.empty() || s.size() > 200)
+        return false;
+    for (const char c : s)
+        if (c < ' ' || c > '~' || c == '"' || c == '\\')
+            return false;
+    return true;
+}
+
+} // namespace lfr

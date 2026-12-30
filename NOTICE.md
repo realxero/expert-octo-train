@@ -20,6 +20,9 @@ The list of police car versions (`data/cars.luau`) is from VISE's trainer, which
 Added in 0.3.0:
 
 - the looks of the departments' cars (`data/department_looks.luau`), the civilian versions (`data/cars.luau`) and the method of dressing a car from them (`duty/car.luau`) are from [Sorry Officer!](https://github.com/keiranross/SorryOfficer) by keiranross (GPL-3.0)
+- asking the game for the speed limit of one car (`world/street.luau`) is from [Sorry Officer!](https://github.com/keiranross/SorryOfficer) by keiranross (GPL-3.0)
+- the names and hashes of the speed limit signs (`world/signs.luau`) are from the object list of [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT), as VISE ships it
+- going through the objects around with the game's own item set (`world/signs.luau`) follows Florinida FR 1.0.0 (GPL-3.0)
 - the names of the flash patterns and the check which ones a car has (`duty/lights.luau`) are from [ViceNativeELS](https://github.com/paulohenriquekavasouza/vicenativeels), Copyright (c) 2026 paulohenriquekavasouza (MIT)
 - the glow around the car (`duty/glow.luau`) follows [VIbrant](https://github.com/properrrr/VIbrant) by Proper (GPL-3.0)
 - filling a weapon's magazine (`duty/gear.luau`) and restoring a car's parts follow VISE's trainer by letilav0 (MIT)
@@ -35,7 +38,49 @@ Added in 0.5.0 and 0.6.0:
 
 Added with the traffic stop:
 
+- how a car's number plate is read (`plugins-source/lfr_lamps/src/plates.hpp`) is from [VISE](https://github.com/letilav0/VISE)'s notes and its trainer, Copyright (c) letilav0 and contributors (MIT)
 - how a car is found ahead, sent to the side, held there and brought back into the traffic, with its numbers and game functions (`stop/target.luau`, `stop/driving.luau`), the prompt over the driver and the marker (`stop/stop.luau`) are from Leonida Dispatch by Fritix, changed and translated
+- how a prisoner gets out, is cuffed, follows and is seated, with its numbers and game functions (`stop/custody.luau`), is from Leonida First Responder (realxero), after Leonida Dispatch by Fritix, changed and translated; putting them straight into the seat at the door, the doors' names and places, the hand on the prisoner's arm and how the arms stay behind the back (`stop/cuffing.luau`) are from Florinida FR by ItsMK1 and contributors (GPL-3.0)
+- the animations of the arrest (`stop/cuffing.luau`, `stop/arrest_clips.luau`, `stop/seating.luau`): the clip for the hand on the arm, how clips are started and checked, and the controls that are off meanwhile are from Leonida First Responder (realxero) and [Florinida FR](https://github.com/ItsMK1/florinida-fr) by ItsMK1 and contributors (GPL-3.0), rewritten in Luau
+- the hands up (`stop/hands.luau`), the breath tester and how it is held (`world/in_hand.luau`), the officer's part of the breath test and the hands that search (`data/scenes.luau`), and that walking ends an animation (`stop/acting.luau`) are from Florinida FR 1.0.0 by ItsMK1 and contributors (GPL-3.0), rewritten in Luau
+- the names and lengths of the other animations (`data/scenes.luau`) are from [vi-data](https://github.com/ragetools/vi-data) by ragetools; what the fields of a scripted animation mean (`world/clips.luau`) is from VISE by letilav0 (MIT)
+
+Added with the callouts:
+
+- how a person is made, found again and kept (`calls/people.luau`) and the list of their models (`data/people_models.luau`) are from Leonida First Responder (realxero), after Leonida Dispatch by Fritix, changed and translated
+- the places of the callouts (`data/callout_places.luau`) are from the place catalog of [VISE](https://github.com/letilav0/VISE) by letilav0 (MIT), which has them from [gta6-runtime-hashes](https://github.com/shyncf-source/gta6-runtime-hashes) by shyncf-source
+- the cars and bags of the callouts (`data/callout_things.luau`) are from VISE's catalogs, the names of the animals from [vi-data](https://github.com/ragetools/vi-data) by ragetools, and how an object is made and found again (`calls/things.luau`) follows its `body_prop` library, by letilav0 (MIT)
+- how the game is asked where somebody can stand (`calls/ground.luau`) is from Leonida Voices 1.10.0 (`acts_life.inc`, GPL-3.0), and that rooms are left out from Florinida FR 1.0.0 (GPL-3.0)
+- the route on the map (`calls/calls.luau`) follows VISE's notes on routes, by letilav0 and contributors (MIT)
+
+Added with the police computer:
+
+- the radio in your hand (`duty/handheld.luau`): the clips, their data block, the object, its place in the hand and the check whether the clip keeps you from walking are from Florinida FR 1.0.0 by ItsMK1 and contributors (GPL-3.0), rewritten in Luau
+
+Added with the voices:
+
+- `plugins-source/lfr_voice/src/sherpa_tts.h` is a part of the C header of [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.4 by the k2-fsa authors (Apache-2.0)
+- how the words of dispatch sound (`plugins-source/lfr_voice/words.txt`) comes from the word lists and rules of [misaki](https://github.com/hexgrad/misaki) by hexgrad (Apache-2.0), by way of [misaki-js](https://www.npmjs.com/package/misaki-js) 0.2.0 (Apache-2.0); `tokens.txt` is the symbol table of Kokoro-82M (Apache-2.0)
+
+Not in this repository and not in the zip. `get-voices.ps1` downloads it from the npm registry to the player's PC, in fixed versions that are checked by SHA-256:
+
+- sherpa-onnx 2.0.4 for Windows (Apache-2.0), with ONNX Runtime by Microsoft (MIT)
+- the voices of dispatch: [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) v1.0 by hexgrad (Apache-2.0), in ONNX format by the onnx-community. The script adds a description of the model to the end of the file, which the library reads
+- the voices of everybody else: [Supertonic 3](https://huggingface.co/Supertone/supertonic-3), Copyright (c) 2026 Supertone Inc., converted for sherpa-onnx. Its [licence, OpenRAIL-M](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE), allows free use but forbids certain uses, for example to deceive or to harm people. Whoever changes or passes on the voices has to keep to it. LFR says openly that its voices are AI speech
+
+Added with the backup:
+
+- how a unit looks for a start on roads out of your sight (`backup/roads.luau`), the orders to its driver, how an arriving car is braked, and lights without the siren at the scene (`backup/unit.luau`) follow Florinida FR by ItsMK1 and contributors (GPL-3.0), rewritten in Luau
+
+Added with the chases:
+
+- how a driver flees by car and on foot, when they are told again (`stop/driving.luau`, `stop/chase.luau`) and how a unit of the backup chases a car (`backup/unit.luau`) follow Florinida FR by ItsMK1 and contributors (GPL-3.0), rewritten in Luau
+
+Added with the drivers' faces:
+
+- the order that keeps a stopped driver still at the wheel (`stop/driving.luau`) is from [viDuty](https://github.com/kunaiss/viDuty) by kunaiss (GPL-3.0)
+- how somebody is made to look at somebody, with its numbers (`world/faces.luau`), is from [ViceNET](https://github.com/trevaun23/ViceNET), Copyright (c) 2026 the ViceNet contributors (MIT)
+- how a face moves while our own voice plays (`world/faces.luau`) is from [Leonida Voices](https://github.com/ssyst3mfr/leonida-voices) (GPL-3.0), rewritten in Luau; the names and lengths of the talking clips are from [vi-data](https://github.com/ragetools/vi-data) by ragetools
 
 The siren recordings that VIbrant ships are not included, see `scripts/lfr/sirens/README.md`.
 

@@ -6,12 +6,15 @@
 -- The stop itself never waits for the records and never fails because of them: without them it goes on as before.
 local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Store = require("lfr/core/store")
 local Native = require("lfr/world/native")
 local Records = require("lfr/records/records")
 local Schema = require("lfr/records/schema")
+local Checks = require("lfr/stop/checks")
 local Person = require("lfr/stop/person")
+local Plates = require("lfr/stop/plates")
 local Talk = require("lfr/stop/talk")
 
 local CaseFile = {}
@@ -24,14 +27,26 @@ export type Known = {
     ped: string, model: string, person: Types.Person,
     record: string?,
     car: string?, car_model: string?, -- the record of the car they were in, and its model
+    checks: Checks.Checks?, -- what they carry stays the same when you stop them twice
+    returned: { car: string, registration: string, insurance: string }?, -- what came back when you ran the plate of that car
 }
 
-type Book = typeof(Records.new(Store, vise.time.now, math.random))
+export type Book = typeof(Records.new(Store, vise.time.now, math.random))
+-- The car of this stop before you have talked: nothing is written yet, but its plate can be checked.
+type Ahead = { case: Talk.Case, known: Known, model: string, car: string, parked: boolean, made_up: string? }
+-- A car as the records have it, or as they will.
+export type Car = { id: string?, plate: string, owner_name: string?, registration: string, insurance: string, stolen: string }
+-- What goes to court. proof: how you know of each offense, as court/court names it. checks: with what the tests and searches found
+export type Closed = {
+    person: string, name: string, citations: { { id: string, fine: number } }, charges: { string },
+    proof: { [string]: { string } }, checks: Checks.Checks?,
+}
 type Open = { stop: string, case: Talk.Case, person: string, car: string? }
 
 local book: Book? = nil
 local loading = false
 local open: Open? = nil
+local ahead: Ahead? = nil
 
 -- For the menu: nil until the mod has started. Look at its status() first.
 function CaseFile.book(): Book?
@@ -44,9 +59,18 @@ function CaseFile.current(): { person: string, car: string?, papers: boolean }?
     return if o ~= nil then { person = o.person, car = o.car, papers = o.case.papers } else nil
 end
 
+-- The stop that is on, from the moment the car pulls over.
+function CaseFile.case(): (Talk.Case?, Known?)
+    local a = ahead
+    if a == nil then
+        return nil, nil
+    end
+    return a.case, a.known
+end
+
 function CaseFile.start()
     local b = Records.new(Store, function() return vise.time.now() end, math.random)
-    book, open = b, nil
+    book, open, ahead = b, nil, nil
     local status = b.status()
     loading = status == "loading"
     if not loading then
@@ -98,7 +122,8 @@ function CaseFile.returning(car_model: string, is_here: (string) -> boolean): Kn
     return known
 end
 
-local function plate(b: Book): string?
+-- Only for a car whose own plate cannot be read.
+local function made_up(b: Book): string?
     for _ = 1, PLATE_TRIES do
         local text = ""
         for i = 1, 6 do
@@ -128,18 +153,92 @@ local function outcome(case: Talk.Case): Schema.Outcome
     for _, c in case.cited do
         table.insert(o.citations, { id = c.id, fine = c.fine })
     end
+    o.charges = table.clone(case.charges)
     -- the friendly tone for most of the talk; none of the tones is rude
     o.treatment = if case.friendly * 2 > case.said then "respectful" else "neutral"
     return o
 end
 
-local function begin(b: Book, known: Known, car_model: string): (Records.Encounter?, string?)
+-- The record of the car they are in. on_car: the plate you see on it, nil when it cannot be read: then a car of the same model
+-- as last time is taken for the same one.
+local function same_car(b: Book, known: Known, car_model: string, on_car: string?): Schema.Vehicle?
+    local last = if known.car ~= nil and known.car_model == car_model then b.getVehicle(known.car) else nil
+    if on_car == nil or (last ~= nil and last.plate == on_car) then
+        return last
+    end
+    for _, v in b.lookupPlate(on_car).matches do
+        if v.model == car_model then
+            return v
+        end
+    end
+    return nil
+end
+
+local function new_car(known: Known, plate: string): Car
+    local p = known.person
+    return { id = nil, plate = plate, owner_name = p.name, registration = p.registration, insurance = p.insurance, stolen = "clear" }
+end
+
+-- A stop begins. car: its handle.
+function CaseFile.stopped(case: Talk.Case, known: Known, car_model: string, car: string)
+    ahead = { case = case, known = known, model = car_model, car = car, parked = false, made_up = nil }
+end
+
+-- It stands now. From here on a plate that cannot be read is made up when you check it.
+function CaseFile.parked(case: Talk.Case)
+    if ahead ~= nil and ahead.case == case then
+        ahead.parked = true
+    end
+end
+
+-- For the menu: the car of this stop as the records have it, or as they will once you have talked. nil: no stop, or its plate
+-- is not read yet. Only a car that is on record has an id.
+function CaseFile.car(): Car?
+    local b, o, a = book, open, ahead
+    if b == nil then
+        return nil
+    elseif o ~= nil then
+        return if o.car ~= nil then b.getVehicle(o.car) else nil
+    elseif a == nil then
+        return nil
+    end
+    local on_car = Plates.of(a.car)
+    if on_car == nil and not a.parked then
+        return nil
+    end
+    local there = same_car(b, a.known, a.model, on_car)
+    if there ~= nil then
+        return there
+    end
+    if on_car == nil and a.made_up == nil then
+        a.made_up = made_up(b)
+    end
+    local plate = on_car or a.made_up
+    return if plate ~= nil then new_car(a.known, plate) else nil
+end
+
+-- The same for a car you have not stopped, by the plate on it.
+function CaseFile.look_up(known: Known, car_model: string, plate: string): Car
+    local b = book
+    if b == nil then
+        return new_car(known, plate)
+    end
+    b.discardCandidate() -- running a plate is no contact: the next driver may be somebody you know again
+    return same_car(b, known, car_model, plate) or new_car(known, plate)
+end
+
+local function begin(b: Book, known: Known, car_model: string, on_car: string?): (Records.Encounter?, string?)
     local p = known.person
     local vehicle: Records.VehicleInput? = nil
-    if known.car ~= nil and known.car_model == car_model and b.getVehicle(known.car) ~= nil then
-        vehicle = { id = known.car }
+    local car = same_car(b, known, car_model, on_car)
+    if car ~= nil then
+        vehicle = { id = car.id }
+        if car.id ~= known.car then -- somebody else had it before: its papers are what they were
+            local again = Person.again(p, car.registration, car.insurance, math.random)
+            p.registration, p.insurance, p.papers = again.registration, again.insurance, again.papers
+        end
     else
-        local text = plate(b)
+        local text = on_car or (if ahead ~= nil and ahead.known == known then ahead.made_up else nil) or made_up(b)
         if text ~= nil then
             vehicle = { plate = text, model = car_model, owner_is_driver = true, registration = p.registration,
                 insurance = p.insurance, stolen = "clear" }
@@ -152,12 +251,13 @@ local function begin(b: Book, known: Known, car_model: string): (Records.Encount
 end
 
 -- You talk to the driver for the first time in this stop. Fills in what the records say about them.
-function CaseFile.meet(case: Talk.Case, known: Known, car_model: string)
+-- plate: what it says on the car, nil when it cannot be read.
+function CaseFile.meet(case: Talk.Case, known: Known, car_model: string, plate: string?)
     local b = book
     if b == nil or open ~= nil then
         return
     end
-    local ok, met, why = pcall(begin, b, known, car_model)
+    local ok, met, why = pcall(begin, b, known, car_model, plate)
     if not ok or met == nil then
         Log.info("records: this stop is not recorded: " .. tostring(if ok then why else met))
         return
@@ -169,16 +269,65 @@ function CaseFile.meet(case: Talk.Case, known: Known, car_model: string)
         known.car, known.car_model = e.vehicle.id, car_model
     end
     case.again = e.again
-    local before = { stops = 0, warnings = 0, citations = 0 }
+    local before = { stops = 0, warnings = 0, citations = 0, arrests = 0 }
     for _, h in e.person.history do
         if h.id ~= e.stop_id then
             before.stops += 1
             before.warnings += #h.outcome.warnings + (if h.outcome.general_warning then 1 else 0)
             before.citations += #h.outcome.citations
+            before.arrests += if #h.outcome.charges > 0 or h.outcome.warrant_arrest then 1 else 0
         end
     end
     case.before = if before.stops > 0 then before else nil
     Log.info(string.format("records: %s, %s, %d stops before", e.stop_id, e.person.id, before.stops))
+end
+
+export type Contact = { person: string, stop: string }
+
+local function to_court(c: Closed)
+    if #c.citations + #c.charges > 0 then
+        Events.emit("case.closed", c)
+    end
+end
+
+-- Somebody you dealt with at a callout, on foot. It goes on record at once, so open and close it in the same tick: the
+-- records know one contact at a time. nil: not recorded.
+function CaseFile.open_contact(p: Types.Person): Contact?
+    local b = book
+    if b == nil or open ~= nil then
+        return nil
+    end
+    local ok, met, why = pcall(b.begin, { name = p.name, age = p.age, personality = p.personality, license = p.license }, nil, officer(), nil)
+    if not ok or met == nil then
+        Log.info("records: this contact is not recorded: " .. tostring(if ok then why else met))
+        return nil
+    end
+    local e = met :: Records.Encounter
+    return { person = e.person.id, stop = e.stop_id }
+end
+
+function CaseFile.close_contact(c: Contact, citations: { { id: string, fine: number } }, completed: boolean)
+    local b = book
+    if b == nil then
+        return
+    end
+    local o = Schema.emptyOutcome()
+    for _, x in citations do
+        table.insert(o.citations, { id = x.id, fine = x.fine })
+    end
+    local ok, saved, why = pcall(b.finish, c.stop, o, completed)
+    if not ok or not saved then
+        Log.info("records: contact not closed: " .. tostring(if ok then why else saved))
+        return
+    end
+    local p = b.getPerson(c.person)
+    local proof: { [string]: { string } } = {}
+    for _, x in citations do
+        proof[x.id] = { "witness", "admission" } -- in every scene with an offense both of them say so
+    end
+    if p ~= nil then
+        to_court({ person = p.id, name = p.name, citations = citations, charges = {}, proof = proof, checks = nil })
+    end
 end
 
 -- A warning or a citation was given.
@@ -193,9 +342,12 @@ function CaseFile.acted(case: Talk.Case)
     end
 end
 
--- The stop is over. completed: you let the driver go; false when something else ended it.
+-- The stop is over. completed: you let the driver go or booked them; false when something else ended it.
 function CaseFile.close(case: Talk.Case, completed: boolean)
     local b, o = book, open
+    if ahead ~= nil and ahead.case == case then
+        ahead = nil
+    end
     if b == nil then
         return
     end
@@ -204,10 +356,22 @@ function CaseFile.close(case: Talk.Case, completed: boolean)
         return
     end
     open = nil
-    local ok, saved, why = pcall(b.finish, o.stop, outcome(case), completed)
+    local result = outcome(case)
+    local p = b.getPerson(o.person)
+    local warrant = if case.booked and p ~= nil and p.warrant.status == "active" then p.warrant else nil
+    if warrant ~= nil then
+        result.warrant_arrest = b.setWarrant(o.person, warrant) -- the records want it confirmed during this stop
+    end
+    local ok, saved, why = pcall(b.finish, o.stop, result, completed)
     if not ok or not saved then
         Log.info("records: not closed: " .. tostring(if ok then why else saved))
+        return
     end
+    if warrant ~= nil then
+        b.setWarrant(o.person, { status = "cleared", reference = warrant.reference })
+    end
+    to_court({ person = o.person, name = case.person.name, citations = result.citations, charges = result.charges, proof = case.proof,
+        checks = case.checks })
 end
 
 return CaseFile

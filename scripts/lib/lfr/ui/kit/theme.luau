@@ -24,6 +24,7 @@ return {
         {id = "lights", title = "LIGHTS / SIREN", w = 292, h = 94, x = 1, y = 0},
         {id = "direction", title = "TURN SIGNAL", w = 292, h = 94, x = 1, y = 0.12},
         {id = "stop", title = "TRAFFIC STOP", w = 244, h = 80, x = 1, y = 0.39},
+        {id = "radar", title = "RADAR / MPH", w = 292, h = 116, x = 1, y = 0.515},
         {id = "subtitle", title = "COMMUNICATIONS", w = 740, h = 136, x = 0.5, y = 0.94},
     },
 }

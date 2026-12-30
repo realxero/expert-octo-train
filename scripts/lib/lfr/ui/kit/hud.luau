@@ -4,7 +4,10 @@ local Paint = require("lfr/ui/kit/paint")
 local Hud = {}
 export type Placement = {x: number, y: number, scale: number, visible: boolean}
 export type Config = {[string]: Placement}
-export type Snapshot = {visible: boolean, vehicle: boolean?, unit: string?, status: string?, lights: string?, siren: string?, direction: string?, stopActive: boolean?, stopStage: string?, subtitle: {speaker: string, text: string}?}
+-- over: how far above its street's limit it is, nil for normal traffic. speeding: far enough to stop it. posted: a sign says the limit.
+export type RadarCar = {mph: number, over: number?, speeding: boolean?}
+export type Radar = {limit: number?, posted: boolean?, front: RadarCar?, rear: RadarCar?}
+export type Snapshot = {visible: boolean, vehicle: boolean?, unit: string?, status: string?, lights: string?, siren: string?, direction: string?, stopActive: boolean?, stopStage: string?, stopTitle: string?, radar: Radar?, subtitle: {speaker: string, text: string}?}
 
 function Hud.defaults(): Config
     local config: Config = {}
@@ -58,8 +61,8 @@ function Hud.prepare(config: Config, w: number, h: number, snap: Snapshot?, out:
     for _, def in ipairs(Theme.widgets) do
         local b, p = bds[def.id], config[def.id]
         if not b or not p or not p.visible or (def.id == "subtitle" and not snap.subtitle)
-            or (def.id == "stop" and not hasStop)
-            or (snap.vehicle == false and (def.id == "lights" or def.id == "direction")) then
+            or (def.id == "stop" and not hasStop) or (def.id == "radar" and not snap.radar)
+            or (snap.vehicle == false and (def.id == "lights" or def.id == "direction" or def.id == "radar")) then
             -- Hidden parts generate no commands.
         else
             local s = b.w / def.w
@@ -71,7 +74,7 @@ function Hud.prepare(config: Config, w: number, h: number, snap: Snapshot?, out:
             end
             rect(0, 0, def.w, def.h, c.panel, Theme.radius)
             rect(0, 0, Theme.bar, def.h, c.cyan, 2)
-            text(14, 9, def.title, Theme.small, def.w-28, c.muted)
+            text(14, 9, (def.id == "stop" and snap.stopTitle) or def.title, Theme.small, def.w-28, c.muted)
             if def.id == "unit" then
                 text(14, 30, snap.unit or "UNKNOWN", Theme.body, def.w-28, c.ink, 2)
                 text(14, 53, snap.status or "UNKNOWN", Theme.small, def.w-28, c.cyan, 1)
@@ -101,6 +104,25 @@ function Hud.prepare(config: Config, w: number, h: number, snap: Snapshot?, out:
                 text(14, 52, label, Theme.body, def.w-28, c.ink, 2)
             elseif def.id == "stop" then
                 text(14, 38, (snap.stopStage and snap.stopStage ~= "" and snap.stopStage) or "UNKNOWN", Theme.body, def.w-28, c.ink, 2)
+            elseif def.id == "radar" and snap.radar then
+                local r = snap.radar
+                local function cell(i: number, label: string, value: number?, note: string?, color: {number}, noteColor: {number})
+                    local x = 14+(i-1)*90
+                    rect(x, 34, 84, 72, c.row, 4)
+                    text(x+8, 40, label, Theme.small, 68, value and c.ink or c.muted)
+                    text(x+8, 60, value and string.format("%d", value) or "--", Theme.title, 68, value and color or c.muted, 2)
+                    if value and note then text(x+8, 88, note, Theme.small, 68, noteColor, 2) end
+                end
+                local function side(i: number, label: string, car: RadarCar?)
+                    if car then
+                        local color = c.cyan
+                        if car.speeding then color = c.red elseif car.over then color = c.amber end
+                        cell(i, label, car.mph, car.over and string.format("+%d", car.over) or nil, color, color)
+                    else cell(i, label, nil, nil, c.muted, c.muted) end
+                end
+                cell(1, "LIMIT", r.limit, r.posted and "SIGN" or "EST.", c.ink, c.muted)
+                side(2, "FRONT", r.front)
+                side(3, "REAR", r.rear)
             elseif def.id == "subtitle" and snap.subtitle then
                 text(14, 30, snap.subtitle.speaker, Theme.small, def.w-28, c.cyan, 2)
                 local lines = Paint.wrap(snap.subtitle.text, def.w-28, Theme.body, 3)
@@ -144,6 +166,7 @@ function Hud.preview(config: Config, w: number, h: number, bounds: {[string]: Pa
     end
     local sample: Snapshot = {visible = true, unit = "LFR-12", status = "ON PATROL", lights = "on", siren = "off",
         direction = "left", stopActive = true, stopStage = "ID CHECK",
+        radar = {limit = 40, posted = true, front = {mph = 63, over = 23, speeding = true}, rear = {mph = 38}},
         subtitle = {speaker = "DISPATCH / RADIO", text = "Plate comes back clear. No flags on that vehicle."}}
     Hud.prepare(config, w, h, sample, out, mapped)
     if selected and config[selected] and config[selected].visible and mapped[selected] then

@@ -30,6 +30,13 @@ python3 -I tools/check-files.py || fail=1
 
 echo "== Game content"
 python3 -I tools/content.py --check || fail=1
+python3 -I tests/callouts-content.py --check || fail=1
+python3 -I tests/evidence-content.py --check || fail=1
+python3 -I tests/pursuit-content.py --check || fail=1
+python3 -I tests/court-content.py --check || fail=1
+
+echo "== Words dispatch says"
+python3 -I tools/voice-words.py --check || fail=1
 
 if [ "$fail" -ne 0 ]; then echo "Checks FAILED"; exit 1; fi
 echo "All checks passed"

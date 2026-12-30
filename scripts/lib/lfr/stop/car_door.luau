@@ -1,0 +1,163 @@
+--!strict
+-- Your part when a prisoner goes into the car.
+--
+--   seats -> holds -> over        behind the driver's side, like the game's own officers (stop/seating)
+--   steps -> opens -> holds -> over     at the other door, or when that did not work
+--
+-- The plainer way: you step aside at the door, it opens, and you keep a hand on their arm while they climb in by themselves.
+-- Until 2026-12-28 you opened the door by getting in there, as the game does it. But the game chose the front door, sat you
+-- down, and shut the door again as you got out (seen in game). Whatever does not work, the door still opens and the prisoner
+-- still gets in (stop/custody). The log has lines with "arrest:".
+local Log = require("lfr/core/log")
+local Native = require("lfr/world/native")
+local Walking = require("lfr/world/walking")
+local Cuffing = require("lfr/stop/cuffing")
+local Seating = require("lfr/stop/seating")
+
+local CarDoor = {}
+
+local SHUT_RATIO = 0.1
+local STEP_S, THERE_M = 4, 0.5 -- as long as you may take to step aside, and near enough
+local OPEN_S = 0.8
+local ASIDE_M, WAIT_OUT_M, WAIT_BACK_M = 1.1, 0.7, 1.7 -- where you stand then, and where the prisoner waits: from the door to the back
+local WALK = 1.0
+
+export type Spot = { x: number, y: number } -- seen by the car: right and ahead
+
+export type CarDoor = {
+    me: string,
+    ped: string,
+    car: string,
+    door: number,
+    spot: Spot,
+    step: string,
+    time: number,
+    seating: Seating.Seating?,
+    held: boolean,
+}
+
+local function go(d: CarDoor, step: string)
+    d.step, d.time = step, 0
+end
+
+-- False when the car has no such door. For the prisoner alone too, when you sit at the wheel.
+function CarDoor.open(car: string, door: number): boolean
+    local ok, there = Native.call("VEHICLE::_DOES_VEHICLE_HAVE_DOOR", "h,i32->b", car, door)
+    return ok and there == true and Native.call("VEHICLE::SET_VEHICLE_DOOR_OPEN", "h,i32,b,b->", car, door, false, false)
+end
+
+-- A moment after CarDoor.open. In the game on 2026-12-27 a back door told to swing open stayed shut, so then it is opened at once.
+function CarDoor.ensure(car: string, door: number)
+    local ok, ratio = Native.call("VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO", "h,i32->f32", car, door)
+    if not ok or type(ratio) ~= "number" then
+        return
+    end
+    Log.info(string.format("arrest: door %d is %.2f open%s", door, ratio, if ratio < SHUT_RATIO then ", opened at once" else ""))
+    if ratio < SHUT_RATIO then
+        Native.call("VEHICLE::SET_VEHICLE_DOOR_OPEN", "h,i32,b,b->", car, door, false, true)
+    end
+end
+
+-- You to the front of the door and the prisoner to the back of it, both out of its way.
+local function step_aside(d: CarDoor)
+    go(d, "steps")
+    local out = if d.spot.x < 0 then -WAIT_OUT_M else WAIT_OUT_M
+    Walking.to_side(d.ped, d.car, d.spot.x + out, d.spot.y - WAIT_BACK_M, WALK)
+    Walking.to_side(d.me, d.car, d.spot.x, d.spot.y - ASIDE_M, WALK, STEP_S)
+end
+
+function CarDoor.begin(me: string, ped: string, car: string, seat: number, door: number, spot: Spot): CarDoor
+    Cuffing.put_weapon_away(me)
+    local d: CarDoor = { me = me, ped = ped, car = car, door = door, spot = spot, step = "seats", time = 0,
+        seating = Seating.begin(me, ped, car, seat, door), held = false }
+    if d.seating == nil then
+        step_aside(d)
+    end
+    return d
+end
+
+-- While this is so, the prisoner in the seat is not the end of it: you still shut the door.
+function CarDoor.busy(d: CarDoor): boolean
+    return d.step == "seats"
+end
+
+-- From any step, and more than once. The door is not shut here.
+function CarDoor.stop(d: CarDoor)
+    local step, seating = d.step, d.seating
+    d.step, d.seating = "over", nil
+    if seating ~= nil then
+        Seating.stop(seating)
+    end
+    if step == "over" or not Native.exists(d.me) or Native.is_dead(d.me) then
+        return
+    end
+    if d.held then
+        d.held = false
+        Cuffing.let_go(d.me)
+    end
+    if step == "steps" or step == "opens" then
+        Native.call("TASK::CLEAR_PED_TASKS", "h,b,b->", d.me, true, false) -- the walk
+    end
+end
+
+local function off_place(d: CarDoor): number
+    local x, y = Native.position(d.me)
+    local ok, u, v = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", d.car, d.spot.x, d.spot.y - ASIDE_M, 0)
+    if x == nil or y == nil or not ok or type(u) ~= "number" or type(v) ~= "number" then
+        return math.huge
+    end
+    return math.sqrt((u - x) ^ 2 + (v - y) ^ 2)
+end
+
+-- Turns you to where the prisoner gets in.
+local function face_door(d: CarDoor)
+    local x, y = Native.position(d.me)
+    local ok, u, v = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", d.car, d.spot.x, d.spot.y, 0)
+    if x == nil or y == nil or not ok or type(u) ~= "number" or type(v) ~= "number" then
+        return
+    end
+    local known, heading = Native.call("MISC::GET_HEADING_FROM_VECTOR_2D", "f32,f32->f32", u - x, v - y) -- in the game's own unit
+    if known and type(heading) == "number" then
+        Native.call("TASK::TASK_ACHIEVE_HEADING", "h,f32,i32->", d.me, heading, 600)
+    end
+end
+
+-- Every tick. now: your ped, which the game can change. "plays" when the clips take over the prisoner, "ready" once they can get
+-- in by themselves, "off" when you cannot do it.
+function CarDoor.tick(d: CarDoor, now: string?, dt: number): string?
+    if d.step == "over" or now ~= d.me or Native.vehicle(d.me) ~= nil then
+        CarDoor.stop(d)
+        return "off"
+    end
+    d.time += dt
+    local me = d.me
+    Cuffing.hold_controls()
+    Native.call("ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", me, d.ped, true) -- for this tick: it is narrow there
+    if d.step == "seats" then
+        local result = if d.seating ~= nil then Seating.tick(d.seating, dt) else "off"
+        if result == "seated" then
+            d.seating = nil
+            go(d, "holds") -- nothing left to do
+        elseif result == "off" then
+            d.seating = nil
+            step_aside(d)
+        end
+        return if result == "plays" then "plays" else nil
+    elseif d.step == "steps" then
+        local off = off_place(d)
+        if off <= THERE_M or d.time >= STEP_S then
+            Log.info(string.format("arrest: %.1f m from your place at the door after %.1f s", off, d.time))
+            Native.call("TASK::CLEAR_PED_TASKS", "h,b,b->", me, true, false)
+            face_door(d)
+            CarDoor.open(d.car, d.door)
+            go(d, "opens")
+        end
+    elseif d.step == "opens" and d.time >= OPEN_S then
+        d.held = Cuffing.hold(me)
+        go(d, "holds")
+        return "ready"
+    end
+    return nil
+end
+
+return CarDoor

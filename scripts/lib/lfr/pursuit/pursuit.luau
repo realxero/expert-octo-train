@@ -319,7 +319,7 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
         if isVehicle() and not frame.in_vehicle then
             -- Host confirmed the actual exit. A bail request alone is not an exit,
             -- and a driver stepping out during surrender does not restart a chase.
-            if state == "vehicle_bailing" or (state == "vehicle_fleeing" and frame.flight_observed == true) then
+            if state == "vehicle_bailing" or state == "vehicle_fleeing" then
                 incidentMode = "vehicle_foot"
                 enter("foot_running", "run", now)
                 return case.status(), nil
@@ -334,10 +334,12 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
             else stationarySince = nil end
             local stationary = stationarySince
             local stuck = stationary ~= nil and now - stationary >= b.stationary_seconds
+            -- So soon nobody gives up: a car that stands or is wrecked only makes them run on foot.
+            local leaves = plan.bail or (begin ~= nil and now - begin < b.early_flight_seconds)
             if stuck then
-                if plan.bail then enter("vehicle_bailing", "exit_vehicle", now)
+                if leaves then enter("vehicle_bailing", "exit_vehicle", now)
                 else enter("vehicle_stopped", "surrender", now) end
-            elseif plan.bail and (frame.damage >= b.bail_damage or now >= deadline) then
+            elseif (leaves and frame.damage >= b.bail_damage) or (plan.bail and now >= deadline) then
                 enter("vehicle_bailing", if frame.driver_speed <= b.stop_speed then "exit_vehicle" else "slow_to_exit", now)
             elseif frame.damage >= b.bail_damage or now >= deadline then enter("vehicle_slowing", "slow_down", now)
             elseif plan.risk and frame.distance <= b.risk_distance and frame.driver_speed >= frame.officer_speed + b.risk_relative_speed then

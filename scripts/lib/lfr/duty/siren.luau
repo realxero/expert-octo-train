@@ -7,6 +7,7 @@ local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Store = require("lfr/core/store")
 local List = require("lfr/data/sirens")
+local Ears = require("lfr/world/ears")
 local Native = require("lfr/world/native")
 
 local Siren = { name = "siren", start = nil :: any, tick = nil :: any, stop = nil :: any }
@@ -15,7 +16,6 @@ local SAVED = "siren_tone"
 -- As loud as the game's own siren, measured in a recording with both (2026-12-24). All files are equally loud, see
 -- tools/siren-loops.py.
 local VOLUME = { volume = 0.205, near = 8, far = 220 }
-local CAM_ORDER = 2
 
 Siren.audio = vise.audio :: any -- the tests put a stand-in here
 
@@ -55,15 +55,6 @@ local function hush()
     played = 0
 end
 
--- The ears are at the camera.
-local function listen()
-    local ok, x, y, z = Native.call("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
-    local ok_r, _, _, heading = Native.call("CAMERA::GET_FINAL_RENDERED_CAM_ROT", "i32->v3", CAM_ORDER)
-    if ok and ok_r and type(x) == "number" and type(heading) == "number" then
-        Siren.audio.listener(x, y, z, heading)
-    end
-end
-
 function Siren.start()
     local saved = Store.get(SAVED)
     for i, t in List do
@@ -92,7 +83,7 @@ function Siren.tick(dt: number)
     if x == nil or y == nil or z == nil then
         return
     end
-    listen()
+    Ears.listen(Siren.audio)
     if fading ~= nil then
         if Siren.audio.playing(fading) then
             Siren.audio.move(fading, x, y, z)

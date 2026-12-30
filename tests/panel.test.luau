@@ -11,8 +11,6 @@ local Text = require("lfr/core/text")
 local Talk = require("lfr/stop/talk")
 local Notices = require("lfr/ui/notices")
 local Panel = require("lfr/ui/panel")
-local CaseFile = require("lfr/stop/case_file")
-local Offenses = require("lfr/data/offenses")
 
 local DISABLE = "PAD::DISABLE_CONTROL_ACTION"
 local CAR = T.handle(2)
@@ -37,7 +35,7 @@ local screen = {
 }
 
 local got = {}
-for _, name in { "duty.toggle", "key.lights", "key.code3", "key.siren", "key.stop", "car.bring", "key.hazards", "bar.swap", "notice", "key.duty" } do
+for _, name in { "duty.toggle", "key.lights", "key.code3", "key.siren", "key.stop", "car.bring", "key.hazards", "bar.swap", "notice", "key.duty", "call.request", "key.accept", "key.decline", "key.computer" } do
     Events.on(name, function(e) table.insert(got, if name == "notice" then e.id else name) end)
 end
 
@@ -215,6 +213,8 @@ T.test("panel: pulling over a car closes the menu first", function()
     Events.emit("stop.stage", "pulling_over")
     run(0.2)
     T.truthy(sees(Text.t("panel.stage.pulling_over")))
+    Events.emit("stop.stage", "chase") run(0.2)
+    T.truthy(sees(Text.t("panel.stage.chase")))
     Events.emit("stop.stage", nil)
     run(0.2)
     T.equal(sees("TRAFFIC STOP"), false)
@@ -238,6 +238,29 @@ T.test("panel: the HUD is there on duty only, and its lights in your car only", 
     T.equal(shown, {})
 end)
 
+T.test("panel: the radar shows the limit, both cars and who is speeding, in your car only", function()
+    fresh()
+    run(0.2)
+    T.equal(sees("RADAR / MPH"), false)
+    now.radar.on, now.radar.limit = true, 40
+    now.radar.front = { car = "", side = "front", mph = 44, limit = 40, line = 40, posted = false, over = false, at = 0 }
+    run(0.2)
+    T.truthy(sees("RADAR / MPH") and sees("40") and sees("44") and sees("+4") and sees("EST.") and sees("--"))
+    now.radar.rear = { car = "", side = "rear", mph = 71, limit = 55, line = 55, posted = true, over = true, at = 0 } -- on another street
+    run(0.2)
+    T.truthy(sees("55") and sees("71") and sees("+16") and sees("SIGN"))
+    now.radar.rear = { car = "", side = "rear", mph = 36, limit = 25, line = 40, posted = true, over = false, at = 0 } -- normal traffic
+    run(0.2)
+    T.truthy(sees("36") and not sees("+11"))
+    now.radar.limit, now.radar.front, now.radar.rear = nil, nil, nil
+    run(0.2)
+    T.truthy(sees("RADAR / MPH") and sees("--"))
+    car = nil
+    run(0.2)
+    T.equal(sees("RADAR / MPH"), false)
+    now.radar.on = false
+end)
+
 T.test("panel: speech goes to the HUD, one line after the other, and to the tip box without it", function()
     fresh()
     local tips = 0
@@ -259,6 +282,22 @@ T.test("panel: speech goes to the HUD, one line after the other, and to the tip 
     Settings.set("hud", true)
 end)
 
+T.test("panel: a line stays until it is said, and as long as it takes to read when nobody says it", function()
+    fresh()
+    local first, second = { over = false, spoken = false }, { over = false, spoken = false }
+    Events.emit("speech", { title = "Driver", body = "You: Good evening.\nDriver: Evening.", voices = { first, second } })
+    for _ = 1, 4 do run(2) vise.wait(0) end
+    T.truthy(sees("Good evening."))
+    first.spoken = true run(1) first.over = true run(0.3)
+    T.truthy(sees("Evening.") and not sees("Good evening."))
+    second.over = true -- it could not be made
+    run(1.5) T.truthy(sees("Evening."))
+    run(2) T.equal(sees("COMMUNICATIONS"), false)
+    Events.emit("speech", { title = "Driver", body = "Driver: Hello.", voices = { { over = false, spoken = true } } })
+    for _ = 1, 16 do run(2) vise.wait(0) end
+    T.equal(sees("COMMUNICATIONS"), false) -- whatever happens to the voice
+end)
+
 T.test("panel: a part of the HUD that was moved is saved, and can be put back", function()
     fresh()
     open()
@@ -268,7 +307,7 @@ T.test("panel: a part of the HUD that was moved is saved, and can be put back", 
     key("DOWN") key("LEFT")
     T.near(Store.get("hud_layout").unit.x, 0.975, 0.001)
     key("BACK")
-    for _ = 1, 5 do key("DOWN") end
+    for _ = 1, 6 do key("DOWN") end
     key("RETURN")
     T.equal(Store.get("hud_layout"), nil)
 end)
@@ -281,6 +320,50 @@ T.test("panel: another screen size", function()
     T.truthy(menu_is_open())
 end)
 
+T.test("panel: a call has its own card, a traffic stop comes first, and the menu closes for a talk", function()
+    fresh()
+    T.equal(sees(Text.t("panel.call")), false)
+    now.call.stage = "offered" run(0.2)
+    T.truthy(sees(Text.t("panel.call.new")) and sees(Text.t("panel.call.offered", { key = Keybinds.label("accept", now.pad) })))
+    T.truthy(sees(Text.t("panel.on_duty")))
+    now.call.stage = "en_route" run(0.2)
+    T.truthy(sees(Text.t("panel.call.en_route")) and sees(Text.t("panel.on_call")))
+    Events.emit("stop.stage", "parked") run(0.2)
+    T.equal(sees(Text.t("panel.call")), false)
+    T.truthy(sees(Text.t("panel.stage.parked")))
+    Events.emit("stop.stage", nil) run(0.2)
+    now.call.stage = "on_scene" run(0.2)
+    T.truthy(sees(Text.t("panel.call.on_scene")))
+    open()
+    T.truthy(menu_is_open())
+    now.call.talking = true run(0.3)
+    T.equal(menu_is_open(), false)
+    T.truthy(sees(Text.t("panel.call.talking")))
+    open()
+    T.equal(menu_is_open(), false)
+    now.call.stage, now.call.talking = nil, false run(0.2)
+    T.equal(sees(Text.t("panel.call")), false)
+end)
+
+T.test("panel: the radio page asks for a call, takes it and turns it down", function()
+    local function radio_page()
+        fresh()
+        open()
+        for _ = 1, 4 do key("DOWN") end
+        key("RETURN")
+        T.truthy(sees(Text.t("panel.radio.request")))
+    end
+    radio_page() key("RETURN")
+    T.equal(got, { "call.request" })
+    T.equal(menu_is_open(), false)
+    now.call.stage = "offered"
+    radio_page() key("DOWN") key("RETURN")
+    T.equal(got, { "key.accept" })
+    radio_page() key("DOWN") key("DOWN") key("RETURN")
+    T.equal(got, { "key.decline" })
+    now.call.stage = nil
+end)
+
 T.test("panel: talk and menu are never open together", function()
     fresh()
     local is_on = Talk.is_on
@@ -290,121 +373,49 @@ T.test("panel: talk and menu are never open together", function()
     Talk.is_on = is_on
 end)
 
--- the records -------------------------------------------------------------------------------------------------------------
-
-local function records(saved) -- as after a start with that file
+T.test("panel: the computer has a row that opens it, only in a car", function()
     fresh()
-    Store.set("lfr.records", saved)
-    CaseFile.start()
-    for _ = 1, 50 do CaseFile.tick() end
-end
-local function open_records()
+    open()
+    for _ = 1, 5 do key("DOWN") end
+    T.truthy(sees(Text.t("key.computer")))
+    key("RETURN")
+    T.equal(got, { "key.computer" })
+    T.equal(menu_is_open(), false)
+    fresh()
+    car = nil
     open()
     for _ = 1, 5 do key("DOWN") end
     key("RETURN")
-end
-local function case(name)
-    return Talk.new_case({ name = name, age = 41, personality = "lfr.personality.friendly", license = "license.suspended",
-        registration = "registration.expired", insurance = "insurance.valid", papers = {}, seen = {} }, {})
-end
-local function meet(name)
-    local c = case(name)
-    CaseFile.meet(c, { ped = "", model = "", person = c.person }, "0xE")
-    return c
-end
-local function row_is(label, value) -- the value stands right after its label
-    local i = table.find(shown, label)
-    return i ~= nil and shown[i + 1] == value
-end
-
-T.test("panel records: nobody on record yet, and nothing to check", function()
-    records(nil)
-    open_records()
-    T.truthy(sees(Text.t("panel.records.nobody")))
-    T.truthy(row_is(Text.t("panel.records.plate"), "UNAVAILABLE") and row_is(Text.t("panel.records.license"), "UNAVAILABLE"))
-    key("RETURN")
-    T.truthy(sees(Text.t("panel.records.nobody"))) -- a row that is off leads nowhere
+    T.equal(got, {})
 end)
 
-T.test("panel records: the car at once, the driver only with their papers", function()
-    records(nil)
-    local c = meet("Ana Test")
-    open_records()
-    T.equal(sees("Ana Test"), false)
-    local v = CaseFile.book().getVehicle(CaseFile.current().car)
-    T.truthy(row_is(Text.t("panel.records.plate"), v.plate .. " >") and row_is(Text.t("panel.records.license"), "UNAVAILABLE"))
-    key("RETURN")
-    T.truthy(row_is(Text.t("panel.records.owner"), "Ana Test") and row_is(Text.t("panel.records.registration"), "EXPIRED"))
-    key("BACK")
-    c.papers = true
-    run(1.2)
-    T.truthy(row_is("Ana Test", "NOW >"))
-    key("DOWN") key("RETURN")
-    T.truthy(row_is(Text.t("panel.records.license_row"), "SUSPENDED") and row_is(Text.t("panel.records.age"), "41"))
-    key("RETURN") -- a row that only tells something does nothing
-    T.truthy(row_is(Text.t("panel.records.age"), "41"))
-    CaseFile.close(c, true)
-    run(1.2)
-    T.truthy(row_is(Text.t("panel.records.last_stop"), "NO ACTION >"))
-    T.equal(CaseFile.current(), nil)
+T.test("panel: dispatch runs a plate, and a license only when you have one", function()
+    local Lookup = require("lfr/stop/lookup")
+    local asked = {}
+    Events.on("radio.run", function(what) table.insert(asked, what) end)
+    local function radio(row)
+        fresh()
+        open()
+        for _ = 1, 4 do key("DOWN") end
+        key("RETURN")
+        for _ = 1, row do key("DOWN") end
+        key("RETURN")
+    end
+    radio(3)
+    T.equal(asked, { "plate" })
+    T.equal(menu_is_open(), false)
+    radio(4)
+    T.equal(asked, { "plate" })
+    Lookup.hold({ name = "Ana Test" })
+    radio(4)
+    T.equal(asked, { "plate", "name" })
+    Lookup.hold(nil)
 end)
 
-T.test("panel records: what you did at a stop, down to the fine", function()
-    records(nil)
-    local c = meet("Ana Test")
-    c.warned, c.warned_for = true, Offenses[1].id
-    c.cited = { { id = Offenses[2].id, fine = 120 } }
-    CaseFile.close(c, true)
-    open_records()
-    T.truthy(row_is("Ana Test", "CITED >"))
-    key("DOWN") key("DOWN") key("RETURN")
-    for _ = 1, 4 do key("DOWN") end
-    key("RETURN")
-    T.truthy(row_is(Offenses[1].name, "WARNED") and row_is(Offenses[2].name, "$120") and row_is(Text.t("panel.records.end"), "LET GO"))
-    key("BACK") key("BACK")
-    T.truthy(row_is("Ana Test", "CITED >"))
-end)
-
-T.test("panel records: a full list, newest first, and somebody who has made room meanwhile", function()
-    records(nil)
-    for i = 1, 32 do CaseFile.close(meet("Driver " .. i), true) end
-    open_records()
-    T.truthy(sees("Driver 32") and sees("Driver 31") and sees("1 / 35"))
-    T.equal(sees("Driver 1"), false)
-    for _ = 1, 33 do key("DOWN") end
-    T.truthy(sees("Driver 1") and sees("34 / 35"))
-    key("RETURN")
-    T.truthy(row_is(Text.t("panel.records.age"), "41"))
-    CaseFile.close(meet("Somebody new"), true)
-    run(1.2)
-    T.truthy(sees(Text.t("panel.records.gone")) and sees("Driver 1"))
-    key("BACK")
-    T.truthy(menu_is_open() and sees("34 / 35"))
-end)
-
-T.test("panel records: while they are read, and when they cannot be read", function()
-    records(nil)
-    CaseFile.close(meet("Ana Test"), true)
-    T.wait(0)
-    CaseFile.start() -- the mod starts again and reads bit by bit
-    T.equal(CaseFile.book().status(), "loading")
-    open_records()
-    T.truthy(sees(Text.t("panel.records.loading")))
-    for _ = 1, 50 do CaseFile.tick() end
-    run(1.2)
-    T.truthy(sees("Ana Test"))
-    records({ version = 99 })
-    open_records()
-    T.truthy(sees(Text.t("panel.records.unreadable")))
-    T.equal(sees(Text.t("panel.records.plate")), false)
-    records(nil)
-end)
-
-T.test("panel records: before the records are there at all", function()
-    records(nil)
-    local book = CaseFile.book
-    CaseFile.book = function() return nil end
-    open_records()
-    T.truthy(sees(Text.t("panel.records.loading")))
-    CaseFile.book = book
+T.test("panel: it does not open over the computer", function()
+    fresh()
+    now.computer = true
+    open()
+    T.equal(menu_is_open(), false)
+    now.computer = false
 end)

@@ -37,7 +37,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           ctest --test-dir build/lamps -C Release --output-on-failure
           if ($LASTEXITCODE) { exit 1 }
-      - name: Build the one that is shipped, and test that very file
+      - name: Build the ones that are shipped, and test the lamps with that very file
         shell: pwsh
         run: |
           pip install ziglang==0.17.1
@@ -45,6 +45,33 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           ./build/lamps/Release/host_test.exe build/plugins/lfr_lamps.asi
           if ($LASTEXITCODE) { exit 1 }
+      - name: Build and test the voice
+        shell: pwsh
+        run: |
+          cmake -S plugins-source/lfr_voice -B build/voice -A x64 "-DVISE_SDK=$((Resolve-Path .vise/sdk).Path.Replace('\','/'))"
+          cmake --build build/voice --config Release
+          if ($LASTEXITCODE) { exit 1 }
+          ctest --test-dir build/voice -C Release --output-on-failure
+          if ($LASTEXITCODE) { exit 1 }
+          ./build/voice/Release/voice_host_test.exe build/plugins/lfr_voice.asi off
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Voice models from the last time
+        uses: actions/cache@v4
+        with:
+          path: build/game/plugins/lfr_voice/model
+          key: voice-${{ hashFiles('plugins-source/lfr_voice/get-voices.ps1', 'plugins-source/lfr_voice/tokens.txt') }}
+      - name: Download the voices like a player does, and speak
+        shell: cmd
+        run: |
+          xcopy /e /i /y build\plugins build\game\plugins
+          powershell -NoProfile -ExecutionPolicy Bypass -File build\game\plugins\lfr_voice\get-voices.ps1
+          if errorlevel 1 exit /b 1
+          build\voice\Release\voice_host_test.exe build\game\plugins\lfr_voice.asi speak
+          if errorlevel 1 exit /b 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spoken-by-windows
+          path: build/game/scripts/lfr/voices/made/*.wav
       - name: Load it in VISE's stand-in for the game
         shell: pwsh
         run: |
@@ -52,14 +79,16 @@ jobs:
           cmake --build build/vise --config Release --target vise_sdk_host --parallel 4
           if ($LASTEXITCODE) { exit 1 }
           $exe = Get-ChildItem build/vise -Recurse -Filter vise-sdk-host.exe | Select-Object -First 1
-          $out = & $exe.FullName (Resolve-Path build/plugins/lfr_lamps.asi).Path 2>&1 | Out-String
-          $code = $LASTEXITCODE
-          $out
-          if ($code -or $out -notmatch 'lfr lamps\] loaded, waiting for the game') { exit 1 }
+          foreach ($p in @('lfr_lamps', 'lfr lamps\] loaded, waiting for the game'), @('lfr_voice', 'lfr voice\] loaded')) {
+            $out = & $exe.FullName (Resolve-Path "build/plugins/$($p[0]).asi").Path 2>&1 | Out-String
+            $code = $LASTEXITCODE
+            $out
+            if ($code -or $out -notmatch $p[1]) { exit 1 }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: plugins
-          path: build/plugins/*.asi
+          path: build/plugins/
 
   check:
     name: Checks, tests and package
@@ -88,7 +117,7 @@ jobs:
         with:
           path: scripts
           tests: tests
-          seconds: 300 # the controller tests hold buttons in real time
+          seconds: 600 # the controller tests hold buttons in real time, and the arrests and scenes wait for each step
           junit: test-results/vise-junit.xml
       - uses: actions/upload-artifact@v4
         if: always()

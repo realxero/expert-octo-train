@@ -11,7 +11,7 @@ local Keys = require("lfr/data/keys")
 local Arrow = require("lfr/duty/arrow")
 local Garage = require("lfr/duty/garage")
 local Siren = require("lfr/duty/siren")
-local Records = require("lfr/ui/panel_records")
+local Lookup = require("lfr/stop/lookup")
 local Menu = require("lfr/ui/kit/menu")
 local KitPages = require("lfr/ui/kit/pages")
 
@@ -36,6 +36,7 @@ type Action = {
 local Rows = {}
 
 local SIDES = { [0] = "arrow.off", "arrow.left", "arrow.right", "arrow.both" }
+local BACKUP: { [string]: string } = { requested = "backup.stage.requested", en_route = "backup.stage.en_route", on_scene = "backup.stage.on_scene" }
 local actions: { [string]: Action } = {}
 
 local function keys(id: string): { [string]: string }
@@ -134,6 +135,35 @@ local function fill_stop(page: Menu.Page)
     })
 end
 
+local function fill_radio(page: Menu.Page)
+    local call = State.now.call
+    row(page, "call_request", "button", t("panel.radio.request"), t("panel.radio.request.help"), {
+        enabled = function(facts: Facts) return State.now.duty.on and facts.stage == nil and call.stage == nil and Settings.get("callouts") end,
+        act = emit("call.request"), closes = true,
+    })
+    row(page, "call_accept", "button", t("panel.radio.accept"), t("panel.radio.accept.help", keys("accept")), {
+        enabled = function() return call.stage == "offered" end, act = emit("key.accept"), closes = true,
+    })
+    row(page, "call_decline", "button", t("panel.radio.decline"), t("panel.radio.decline.help", keys("decline")), {
+        enabled = function() return call.stage ~= nil end, act = emit("key.decline"), closes = true,
+    })
+    row(page, "radio_plate", "button", t("panel.radio.plate"), t("panel.radio.plate.help"), {
+        enabled = function() return State.now.duty.on and Lookup.busy() == nil end, act = function() Events.emit("radio.run", "plate") end, closes = true,
+    })
+    row(page, "radio_name", "button", t("panel.radio.name"), t("panel.radio.name.help"), {
+        enabled = function() return Lookup.holds() ~= nil and Lookup.busy() == nil end, act = function() Events.emit("radio.run", "name") end, closes = true,
+    })
+    setting(page, "callouts")
+    local backup = State.now.backup
+    row(page, "backup_request", "button", t("panel.radio.backup"), t("panel.radio.backup.help", keys("backup")), {
+        text = function() return if backup.stage ~= nil then t(BACKUP[backup.stage]) else "" end,
+        enabled = on_duty, act = emit("backup.request"), closes = true,
+    })
+    row(page, "backup_dismiss", "button", t("panel.radio.dismiss"), t("panel.radio.dismiss.help"), {
+        enabled = function() return backup.units > 0 end, act = emit("backup.dismiss"), closes = true,
+    })
+end
+
 -- reset_hud: puts the parts of the HUD back where they were at first.
 function Rows.pages(reset_hud: () -> ()): Menu.Pages
     table.clear(actions)
@@ -151,9 +181,10 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
     fill_lights(add("lights_page", t("panel.lights"), t("page.lights.help")))
     fill_stop(add("stop_page", t("panel.stop"), t("panel.stop.help")))
     local radio = add("radio_page", t("panel.radio"), t("panel.radio.help"))
-    later(radio, "radio_backup", t("panel.radio.backup"))
-    later(radio, "radio_accept", t("panel.radio.accept"))
-    add(Records.ROOT, t("panel.records"), t("panel.records.help")) -- filled by panel_records while it is open
+    fill_radio(radio)
+    row(root, "computer", "button", t("key.computer"), t("panel.computer.help", keys("computer")), {
+        enabled = function(facts: Facts) return State.now.duty.on and facts.vehicle end, act = emit("key.computer"), closes = true,
+    })
 
     local options = add("settings_page", t("panel.settings"), t("page.settings.help"))
     table.insert(options.rows, { id = "hud", kind = "folder", page = "hud", label = t("panel.hud"), help = t("panel.hud.help") })
@@ -167,7 +198,7 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
             act = function() Keybinds.next_key(id) end,
         })
     end
-    local elsewhere: { [string]: boolean } = { patrol_car = true, any_car = true, glow = true }
+    local elsewhere: { [string]: boolean } = { patrol_car = true, any_car = true, glow = true, callouts = true }
     for _, s in List do
         if not elsewhere[s.id] then
             setting(options, s.id)

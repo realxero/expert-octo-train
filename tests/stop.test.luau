@@ -14,13 +14,24 @@ local Driving = require("lfr/stop/driving")
 local Talk = require("lfr/stop/talk")
 local GameUI = require("game_ui")
 local Stop = require("lfr/stop/stop")
+local Lookup = require("lfr/stop/lookup")
+local Settings = require("lfr/core/settings")
+local Radar = require("lfr/stop/radar")
+local Window = require("lfr/stop/window")
 local CaseFile = require("lfr/stop/case_file")
 local Records = require("lfr/records/records")
 local Store = require("lfr/core/store")
+local Checks = require("lfr/stop/checks")
+local Data = require("lfr/data/evidence")
+local Chase = require("lfr/stop/chase")
 
 local ME, MINE, CAR, DRIVER, OTHER, OTHER_DRIVER = T.handle(1), T.handle(2), T.handle(3), T.handle(4), T.handle(5), T.handle(6)
+local THING = T.handle(99) -- made by us, in your hand
 
 -- the world: things[h] = { x, y, z, model, fx, fy, v, driver, seat, mission, cop, dead, brake, engine, task, blocked }
+local walked = {} -- how often each was sent somewhere
+local anim = { lacks = 0, there = false, loaded = false, held = 0, stiff = false, push = 0 }
+-- the game has the arrest clips, they are here, asked for, nobody can be turned, and it moves who was put somewhere
 local things, calls, refuse, told, spoken, ended, list, prompt, blips = {}, {}, {}, {}, {}, {}, nil, nil, {}
 local function count(name, of)
     local n = 0
@@ -28,6 +39,24 @@ local function count(name, of)
     return n
 end
 
+local function get_out(h)
+    local o = things[h]
+    local car = things[o.seat]
+    if car == nil then return end
+    if car.driver == h then car.driver = nil end
+    for i, who in car.riders or {} do if who == h then car.riders[i] = nil end end
+    o.seat, o.x, o.y, o.z = nil, car.x - 2, car.y, car.z
+end
+local function get_in(h, car, seat)
+    get_out(h)
+    things[h].seat = car
+    if seat == -1 then things[car].driver = h else
+        things[car].riders = things[car].riders or {}
+        things[car].riders[seat] = h
+    end
+end
+Native.in_seat = function(h, seat) return if seat == -1 then things[h].driver else (things[h].riders or {})[seat] end
+Native.delete = function(h) things[h] = nil; table.insert(calls, { "delete", h }) end
 Native.exists = function(h) return things[h] ~= nil end
 Native.is_dead = function(h) return things[h].dead == true end
 Native.model = function(h) return things[h] and things[h].model end
@@ -36,23 +65,58 @@ Native.vehicle = function(h) return things[h] and things[h].seat end
 Native.position = function(h)
     local o = things[h]
     if o == nil then return nil, nil, nil end
-    if o.seat then o = things[o.seat] end
+    if o.seat then local c = things[o.seat] return c.x + (o.sx or 0), c.y + (o.sy or 0), (c.z or 0) + (o.sz or 0) end
     return o.x, o.y, o.z or 0
 end
 Native.let_go = function(h) things[h].mission = false; table.insert(calls, { "let_go", h }) end
 Nearby.vehicles = function() local out = {} for h, o in things do if o.fx and h ~= MINE then table.insert(out, h) end end return out end
+local SEAT_DOOR = { [0] = 2, [1] = 1, [2] = 3 } -- how this game counts the doors
 Native.call = function(name, _, ...)
     local a = { ... }
     table.insert(calls, { name, ... })
     if refuse[name] then return false end
     local o = things[a[1]]
     if name == "VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE" then return true, if o.bar and a[2] == 0x3DF45510 then 0xB7EC0DD7 else 0 end
-    if name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, o.fx, o.fy, 0
+    if name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, o.fx or o.hx or 0, o.fy or o.hy or 1, 0
+    elseif name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, anim.there and a[1] ~= anim.lacks
+    elseif name == "STREAMING::REQUEST_ANIM_DICT" then anim.held += 1
+    elseif name == "STREAMING::REMOVE_ANIM_DICT" then anim.held -= 1
+    elseif name == "STREAMING::HAS_ANIM_DICT_LOADED" then return true, anim.loaded
+    elseif name == "MISC::GET_HEADING_FROM_VECTOR_2D" then return true, math.atan2(-a[1], a[2])
+    elseif name == "ENTITY::SET_ENTITY_HEADING" then if not anim.stiff then o.hx, o.hy = -math.sin(a[2]), math.cos(a[2]) end
+    elseif name == "ENTITY::SET_ENTITY_COORDS_NO_OFFSET" then o.x, o.y, o.z = a[2] + anim.push, a[3], a[4]
+    elseif name == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" then
+        if buffer.readu32(a[2], 0x38) == 49 then -- on the arms alone
+            o.arms = buffer.readu32(a[2], 0x0C)
+        else
+            if buffer.readu32(a[2], 0x08) == 0x8815E94B then
+                o.from, o.long = buffer.readf32(a[2], 0x10) * 37, buffer.readi32(a[2], 0x28) / 1000 -- seconds of the clip
+            end
+            o.clip = buffer.readu32(a[2], 0x0C)
+        end
+    elseif name == "TASK::STOP_ANIM_TASK" then if o.clip == a[3] then o.clip = nil end; if o.arms == a[3] then o.arms = nil end
+    elseif name == "VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO" then return true, if o.door == a[2] then 1 else 0
+    elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then return true, o.clip == a[3] or o.arms == a[3]
+    elseif name == "WEAPON::IS_PED_ARMED" then return true, anim.gun == true
+    elseif name == "PAD::GET_CONTROL_NORMAL" then return true, anim.stick or 0
+    elseif name == "PED::IS_PED_MALE" then return true, not o.woman
+    elseif name == "STREAMING::HAS_MODEL_LOADED" then return true, anim.models == true
+    elseif name == "VISE::_CREATE_OBJECT" then things[THING] = { x = a[2], y = a[3], z = a[4], model = a[1], v = 0 }; return true, 1
+    elseif name == "OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then
+        local h = things[THING]
+        return true, if h and h.model == a[5] and math.abs(h.x - a[1]) < a[4] then THING else nil
+    elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then o.on, o.bone, o.turn, o.up = a[2], a[3], a[7], a[8]
+    elseif name == "TASK::_CUFF_PED" then o.pose = true
+    elseif name == "TASK::UNCUFF_PED" then o.pose = nil
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, o.v
     elseif name == "PED::_IS_PED_A_COP" then return true, o.cop == true
     elseif name == "ENTITY::IS_ENTITY_A_MISSION_ENTITY" then return true, o.mission == true
     elseif name == "VEHICLE::IS_THIS_MODEL_A_BICYCLE" then return true, a[1] == "0xB1"
     elseif name == "VEHICLE::IS_THIS_MODEL_A_BIKE" then return true, a[1] == "0xB2"
+    elseif name == "MISC::GET_MODEL_DIMENSIONS" then
+        local wide, up = 0.95, 0.6
+        if a[1] == "0xEE" then wide, up = 1.3, 1.2 end
+        buffer.writef32(a[2], 4, -2.4); buffer.writef32(a[2], 0, -wide); buffer.writef32(a[2], 8, -up); buffer.writef32(a[3], 0, wide)
     elseif name == "VEHICLE::ROLL_DOWN_WINDOW" then T.equal(a[2], 0); o.window = true
     elseif name == "VEHICLE::ROLL_UP_WINDOW" then T.equal(a[2], 0); o.window = false
     elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.mission = true
@@ -60,27 +124,71 @@ Native.call = function(name, _, ...)
     elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then o.brake = a[2]
     elseif name == "VEHICLE::SET_VEHICLE_ENGINE_ON" then o.engine = a[2]
     elseif name == "VEHICLE::BRING_VEHICLE_TO_HALT" then o.halt = true
+    elseif name == "PATH::GET_POSITION_BY_SIDE_OF_ROAD" then
+        buffer.writef32(a[5], 0, 3.5); buffer.writef32(a[5], 4, a[2])
+        return true, true
     elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then things[a[2]].task = { x = a[3], y = a[4] }
+    elseif name == "TASK::TASK_LEAVE_ANY_VEHICLE" then if not o.stuck then get_out(a[1]) end
+    elseif name == "PED::_WARP_PED_OUT_OF_VEHICLE" then if not o.glued then get_out(a[1]) end
+    elseif name == "TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY" then T.fail("moves nobody in the game")
+    elseif name == "TASK::TASK_GO_STRAIGHT_TO_COORD" then
+        -- one block of 80 bytes, eight at a time
+        local function half(k, high) return string.unpack("<f", string.pack("<I4", tonumber(string.sub(a[k], if high then 3 else 11, if high then 10 else 18), 16))) end
+        T.equal(#a, 11); T.truthy(string.sub(a[4], 3, 10) ~= "00000000", "a time of 0 is refused")
+        o.after = nil
+        walked[a[1]] = (walked[a[1]] or 0) + 1
+        local x, y = half(2, false), half(2, true)
+        if not o.clumsy and not (o.slow and math.abs(x - o.x) > 5) then o.x, o.y = x, y end
+    elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, anim.crowd ~= nil and anim.crowd(a[1], a[2])
+    elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" then return true, a[2] - o.x, a[3] - o.y, 0
+    elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then return true, o.x + a[2], o.y + a[3], o.z or 0
+    elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then
+        if o.back_seat and a[2] == vise.joaat("seat_dside_r") then return true, 8 end
+        return true, if not o.bones or (o.no_tips and (a[2] == vise.joaat("SKEL_L_Finger02") or a[2] == vise.joaat("SKEL_L_Finger12"))) then -1 else 7
+    elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" then
+        if a[2] == 8 then return true, o.x + o.back_seat[1], o.y + o.back_seat[2], 0 end
+        local x, y, z = Native.position(a[1]); return true, x + o.bones, y - 0.3, z + 0.5
+    elseif name == "VEHICLE::_DOES_VEHICLE_HAVE_DOOR" then return true, not o.doorless and a[2] ~= o.lacks
+    elseif name == "VEHICLE::SET_VEHICLE_DOOR_OPEN" then if a[4] or not o.stiff then o.door = a[2] end
+    elseif name == "VEHICLE::SET_VEHICLE_DOOR_CONTROL" then
+        if not o.stiff then o.door = if a[4] > 0 then a[2] else nil; o.widest = math.max(o.widest or 0, a[4]) end
+    elseif name == "VEHICLE::SET_VEHICLE_DOOR_SHUT" then if o.door == a[2] then o.door = nil end
+    elseif name == "TASK::TASK_ENTER_VEHICLE" then o.after = nil
+        T.truthy(a[1] ~= ME, "you get into the car yourself") -- as in the game on 2026-12-28
+        T.truthy(not o.cuffs or things[a[2]].door == SEAT_DOOR[a[4]] or things[a[2]].doorless, "opens the door with cuffs on")
+        if not o.clumsy then get_in(a[1], a[2], a[4]) end
+    elseif name == "PED::SET_PED_INTO_VEHICLE" then if not (o.unseatable and a[3] == 1) then get_in(a[1], a[2], a[3]) end
+    elseif name == "VEHICLE::IS_VEHICLE_SEAT_FREE" then return true, a[2] < (o.places or 3) and (o.riders or {})[a[2]] == nil
+    elseif name == "TASK::TASK_GO_TO_ENTITY" then local x, y = Native.position(a[2]); o.x, o.y = x + 1, y; o.after = a[2]
+    elseif name == "TASK::CLEAR_PED_TASKS" then o.after = nil
+    elseif name == "PED::SET_ENABLE_HANDCUFFS" then o.cuffs = a[2]
     elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then things[a[2]].task = "wander" end
     return true, nil
 end
 GameUI.menu = function(rows, opts) list = { rows = rows, opts = opts } return true end
 GameUI.close_menu = function() list = nil end
-GameUI.prompt_on = function(_, _, _, press)
-    local p = { gone = false, press = press }
+GameUI.prompt_on = function(_, text, _, press)
+    local p = { gone = false, press = press, text = text }
     p.exists = function() return not p.gone end
     p.remove = function() p.gone = true end
     prompt = p
     return p
 end
+GameUI.prompt_at = function(x, y, z, text, press)
+    local p = GameUI.prompt_on(nil, text, nil, press)
+    p.at = { x, y, z }
+    return p
+end
 GameUI.blip = function() table.insert(blips, true) return #blips end
 GameUI.remove_blip = function(id) blips[id] = false return true end
-Events.on("notice", function(e) table.insert(told, e.id) end)
+local told_name = nil
+Events.on("notice", function(e) table.insert(told, e.id); told_name = e.values and e.values.name end)
 Events.on("speech", function(e) table.insert(spoken, e.body) end)
 Events.on("stop.ended", function(e) table.insert(ended, e) end)
 
 local function drive(o, dt)
-    if o.driver == nil or o.driver == ME then return end
+    if o.driver == ME then return end
+    if o.driver == nil then o.v = 0 return end
     if o.brake or o.engine == false or o.halt then
         o.v = math.max(0, o.v - 8 * dt)
         if o.v == 0 then o.halt = nil end
@@ -102,6 +210,7 @@ local function run(s)
         if i % 10 == 0 then T.wait(0) end -- a new tick: one has only so many steps
         for _, o in things do if o.fx then drive(o, 0.1) end end
         Stop.tick(0.1)
+        Lookup.tick(0.1)
     end
 end
 local function world()
@@ -143,7 +252,18 @@ local function clean() -- nothing of ours is left on the car, the driver, the ma
     T.truthy(prompt == nil or prompt.gone)
     for _, there in blips do T.equal(there, false) end
 end
+-- What the driver carries: draws come from here in order, then `rest`. A first draw of 0 is a sober driver with nothing to hide.
+local draws, rest = { 0 }, 0.999
+local drawn = 0
+Checks.random = function()
+    drawn += 1
+    return draws[drawn] or rest
+end
+local new_checks = Checks.new
+Checks.new = function(personality) drawn = 0; return new_checks(personality) end
+Chase.random = function() return 0.999 end -- nobody runs here, see chase.test
 Stop.start()
+Lookup.start()
 
 T.test("content: every personality has a line for each moment of the talk, and so has each tone", function()
     for _, stage in { "approach", "id_request", "questioning", "warning", "citation", "release" } do
@@ -203,6 +323,27 @@ T.test("stop: the driver lowers the window when you walk up, once, and closes it
     T.equal(count("VEHICLE::ROLL_DOWN_WINDOW"), 0)
     world(); key(); run(12); walk_up(); things[CAR] = nil; things[DRIVER] = nil; run(1)
     T.equal(count("VEHICLE::ROLL_UP_WINDOW"), 0)
+end)
+
+T.test("window: TALK is over the driver of a car, and outside the door of a truck, where you reach it from the road", function()
+    world(); things[DRIVER].sx, things[DRIVER].sz = -0.4, 0.3; key(); run(12); walk_up()
+    T.equal(prompt.at, nil)
+    key(); run(4)
+    world(); things[CAR].model = "0xEE"; things[DRIVER].sx, things[DRIVER].sy, things[DRIVER].sz = -0.5, 2, 0.9
+    key(); run(12); walk_up()
+    T.truthy(prompt.at)
+    local seat = things[DRIVER].seat -- stepped out: over them again
+    things[DRIVER].seat, things[DRIVER].x, things[DRIVER].y, things[DRIVER].z = nil, 0, 0, 5
+    T.equal(Window.spot(CAR, DRIVER, "0xEE"), nil); things[DRIVER].seat = seat
+    T.near(prompt.at[1], things[CAR].x - 1.55, 0.01); T.near(prompt.at[2], things[CAR].y + 2, 0.01); T.near(prompt.at[3], 0.2, 0.01)
+    prompt.press(); run(0.2); T.equal(#spoken, 1); pick("Let the driver go"); run(4)
+    world(); things[CAR].model = "0xEE"; things[DRIVER].sz = 0.9; refuse["MISC::GET_MODEL_DIMENSIONS"] = true -- not known: as before
+    key(); run(12); walk_up(); T.equal(prompt.at, nil); key(); run(4)
+    -- whichever way it points, and with the wheel on the right
+    local x, y, z = Window.beside(0, 0, 2, 0.5, 10, 1, 0, 1.3)
+    T.near(x, 2, 0.01); T.near(y, 1.55, 0.01); T.near(z, 11.4, 0.01)
+    x, y = Window.beside(0, 0, 2, -0.5, 10, 1, 0, 1.3); T.near(y, -1.55, 0.01)
+    x = Window.beside(0, 0, -0.5, 0, 0, 0, 1, 3); T.near(x, -1.8, 0.01)
 end)
 
 T.test("target: ahead and near, not beside, behind, far, or on the bridge above", function()
@@ -266,10 +407,20 @@ T.test("stop: the car goes to the right, stands, stays there, and drives on afte
     T.truthy(prompt.gone); T.equal(#spoken, 1)
     pick("license and registration"); pick("what happened"); pick("Give a warning")
     T.equal(#spoken, 4)
-    T.equal(list.rows[1].enabled, false); T.equal(list.rows[3].enabled, false)
+    T.equal(list.rows[1].enabled, false); T.equal(list.rows[4].enabled, false)
     pick("Let the driver go")
     T.equal(#ended, 1); T.equal(ended[1].warned, true)
     run(4); T.truthy(things[CAR].v > 2); clean()
+end)
+
+T.test("stop: a driver knocked out of the seat is still stopped, one who is far off or dead is not", function()
+    world(); key(); run(20); walk_up(); prompt.press(); run(0.2); T.truthy(list)
+    get_out(DRIVER); run(1)
+    T.equal(list, nil); T.equal(#ended, 0); T.equal(told[#told], "stop.stepped_out"); T.truthy(prompt and not prompt.gone)
+    prompt.press(); run(0.2); pick("Let the driver go"); T.equal(#ended, 1); run(8); T.equal(things[CAR].driver, DRIVER); clean()
+    world(); key(); run(2); get_out(DRIVER); run(1) -- before it stood
+    T.equal(told[#told], "stop.stepped_out"); key(); run(8); clean()
+    world(); key(); run(20); get_out(DRIVER); things[DRIVER].x = 90; run(1); T.equal(told[#told], "stop.gone")
 end)
 
 T.test("talk: what you only see at the window is not given as the reason for the stop", function()
@@ -288,7 +439,7 @@ T.test("stop: a citation for what was found, once, with its fine", function()
     prompt.press(); run(0.2)
     pick("Write a citation"); pick("Speeding")
     T.truthy(table.find(told, "talk.cited"))
-    if list.rows[4].enabled then
+    if list.rows[5].enabled then
         pick("Write a citation")
         for _, row in list.rows do T.truthy(row.text ~= "Speeding") end
         pick("Back")
@@ -297,6 +448,79 @@ T.test("stop: a citation for what was found, once, with its fine", function()
     T.equal(ended[1].citations[1].id, "lfr.offense.speeding")
     T.truthy(ended[1].citations[1].fine >= 75)
     run(4); clean()
+end)
+
+local next_ped = 100
+local function new_driver() -- another car with another driver
+    world()
+    next_ped += 1
+    DRIVER = T.handle(next_ped)
+    things[DRIVER] = { model = "0xD", seat = CAR }
+    things[CAR].driver = DRIVER
+end
+
+local function row(text)
+    for _, r in list.rows do if string.find(r.text, text, 1, true) then return r end end
+    return nil
+end
+local function clean_driver() -- at the window, with a driver nothing is wrong with
+    local make, chance = Person.make, Records.REPEAT_CHANCE
+    Records.REPEAT_CHANCE = 0
+    Person.make = function() return make(function() return 0.999999 end) end
+    Stop.stop("reload"); new_driver(); key(); run(8); walk_up(); prompt.press(); run(0.2)
+    Person.make, Records.REPEAT_CHANCE = make, chance
+end
+
+T.test("reason: with nothing to cite you pick what you stopped them for, and then you can cite it", function()
+    clean_driver()
+    pick("license and registration")
+    T.equal(row("Write a citation").enabled, false)
+    pick("Pick the reason"); T.equal(#list.rows, 12)
+    pick("Back"); T.truthy(row("Pick the reason"))
+    pick("Pick the reason"); local back = list.opts; list = nil; back.on_cancel(); run(0.6) -- the back button too
+    T.equal(row("Write a citation").enabled, false)
+    pick("Pick the reason"); pick("Reckless driving")
+    T.truthy(row("Reason for the stop: Reckless driving"))
+    pick("Write a citation"); T.equal(#list.rows, 2); pick("Reckless driving")
+    T.equal(row("Write a citation").enabled, false)
+    pick("Reason for the stop"); T.equal(row("Reckless driving").enabled, false)
+    pick("red light"); pick("Give a warning"); pick("Let the driver go")
+    T.equal(#ended[1].citations, 1); T.equal(ended[1].citations[1].id, "lfr.offense.reckless_driving")
+    run(4); clean()
+end)
+
+T.test("reason: a car the radar had above the limit is stopped for speeding, also when it is slow by now", function()
+    local of, reading = Radar.of, nil
+    Radar.of = function(h) T.equal(h, CAR); return reading end
+    local values
+    Events.on("notice", function(e) if string.find(e.id, "stop.pulling_over", 1, true) then values = e end end)
+    reading = { car = CAR, side = "front", mph = 52, limit = 35, over = true, at = 0 }
+    clean_driver()
+    T.equal(values.id, "stop.pulling_over.over"); T.equal(values.values.mph, 52); T.equal(values.values.limit, 35)
+    T.truthy(row("Reason for the stop: Speeding")); T.truthy(row("Write a citation").enabled)
+    pick("Let the driver go"); run(4)
+    for _, r in { { mph = 38, limit = 35, over = false }, { mph = 60, over = false } } do
+        reading = r; clean_driver()
+        T.equal(values.id, "stop.pulling_over"); T.truthy(row("Pick the reason")); pick("Let the driver go"); run(4)
+    end
+    Radar.of = of
+end)
+
+T.test("reason: another one takes the place of the first, but not of what you know or have acted on", function()
+    clean_driver()
+    pick("Pick the reason"); pick("Speeding"); pick("Reason for the stop"); pick("stop sign")
+    pick("Write a citation"); T.equal(#list.rows, 2); T.truthy(row("Running a stop sign")); pick("Back")
+    pick("Give a warning"); pick("Reason for the stop"); pick("Speeding")
+    pick("Write a citation"); T.equal(#list.rows, 3); T.truthy(row("Running a stop sign")); pick("Back")
+    pick("Let the driver go"); run(4)
+    clean_driver(); key(); run(4)
+    things[CAR].x, things[CAR].y, things[CAR].v, things[CAR].task = 0, 15, 45, nil -- measured: it stays
+    things[ME].seat, things[MINE].y = MINE, 0
+    key(); run(12); walk_up(); prompt.press(); run(0.2)
+    pick("Reason for the stop: Speeding"); pick("Careless driving")
+    pick("Reason for the stop: Careless driving"); pick("red light")
+    pick("Write a citation"); T.equal(#list.rows, 3); T.truthy(row("Speeding")); T.truthy(row("Running a red light")); pick("Back")
+    pick("Let the driver go"); run(4)
 end)
 
 T.test("stop: the key lets the car go, while it pulls over and when it stands", function()
@@ -314,7 +538,7 @@ T.test("stop: backing out of the list keeps the stop, and TALK comes back", func
 end)
 
 T.test("stop: a driver who does not listen is braked, and one who cannot be braked is let go", function()
-    world(); things[CAR].stubborn = true; key(); run(22) -- braked, and asked once more to go to the side
+    world(); things[CAR].stubborn = true; key(); run(24) -- braked, and asked once more to go to the side
     T.equal(count("VEHICLE::BRING_VEHICLE_TO_HALT"), 1); T.truthy(table.find(told, "stop.parked"))
     key(); run(4)
     world(); things[CAR].stubborn = true
@@ -385,15 +609,6 @@ local function stop_once(what) -- a whole stop of the car in front of you
     key(); run(8); walk_up(); prompt.press(); run(0.2)
     for _, row in what do pick(row) end
 end
-local next_ped = 100
-local function new_driver() -- another car with another driver
-    world()
-    next_ped += 1
-    DRIVER = T.handle(next_ped)
-    things[DRIVER] = { model = "0xD", seat = CAR }
-    things[CAR].driver = DRIVER
-end
-
 T.test("records: nobody gets one before you talk, whatever ends the stop", function()
     no_records(); new_driver()
     key(); run(8); key(); run(4)
@@ -435,17 +650,16 @@ end)
 
 T.test("records: the same driver again has the same record and car, remembers you, and you see what is on file", function()
     no_records(); new_driver()
-    local seen = {}
-    Events.on("notice", function(e) if e.id == "talk.before" then table.insert(seen, e.values) end end)
-    stop_once({ "license and registration", "Give a warning", "Let the driver go" }); run(5)
-    T.equal(seen, {})
+    stop_once({ "license and registration", "Give a warning", "Radio dispatch", "Run the license" }); run(4)
+    T.equal(Lookup.person.before, nil)
+    pick("Let the driver go"); run(5)
     table.clear(spoken)
     local asked, pick_line = {}, Lines.pick
     Lines.pick = function(who, stage, wish, ...) asked[stage] = wish.again or "-" return pick_line(who, stage, wish, ...) end
-    stop_once({ "license and registration", "Let the driver go" }); run(5)
+    stop_once({ "license and registration", "Radio dispatch", "Run the license" }); run(4); pick("Let the driver go"); run(5)
     Lines.pick = pick_line
     T.equal(asked.repeat_encounter, "good"); T.equal(asked.approach, nil); T.equal(asked.release, "-")
-    T.equal(seen, { { stops = 1, warnings = 1, citations = 0 } })
+    T.equal(Lookup.person.before, { stops = 1, warnings = 1, citations = 0, arrests = 0 })
     local all = people()
     T.equal(#all, 1); T.equal(#all[1].history, 2)
     T.equal(all[1].history[1].vehicle_id, all[1].history[2].vehicle_id)
@@ -480,6 +694,70 @@ T.test("records: somebody who is still around in another car does not sit in a s
     T.equal(#people(), 3)
 end)
 
+-- the plugin's part: plates[car] is what it reads there
+local plates, questions = {}, 0
+vise.events.on("lfr:plate", function(id)
+    questions += 1
+    for h, text in plates do
+        local hex = string.gsub(h, ".", function(c) return string.format("%02x", string.byte(c)) end)
+        if hex == id then vise.events.emit("lfr:plate.answer", if text == "" then id else id .. " " .. text) end
+    end
+end)
+local function plate_now()
+    local h = people()[1].history
+    return h[#h].plate
+end
+
+T.test("plates: the record has the plate that is on the car, and a made-up one when it cannot be read", function()
+    no_records(); new_driver(); plates[CAR] = "FWA 75V"
+    stop_once({ "Let the driver go" }); run(5)
+    T.equal(plate_now(), "FWA 75V")
+    for _, text in { "", "TOO LONG 1", "a\"b", " X" } do
+        no_records(); new_driver(); plates[CAR] = text
+        stop_once({ "Let the driver go" }); run(5)
+        T.truthy(string.match(plate_now(), "^%u%u%u %d%d%d$"), text)
+    end
+    no_records(); new_driver(); plates[CAR] = nil -- an older plugin
+    local before = questions
+    stop_once({ "Let the driver go" }); run(5)
+    T.truthy(string.match(plate_now(), "^%u%u%u %d%d%d$")); T.equal(questions - before, 2)
+end)
+
+T.test("plates: checked while the car pulls over, before any talk, and nothing is on record yet", function()
+    no_records(); new_driver(); plates[CAR] = "FWA 75V"
+    T.equal(CaseFile.car(), nil)
+    things[CAR].x, things[CAR].y, things[ME].seat, things[MINE].y = 0, 15, MINE, 0
+    key(); run(1)
+    T.equal(CaseFile.car().plate, "FWA 75V"); T.equal(#people(), 0); T.equal(CaseFile.current(), nil)
+    key(); run(4)
+    T.equal(CaseFile.car(), nil); T.equal(#people(), 0)
+end)
+
+T.test("plates: a car that was not ready at first is asked again, and an answer for another car does not count", function()
+    no_records(); new_driver(); plates[CAR] = nil
+    things[CAR].x, things[CAR].y, things[ME].seat, things[MINE].y = 0, 15, MINE, 0
+    key(); run(1)
+    vise.events.emit("lfr:plate.answer", string.rep("00", 16) .. " WRONG")
+    plates[CAR] = "GOOD 1"
+    run(7); walk_up(); prompt.press(); run(0.2); pick("Let the driver go"); run(5)
+    T.equal(plate_now(), "GOOD 1")
+end)
+
+T.test("plates: the plate decides whether it is the same car, for the same driver and for another one", function()
+    no_records(); new_driver(); plates[CAR] = "FWA 75V"
+    stop_once({ "Let the driver go" }); run(5)
+    plates[CAR] = "OTHER 2"; stop_once({ "Let the driver go" }); run(5)
+    local h = people()[1].history
+    T.equal(#h, 2); T.truthy(h[1].vehicle_id ~= h[2].vehicle_id); T.equal(plate_now(), "OTHER 2")
+    new_driver(); plates[CAR] = "FWA 75V"
+    stop_once({ "license and registration" })
+    local p = people()[1]
+    T.equal(#people(), 2); T.equal(p.history[1].vehicle_id, h[1].vehicle_id)
+    T.equal(CaseFile.book().lookupPlate("FWA 75V").status, "match")
+    pick("Let the driver go"); run(5)
+    plates[CAR] = nil
+end)
+
 T.test("records: a file that cannot be used does not touch the stop", function()
     Stop.stop("reload"); Store.set("lfr.records", { version = 99 }); CaseFile.start()
     for _ = 1, 5 do CaseFile.tick() end
@@ -511,4 +789,1119 @@ T.test("person: from the records the papers show what they say, and what the rec
     T.equal(p.name, "Ann Example")
     p = Person.again(who, nil, nil, function() return 0.999999 end)
     T.equal(p.registration, "registration.valid"); T.equal(p.insurance, "insurance.valid"); T.equal(#p.papers, 1)
+end)
+
+-- the arrest --------------------------------------------------------------------------------------------------------------
+
+local Places = require("lfr/duty/places")
+local SUSPENDED = "lfr.offense.suspended_license"
+local booked, shown = {}, {}
+Events.on("stop.booked", function(e) table.insert(booked, e.charges) end)
+Events.on("notice", function(e) shown[e.id] = e.values end)
+
+local function run_name() pick("Radio dispatch"); pick("Run the license"); run(4.5) end -- dispatch answers
+local function suspect(chosen) -- at the window, the name is run: the license is suspended
+    local make = Person.make
+    no_records()
+    Person.make = function()
+        local p = make(function() return 0.999999 end)
+        p.license, p.papers = "license.suspended", { SUSPENDED }
+        return p
+    end
+    new_driver(); key(); run(8); walk_up(); prompt.press(); run(0.2)
+    Person.make = make
+    pick("license and registration"); T.equal(row("Arrest the driver").enabled, false); run_name()
+    for _, text in chosen or {} do pick(text) end
+end
+local function arrest(setup)
+    suspect()
+    if setup then setup() end
+    pick("Arrest the driver"); pick("Knowingly driving")
+end
+local function step_up() -- next to the driver, on foot
+    things[ME].seat = nil
+    local x, y = Native.position(DRIVER)
+    things[ME].x, things[ME].y = x + 1, y
+    run(1.5)
+end
+local function cuffed(setup) arrest(setup); run(1); step_up(); prompt.press(); run(0.5) end
+local function get_behind_wheel() things[ME].seat = MINE; things[MINE].driver = ME; things[MINE].v = 0
+    things[MINE].x, things[MINE].y = things[CAR].x, things[CAR].y - 10 end
+local function aboard(setup) cuffed(setup); get_behind_wheel(); run(2) end
+local function drive_to(x, y) things[MINE].x, things[MINE].y = x, y; run(0.5) end
+local function free() -- the driver has no cuffs, no orders and no mission left
+    local o = things[DRIVER]
+    T.truthy(not o.cuffs); T.truthy(not o.pose); T.equal(o.arms, nil); T.equal(things[ME].arms, nil) T.equal(anim.held, 0); T.equal(o.mission, false); T.equal(o.blocked, false); T.equal(o.after, nil)
+    T.equal(State.now.custody.on, false); T.equal(State.now.custody.car, nil)
+    T.truthy(prompt == nil or prompt.gone); T.equal(list, nil); T.equal(things[MINE].door, nil)
+    for _, there in blips do T.equal(there, false) end
+end
+
+T.test("arrest: out of the car, cuffed, into yours, booked at a station, and on record", function()
+    arrest()
+    T.equal(told[#told - 1], "arrest.begin"); T.equal(told[#told], "arrest.out")
+    T.equal(things[DRIVER].seat, nil)
+    T.truthy(not things[DRIVER].cuffs)
+    step_up(); T.truthy(prompt and not prompt.gone); prompt.press(); run(0.5)
+    T.equal(things[DRIVER].cuffs, true); T.equal(told[#told], "arrest.cuffed")
+    things[ME].y += 20; run(3); T.equal(things[DRIVER].y, things[ME].y) -- comes along
+    T.equal(people()[1].history[1].outcome.charges, {}) -- not before the booking
+    get_behind_wheel(); run(2)
+    T.equal(things[MINE].riders[1], DRIVER); T.equal(told[#told], "arrest.aboard")
+    T.equal(things[CAR].mission, false); T.equal(things[CAR].brake, false)
+    T.equal(State.now.custody.car, MINE)
+    local place = Places.list[1]
+    things[MINE].v = 20; drive_to(place.x + 10, place.y)
+    T.equal(told[#told], "arrest.at_station")
+    T.truthy(prompt.gone)
+    things[MINE].v = 0; step_up()
+    T.truthy(not prompt.gone); prompt.press(); run(0.5)
+    T.equal(things[DRIVER].seat, MINE); T.equal(things[MINE].door, 1) -- the door first
+    run(0.8); T.equal(things[DRIVER].seat, nil); run(1.7)
+    T.equal(things[MINE].door, nil); T.equal(things[DRIVER], nil); T.equal(count("delete"), 1)
+    T.equal(told[#told], "arrest.booked"); T.equal(booked[#booked], { SUSPENDED })
+    T.truthy(told_name ~= nil and told_name == people()[1].name)
+    T.equal(count("let_go", CAR), 1)
+    local h = people()[1].history[1]
+    T.equal(h.outcome.charges, { SUSPENDED }); T.equal(h.status, "completed")
+    T.equal(State.now.custody.on, false)
+    for _, there in blips do T.equal(there, false) end
+end)
+
+T.test("arrest: only for what allows it, and for all of it when you want", function()
+    clean_driver(); T.equal(row("Arrest the driver").enabled, false)
+    pick("Pick the reason"); pick("Speeding"); T.equal(row("Arrest the driver").enabled, false)
+    pick("Reason for the stop"); pick("Reckless driving"); T.equal(row("Arrest the driver").enabled, true)
+    pick("Arrest the driver"); T.equal(#list.rows, 2); pick("Back"); pick("Let the driver go"); run(4)
+    suspect({ "Pick the reason", "Reckless driving", "Arrest the driver", "Arrest for all" })
+    T.equal(told[#told], "arrest.out")
+    step_up(); prompt.press(); run(0.5); get_behind_wheel(); run(2); drive_to(Places.list[1].x, Places.list[1].y)
+    step_up(); prompt.press(); run(3)
+    T.equal(booked[#booked], { "lfr.offense.reckless_driving", SUSPENDED })
+    suspect({ "Write a citation", "Knowingly driving" }) -- one of the two, not both
+    T.equal(row("Arrest the driver").enabled, false); pick("Let the driver go"); run(4)
+end)
+
+T.test("arrest: who does not get out is put out, and when that fails the stop goes on", function()
+    arrest(function() things[DRIVER].stuck = true end)
+    run(5); T.equal(things[DRIVER].seat, CAR); run(4); T.equal(things[DRIVER].seat, nil)
+    key(); key(); run(4)
+    arrest(function() things[DRIVER].stuck, things[DRIVER].glued = true, true end)
+    run(13); T.equal(told[#told], "arrest.stuck"); T.equal(State.now.custody.on, false)
+    run(1); T.truthy(not prompt.gone); prompt.press(); run(0.2); pick("Let the driver go")
+    run(4); T.truthy(things[CAR].v > 2); clean()
+end)
+
+T.test("arrest: CUFF is there once they stand, not while they get out", function()
+    arrest(function() things[DRIVER].stuck = true end)
+    things[DRIVER].stuck = nil; Native.call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", DRIVER)
+    things[ME].seat = nil; things[ME].x, things[ME].y = things[DRIVER].x + 1, things[DRIVER].y
+    run(1); T.truthy(prompt == nil or prompt.gone); run(1); T.truthy(not prompt.gone); key(); key(); run(4)
+end)
+
+T.test("arrest: they walk to the door, it opens for them and shuts again, and the cuffs stay on", function()
+    for _, bones in { false, -0.9, 0.9 } do -- the last is on the wrong side: not believed
+        cuffed(function() things[MINE].bones = bones or nil end); get_behind_wheel(); run(0.4)
+        local them, car = things[DRIVER], things[MINE]
+        T.equal(them.seat, nil); T.equal(car.door, 1); T.equal(them.pose, true)
+        T.truthy(math.abs(them.x - car.x - (if bones == -0.9 then -1.7 else -1.9)) < 0.001)
+        run(1.4); T.equal(car.riders[1], DRIVER); T.equal(car.door, nil); T.equal(them.cuffs, true); T.equal(them.pose, true)
+        key(); key(); run(1); free()
+    end
+    cuffed(); get_behind_wheel(); run(0.4); T.equal(things[MINE].door, 1)
+    things[ME].seat = nil; things[MINE].driver = nil; run(0.4) -- you get out again meanwhile
+    T.equal(things[MINE].door, nil); T.equal(things[DRIVER].seat, nil)
+    get_behind_wheel(); run(0.4); T.equal(things[MINE].door, 1); key(); key(); run(20); free()
+    aboard(function() things[MINE].stiff = true end); T.equal(things[MINE].riders[1], DRIVER) -- a door that does not swing by itself
+    key(); key(); run(1); free()
+    aboard(function() things[MINE].doorless = true end); T.equal(things[MINE].riders[1], DRIVER)
+    T.equal(count("VEHICLE::SET_VEHICLE_DOOR_OPEN"), 0); key(); key(); run(1); free()
+end)
+
+local OFFICER_CLIP, PRISONER_CLIP = 0xD72BA5E0, 0x3929A597 -- of the whole arrest
+local HAND_CLIP = 0x70DE28AD -- your hand on their arm
+
+local function at_back_door(setup) -- in cuffs, and you stand at the left back door of your car
+    anim.there, anim.loaded = true, true
+    cuffed(setup); run(8); State.now.kit.car = MINE
+    things[MINE].driver, things[MINE].v = nil, 0
+    things[ME].seat, things[ME].x, things[ME].y = nil, things[MINE].x - 2, things[MINE].y - 1
+    things[DRIVER].x, things[DRIVER].y = things[ME].x - 1, things[ME].y
+    run(0.5)
+end
+
+T.test("arrest: you open the back door, they climb in with their arms held back, and it shuts", function()
+    at_back_door(); T.truthy(not prompt.gone)
+    local them, car, me = things[DRIVER], things[MINE], things[ME]
+    prompt.press(); T.truthy(prompt.gone); T.equal(them.seat, nil)
+    T.equal(them.arms, 0x71C21326) -- from the start, also while they wait
+    run(0.5); T.equal(car.door, 1); T.equal(them.seat, nil); T.truthy(count("PAD::DISABLE_CONTROL_ACTION") > 0)
+    local before = #calls
+    run(1)
+    local arms = {}
+    for i = before + 1, #calls do
+        if calls[i][1] == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" then arms[calls[i][2]] = buffer.readu32(calls[i][3], 0x0C) end
+    end
+    T.equal(arms, { [ME] = HAND_CLIP }) -- your hand is on them
+    run(0.5); T.equal(car.riders[1], DRIVER); T.equal(told[#told], "arrest.aboard"); T.equal(car.door, nil)
+    T.equal(them.arms, nil); T.equal(me.arms, nil); T.equal(me.seat, nil); T.equal(them.cuffs, true)
+    local blocked = count("PAD::DISABLE_CONTROL_ACTION"); run(1); T.equal(count("PAD::DISABLE_CONTROL_ACTION"), blocked)
+    key(); key(); run(1); free()
+end)
+
+T.test("arrest: at a station with your car beside you it is the booking, not the car", function()
+    at_back_door(function()
+        local place = Places.list[1]
+        things[MINE].x, things[MINE].y = place.x, place.y
+    end)
+    T.truthy(not prompt.gone); T.equal(prompt.at, nil)
+    key(); key(); run(20); free()
+end)
+
+local function at_back_seat(setup) -- the same, and the car knows where its seat is
+    at_back_door(setup); things[MINE].back_seat = { -0.4, -0.7 }
+end
+
+T.test("arrest: behind the driver's side you seat them like the game's own officers", function()
+    at_back_seat(); prompt.press(); run(1)
+    local them, car, me = things[DRIVER], things[MINE], things[ME]
+    T.equal(me.clip, OFFICER_CLIP); T.equal(them.clip, PRISONER_CLIP); T.equal(them.arms, nil)
+    for _, o in { me, them } do T.truthy(math.abs(o.from - 11) < 0.001) end
+    T.truthy(math.abs(me.x - car.x + 0.4 + 1.31) < 0.001 and math.abs(me.y - car.y + 0.7 + 0.04) < 0.001, "you at the door")
+    T.truthy(math.abs(them.x - car.x + 0.4 + 1.07) < 0.001 and math.abs(them.y - car.y + 0.7 + 0.44) < 0.001, "they next to you")
+    T.truthy(math.abs(me.hx + math.sin(2.97)) < 0.001 and math.abs(them.hx + math.sin(-2.83)) < 0.001, "turned to it")
+    T.equal(car.door, nil); run(1); T.equal(car.door, 1); run(5); T.equal(them.seat, nil); T.truthy(car.widest > 0.95)
+    run(0.6); T.equal(them.seat, MINE); T.equal(car.riders[1], DRIVER); T.equal(told[#told], "arrest.cuffed") -- the door is still open
+    T.equal(car.door, 1); run(1.6); T.truthy(math.abs(me.from - 23) < 0.001)
+    run(1.3); T.equal(told[#told], "arrest.aboard"); T.equal(car.door, nil)
+    T.equal(me.clip, nil); T.equal(me.seat, nil); T.equal(them.cuffs, true)
+    T.equal(count("VEHICLE::SET_VEHICLE_DOOR_OPEN"), 0); T.equal(count("TASK::TASK_ENTER_VEHICLE", DRIVER), 0)
+    key(); key(); run(1); free()
+    T.wait(0); at_back_seat(function() things[MINE].stiff = true end); prompt.press(); run(3) -- a door that does not swing
+    T.equal(things[MINE].door, 1); run(8); T.equal(told[#told], "arrest.aboard"); key(); key(); run(1); free()
+end)
+
+T.test("arrest: seating that breaks off goes on in the plainer way", function()
+    local cases = {
+        { 0, function() Settings.set("arrest_animation", false) end, 4 },
+        { 0, function() things[MINE].back_seat = { 0.4, -0.7 } end, 4 }, -- on the wrong side: not believed
+        { 0, function() things[MINE].doorless = true end, 4 },
+        { 0, function() anim.loaded = false end, 4 },
+        { 0, function() things[ME].clumsy = true; things[ME].x -= 1; things[ME].y -= 1 end, 16 }, -- you do not get to the door
+        { 0, function() things[ME].z = 3 end, 5 },
+        { 0, function() refuse["MISC::GET_HEADING_FROM_VECTOR_2D"] = true end, 5 },
+        { 0, function() refuse["TASK::PLAY_ENTITY_SCRIPTED_ANIM"] = true end, 5 },
+        { 2, function() refuse["ENTITY::IS_ENTITY_PLAYING_ANIM"] = true end, 4 },
+        { 3, function() things[ME].clip = nil end, 4 },
+        { 6.5, function() things[DRIVER].clip = nil end, 4 },
+        { 3, function() things[DRIVER].unseatable = true; things[DRIVER].later = true end, 9 },
+    }
+    for i, case in cases do
+        T.wait(0); at_back_seat()
+        if case[1] > 0 then prompt.press(); run(case[1]) end
+        case[2](); T.equal(things[DRIVER].seat, nil)
+        if case[1] == 0 then prompt.press() end
+        run(case[3]); T.equal(things[MINE].riders and things[MINE].riders[1], DRIVER, "case " .. i); T.equal(things[ME].seat, nil)
+        T.equal(told[#told], "arrest.aboard"); T.equal(things[MINE].door, nil); T.equal(things[ME].clip, nil)
+        Settings.set("arrest_animation", true); key(); key(); run(1); free()
+    end
+end)
+
+T.test("arrest: whatever goes wrong at the back door, they get in all the same", function()
+    local cases = {
+        { function() things[MINE].stiff = true end, 4 }, -- a door that does not swing
+        { function() things[ME].clumsy = true end, 8 }, -- you do not step aside
+        { function() anim.loaded = false end, 4 },
+        { function() things[MINE].doorless = true end, 4 },
+        { function() refuse["TASK::PLAY_ENTITY_SCRIPTED_ANIM"] = true end, 4 },
+        { function() refuse["VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO"] = true end, 4 },
+        { function() things[DRIVER].clumsy = true end, 9 }, -- put there
+    }
+    for _, case in cases do
+        T.wait(0); at_back_door(); case[1](); prompt.press(); run(case[2])
+        T.equal(things[MINE].riders[1], DRIVER); T.equal(things[ME].seat, nil); T.equal(things[MINE].door, nil)
+        T.equal(told[#told], "arrest.aboard"); key(); key(); run(1); free()
+    end
+    at_back_door(); things[DRIVER].clumsy = true; prompt.press(); run(3); things[DRIVER].clumsy = nil; things[DRIVER].y -= 6
+    T.equal(things[DRIVER].seat, nil); run(2.5); T.equal(things[MINE].riders[1], DRIVER) -- told a second time
+    T.equal(count("PED::SET_PED_INTO_VEHICLE"), 0); key(); key(); run(1); free()
+    at_back_door(); things[DRIVER].clumsy, things[DRIVER].unseatable = true, true; prompt.press(); run(12) -- a seat that does not work
+    T.equal(things[DRIVER].seat, nil); T.equal(things[MINE].door, nil); T.truthy(not prompt.gone); key(); key(); run(20); free()
+    at_back_door(); things[MINE].riders = { OTHER_DRIVER }; T.equal(prompt.text, "PUT IN CAR"); run(0.5); T.equal(prompt.text, "SEARCH"); key(); key(); run(20); free() -- taken
+end)
+
+T.test("arrest: whatever ends it at the back door, you are free and the door is shut", function()
+    local endings = {
+        function() key(); key() end,
+        function() State.now.duty.on = false; Events.emit("duty.changed", { on = false }) end,
+        function() things[ME].dead = true; run(0.5) end,
+        function() Events.emit("module.failed", "stop") end,
+        function() Stop.stop("reload") end,
+    }
+    for _, after in { 0.5, 3, 6.5, 7.8 } do -- in the middle of being seated
+        for _, ending in endings do
+            T.wait(0); at_back_seat(); prompt.press(); run(after)
+            local inside = things[DRIVER].seat
+            T.equal(inside ~= nil, after > 7); ending(); run(20)
+            if things[ME].dead then things[ME].clip = nil end
+            T.equal(things[ME].clip, nil); T.equal(things[DRIVER].clip, nil); T.truthy(things[DRIVER].seat ~= MINE); free()
+        end
+        T.wait(0); at_back_seat(); prompt.press(); run(after); things[DRIVER].dead = true; run(0.5)
+        T.equal(told[#told], "arrest.gone"); T.equal(things[ME].clip, nil); T.equal(things[MINE].door, nil); T.equal(anim.held, 0)
+    end
+    for _, after in { 0, 0.5, 1.9 } do
+        for _, ending in endings do
+            T.wait(0); at_back_door(function() things[DRIVER].clumsy = true end)
+            things[DRIVER].x, things[DRIVER].y = things[ME].x - 1, things[ME].y
+            prompt.press(); run(after); ending(); run(20)
+            if things[ME].dead then things[ME].arms = nil end
+            free()
+        end
+        T.wait(0); at_back_door(); prompt.press(); run(math.min(after, 1.5)); things[MINE].v = 5 -- somebody drives it away
+        things[MINE].driver = OTHER_DRIVER; run(0.5); T.equal(things[MINE].door, nil); T.equal(things[ME].arms, nil); key(); key(); run(20)
+    end
+    State.now.kit.car = nil; anim.there = false
+end)
+
+T.test("arrest: who does not get into your car is put there, in the next seat if one does not work", function()
+    aboard(function() things[DRIVER].clumsy, things[DRIVER].unseatable = true, true end)
+    T.equal(things[DRIVER].seat, nil); run(60)
+    T.equal(things[MINE].riders[2], DRIVER)
+    key(); key(); run(1); free()
+end)
+
+T.test("arrest: a car without a free seat is said once, and another one is taken", function()
+    aboard(function() things[MINE].places = 0 end)
+    T.equal(told[#told], "arrest.no_seat")
+    local n = #told; run(5); T.equal(#told, n)
+    things[ME].seat = nil; step_up(); things[MINE].places = nil; get_behind_wheel(); run(2)
+    T.equal(told[#told], "arrest.aboard"); key(); key(); run(1); free()
+end)
+
+T.test("arrest: the key asks once more, not while you drive, and the driver walks back to the car and drives on", function()
+    cuffed(); key(); T.equal(told[#told], "arrest.sure"); T.equal(things[DRIVER].cuffs, true)
+    run(8); key(); T.equal(told[#told], "arrest.sure") -- too late, it asks again
+    key(); T.equal(told[#told], "arrest.freed"); run(5)
+    T.equal(things[CAR].driver, DRIVER); T.truthy(things[CAR].v > 2); clean(); free()
+    T.equal(people()[1].history[1].outcome.charges, {})
+    aboard(); things[MINE].v = 10; key(); key(); T.equal(told[#told], "arrest.moving"); T.equal(things[DRIVER].seat, MINE)
+    things[MINE].v = 0; key(); key(); T.equal(told[#told], "arrest.freed"); T.equal(things[DRIVER].seat, nil); free()
+end)
+
+T.test("arrest: set free, who does not get back to the car is put in it, and who cannot is let go on foot", function()
+    cuffed(function() things[DRIVER].clumsy = true end); key(); key()
+    run(10); T.equal(things[CAR].driver, nil); T.equal(things[DRIVER].mission, true)
+    run(10); T.equal(things[CAR].driver, DRIVER); T.truthy(things[CAR].v > 2); clean(); free()
+    cuffed(function() things[DRIVER].clumsy = true end); key(); key(); things[CAR].driver = OTHER_DRIVER
+    things[OTHER_DRIVER] = { model = "0xD", seat = CAR }; run(20)
+    T.equal(things[CAR].driver, OTHER_DRIVER); T.equal(things[CAR].mission, false); free()
+end)
+
+T.test("arrest: whatever ends it from outside, nobody stays cuffed and nothing stays ours", function()
+    local endings = {
+        function() State.now.duty.on = false; Events.emit("duty.changed", { on = false }) end,
+        function() things[ME].dead = true; run(0.5) end,
+        function() Events.emit("module.failed", "stop") end,
+        function() Stop.stop("reload") end,
+    }
+    for _, at in { arrest, cuffed, aboard } do
+        for _, ending in endings do
+            T.wait(0); at(); ending(); run(20); free()
+            T.equal(things[CAR].mission, false); T.equal(things[CAR].brake, false)
+            T.truthy(things[DRIVER].seat ~= MINE)
+            T.equal(people()[1].history[1].status, "interrupted")
+            T.equal(people()[1].history[1].outcome.charges, {})
+        end
+    end
+end)
+
+T.test("arrest: a prisoner who dies, disappears or is left behind", function()
+    for _, at in { arrest, cuffed, aboard } do
+        at(); things[DRIVER].dead = true; run(0.5)
+        T.equal(told[#told], "arrest.gone"); T.equal(things[DRIVER].mission, false); T.equal(things[CAR].mission, false)
+        at(); things[DRIVER] = nil; local before = #calls; run(0.1)
+        T.equal(told[#told], "arrest.gone"); T.equal(things[CAR].mission, false)
+        for i = before + 1, #calls do T.truthy(calls[i][2] ~= DRIVER) end
+    end
+    cuffed(); things[ME].y += 900; refuse["TASK::TASK_GO_TO_ENTITY"] = true; run(10)
+    T.equal(told[#told], "arrest.too_far"); run(20); free()
+    aboard(); things[DRIVER].seat = nil; things[MINE].riders = {}; things[DRIVER].x, things[DRIVER].y = things[MINE].x, things[MINE].y
+    run(3); T.equal(things[MINE].riders[1], DRIVER) -- got out by themselves: back in
+    key(); key(); run(1); free()
+end)
+
+T.test("arrest: without the game's handcuffs it goes on", function()
+    suspect(); refuse["PED::SET_ENABLE_HANDCUFFS"] = true
+    pick("Arrest the driver"); pick("Knowingly driving"); run(1); step_up(); prompt.press(); run(0.5)
+    get_behind_wheel(); run(2); T.equal(told[#told], "arrest.aboard"); key(); key(); run(1); free()
+end)
+
+T.test("arrest: whatever goes wrong with getting out at the station, they are booked, or free when it ends before", function()
+    local function at_station(setup)
+        aboard(); drive_to(Places.list[1].x, Places.list[1].y); step_up(); setup(); prompt.press()
+    end
+    at_station(function() things[DRIVER].stuck = true end); run(4); T.equal(things[DRIVER].seat, MINE)
+    run(3); T.equal(things[DRIVER], nil); T.equal(told[#told], "arrest.booked"); T.equal(things[MINE].door, nil) -- put out
+    at_station(function() things[DRIVER].stuck, things[DRIVER].glued = true, true end)
+    run(8); T.equal(told[#told], "arrest.booked"); T.equal(things[MINE].door, nil); T.equal(State.now.custody.on, false)
+    at_station(function() things[MINE].doorless = true end); run(3); T.equal(told[#told], "arrest.booked")
+    anim.there, anim.loaded = true, true
+    cuffed(); run(8); get_behind_wheel(); run(3); T.equal(things[DRIVER].seat, MINE)
+    drive_to(Places.list[1].x, Places.list[1].y); step_up(); prompt.press(); run(1.3)
+    T.equal(things[DRIVER].seat, nil); T.equal(things[DRIVER].arms, 0x71C21326); run(2); T.equal(things[DRIVER], nil)
+    anim.there = false
+    for _, after in { 0.4, 1.4 } do
+        at_station(function() end); run(after); key(); key(); run(2)
+        T.equal(things[MINE].door, nil); T.equal(things[DRIVER].arms, nil); T.equal(things[DRIVER].seat, nil); free()
+    end
+end)
+
+T.test("arrest: once booked they walk into the station, and nothing undoes the booking", function()
+    local place = Places.list[1]
+    local function walking()
+        aboard(); drive_to(place.x + 20, place.y); step_up(); things[DRIVER].slow = true; prompt.press(); run(3)
+        T.equal(told[#told], "arrest.booked"); T.truthy(things[DRIVER]); T.equal(things[DRIVER].seat, nil); T.equal(things[DRIVER].cuffs, true)
+        T.equal(State.now.custody.on, false); T.equal(things[MINE].door, nil); T.equal(count("let_go", DRIVER), 0)
+    end
+    local before = #booked
+    walking(); run(5); T.truthy(things[DRIVER]); things[DRIVER].x, things[DRIVER].y = place.x + 1, place.y; run(0.5); T.equal(things[DRIVER], nil)
+    walking(); things[MINE].v = 5; run(30); T.truthy(things[DRIVER]) -- you may drive off meanwhile
+    run(11); T.equal(things[DRIVER], nil) -- never got there
+    walking(); things[DRIVER] = nil; run(1)
+    walking(); State.now.duty.on = false; Events.emit("duty.changed", { on = false }); run(1); T.truthy(things[DRIVER]); run(40); T.equal(things[DRIVER], nil)
+    State.now.duty.on = true
+    walking(); Stop.stop("reload"); T.equal(things[DRIVER], nil)
+    T.equal(#booked, before + 5)
+end)
+
+T.test("arrest: the next time you see on file that they were arrested", function()
+    aboard(); drive_to(Places.list[1].x, Places.list[1].y); step_up(); prompt.press(); run(3)
+    local id = people()[1].id
+    local case = Talk.new_case(Person.make(math.random), {})
+    CaseFile.meet(case, { ped = "", model = "", person = case.person, record = id }, "0xE")
+    T.equal(case.before, { stops = 1, warnings = 0, citations = 0, arrests = 1 }); T.equal(case.again, "bad")
+    CaseFile.close(case, true)
+end)
+
+-- to court -----------------------------------------------------------------------------------------------------------------
+
+local closed = {}
+Events.on("case.closed", function(c) table.insert(closed, c) end)
+
+T.test("court: a citation goes there with how you know of it: seen, or measured, and seen as well when they still race", function()
+    for i, x in { { 29, "observation" }, { 5, "measurement", 60, 35 }, { 30, "measurement", 66, 35, "observation" } } do
+        no_records(); clean_driver(); key(); run(4)
+        local of = Radar.of
+        if x[3] then Radar.of = function() return { car = CAR, mph = x[3], limit = x[4], line = x[4], over = true, at = 0 } end end
+        new_driver(); things[CAR].v = x[1]; key(); Radar.of = of
+        run(12); walk_up(); prompt.press(); run(0.2)
+        table.clear(closed)
+        if i == 1 then pick("reason for the stop"); pick("Speeding") end
+        pick("Write a citation"); pick("Speeding"); pick("Let the driver go")
+        T.equal(#closed, 1); T.equal(closed[1].citations[1].id, "lfr.offense.speeding"); T.equal(closed[1].charges, {})
+        T.equal(closed[1].proof["lfr.offense.speeding"], { x[2], x[5] })
+        T.equal(closed[1].person, people()[1].id); T.equal(closed[1].name, people()[1].name)
+        run(4)
+    end
+end)
+
+T.test("court: a warning or nothing does not go there, an arrest does once they are booked, with the check as evidence", function()
+    table.clear(closed)
+    clean_driver(); pick("Give a warning"); pick("Let the driver go"); run(4)
+    cuffed(); key(); key(); run(5)
+    T.equal(closed, {})
+    aboard(); drive_to(Places.list[1].x, Places.list[1].y); step_up(); prompt.press(); run(3)
+    T.equal(#closed, 1); T.equal(closed[1].charges, { SUSPENDED }); T.equal(closed[1].proof[SUSPENDED], { "record" })
+end)
+
+T.test("court: a warrant comes back with the name, is enough for an arrest, and is served by the booking", function()
+    no_records()
+    local make = Person.make
+    Person.make = function() return make(function() return 0.999999 end) end
+    new_driver(); key(); run(8); walk_up(); prompt.press(); run(0.2)
+    Person.make = make
+    CaseFile.book().setWarrant(people()[1].id, { status = "active", reference = "c-000000007" })
+    pick("license and registration"); T.equal(row("Arrest the driver").enabled, false)
+    run_name(); T.equal(shown["talk.can_arrest"].offense, "Active warrant")
+    table.clear(closed)
+    pick("Arrest the driver"); pick("Active warrant"); run(1)
+    step_up(); prompt.press(); run(0.5); get_behind_wheel(); run(2)
+    drive_to(Places.list[1].x, Places.list[1].y); step_up(); prompt.press(); run(3)
+    T.equal(told[#told], "arrest.booked"); T.equal(shown["arrest.booked"].charges, "Active warrant")
+    local p = people()[1]
+    T.equal(p.warrant, { status = "cleared", reference = "c-000000007" })
+    T.equal(p.history[1].outcome.warrant_arrest, true); T.equal(p.history[1].outcome.charges, {}); T.equal(closed, {})
+end)
+
+-- the animation of the cuffing --------------------------------------------------------------------------------------------
+
+local function pressed(setup) -- the game has the clips, and CUFF was just pressed
+    anim.there, anim.loaded, anim.stiff, anim.push = true, true, false, 0
+    arrest(); run(1); step_up()
+    if setup then setup() end
+    prompt.press()
+end
+local function plain() -- cuffs on, no clip left, nothing asked for
+    T.equal(things[DRIVER].cuffs, true); T.equal(things[DRIVER].pose, true); T.equal(told[#told], "arrest.cuffed"); anim.push = 0
+    T.equal(things[ME].clip, nil); T.equal(things[DRIVER].clip, nil); T.equal(anim.held, 3) -- the arms, and the way into the car
+end
+
+T.test("cuffing: both play their part from the right places, then the cuffs are on", function()
+    pressed(); T.equal(anim.held, 1)
+    local x, y = things[ME].x, things[ME].y
+    local stood = things[DRIVER].x
+    run(0.3); T.equal(things[ME].clip, nil); T.equal(things[DRIVER].x, stood) -- nobody is moved before the weapon is away
+    T.truthy(count("PAD::DISABLE_CONTROL_ACTION") > 0)
+    T.equal(count("TASK::TASK_TURN_PED_TO_FACE_ENTITY"), 2)
+    run(0.8); T.equal(things[ME].clip, OFFICER_CLIP); T.equal(things[DRIVER].clip, PRISONER_CLIP)
+    local me, them = things[ME], things[DRIVER]
+    T.equal({ me.x, me.y }, { x, y }) -- you are not moved
+    local dx, dy = them.x - x, them.y - y
+    T.truthy(math.abs(dx * me.hy - dy * me.hx - 0.346) < 0.001, "to the right of you")
+    T.truthy(math.abs(dx * me.hx + dy * me.hy - 0.871) < 0.001, "at arm's length")
+    T.truthy(me.hx * them.hx + me.hy * them.hy < -0.99, "facing you")
+    for _, o in { me, them } do T.truthy(math.abs(o.from - 2.5) < 0.001); T.equal(o.long, 2.75) end
+    T.truthy(dx < 0 and math.abs(dy) < 0.001) -- on the side where they stood
+    run(2.2); T.truthy(not them.cuffs); run(0.8); plain()
+    local blocked = count("PAD::DISABLE_CONTROL_ACTION"); run(1); T.equal(count("PAD::DISABLE_CONTROL_ACTION"), blocked)
+    get_behind_wheel(); run(2); T.equal(told[#told], "arrest.aboard"); key(); key(); run(1); free()
+end)
+
+T.test("cuffing: whatever the game does not do, the cuffs are on all the same", function()
+    local cases = {
+        { 0, function() anim.loaded = false end, 2.5 },
+        { 0, function() anim.stiff = true; things[DRIVER].hx, things[DRIVER].hy = 0, -1 end, 2 },
+        { 0, function() anim.push = 0.4 end, 2 },
+        { 0, function() things[ME].z = 3 end, 1.2 },
+        { 0, function() refuse["MISC::GET_HEADING_FROM_VECTOR_2D"] = true end, 1.2 },
+        { 0, function() refuse["TASK::PLAY_ENTITY_SCRIPTED_ANIM"] = true end, 1.4 },
+        { 1.4, function() refuse["ENTITY::IS_ENTITY_PLAYING_ANIM"] = true end, 1 },
+        { 2, function() things[DRIVER].clip = nil end, 0.8 },
+        { 3, function() things[ME].seat = MINE end, 0.2 },
+    }
+    for _, case in cases do
+        T.wait(0)
+        if case[1] == 0 then pressed(case[2]) else pressed(); run(case[1]); case[2]() end
+        run(case[3]); plain(); key(); key(); run(20); free()
+    end
+    anim.there = false; cuffed(); plain(); key(); key(); run(20)
+end)
+
+T.test("cuffing: about in place is good enough, as the game left them on 2026-12-27", function()
+    pressed(function() anim.push = 0.17 end); run(1.3)
+    T.equal(things[ME].clip, OFFICER_CLIP); T.equal(things[DRIVER].clip, PRISONER_CLIP)
+    run(6.5); plain(); key(); key(); run(20); free()
+end)
+
+T.test("cuffing: the setting turns it off", function()
+    Settings.set("arrest_animation", false)
+    pressed(); T.equal(anim.held, 3); run(0.2); plain(); key(); key(); run(20); free()
+    Settings.set("arrest_animation", true)
+end)
+
+T.test("cuffing: whatever ends the arrest meanwhile ends the animation", function()
+    local endings = {
+        function() key(); key() end,
+        function() State.now.duty.on = false; Events.emit("duty.changed", { on = false }) end,
+        function() things[ME].dead = true; run(0.5) end,
+        function() Events.emit("module.failed", "stop") end,
+        function() Stop.stop("reload") end,
+    }
+    for _, after in { 0, 0.3, 3 } do
+        for _, ending in endings do
+            T.wait(0); pressed(); run(after); ending()
+            if not things[ME].dead then T.equal(things[ME].clip, nil) end
+            T.equal(things[DRIVER].clip, nil); run(20); free()
+        end
+        pressed(); run(after); things[DRIVER].dead = true; run(0.1)
+        T.equal(told[#told], "arrest.gone"); T.equal(things[ME].clip, nil); T.equal(anim.held, 0)
+        pressed(); run(after); things[DRIVER] = nil; run(0.1); T.equal(things[ME].clip, nil); T.equal(anim.held, 0)
+    end
+    anim.there = false
+end)
+
+-- tests and searches ------------------------------------------------------------------------------------------------------
+
+local DUI, DRUGS, GUN = "lfr.offense.dui", "lfr.offense.drug_possession", "lfr.offense.unlawful_concealed_firearm"
+-- A driver of that profile, at the window with the list open. wish: what they do, over what the draws would give.
+local FRIENDLY = "lfr.personality.friendly"
+local function meet(profile, wish)
+    wish = wish or {}
+    local first, sum = nil, 0
+    for _, p in Data.profiles do
+        if p.id == "lfr.evidence.profile." .. profile then first = sum + p.weight / 2 end
+        sum += p.weight
+    end
+    T.truthy(first, profile)
+    draws = { first, 0.5, 0.999 } -- profile, alcohol, drugs at work in them
+    local function add(n) table.insert(draws, n) end
+    for _ in Data.items do add(0.999); add(if wish.in_view then 0 else 0.999) end
+    for _ in Data.clues do add(if wish.signs then 0 else 0.999) end
+    for _ = 1, 2 do add(if wish.refuses then 0 else 0.999) end
+    for _ = 1, 3 do add(if wish.refuses then 0 else 0.999); add(if wish.fails then 0 else 0.999) end
+    add(if wish.refuses then 0 else 0.999)
+    local make = Person.make
+    no_records()
+    Person.make = function()
+        local p = make(function() return 0.999999 end)
+        p.personality = FRIENDLY
+        return p
+    end
+    new_driver(); key(); run(8); walk_up(); prompt.press(); run(0.2)
+    Person.make, draws = make, { 0 }
+end
+local function grey(text) T.equal(row(text).enabled, false, text) end
+local function step_out()
+    pick("step out"); run(1)
+    T.equal(things[DRIVER].seat, nil); T.equal(told[#told], "stop.stepped_out")
+    step_up(); prompt.press(); run(0.2)
+end
+local function open_checks(profile, wish) meet(profile, wish); pick("Sobriety tests and searches") end
+
+T.test("checks: a sober driver passes, nothing is found, and they drive on", function()
+    open_checks("sober"); T.equal(#list.rows, 10)
+    for _, text in { "Eye test", "Breath test", "Walk and turn", "Stand on one leg" } do grey(text .. ": they must step out first") end
+    grey("Search the driver"); grey("Search the car")
+    pick("Ask to search the car"); T.truthy(row("Ask to search the car: they agreed"))
+    grey("Search the car: they must step out first")
+    step_out() -- the list opens on the same page again
+    pick("Eye test"); T.truthy(row("Eye test: nothing unusual")); grey("Eye test")
+    pick("Breath test"); T.truthy(row("Breath test: 0.000"))
+    pick("Walk and turn"); pick("one leg"); pick("Search the car: they agreed"); grey("Search the car: done")
+    grey("Search the driver: needs their yes")
+    pick("Back"); T.equal(row("Arrest the driver").enabled, false); T.equal(row("Write a citation").enabled, false)
+    pick("Let the driver go"); run(5)
+    T.equal(things[CAR].driver, DRIVER); T.truthy(things[CAR].v > 2); clean()
+end)
+
+T.test("checks: drunk without a breath number takes a sign and two failed tests, then the arrest goes on from next to the car", function()
+    meet("alcohol_over_limit", { signs = true, fails = true })
+    T.truthy(shown["talk.seen"].offenses:find("Smell of alcohol", 1, true))
+    T.equal(row("Arrest the driver").enabled, false)
+    pick("Sobriety tests and searches"); step_out(); pick("Eye test"); T.truthy(row("Eye test: signs found")); grey("Search the car")
+    pick("Walk and turn")
+    T.equal(told[#told], "talk.can_arrest"); T.truthy(row("Search the car: you have a reason").enabled)
+    pick("Back"); pick("Arrest the driver"); pick("Driving under the influence"); run(1)
+    T.equal(told[#told], "arrest.out"); T.equal(count("TASK::TASK_LEAVE_ANY_VEHICLE"), 1)
+    step_up(); prompt.press(); run(0.5); T.equal(things[DRIVER].cuffs, true)
+    get_behind_wheel(); run(2); drive_to(Places.list[1].x, Places.list[1].y); step_up(); prompt.press(); run(3)
+    T.equal(booked[#booked], { DUI }); T.equal(people()[1].history[1].outcome.charges, { DUI })
+end)
+
+T.test("checks: a breath number over the limit is enough", function()
+    open_checks("alcohol_over_limit"); step_out(); pick("Breath test"); T.truthy(row("Breath test: 0.150"))
+    pick("Back"); T.equal(row("Arrest the driver").enabled, true); pick("Let the driver go"); run(5); clean()
+end)
+
+T.test("checks: who refuses everything gives no reason by that", function()
+    open_checks("possession_vehicle", { refuses = true })
+    step_out(); pick("Eye test"); T.truthy(row("Eye test: refused")); pick("Breath test"); pick("Ask to search the car")
+    pick("Ask to search the driver"); grey("Search the car: needs"); grey("Search the driver: needs")
+    pick("Back"); T.equal(row("Arrest the driver").enabled, false); pick("Let the driver go"); run(5); clean()
+end)
+
+T.test("checks: drugs in the car, found with their yes, can be charged and are a reason to search the driver", function()
+    open_checks("possession_vehicle"); pick("Ask to search the car"); step_out()
+    pick("Search the car"); T.truthy(table.find(told, "check.list")); T.equal(told[#told], "talk.can_arrest")
+    T.truthy(row("Search the driver: you have a reason").enabled)
+    pick("Back"); pick("Arrest the driver"); T.truthy(row("Drug possession")); pick("Back"); pick("Let the driver go"); run(5); clean()
+end)
+
+T.test("checks: an open can in sight is a citation and a reason to search the car", function()
+    meet("open_container", { in_view = true })
+    T.truthy(shown["talk.in_car"].items:find("Opened beer can", 1, true))
+    pick("Write a citation"); T.truthy(row("Open alcohol container")); pick("Back")
+    pick("Sobriety tests and searches"); step_out(); T.truthy(row("Search the car: you have a reason").enabled)
+    pick("Back"); pick("Let the driver go"); run(5); clean()
+    meet("open_container"); T.equal(row("Write a citation").enabled, false); pick("Let the driver go"); run(5) -- not in sight
+end)
+
+T.test("checks: a gun in sight allows a pat down, not a search", function()
+    open_checks("prohibited_carry_vehicle", { in_view = true }); step_out()
+    T.equal(row("Search the driver"), nil); grey("Search the car")
+    pick("Pat the driver down: you saw a gun"); grey("Pat the driver down: done")
+    pick("Ask to search the driver"); T.truthy(row("Search the driver: they agreed").enabled)
+    pick("Back"); pick("Let the driver go"); run(5); clean()
+end)
+
+local function arrest_of(profile, before) -- in cuffs for reckless driving
+    meet(profile)
+    pick("Pick the reason"); pick("Reckless driving")
+    if before then before() end
+    pick("Arrest the driver"); pick("Reckless driving"); run(1); step_up(); prompt.press(); run(0.5)
+end
+
+T.test("checks: a prisoner is searched once, and what is found is added to the charges", function()
+    for profile, offense in { possession = DRUGS, prohibited_carry = GUN } do
+        arrest_of(profile); step_up(); prompt.press(); run(0.5)
+        T.equal(told[#told], "arrest.added"); T.truthy(prompt.gone)
+        get_behind_wheel(); run(2); drive_to(Places.list[1].x, Places.list[1].y); step_up(); prompt.press(); run(3)
+        T.equal(booked[#booked], { "lfr.offense.reckless_driving", offense })
+        T.equal(people()[1].history[1].outcome.charges, { "lfr.offense.reckless_driving", offense })
+    end
+    arrest_of("sober"); step_up(); prompt.press(); run(0.5); T.equal(told[#told], "arrest.cuffed"); key(); key(); run(20); free()
+end)
+
+T.test("checks: who was searched before the arrest is not searched again", function()
+    arrest_of("sober", function()
+        pick("Sobriety tests and searches"); pick("Ask to search the driver"); step_out(); pick("Search the driver"); pick("Back")
+    end)
+    run(1); T.truthy(prompt.gone); key(); key(); run(20); free()
+end)
+
+T.test("checks: the charges never outgrow what the records take", function()
+    local case = Talk.new_case(Person.make(math.random), {})
+    draws = { 0.9675 }; rest = 0.999
+    case.checks = Checks.new(FRIENDLY)
+    draws = { 0 }
+    for i = 1, 7 do table.insert(case.cited, { id = "x" .. i, fine = 1 }) end
+    local charges = { "lfr.offense.reckless_driving" }
+    Talk.search_prisoner(case, charges); T.equal(#charges, 1)
+end)
+
+T.test("checks: the same driver stopped again still has what they had", function()
+    open_checks("alcohol_over_limit"); step_out(); pick("Breath test"); pick("Back"); pick("Let the driver go"); run(5)
+    things[CAR].x, things[CAR].y, things[ME].seat, things[MINE].y = 0, 15, MINE, 0
+    things[CAR].mission, things[CAR].task = false, nil
+    key(); run(8); walk_up(); prompt.press(); run(0.2)
+    pick("Sobriety tests and searches"); T.truthy(row("Breath test: 0.150")); pick("Back"); pick("Let the driver go"); run(5); clean()
+end)
+
+T.test("step out: who does not get out is put out, and who cannot stays in the car", function()
+    open_checks("sober"); things[DRIVER].stuck = true; pick("step out"); run(5); T.equal(things[DRIVER].seat, CAR)
+    T.truthy(prompt.gone); run(4); T.equal(things[DRIVER].seat, nil); T.equal(told[#told], "stop.stepped_out"); key(); run(5); clean()
+    open_checks("sober"); things[DRIVER].stuck, things[DRIVER].glued = true, true; pick("step out"); run(13)
+    T.equal(told[#told], "stop.step_out.stuck"); prompt.press(); run(0.2); T.equal(row("step out").enabled, true)
+    pick("Back"); pick("Let the driver go"); run(5); clean()
+end)
+
+T.test("step out: from a truck TALK moves from the door to the driver, and stays with them", function()
+    meet("sober"); key(); run(5)
+    local spot, at = Window.spot, nil
+    local on, there = GameUI.prompt_on, GameUI.prompt_at
+    GameUI.prompt_on = function(...) at = "driver"; return on(...) end
+    GameUI.prompt_at = function(_, _, _, text, press) at = "door"; return on(nil, text, nil, press) end
+    Window.spot = function(_, driver) if things[driver].seat ~= nil then return 1, 2, 3 end return nil, nil, nil end
+    open_checks("sober"); T.equal(at, "door"); step_out(); T.equal(at, "driver")
+    Window.spot, GameUI.prompt_on, GameUI.prompt_at = spot, on, there
+    pick("Back"); pick("Let the driver go"); run(5); clean()
+end)
+
+T.test("step out: whatever ends the stop, on the way out or next to the car, nothing stays ours", function()
+    local endings = {
+        function() key() end,
+        function() State.now.duty.on = false; Events.emit("duty.changed", { on = false }) end,
+        function() things[ME].dead = true; run(0.5) end,
+        function() Events.emit("module.failed", "stop") end,
+        function() Stop.stop("reload") end,
+        function() things[DRIVER].dead = true; run(0.5) end,
+        function() things[MINE].x, things[ME].x = 900, 900; run(10) end,
+    }
+    for _, stuck in { true, false } do
+        for _, ending in endings do
+            T.wait(0); open_checks("sober"); things[DRIVER].stuck = stuck; pick("step out"); run(1); ending(); run(20); T.wait(0)
+            T.equal(things[CAR].mission, false); T.equal(things[DRIVER].mission, false); T.equal(things[CAR].brake, false)
+            T.truthy(prompt == nil or prompt.gone); T.equal(list, nil)
+        end
+        for _, car_gone in { true, false } do
+            T.wait(0); open_checks("sober"); things[DRIVER].stuck = stuck; pick("step out"); run(1)
+            local gone = if car_gone then CAR else DRIVER
+            if car_gone then things[DRIVER].seat, things[DRIVER].x, things[DRIVER].y = nil, 0, 0 else things[CAR].driver = nil end
+            things[gone] = nil; run(1); T.equal(told[#told], "stop.gone")
+            for _, h in { CAR, DRIVER } do if things[h] then T.equal(things[h].mission, false) end end
+        end
+    end
+end)
+
+T.test("checks: without the content the stop goes on, and the row is grey", function()
+    local new = Checks.new
+    Checks.new = function() return nil end
+    clean_driver(); grey("Sobriety tests"); pick("Let the driver go"); run(5); clean()
+    Checks.new = new
+end)
+
+-- acting out -------------------------------------------------------------------------------------------------------------
+
+local OFFICER_ACTS, DRIVER_ACTS, REACHES = 0x615E042D, 0xE2C086F4, 0x49F4AC81
+local HANDS_IN, HANDS_LOOP, HANDS_OUT = 0xDA8F5F53, 0x4C633D07, 0x5D40B28D
+local function game_has(what) anim.there, anim.loaded, anim.models, anim.stick, anim.gun = what, what, what, 0, false end
+local function tap(text) -- like pick, without the time it takes
+    for i, r in list.rows do
+        if string.find(r.text, text, 1, true) then
+            T.truthy(r.enabled, text .. " is grey")
+            local opts = list.opts
+            list = nil; opts.on_select(i, r.text)
+            return
+        end
+    end
+    T.fail("no row " .. text)
+end
+local function calm() -- nothing plays, nothing is asked for, nothing is in your hand
+    T.truthy(not State.now.stop.acting)
+    T.equal(things[ME].clip, nil); if things[DRIVER] then T.equal(things[DRIVER].clip, nil) end
+    T.equal(anim.held, 0); T.equal(things[THING], nil); T.equal(things[CAR] and things[CAR].door, nil)
+end
+local function out_there(profile, wish) open_checks(profile, wish); step_out() end
+local function let_go() pick("Back"); pick("Let the driver go"); run(6); clean() end
+
+T.test("acting: the breath test, with the tester in your hand, and the result after it", function()
+    game_has(true); out_there("alcohol_over_limit"); things[ME].bones = 1; tap("Breath test"); run(3)
+    T.equal(things[ME].clip, OFFICER_ACTS); T.equal(things[DRIVER].clip, DRIVER_ACTS)
+    T.equal(things[THING].on, ME); T.equal(things[THING].model, "0x1D6A46E6DAD581D1") -- vise-validate: model-hash
+    T.equal(list, nil); T.equal(table.find(told, "check.breath.told"), nil); T.truthy(prompt.gone); T.truthy(State.now.stop.acting)
+    run(18); T.equal(told[#told], "talk.can_arrest"); T.truthy(table.find(told, "check.breath.told")); calm()
+    T.truthy(row("Breath test: 0.150")); let_go(); game_has(false)
+end)
+
+T.test("acting: next to the car both move, and they walk along the car, not into you", function()
+    game_has(true); out_there("sober")
+    tap("Walk and turn"); run(3); T.equal(things[ME].clip, OFFICER_ACTS); T.equal(things[DRIVER].clip, DRIVER_ACTS)
+    T.near(math.abs(things[DRIVER].hy), 1, 0.01)
+    T.truthy(things[DRIVER].hy * (things[DRIVER].y - things[ME].y) >= 0)
+    run(28); calm(); T.truthy(row("Walk and turn: nothing unusual"))
+    tap("one leg"); run(3); T.equal(things[DRIVER].clip, DRIVER_ACTS); run(23); calm()
+    pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
+end)
+
+T.test("acting: a driver who gets out right next to you gets room first", function()
+    for _, gap in { 0.5, 0 } do
+        game_has(true); out_there("sober"); local me, them = things[ME], things[DRIVER]
+        me.x, me.y = them.x, them.y - gap
+        tap("Walk and turn"); run(3); T.equal(me.clip, OFFICER_ACTS); T.near(math.sqrt((me.x - them.x) ^ 2 + (me.y - them.y) ^ 2), 2, 0.3)
+        T.truthy(me.hx * (them.x - me.x) + me.hy * (them.y - me.y) > 0) -- and look at them
+        run(28); calm(); pick("Back"); pick("Let the driver go"); run(6); clean()
+    end
+    game_has(false)
+end)
+
+T.test("acting: next to the car you stand exactly as far away as the hand needs, wherever the walk ended", function()
+    for _, gap in { 0.5, 1, 1.4 } do
+        for what, near in { ["Breath test"] = 0.9, ["Eye test"] = 1.3 } do
+            game_has(true); out_there("sober"); local me, them = things[ME], things[DRIVER]
+            me.x, me.y, me.bones = them.x - gap, them.y, 0.5; tap(what); run(3); T.equal(me.clip, if what == "Eye test" then 0x8FDBFD98 else OFFICER_ACTS)
+            T.near(math.sqrt((me.x - them.x) ^ 2 + (me.y - them.y) ^ 2), near, 0.011); T.near(me.hx * (them.x - me.x), near, 0.02)
+            T.near(things[THING].turn, 0, 0.001) -- the turn around x
+            run(20); calm(); pick("Back"); pick("Let the driver go"); run(6); clean()
+        end
+    end
+    game_has(false)
+end)
+
+T.test("acting: the eye test next to the car is the game's own, with a pencil upright between two fingers", function()
+    for profile, theirs in { sober = false, alcohol_over_limit = 0x896CCB74 } :: { [string]: any } do
+        for _, tips in { true, false } do
+            game_has(true); out_there(profile, if theirs then { signs = true, fails = true } else nil); local me, them = things[ME], things[DRIVER]
+            me.bones, me.no_tips = 0.5, not tips
+            tap("Eye test"); run(3)
+            local signs = them.clip ~= nil
+            T.equal(me.clip, 0x8FDBFD98); T.equal(them.clip, theirs or nil)
+            local pencil = things[THING]
+            T.equal(pencil.model, "0xCB62B6984BBE7C87"); T.equal(pencil.on, ME) -- vise-validate: model-hash
+            T.equal(pencil.bone, if tips then -1 else 7); T.near(pencil.up, -math.pi / 2, 0.001)
+            local puts = count("ENTITY::ATTACH_ENTITY_TO_ENTITY"); run(1)
+            T.equal(count("ENTITY::ATTACH_ENTITY_TO_ENTITY") > puts, tips) -- it follows the fingers
+            run(7); calm(); T.truthy(row(if signs then "Eye test: signs found" else "Eye test: nothing unusual"))
+            me.no_tips = nil; pick("Back"); pick("Let the driver go"); run(6); clean()
+        end
+    end
+    -- a game without that scene
+    game_has(true); out_there("sober"); anim.lacks = 0x8815E94B; tap("Eye test"); run(1); anim.lacks = 0
+    T.truthy(row("Eye test: nothing unusual")); calm(); let_go(); game_has(false)
+end)
+
+T.test("acting: walking away cuts it short with the result, the stick you held already does not", function()
+    game_has(true); out_there("sober"); anim.stick = 1; tap("Breath test"); run(4); T.equal(things[ME].clip, OFFICER_ACTS)
+    anim.stick = 0; run(0.2); anim.stick = -0.6; run(0.1); calm(); T.equal(told[#told], "check.breath.told")
+    anim.stick = 0; run(0.6); T.truthy(row("Breath test: 0.000")); let_go(); game_has(false)
+end)
+
+T.test("acting: for a search they turn away with the hands up and you are right behind them", function()
+    for _, gap in { 0.5, 1, 3 } do
+        game_has(true); out_there("sober"); local me, them = things[ME], things[DRIVER]
+        me.x, me.y = them.x + gap, them.y
+        pick("Ask to search the driver"); tap("Search the driver"); run(1); T.equal(them.clip, HANDS_IN); run(3)
+        T.equal(them.clip, HANDS_LOOP); T.equal(me.clip, REACHES)
+        T.near(me.hx * them.hx + me.hy * them.hy, 1, 0.01) -- both look the same way
+        T.equal(list, nil); run(12); T.truthy(list); calm(); let_go()
+    end
+    game_has(false)
+end)
+
+T.test("acting: the car is searched from the side you are on, at a door it has, and at the trunk", function()
+    -- where you are, a door the car lacks, the door that opens, how far along the car
+    for _, case in { { 1, nil, 2, 0.2 }, { -1, nil, 1, -0.7 }, { -1, 1, 0, 0.2 }, { 1, 2, 3, -0.7 } } :: { { any } } do
+        game_has(true); out_there("possession_vehicle"); local me, car = things[ME], things[CAR]
+        me.x = car.x + case[1] * 1.6; car.lacks = case[2]; pick("Ask to search the car"); tap("Search the car"); run(0.8)
+        T.equal(car.door, case[3]); T.near(me.x - car.x, case[1] * 1.3, 0.01); T.near(me.y - car.y, case[4], 0.01)
+        T.near(me.hx, -case[1], 0.01); T.equal(table.find(told, "check.list"), nil); walked[ME] = 0
+        run(4.2); T.equal(car.door, 5); T.near(me.y - car.y, -2.75, 0.01); T.near(me.hy, 1, 0.01); run(4)
+        T.equal(walked[ME], 2) -- around the corner of the car, not through it
+        T.truthy(table.find(told, "check.list")); T.equal(told[#told], "talk.can_arrest"); calm()
+        pick("Back"); pick("Let the driver go"); run(6); clean()
+    end
+    game_has(false)
+end)
+
+T.test("acting: a reaching clip that ends early starts over, one that never plays does not hold you up", function()
+    game_has(true); out_there("sober"); pick("Ask to search the car"); tap("Search the car"); run(2)
+    T.equal(things[ME].clip, REACHES); things[ME].clip = nil; run(0.7); T.equal(things[ME].clip, REACHES)
+    T.equal(list, nil); run(8); T.truthy(list); calm()
+    refuse["TASK::PLAY_ENTITY_SCRIPTED_ANIM"] = true; pick("Ask to search the driver"); tap("Search the driver"); run(6)
+    T.truthy(list); table.clear(refuse); run(4); calm()
+    pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
+end)
+
+T.test("acting: who cannot get to the car does not search the air, and the result comes soon", function()
+    game_has(true); out_there("possession_vehicle"); things[ME].clumsy = true; things[ME].x = things[CAR].x - 4
+    pick("Ask to search the car"); tap("Search the car")
+    for _ = 1, 50 do run(0.1); T.truthy(things[ME].clip ~= REACHES); T.equal(things[CAR].door, nil) end
+    T.truthy(table.find(told, "check.list")); things[ME].clumsy = nil; calm(); let_go(); game_has(false)
+end)
+
+T.test("acting: before the walking test they step out from the car, and you stand clear of their way", function()
+    for _, side in { -1, 1 } do
+        game_has(true); out_there("sober"); local me, them, car = things[ME], things[DRIVER], things[CAR]
+        them.x, them.y = car.x + side * 1.1, car.y; me.x, me.y = car.x + side * 1.1, car.y - 1
+        tap("Walk and turn"); run(3); T.equal(them.clip, DRIVER_ACTS)
+        T.near(them.x - car.x, side * 2.25, 0.01); T.near(me.x, them.x, 0.01); T.near(them.y - me.y, 2, 0.01)
+        T.near(them.hy, 1, 0.01); T.near(me.hy, 1, 0.01) -- along the car, away from you, and you look at them
+        run(28); calm(); pick("Back"); pick("Let the driver go"); run(6); clean()
+    end
+    game_has(false)
+end)
+
+T.test("acting: the walking test goes the way that is free", function()
+    for _, case in { { 1, -1 }, { -1, 1 }, { 0, 1 } } do -- where cars stand, ahead or back or both, and which way the driver looks
+        game_has(true); out_there("sober"); local me, them, car = things[ME], things[DRIVER], things[CAR]
+        them.x, them.y = car.x + 1.1, car.y; me.x, me.y = car.x + 1.1, car.y - 1
+        anim.crowd = function(_, y) return if case[1] == 0 then true else (y - car.y) * case[1] > 0 end
+        tap("Walk and turn"); run(3); T.equal(them.clip, DRIVER_ACTS)
+        T.near(them.hy, case[2], 0.01); T.near(them.y - me.y, 2 * case[2], 0.01); anim.crowd = nil
+        run(28); calm(); let_go()
+    end
+    game_has(false)
+end)
+
+T.test("acting: a car door that does not swing open is opened at once", function()
+    game_has(true); out_there("possession_vehicle"); things[CAR].stiff = true; pick("Ask to search the car")
+    tap("Search the car"); run(0.8); T.equal(things[CAR].door, nil); run(1); T.equal(things[CAR].door, 1); run(8); calm()
+    pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
+end)
+
+T.test("acting: a prisoner is searched in cuffs, does not walk off meanwhile, and the find is charged after it", function()
+    game_has(false); arrest_of("possession"); step_up(); game_has(true); local before = count("TASK::TASK_GO_TO_ENTITY")
+    prompt.press(); run(3); T.equal(things[ME].clip, REACHES); T.truthy(prompt.gone); T.truthy(told[#told] ~= "arrest.added"); things[DRIVER].pose = nil
+    T.truthy(string.find(spoken[#spoken], "You", 1, true)); T.truthy(count("TASK::TASK_GO_TO_ENTITY") <= before + 1)
+    run(8); T.truthy(table.find(told, "arrest.added")); T.equal(anim.held, 3); anim.held -= 3; calm(); anim.held += 3 -- the arms and the way into the car
+    T.equal(things[DRIVER].cuffs, true); T.equal(things[DRIVER].pose, true)
+    key(); key(); run(20); free(); game_has(false)
+end)
+
+T.test("acting: whatever the game does not do, the result comes all the same", function()
+    local cases = {
+        function() anim.there = false end, function() anim.loaded = false end,
+        function() refuse["TASK::PLAY_ENTITY_SCRIPTED_ANIM"] = true end, function() refuse["ENTITY::IS_ENTITY_PLAYING_ANIM"] = true end,
+        function() refuse["STREAMING::REQUEST_ANIM_DICT"] = true end, function() Settings.set("check_animation", false) end,
+        function() anim.models = false; run(1); refuse["ENTITY::IS_ENTITY_PLAYING_ANIM"] = true end,
+        function() refuse["ENTITY::SET_ENTITY_HEADING"] = true; refuse["ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME"] = true end,
+    }
+    for i, case in cases do
+        T.wait(0); game_has(true); out_there("sober"); case(); tap("Breath test"); run(24)
+        T.truthy(row("Breath test: 0.000"), "case " .. i); calm(); T.equal(told[#told], "check.breath.told")
+        Settings.set("check_animation", true); table.clear(refuse); let_go()
+    end
+    game_has(false)
+end)
+
+T.test("acting: whatever ends the stop meanwhile, nobody keeps moving and nothing is left", function()
+    local endings = {
+        function() key() end,
+        function() State.now.duty.on = false; Events.emit("duty.changed", { on = false }) end,
+        function() things[ME].dead = true; run(0.5) end,
+        function() Events.emit("module.failed", "stop") end,
+        function() Stop.stop("reload") end,
+        function() things[DRIVER].dead = true; run(0.5) end,
+    }
+    for _, after in { 0, 0.4, 5 } do
+        for i, ending in endings do
+            for _, what in { "Breath test", "Search the car" } do
+                T.wait(0); game_has(true); out_there("sober"); things[ME].bones = 1; pick("Ask to search the car")
+                local results = #told
+                tap(what); run(after); ending()
+                if not things[ME].dead and not things[DRIVER].dead then calm() end
+                T.equal(anim.held, 0); T.equal(things[THING], nil); run(20)
+                for k = results + 1, #told do T.truthy(told[k] ~= "check.breath.told" and told[k] ~= "check.list") end
+                T.equal(list, nil); T.equal(things[DRIVER].mission, false); T.equal(things[CAR].mission, false)
+            end
+        end
+    end
+    game_has(false)
+end)
+
+T.test("gunpoint: the key orders them out, hands up until your gun is away, and then you talk", function()
+    game_has(true); no_records(); world(); key(); run(8); things[ME].seat = nil; things[ME].x, things[ME].y = things[CAR].x + 1, things[CAR].y - 10
+    Events.emit("key.order"); run(0.2); T.equal(things[DRIVER].seat, CAR) -- no gun, no order
+    anim.gun = true; run(0.2); T.equal(told[#told], "stop.gun")
+    Events.emit("key.order"); T.equal(#spoken, 1); run(0.5); T.equal(told[#told], "stop.hands_up"); T.equal(things[DRIVER].seat, nil)
+    T.equal(things[DRIVER].clip, HANDS_IN); run(3); T.equal(things[DRIVER].clip, HANDS_LOOP)
+    local said = #spoken; Events.emit("key.order"); T.equal(#spoken, said) -- they are up
+    anim.gun = false; run(1); T.equal(things[DRIVER].clip, HANDS_LOOP); run(0.8); T.equal(things[DRIVER].clip, HANDS_OUT); run(3); calm()
+    anim.gun = true; run(0.2); Events.emit("key.order"); T.equal(#spoken, said + 1); run(4); T.equal(things[DRIVER].clip, HANDS_LOOP)
+    step_up(); prompt.press(); run(0.2); T.truthy(list) -- TALK also with their hands up
+    key(); T.equal(things[DRIVER].clip, nil); T.equal(anim.held, 0); run(10); clean(); game_has(false)
+end)
+
+T.test("gunpoint: the hands go up although the order put your gun away, and again when you draw it again", function()
+    game_has(true); no_records(); world(); key(); run(8); things[ME].seat = nil; things[ME].x, things[ME].y = things[CAR].x + 1, things[CAR].y - 10
+    things[DRIVER].stuck = true; anim.gun = true; run(0.2); Events.emit("key.order"); anim.gun = false; run(2.5) -- they take their time
+    things[DRIVER].stuck = nil; get_out(DRIVER); run(0.5); T.equal(told[#told], "stop.hands_up"); T.equal(things[DRIVER].clip, HANDS_IN)
+    run(3); T.equal(things[DRIVER].clip, HANDS_LOOP); run(1.6); T.equal(things[DRIVER].clip, HANDS_OUT); run(3); calm()
+    anim.gun = true; run(0.5); T.equal(things[DRIVER].clip, nil); run(1); T.equal(things[DRIVER].clip, HANDS_IN)
+    key(); run(20); clean(); calm(); game_has(false)
+end)
+
+T.test("gunpoint: close by the button gives the order, not from the list, a car or too far away", function()
+    game_has(true); no_records(); world(); key(); run(8); anim.gun = true
+    Events.emit("key.order"); T.equal(things[DRIVER].seat, CAR) -- you sit
+    walk_up(); prompt.press(); run(0.5); T.equal(list, nil); T.equal(things[DRIVER].seat, nil); T.equal(told[#told], "stop.hands_up")
+    key(); run(20); clean(); calm()
+    world(); key(); run(8); things[ME].seat = nil; things[ME].x, things[ME].y = things[CAR].x, things[CAR].y - 20
+    anim.gun = true; run(0.5); Events.emit("key.order"); run(1); T.equal(things[DRIVER].seat, CAR); key(); run(5); clean()
+    game_has(false)
+end)
+
+T.test("content: everybody has something to say when ordered out, and you before a search", function()
+    for _, stage in { "step_out", "step_out_gun", "hands_up" } do
+        for _, p in Personalities do T.truthy(Lines.pick("driver", stage, { personality = p.id }, math.random), stage .. p.id) end
+    end
+    for _, stage in { "step_out", "step_out_gun", "hands_up", "search_person", "search_prisoner", "search_vehicle" } do
+        for _, tone in { "neutral", "friendly", "firm" } do T.truthy(Lines.pick("officer", stage, { tone = tone }, math.random), stage) end
+    end
+end)
+-- plates and names --------------------------------------------------------------------------------------------------------
+
+local function carries(fields) -- the next driver has these papers
+    local make = Person.make
+    no_records(); new_driver()
+    local license, registration, insurance = fields.license or "license.valid", fields.registration or "registration.valid", fields.insurance or "insurance.valid"
+    Person.make = function()
+        local p = make(function() return 0.999999 end)
+        return Person.again({ name = p.name, age = p.age, personality = p.personality, license = license }, registration, insurance, function() return 0.999999 end)
+    end
+    return function() Person.make = make end
+end
+local function has(id) return table.find(CaseFile.case().found, id) ~= nil end
+
+T.test("lookup: dispatch runs the plate of the car you stopped, says what is on file, and you can cite it", function()
+    local done = carries({ registration = "registration.expired", insurance = "insurance.none" })
+    plates[CAR] = "FWA 75V"
+    key(); run(8); table.clear(spoken)
+    Events.emit("radio.run", "plate"); run(1)
+    T.equal(#spoken, 1); T.truthy(string.find(spoken[1], "FWA 75V", 1, true)); T.equal(has("lfr.offense.expired_registration"), false)
+    Events.emit("radio.run", "name"); T.equal(told[#told], "lookup.busy")
+    run(4)
+    T.equal(#spoken, 2); T.truthy(string.find(spoken[2], "expired", 1, true)); T.truthy(string.find(spoken[2], "insurance", 1, true))
+    T.truthy(string.find(spoken[2], "FWA 75V", 1, true))
+    T.truthy(has("lfr.offense.expired_registration") and has("lfr.offense.no_insurance_coverage"))
+    walk_up(); prompt.press(); run(0.2); pick("license and registration")
+    T.equal(has("lfr.offense.no_insurance_proof"), false) -- the worse one is known already
+    done(); pick("Let the driver go"); run(5); plates[CAR] = nil
+end)
+
+T.test("lookup: the car ahead before you stop it, on the computer without a word, and it is the reason for the stop", function()
+    local done = carries({ registration = "registration.expired" })
+    plates[CAR] = "FWA 75V"; table.clear(spoken)
+    Lookup.run("plate", "computer"); run(2)
+    T.equal(Lookup.plate.plate, "FWA 75V"); T.equal(Lookup.plate.registration, "registration.expired"); T.equal(#spoken, 0)
+    local owner = Lookup.plate.owner_name
+    T.equal(CaseFile.case(), nil); T.equal(#people(), 0)
+    done() -- from here on others have other papers, but this driver keeps theirs
+    key(); run(8)
+    T.equal(CaseFile.case().reason, "lfr.offense.expired_registration"); T.equal(CaseFile.car().owner_name, owner)
+    key(); run(5); plates[CAR] = nil
+end)
+
+T.test("lookup: a card that is missing, and what the name check makes of it", function()
+    for license, id in { ["license.none"] = "lfr.offense.no_license", ["license.not_carried"] = "lfr.offense.license_not_carried" } do
+        local done = carries({ license = license })
+        key(); run(8); walk_up(); prompt.press(); run(0.2)
+        done()
+        Lookup.run("name", "computer"); T.equal(told[#told], "lookup.no_name")
+        pick("license and registration")
+        T.truthy(has("lfr.offense.license_not_carried"))
+        Lookup.run("name", "computer"); run(2)
+        T.equal(Lookup.person.license, license); T.truthy(has(id))
+        T.equal(has("lfr.offense.license_not_carried"), license == "license.not_carried")
+        pick("Let the driver go"); run(5)
+    end
+end)
+
+T.test("lookup: nobody ahead, a plate that is not read, off duty, and forgotten when the shift ends", function()
+    no_records(); new_driver(); plates[CAR] = nil
+    Lookup.run("plate", "radio"); run(3); T.equal(told[#told], "lookup.no_plate"); T.equal(Lookup.busy(), nil)
+    things[CAR].y = 300; Lookup.run("plate", "radio"); T.equal(told[#told], "lookup.nobody")
+    Lookup.hold({ name = "Ana Test", age = 41, license = "license.valid" })
+    table.clear(spoken); Lookup.run("name", "radio"); run(5)
+    T.equal(#spoken, 2); T.truthy(string.find(spoken[1], "Ana Test", 1, true)); T.equal(Lookup.person.id, nil)
+    Events.emit("duty.changed", { on = false }); T.equal(Lookup.holds(), nil); T.equal(Lookup.person, nil)
+    State.now.duty.on = false; Lookup.run("plate", "radio"); T.equal(told[#told], "car.off_duty")
+    State.now.duty.on = true
+end)
+
+T.test("lookup: the name of a prisoner whose papers you never asked for", function()
+    local done = carries({ license = "license.suspended" })
+    key(); run(8); walk_up(); prompt.press(); run(0.2); done()
+    pick("Pick the reason"); pick("Reckless driving")
+    Lookup.run("name", "computer"); T.equal(told[#told], "lookup.no_name")
+    pick("Arrest the driver"); pick("Reckless driving"); run(1); step_up(); prompt.press(); run(0.5); get_behind_wheel(); run(2)
+    T.equal(told[#told], "arrest.aboard")
+    local name = people()[1].name
+    table.clear(told)
+    Lookup.run("name", "computer"); run(2)
+    T.equal(Lookup.person.name, name); T.equal(Lookup.person.license, "license.suspended"); T.truthy(has("lfr.offense.suspended_license"))
+    T.equal(table.find(told, "talk.can_arrest"), nil) -- they are under arrest already
+    key(); key(); run(6)
+    T.equal(Lookup.holds(), nil)
+end)
+
+T.test("stop: a driver who stands is told once to wait, not to drive, and gets a new order when it goes on", function()
+    world(); key(); run(1)
+    T.equal(count("TASK::TASK_VEHICLE_TEMP_ACTION"), 0) -- it still drives to the side
+    run(14)
+    T.equal(count("TASK::TASK_VEHICLE_TEMP_ACTION", DRIVER), 1)
+    local order, on = 0, 0
+    for i, c in calls do
+        if c[1] == "TASK::TASK_VEHICLE_TEMP_ACTION" then order = i; T.equal(c[3], CAR); T.equal(c[4], 1); T.equal(c[5], -1) end
+    end
+    for i, c in calls do if i > order and string.find(c[1], "TASK_VEHICLE_DRIVE", 1, true) then on += 1 end end
+    T.equal(on, 0)
+    key(); run(6)
+    T.truthy(count("TASK::TASK_VEHICLE_DRIVE_WANDER") >= 1)
+    T.equal(count("TASK::TASK_VEHICLE_TEMP_ACTION"), 1)
+    clean()
+end)
+
+T.test("stop: the driver looks at you while you are near, and no longer when you walk off or it is over", function()
+    local LOOK, AWAY = "TASK::TASK_LOOK_AT_ENTITY", "TASK::TASK_CLEAR_LOOK_AT"
+    world(); key(); run(12)
+    T.equal(count(LOOK), 0) -- you are still in your car
+    walk_up()
+    T.equal(count(LOOK, DRIVER), 1)
+    for _, c in calls do if c[1] == LOOK then T.equal(c[3], ME) end end
+    run(5)
+    T.truthy(count(LOOK) >= 2 and count(LOOK) <= 4, "asked again before it ends, not all the time")
+    T.equal(count(AWAY), 0)
+    things[ME].x += 30; run(0.5)
+    T.equal(count(AWAY, DRIVER), 1)
+    local before = count(LOOK)
+    run(5)
+    T.equal(count(LOOK), before)
+    things[ME].x -= 30; run(0.5)
+    T.equal(count(LOOK), before + 1)
+    key(); run(1)
+    T.equal(count(AWAY), 2)
+    before = count(LOOK); run(5)
+    T.equal(count(LOOK), before)
+    world(); key(); run(12); walk_up(); things[CAR] = nil; things[DRIVER] = nil; run(1)
+    T.equal(count(AWAY), 0) -- nobody there to be asked
 end)

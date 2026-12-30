@@ -7,6 +7,7 @@
 local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
+local Keybinds = require("lfr/core/keybinds")
 local Log = require("lfr/core/log")
 local Settings = require("lfr/core/settings")
 local Store = require("lfr/core/store")
@@ -16,7 +17,6 @@ local Talk = require("lfr/stop/talk")
 local Native = require("lfr/world/native")
 local Input = require("lfr/ui/panel_input")
 local Rows = require("lfr/ui/panel_rows")
-local Records = require("lfr/ui/panel_records")
 local Kit = require("lfr/ui/kit/kit")
 local Hud = require("lfr/ui/kit/hud")
 
@@ -29,6 +29,7 @@ local REFRESH_S = 0.1
 local UNSEEN_S = 1 -- a menu that is not drawn for this long closes: nobody can see it, and it holds the buttons
 local VISE_MENU_S = 0.25 -- since VISE last drew its own menu
 local LINE_MIN_S, LINE_CHAR_S = 2.5, 0.06 -- how long a line of speech stays
+local LINE_MAX_S = 30 -- a line that is spoken goes when it is said, or after this
 local MAX_LINES = 6
 
 local now = State.now
@@ -45,13 +46,19 @@ local drawn_at = -math.huge
 local vise_menu_at = -math.huge
 local draw_error: string? = nil
 
-local lines: { { speaker: string, text: string } } = {} -- what people say, the first one is on the screen
+-- What people say, the first one is on the screen. voice: from voice/voice, when somebody is heard saying it.
+type Line = { speaker: string, text: string, voice: { over: boolean, spoken: boolean }? }
+local lines: { Line } = {}
 local line_left = 0.0
 
 function Panel.vise_menu()
     vise_menu_at = now.clock
 end
 vise.ui.on_menu(Panel.vise_menu)
+
+function Panel.vise_menu_open(): boolean
+    return now.clock - vise_menu_at < VISE_MENU_S
+end
 
 -- From the drawing handler in lfr.luau.
 function Panel.draw(ui: any)
@@ -123,30 +130,60 @@ end
 
 local SIDES: { [number]: string } = { [0] = "off", "left", "right", "out" }
 
+local function radar_car(r: Types.RadarReading?): Hud.RadarCar?
+    if r == nil then
+        return nil
+    end
+    local fast = r.limit ~= nil and r.line ~= nil and r.mph > r.line -- traffic that is only above the sign stays plain
+    return { mph = r.mph, over = if fast and r.limit ~= nil then r.mph - r.limit else nil, speeding = r.over }
+end
+
+-- One limit is on the screen: that of a car that is speeding, or of the street you are on.
+local function radar(): Hud.Radar?
+    local r = now.radar
+    if not r.on then
+        return nil
+    end
+    local front, rear = r.front, r.rear
+    local worst = if front ~= nil and front.over then front elseif rear ~= nil and rear.over then rear else nil
+    return { limit = if worst ~= nil then worst.limit else r.limit, posted = if worst ~= nil then worst.posted else r.posted, front = radar_car(front), rear = radar_car(rear) }
+end
+
+local function call_stage(call: string?): string?
+    return if call == nil then nil elseif now.call.talking then t("panel.call.talking")
+        elseif call == "offered" then t("panel.call.offered", { key = Keybinds.label("accept", now.pad) })
+        elseif call == "en_route" then t("panel.call.en_route") else t("panel.call.on_scene")
+end
+
 local function snapshot(): Hud.Snapshot?
     if not (Settings.get("hud") and now.duty.on and now.player.visible and now.player.ped ~= nil) then
         return nil
     end
     local agency = Agencies.get(now.duty.agency)
     local stage = facts.stage
+    local call = now.call.stage -- a traffic stop on the way to one comes first
     return {
         visible = true,
         vehicle = facts.lights,
         unit = if agency ~= nil then agency.short else "LFR",
-        status = t(if stage ~= nil then "panel.busy" else "panel.on_duty"),
+        status = t(if stage ~= nil then "panel.busy" elseif call ~= nil and call ~= "offered" then "panel.on_call" else "panel.on_duty"),
         lights = if now.lights.red_blue then "on" else "off",
         siren = if now.lights.siren then "on" else "off",
         direction = SIDES[now.lights.yellow],
-        stopActive = stage ~= nil,
-        stopStage = if stage == nil then nil elseif Talk.is_on() then t("panel.stage.talking")
-            elseif stage == "parked" then t("panel.stage.parked") else t("panel.stage.pulling_over"),
-        subtitle = lines[1],
+        stopActive = stage ~= nil or call ~= nil,
+        stopTitle = if stage == nil and call ~= nil then t(if call == "offered" then "panel.call.new" else "panel.call") else nil,
+        stopStage = if stage == nil then call_stage(call) elseif Talk.is_on() then t("panel.stage.talking")
+            elseif stage == "parked" then t("panel.stage.parked")
+            elseif stage == "chase" then t("panel.stage.chase")
+            elseif stage == "arrest" then t("panel.stage.arrest")
+            elseif stage == "transport" then t("panel.stage.transport") else t("panel.stage.pulling_over"),
+        radar = radar(),
+        subtitle = if lines[1] ~= nil then { speaker = lines[1].speaker, text = lines[1].text } else nil,
     }
 end
 
 local function page_values(k: Kit.State): any
     local page = k.menu.stack[#k.menu.stack].page
-    Records.refresh(k.menu.pages, page)
     return Rows.values(k.menu.pages[page], facts)
 end
 
@@ -157,8 +194,8 @@ local function open()
     elseif is_open() then
         Kit.close(k)
         return
-    elseif not now.player.visible or now.player.ped == nil or Native.is_dead(now.player.ped) or Talk.is_on()
-        or now.clock - vise_menu_at < VISE_MENU_S then
+    elseif not now.player.visible or now.player.ped == nil or Native.is_dead(now.player.ped) or Talk.is_on() or now.call.talking
+        or now.computer or Panel.vise_menu_open() then
         return -- another menu has the buttons, or there is nobody to play
     end
     if broken or now.clock - drawn_at > UNSEEN_S or not Kit.open(k, screen, Input.block()) then
@@ -176,10 +213,10 @@ local function must_close(): string?
         return "no player"
     elseif Native.is_dead(me) then
         return "dead"
-    elseif now.clock - vise_menu_at < VISE_MENU_S then
+    elseif Panel.vise_menu_open() then
         return "VISE's menu is open"
-    elseif Talk.is_on() then
-        return "the talk at the window is open"
+    elseif Talk.is_on() or now.call.talking then
+        return "a talk is open"
     elseif now.clock - drawn_at > UNSEEN_S then
         return "it is not drawn"
     end
@@ -220,7 +257,12 @@ local function run_lines(dt: number)
         return
     end
     line_left -= dt
-    if line_left <= 0 then
+    local voice = line.voice
+    local gone = line_left <= 0
+    if voice ~= nil and (voice.spoken or not voice.over) then -- else nobody said it, and it stays as long as it takes to read
+        gone = voice.over or line_left <= math.max(LINE_MIN_S, #line.text * LINE_CHAR_S) - LINE_MAX_S
+    end
+    if gone then
         table.remove(lines, 1)
         refresh = 0
         local following = lines[1]
@@ -243,13 +285,14 @@ function Panel.start()
         if not now.subtitles then
             return
         end
-        for _, part in string.split(e.body, "\n") do
+        for i, part in string.split(e.body, "\n") do
             if #lines < MAX_LINES then
                 local who, said = string.match(part, "^([^:]+): (.+)$")
                 local text = said or part
                 -- the driver goes by the name on the licence once you have seen it, which is the title
                 local driver = who == nil or who .. ": " == t("talk.driver", { line = "" })
-                table.insert(lines, { speaker = if driver then e.title else who :: string, text = text })
+                table.insert(lines, { speaker = if driver then e.title else who :: string, text = text,
+                    voice = if e.voices ~= nil then e.voices[i] else nil })
                 if #lines == 1 then
                     line_left = math.max(LINE_MIN_S, #text * LINE_CHAR_S)
                 end

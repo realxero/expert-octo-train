@@ -144,10 +144,26 @@ def lines(known):
     return write_module("Line", "traffic-stop-dialogue.json", out)
 
 
-def check_callouts(personality_ids):
-    """Only looked at: callouts come in a later step."""
+def value(v):
+    """Any JSON value as Luau, one row of a list per line."""
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"[{lua(k)}] = {value(x)}" if not re.fullmatch(r"[a-z_]+", k) else f"{k} = {value(x)}"
+                                for k, x in v.items()) + " }"
+    if isinstance(v, list):
+        return "{ " + ", ".join(value(x) for x in v) + " }" if v else "{}"
+    return lua(v)
+
+
+def rows_module(kind, source, rows):
+    return (f"--!strict\n-- Made from content/{source} by tools/content.py. Change that file, not this one.\n"
+            f"local Content = require(\"lfr/callouts/content\")\n\nlocal list: {{ Content.{kind} }} = {{\n"
+            + "".join(f"    {value(r)},\n" for r in rows) + "}\n\nreturn list\n")
+
+
+def callouts(personality_ids):
     offense_ids = {o["id"] for o in load("offenses.json", "offenses")}
-    for c in load("callouts.json", "callouts"):
+    rows = load("callouts.json", "callouts")
+    for c in rows:
         people = {p.get("id") for p in c.get("people_involved", [])}
         for p in c.get("people_involved", []):
             need(p.get("personality_id") in personality_ids, c, f"no personality {p.get('personality_id')!r}")
@@ -155,12 +171,41 @@ def check_callouts(personality_ids):
             for r in o.get("record_updates", []):
                 need(r.get("person_id") in people, c, f"no person {r.get('person_id')!r}")
                 need(set(r.get("offense_ids", [])) <= offense_ids, c, "an offense that is not there")
+    return ("" if errors else rows_module("Callout", "callouts.json", rows)), {c.get("id"): c for c in rows}
 
 
-def check_radio():
-    """Only looked at: the radio comes in a later step."""
-    said = {}
-    for x in load("radio-lines.json", "lines"):
+def scenes(calls):
+    """What the people at a callout say. Every person needs something to say for every outcome."""
+    rows = load("callout-scenes.json", "scenes")
+    for s in rows:
+        c = calls.get(s.get("id"))
+        need(c is not None, s, "no such callout")
+        if c is None:
+            continue
+        people, outcomes = {p["id"] for p in c["people_involved"]}, {o["id"]: o for o in c["outcomes"]}
+        need(s.get("subject") in people, s, "subject is nobody in the callout")
+        need(set(s.get("titles", {})) == people and all(map(text, s["titles"].values())), s, "titles do not name everybody")
+        need(set(s.get("summary", {})) == set(outcomes) and all(text(x) and len(x) <= MAX_LINE for x in s["summary"].values()),
+             s, "summary does not have every outcome, or is too long")
+        kinds = []
+        for o in outcomes.values():
+            updates = o["record_updates"]
+            need(len(updates) == 1 and updates[0]["person_id"] == s.get("subject"), s, f"{o['id']} is not about the subject alone")
+            kinds.append(updates[0]["disposition"])
+            need(kinds[-1] != "citation" or len(updates[0]["offense_ids"]) == 1, s, "a citation for more than one offense")
+        need(sorted(kinds) == ["citation", "contact"], s, "only one contact and one citation can be played so far")
+        said = {(x.get("person_id"), x.get("outcome_id")): x.get("text_en") for x in s.get("statements", [])}
+        need(set(said) == {(p, o) for p in people for o in outcomes} and len(said) == len(s["statements"]), s,
+             "not one statement for each person and outcome")
+        for x in said.values():
+            need(x and all(text(line) and len(line) <= MAX_LINE and ":" not in line and "{" not in line for line in x), s,
+                 f"a statement is empty, has a colon or a brace, or is longer than {MAX_LINE}")
+    return "" if errors else rows_module("Scene", "callout-scenes.json", rows)
+
+
+def radio():
+    said, rows = {}, load("radio-lines.json", "lines")
+    for x in rows:
         need(x.get("speaker") in ("officer", "dispatcher"), x, f"speaker {x.get('speaker')!r}")
         need(text(x.get("situation")), x, "no situation")
         need(text(x.get("text_en")) and len(x["text_en"]) <= MAX_LINE, x, f"no text, or longer than {MAX_LINE}")
@@ -170,14 +215,54 @@ def check_radio():
     for situation, speakers in said.items():
         if len(speakers) < 2:
             errors.append(f"content/radio-lines.json: only one side speaks at {situation}")
+    return "" if errors else rows_module("Line", "radio-lines.json", rows)
+
+
+def evidence(personality_ids):
+    """What drivers carry and how tests go. lfr/evidence/content looks at every number when the mod starts, and the tests run it."""
+    data = json.loads(pathlib.Path("content", "evidence.json").read_text(encoding="utf-8"))
+    offense_ids = {o["id"] for o in load("offenses.json", "offenses")}
+    for name in ("profiles", "items", "clues", "lines"):
+        load("evidence.json", name)
+    for i in data["items"]:
+        need(i.get("offense_id") is None or i["offense_id"] in offense_ids, i, f"no offense {i.get('offense_id')!r}")
+    for x in data["lines"]:
+        need(text(x.get("text_en")) and len(x["text_en"]) <= MAX_LINE, x, f"no text, or longer than {MAX_LINE}")
+    if {p.get("personality_id") for p in data["personalities"]} != personality_ids:
+        errors.append("content/evidence.json: personalities do not match driver-personalities.json")
+    if errors:
+        return ""
+    body = "".join(f"    {k} = {{\n" + "".join(f"        {value(r)},\n" for r in v) + "    },\n" if isinstance(v, list)
+                   else f"    {k} = {lua(v)},\n" for k, v in data.items() if k != "notes")
+    return ("--!strict\n-- Made from content/evidence.json by tools/content.py. Change that file, not this one.\n"
+            "local data: { [string]: any } = {\n" + body + "}\n\nreturn data\n")
+
+
+def pursuits(personality_ids):
+    """Who runs or resists. lfr/pursuit/content looks at every number when the mod starts, and the tests run it."""
+    data = json.loads(pathlib.Path("content", "pursuits.json").read_text(encoding="utf-8"))
+    for name in ("signs", "lines"):
+        for x in load("pursuits.json", name):
+            need(text(x.get("text_en")) and len(x["text_en"]) <= MAX_LINE, x, f"no text, or longer than {MAX_LINE}")
+    if {p.get("personality_id") for p in data["personalities"]} != personality_ids:
+        errors.append("content/pursuits.json: personalities do not match driver-personalities.json")
+    if errors:
+        return ""
+    body = "".join(f"    {k} = {{\n" + "".join(f"        {value(r)},\n" for r in v) + "    },\n" if isinstance(v, list)
+                   else f"    {k} = {value(v)},\n" for k, v in data.items() if k != "notes")
+    return ("--!strict\n-- Made from content/pursuits.json by tools/content.py. Change that file, not this one.\n"
+            "local data: { [string]: any } = {\n" + body + "}\n\nreturn data\n")
 
 
 made = {"offenses": offenses()}
 made["personalities"], known_ids = personalities()
 made["stop_lines"] = lines(known_ids)
 remembered = memory()
-check_callouts(known_ids)
-check_radio()
+made["callouts"], calls = callouts(known_ids)
+made["radio_lines"] = radio()
+made["callout_scenes"] = scenes(calls)
+made["evidence"] = evidence(known_ids)
+made["pursuits"] = pursuits(known_ids)
 if not errors:
     files = {f"scripts/lib/lfr/data/{name}.luau": body for name, body in made.items()}
     files["scripts/lib/lfr/records/memory.luau"] = remembered
@@ -187,5 +272,5 @@ if not errors:
             path.write_text(body, encoding="utf-8", newline="\n")
         elif not path.exists() or path.read_text(encoding="utf-8") != body:
             errors.append(f"{path} does not match content/: run python3 -I tools/content.py")
-print("\n".join(errors) if errors else "content: " + ", ".join(f"{b.count('{ id = ')} {n}" for n, b in made.items()))
+print("\n".join(errors) if errors else "content: " + ", ".join(f"{len(re.findall(r'(?m)^ +{ id = ', b))} {n}" for n, b in made.items()))
 sys.exit(1 if errors else 0)

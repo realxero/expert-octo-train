@@ -19,9 +19,18 @@
 --   car.chosen          the choice changed
 --   station.move_here   put the nearest station's marker where the player stands
 --   notice              { topic: string, id: string, values: table?, slow: boolean? }: show this line of text, slow = give time to read
---   speech              { title: string, body: string }: what somebody says, as it is
---   stop.stage          "pulling_over", "parked" or nil: how far the traffic stop is
+--   speech              { title: string, body: string }: what somebody says, as it is.
+--                       voice/voice adds voices: { [number]: Spoken }, for each line of body that somebody is heard saying
+--   stop.stage          "pulling_over", "parked", "chase", "arrest", "transport" or nil: how far the traffic stop is
 --   stop.ended          { warned: boolean, citations: { { id: string, fine: number } } }: you let a driver go
+--   stop.booked         { charges: { string } }: the driver was arrested and is at the station
+--   case.closed         CaseFile.Closed: citations or an arrest went on record and go to court
+--   call.request        the player asks dispatch for a call now
+--   backup.request      somebody wants another unit: the menu, the key or a chase
+--   backup.dismiss      all units can go
+--   backup.stage        { stage: string?, units: number }: State.now.backup changed
+--   radio.run           "plate" or "name": the player asks dispatch to run it
+--   radio.wait          how many seconds the player keeps the radio in hand for an answer
 --   setting.changed     { id: string, value: boolean }
 --   keys.changed        the player picked another key
 --   module.failed       the name of a module that was switched off after repeated errors

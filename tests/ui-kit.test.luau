@@ -267,7 +267,7 @@ T.test("kit: HUD settings preview follows movement and resize, including hidden 
     T.truthy(findText(state.menuCommands,"TRAFFIC STOP"))
     Kit.input(state,"select",{})
     Kit.prepareMenu(state,{})
-    local before=findText(state.menuCommands,"UNIT STATUS")
+    local before=findText(state.menuCommands,"LFR-12")
     T.truthy(before)
     T.truthy(before.x>state.layout.x+state.layout.width)
     local initialSize=before.size
@@ -276,19 +276,19 @@ T.test("kit: HUD settings preview follows movement and resize, including hidden 
     T.equal(intent.id,"hud.unit.x"); T.equal(intent.kind,"hud_layout")
     T.equal(intent.value,state.hud.unit.x)
     Kit.prepareMenu(state,{})
-    local moved=findText(state.menuCommands,"UNIT STATUS")
+    local moved=findText(state.menuCommands,"LFR-12")
     T.truthy(moved.x<before.x)
     move(state,2)
     intent=Kit.input(state,"right",{})
     T.equal(intent.kind,"hud_layout"); T.equal(intent.id,"hud.unit.scale")
     Kit.prepareMenu(state,{})
-    local resized=findText(state.menuCommands,"UNIT STATUS")
+    local resized=findText(state.menuCommands,"LFR-12")
     T.truthy(resized.size>initialSize)
     for _=1,3 do Kit.input(state,"up",{}) end
     intent=Kit.input(state,"select",{})
     T.equal(intent.kind,"hud_layout"); T.equal(intent.value,false)
     Kit.prepareMenu(state,{})
-    T.equal(findText(state.menuCommands,"UNIT STATUS"),nil)
+    T.equal(findText(state.menuCommands,"LFR-12"),nil)
     T.truthy(findText(state.menuCommands,"UNIT STATUS  /  HIDDEN"))
     for _, c in ipairs(state.menuCommands) do
         if c.kind=="rect" then
@@ -305,8 +305,10 @@ T.test("kit: absent stop and explicit inactive stop hide the stop box",function(
     local state=open(1920,1080)
     Kit.close(state)
     local function stopShown(snapshot)
+        snapshot.unit, snapshot.status = "VCPD 12", "ON DUTY"
+        snapshot.lights, snapshot.siren, snapshot.direction = "off", "off", "off"
         Kit.prepareHud(state,snapshot)
-        return findText(state.hudCommands,"TRAFFIC STOP")~=nil
+        return findText(state.hudCommands,"ID CHECK") ~= nil or findText(state.hudCommands,"UNKNOWN") ~= nil
     end
     T.equal(stopShown({visible=true}),false)
     T.equal(stopShown({visible=true,stopStage=""}),false)
@@ -323,9 +325,9 @@ T.test("kit: default unit and stop positions are clear of upper-left tip region 
         local b=Hud.bounds(Hud.defaults(),size[1],size[2])
         for _, id in ipairs({"unit","stop"}) do
             T.truthy(b[id].x>size[1]/2)
-            T.truthy(b[id].y>size[2]*0.20)
+            T.truthy(b[id].y >= 90 * Paint.scale(size[1],size[2]))
         end
-        local ids={"unit","stop","lights","direction","subtitle"}
+        local ids={"unit","stop","lights","direction","radar","subtitle"}
         for i=1,#ids do
             for j=i+1,#ids do
                 local a,d=b[ids[i]],b[ids[j]]
@@ -336,6 +338,7 @@ T.test("kit: default unit and stop positions are clear of upper-left tip region 
 end)
 
 T.test("kit: unconnected actual buttons show unavailable, connected intent is returned",function()
+    T.wait(0)
     local state=open(1920,1080)
     move(state,5); Kit.input(state,"select",{})
     Kit.prepareMenu(state,{})
@@ -364,4 +367,118 @@ T.test("kit: input block drains through the first confirmed release tick",functi
     T.truthy(Kit.open(state,ui,true)); Kit.close(state)
     T.truthy(Kit.blockInputTick(state,false))
     T.equal(Kit.inputBusy(state),false)
+end)
+
+T.test("kit: scaled equipment stacks without clipping or moving a manual anchor", function()
+    T.wait(0)
+    for _, size in ipairs({{1280,720}, {1280,1024}, {1440,1080}, {1920,1080}, {5120,1440}}) do
+        local w, h = size[1], size[2]
+        local config = Hud.defaults()
+        for _, id in ipairs({"unit", "lights", "direction", "radar", "stop", "subtitle"}) do
+            Hud.set(config, id, "scale", 1.5)
+        end
+        local b = Hud.bounds(config, w, h)
+        local bottom = 0
+        for _, id in ipairs({"unit", "lights", "direction", "radar", "stop", "subtitle"}) do
+            local item = b[id]
+            T.truthy(item.y >= bottom and item.x >= 0 and item.x+item.w <= w+0.01)
+            bottom = item.y + item.h
+            T.truthy(bottom <= h)
+        end
+        Hud.set(config, "unit", "x", 0.975)
+        local shifted = Hud.bounds(config,w,h)
+        T.truthy(shifted.unit.x < b.unit.x)
+        T.equal(shifted.lights.y, b.lights.y)
+        T.truthy(shifted.unit.y + shifted.unit.h <= shifted.lights.y)
+        Hud.set(config, "direction", "x", 0.17)
+        Hud.set(config, "direction", "y", 0.62)
+        local custom = Hud.bounds(config,w,h).direction
+        Hud.set(config, "lights", "scale", 0.65)
+        local again = Hud.bounds(config,w,h).direction
+        T.equal(again.x, custom.x)
+        T.equal(again.y, custom.y)
+    end
+end)
+
+T.test("kit: the previous saved layout keeps its anchors and clears the taller radar",function()
+    T.wait(0)
+    local config = Hud.defaults()
+    local legacy = {unit=0.27, lights=0, direction=0.12, stop=0.39, radar=0.515}
+    for id, y in pairs(legacy) do Hud.set(config,id,"y",y) end
+    for _, size in ipairs(sizes) do
+        local w, h = size[1], size[2]
+        local margin = 32 * Paint.scale(w,h)
+        local b = Hud.bounds(config,w,h)
+        local bottom = 0
+        for _,id in ipairs({"lights","direction","unit","stop","radar"}) do
+            local item = b[id]
+            T.equal(item.y, margin+(h-2*margin-item.h)*legacy[id])
+            T.truthy(item.y >= bottom)
+            bottom = item.y + item.h
+        end
+    end
+end)
+
+T.test("kit: idle equipment expands on command and releases its space on foot", function()
+    T.wait(0)
+    local s = Kit.new()
+    Kit.resize(s,1920,1080)
+    local snap = {visible=true, vehicle=true, lights="off", siren="off", direction="off", unit="VCPD 12",
+        status="TRAFFIC STOP", stopStage="STOPPED", radar={limit=40, posted=true, front={mph=0, limit=40, posted=true}}}
+    Kit.prepareHud(s,snap)
+    local idle = s.bounds.radar.y
+    T.truthy(findText(s.hudCommands,"ADVISOR") and findText(s.hudCommands,"STOPPED"))
+    T.equal(findText(s.hudCommands,"TRAFFIC STOP"),nil)
+    T.truthy(findText(s.hudCommands,"0"))
+    for _, mode in ipairs({"left","right","out","hazard","bad"}) do
+        snap.direction = mode
+        Kit.prepareHud(s,snap)
+        local wanted = ({left="LEFT",right="RIGHT",out="BOTH",hazard="BOTH",bad="UNKNOWN"})[mode]
+        T.truthy(findText(s.hudCommands,wanted))
+        T.truthy(s.bounds.radar.y > idle)
+        T.truthy(#s.hudCommands < 110)
+    end
+    Kit.setWidget(s,"unit","visible",false)
+    snap.vehicle = false
+    Kit.prepareHud(s,snap)
+    T.truthy(findText(s.hudCommands,"STOPPED"))
+    for _, value in ipairs({"ADVISOR","R/B","SIREN","RADAR / MPH","VCPD 12"}) do
+        T.equal(findText(s.hudCommands,value),nil)
+    end
+end)
+
+T.test("kit: hidden parts never leak into a combined header or idle strip",function()
+    T.wait(0)
+    local s = Kit.new()
+    Kit.resize(s,1920,1080)
+    local snap = {visible=true, lights="off", siren="off", direction="off", unit="VCPD 12", status="BUSY",
+        stopStage="STOPPED", radar={limit=40}, subtitle={speaker="Radio",text="Dispatch reply"}}
+    for id, value in pairs({lights="SIREN",direction="ADVISOR",unit="VCPD 12",stop="STOPPED",radar="RADAR / MPH",subtitle="Dispatch reply"}) do
+        Kit.setWidget(s,id,"visible",false)
+        Kit.prepareHud(s,snap)
+        T.equal(findText(s.hudCommands,value),nil)
+        if id=="subtitle" then T.equal(#s.captionCommands,0) end
+        Kit.setWidget(s,id,"visible",true)
+    end
+end)
+
+T.test("kit: CAD and menu keep real captions clear of the sample view",function()
+    local s,ui,calls = open(1280,1024)
+    enterHud(s)
+    Kit.setWidget(s,"subtitle","y",0)
+    Kit.prepareHud(s,snapshot)
+    Kit.prepareMenu(s,{})
+    local top = s.captionCommands[1].y
+    T.truthy(top >= 870*1280/1920)
+    for _,cmd in ipairs(s.menuCommands) do
+        if cmd.kind=="rect" then T.truthy(cmd.y+cmd.h<=top) end
+    end
+    T.truthy(Kit.draw(s,ui))
+    T.truthy(Kit.draw(s,ui,true))
+    local last = calls[#calls]
+    T.equal(last[4],snapshot.subtitle.text)
+    ui.draw_text_px=function(_,_,v) return v~=snapshot.subtitle.text end
+    T.equal(Kit.draw(s,ui,true),false)
+    Kit.prepareHud(s,nil)
+    T.equal(#s.captionCommands,0)
 end)

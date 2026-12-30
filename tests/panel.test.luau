@@ -222,13 +222,15 @@ end)
 
 T.test("panel: the HUD is there on duty only, and its lights in your car only", function()
     fresh()
+    now.duty.agency = "vcpd"
     now.lights.yellow = 1
     run(0.2)
-    T.truthy(sees("UNIT STATUS") and sees("< LEFT"))
+    T.truthy(sees("VCPD 12") and sees("ADVISOR") and sees("LEFT"))
     car = nil
     run(0.2)
-    T.truthy(sees("UNIT STATUS"))
-    T.equal(sees("TURN SIGNAL"), false)
+    T.truthy(sees("VCPD 12"))
+    T.equal(sees("ADVISOR"), false)
+    T.equal(sees("SIREN"), false)
     Settings.set("hud", false)
     run(0.2)
     T.equal(shown, {})
@@ -248,13 +250,14 @@ T.test("panel: the radar shows the limit, both cars and who is speeding, in your
     T.truthy(sees("RADAR / MPH") and sees("40") and sees("44") and sees("+4") and sees("EST.") and sees("--"))
     now.radar.rear = { car = "", side = "rear", mph = 71, limit = 55, line = 55, posted = true, over = true, at = 0 } -- on another street
     run(0.2)
-    T.truthy(sees("55") and sees("71") and sees("+16") and sees("SIGN"))
+    T.truthy(sees("55") and sees("71") and sees("+16") and sees("SIGN") and sees("SPD"))
+    T.truthy(sees("40") and sees("EST.") and sees("+4")) -- limits belong to the individual targets
     now.radar.rear = { car = "", side = "rear", mph = 36, limit = 25, line = 40, posted = true, over = false, at = 0 } -- normal traffic
     run(0.2)
-    T.truthy(sees("36") and not sees("+11"))
+    T.truthy(sees("36") and not sees("+11") and not sees("SPD"))
     now.radar.limit, now.radar.front, now.radar.rear = nil, nil, nil
     run(0.2)
-    T.truthy(sees("RADAR / MPH") and sees("--"))
+    T.truthy(sees("RADAR / MPH") and sees("--") and not sees("SIGN") and not sees("EST."))
     car = nil
     run(0.2)
     T.equal(sees("RADAR / MPH"), false)
@@ -298,7 +301,24 @@ T.test("panel: a line stays until it is said, and as long as it takes to read wh
     T.equal(sees("COMMUNICATIONS"), false) -- whatever happens to the voice
 end)
 
+T.test("panel: a dispatch reply remains readable on a menu and in the sample editor", function()
+    fresh()
+    open()
+    Events.emit("speech", { title = "Radio", body = "Dispatch: Stand by for a plate return." })
+    run(0.2)
+    T.truthy(menu_is_open() and sees("Dispatch") and sees("Stand by for a plate return."))
+    for _ = 1, 6 do key("DOWN") end
+    T.wait(0)
+    key("RETURN") key("RETURN")
+    T.wait(0)
+    T.truthy(sees("HUD PREVIEW  /  SAMPLE DATA") and sees("Stand by for a plate return."))
+    for _ = 1, 3 do run(1) T.wait(0) end
+    T.equal(sees("Stand by for a plate return."), false)
+    open()
+end)
+
 T.test("panel: a part of the HUD that was moved is saved, and can be put back", function()
+    T.wait(0)
     fresh()
     open()
     for _ = 1, 6 do key("DOWN") end

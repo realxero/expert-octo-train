@@ -9,6 +9,7 @@ local Settings = require("lfr/core/settings")
 local Clips = require("lfr/world/clips")
 local InHand = require("lfr/world/in_hand")
 local Native = require("lfr/world/native")
+local Steer = require("lfr/world/steer")
 local Walking = require("lfr/world/walking")
 local Scenes = require("lfr/data/scenes")
 local Hands = require("lfr/stop/hands")
@@ -32,6 +33,7 @@ local BY_CAR_M, FRONT_M, BACK_M = 4, 1, -1.5 -- the driver stands next to the ca
 local AT_DOOR_M = 1 -- farther from a door than this, your hands would go through thin air
 local CORNER_M = 0.6 -- clear of the car's back corner on the way to the trunk
 local ROOM, ROOM_M = { 1.5, 3 }, 0.5 -- what the walking test needs free ahead of the driver, metres, and how wide
+local STEP_M = 0.5 -- the driver first steps this far to where they look
 local SLIDE_M = 0.6 -- the last bit to the exact place, while everybody turns
 local HEAD, HAND, LEFT_HAND = vise.joaat("SKEL_Head"), vise.joaat("SKEL_R_Hand"), vise.joaat("SKEL_L_Hand")
 local LOOK_AT = 0.45 -- of the step: your hand is out then, and the log gets how far it is from their head
@@ -72,6 +74,7 @@ type Scene = {
     mine: Scenes.Clip?, -- what plays now
     theirs: Scenes.Clip?,
     thing: InHand.Thing?,
+    arm: Steer.Arm?, -- steered to their mouth
     released: boolean, -- you let go of the stick since it began
 }
 
@@ -156,7 +159,7 @@ function Acting.start(name: string, me: string, driver: string, car: string, car
     local s: Scene = { name = name, steps = steps, me = me, driver = driver, car = car, car_model = car_model, outside = outside,
         done = done, at = 1, step = "loads", time = 0, look = 0, dicts = {}, spot = nil, via = nil, theirs_at = nil, door = nil,
         been = {}, slide = nil, measured = false, told = 0, began = 0, short = false, open = nil, mine = nil, theirs = nil,
-        thing = nil, released = false, swings = false }
+        thing = nil, arm = nil, released = false, swings = false }
     now = s
     for _, step in steps do
         if not ask(s, step.you) or not ask(s, step.driver) then
@@ -276,6 +279,9 @@ local function places(s: Scene, step: Scenes.Step): (Spot?, Spot?)
     local way = if me.y > theirs.y then -1 else 1 -- the driver walks away from you
     if not has_room(s, theirs, way) and has_room(s, theirs, -way) then
         way = -way
+    end
+    if way ~= side then
+        theirs.x += side * STEP_M -- they look at the car then, and step towards it
     end
     return { x = theirs.x, y = theirs.y - way * near }, theirs
 end
@@ -398,6 +404,12 @@ local function slide(s: Scene)
     end
 end
 
+local function aim(s: Scene, at: Steer.Aim, dt: number)
+    local arm = s.arm or Steer.new()
+    s.arm = arm
+    Steer.tick(arm, s.me, if s.thing ~= nil then s.thing.made else nil, s.driver, at, dt)
+end
+
 local function measure(s: Scene)
     s.measured = true
     local x, y, z = bone_at(s.me, if s.steps[s.at].fingers then LEFT_HAND else HAND)
@@ -405,6 +417,9 @@ local function measure(s: Scene)
     if x ~= nil and y ~= nil and z ~= nil and u ~= nil and v ~= nil and w ~= nil then
         Log.info(string.format("stop: scene %s, your hand is %.2f m from their head, %.2f m higher, you stand %.2f m apart", s.name,
             math.sqrt((u - x) ^ 2 + (v - y) ^ 2), z - w, (apart(s.me, s.driver))))
+        if s.arm ~= nil and s.arm.off ~= nil then
+            Log.info(string.format("stop: scene %s, its end is %.2f m from their mouth", s.name, s.arm.off))
+        end
     end
 end
 
@@ -435,11 +450,11 @@ local function stand(s: Scene)
             Clips.face(s.driver, -dx, -dy)
         elseif s.outside and step.facing == "away" then
             Clips.face(s.driver, dx, dy)
-        elseif s.outside and step.facing == "along" then
+        elseif s.outside and step.facing == "aside" then
             local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", s.car)
             if ok and type(fx) == "number" and type(fy) == "number" then
                 local way = if fx * dx + fy * dy >= 0 then 1 else -1 -- not into you
-                Clips.face(s.driver, fx * way, fy * way)
+                Clips.face(s.driver, fy * way, -fx * way)
             end
         end
     else
@@ -458,7 +473,7 @@ end
 local function play(s: Scene)
     local step = s.steps[s.at]
     go(s, "plays")
-    s.began, s.short, s.measured, s.told = 0, false, false, 0
+    s.began, s.short, s.measured, s.told, s.arm = 0, false, false, 0, nil
     if step.you ~= nil then
         s.mine = step.you
         Clips.play(s.me, step.you.dict, step.you.clip, step.seconds, step.you.from)
@@ -522,6 +537,10 @@ function Acting.tick(me: string, dt: number)
         check_door(s, s.open)
     end
     local step = s.steps[s.at]
+    local mouth = step.mouth
+    if mouth ~= nil and s.step == "plays" and s.outside and s.time >= mouth.from and s.time < mouth.to then
+        aim(s, mouth.aim, dt)
+    end
     if s.step == "loads" then
         local all = true
         for dict in s.dicts do

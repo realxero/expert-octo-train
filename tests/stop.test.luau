@@ -1553,11 +1553,35 @@ T.test("acting: the breath test, with the tester in your hand, and the result af
     T.truthy(row("Breath test: 0.150")); let_go(); game_has(false)
 end)
 
+T.test("acting: the arm is steered until the tester is at their mouth, and only while the clip holds it out", function()
+    game_has(true); out_there("sober"); local me, them = things[ME], things[DRIVER]; me.bones, them.bones = 0.1, 0.1
+    local real, by, asked = Native.call, { 0, 0, 0 }, 0
+    local tip: { number } = {}
+    -- the hand goes where it is told, but 0.1 m next to it, and the thing is with the hand
+    Native.call = function(name, sig, ...)
+        local a = { ... }
+        if name == "PED::SET_IK_TARGET" then
+            asked += 1; T.equal(a[1], ME); T.equal(a[2], 4); T.equal(a[3], DRIVER); by = { a[5] + 0.1, a[6] - 0.1, 0 }
+            return true, nil
+        elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" and a[1] == ME then
+            return true, them.x + 0.2, them.y - 0.2, 0.4 -- where the clip has the hand
+        elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" and a[1] == THING then
+            tip = { them.x + by[1], them.y + by[2], (them.z or 0) + 0.45 }; return true, tip[1], tip[2], tip[3]
+        end
+        return real(name, sig, ...)
+    end
+    tap("Breath test"); run(3); T.equal(asked, 0); T.truthy(things[THING])
+    run(6); T.truthy(asked > 30)
+    T.near(tip[1], them.x + 0.1 + them.hx * 0.1, 0.02); T.near(tip[2], them.y - 0.3 + them.hy * 0.1, 0.02)
+    run(5); local last = asked; run(2); T.equal(asked, last); Native.call = real
+    run(8); calm(); let_go(); game_has(false)
+end)
+
 T.test("acting: next to the car both move, and they walk along the car, not into you", function()
     game_has(true); out_there("sober")
     tap("Walk and turn"); run(3); T.equal(things[ME].clip, OFFICER_ACTS); T.equal(things[DRIVER].clip, DRIVER_ACTS)
-    T.near(math.abs(things[DRIVER].hy), 1, 0.01)
-    T.truthy(things[DRIVER].hy * (things[DRIVER].y - things[ME].y) >= 0)
+    T.near(math.abs(things[DRIVER].hx), 1, 0.01) -- the clip turns them left: then they walk along the car
+    T.truthy(things[DRIVER].hx * (things[DRIVER].y - things[ME].y) >= 0) -- away from you
     run(28); calm(); T.truthy(row("Walk and turn: nothing unusual"))
     tap("one leg"); run(3); T.equal(things[DRIVER].clip, DRIVER_ACTS); run(23); calm()
     pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
@@ -1663,8 +1687,9 @@ T.test("acting: before the walking test they step out from the car, and you stan
         game_has(true); out_there("sober"); local me, them, car = things[ME], things[DRIVER], things[CAR]
         them.x, them.y = car.x + side * 1.1, car.y; me.x, me.y = car.x + side * 1.1, car.y - 1
         tap("Walk and turn"); run(3); T.equal(them.clip, DRIVER_ACTS)
-        T.near(them.x - car.x, side * 2.25, 0.01); T.near(me.x, them.x, 0.01); T.near(them.y - me.y, 2, 0.01)
-        T.near(them.hy, 1, 0.01); T.near(me.hy, 1, 0.01) -- along the car, away from you, and you look at them
+        T.near(them.x - car.x, side * (if side == 1 then 2.25 else 2.75), 0.01) -- on the left they step towards the car first
+        T.near(me.x, them.x, 0.01); T.near(them.y - me.y, 2, 0.01)
+        T.near(them.hx, 1, 0.01); T.near(me.hy, 1, 0.01) -- to their left is the way along the car, away from you, and you look at them
         run(28); calm(); pick("Back"); pick("Let the driver go"); run(6); clean()
     end
     game_has(false)
@@ -1676,7 +1701,7 @@ T.test("acting: the walking test goes the way that is free", function()
         them.x, them.y = car.x + 1.1, car.y; me.x, me.y = car.x + 1.1, car.y - 1
         anim.crowd = function(_, y) return if case[1] == 0 then true else (y - car.y) * case[1] > 0 end
         tap("Walk and turn"); run(3); T.equal(them.clip, DRIVER_ACTS)
-        T.near(them.hy, case[2], 0.01); T.near(them.y - me.y, 2 * case[2], 0.01); anim.crowd = nil
+        T.near(them.hx, case[2], 0.01); T.near(them.y - me.y, 2 * case[2], 0.01); anim.crowd = nil
         run(28); calm(); let_go()
     end
     game_has(false)

@@ -161,6 +161,7 @@
     "scripts/lib/lfr/world/player.luau",
     "scripts/lib/lfr/world/signs.luau",
     "scripts/lib/lfr/world/street.luau",
+    "scripts/lib/lfr/world/steer.luau",
     "scripts/lib/lfr/world/walking.luau"
   ]
 }

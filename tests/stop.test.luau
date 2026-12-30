@@ -1928,6 +1928,24 @@ T.test("lookup: a radio return after the stop waits for a matching plate and rec
     key(); run(4)
 end)
 
+T.test("lookup: a late plate read cannot apply another car's return after contact", function()
+    T.wait(0)
+    local done = carries({ registration = "registration.expired" })
+    plates[CAR] = "FWA 75V"
+    Lookup.run("plate", "radio"); run(0.5); done()
+    plates[CAR] = nil
+    key(); run(8)
+    walk_up(); prompt.press(); run(0.2)
+    local c, filed = CaseFile.case(), CaseFile.car().plate
+    T.truthy(CaseFile.current() ~= nil and filed ~= "FWA 75V")
+    local hex = string.gsub(CAR, ".", function(ch) return string.format("%02x", string.byte(ch)) end)
+    vise.events.emit("lfr:plate.answer", hex .. " FWA 75V"); run(0.5)
+    T.equal(CaseFile.car().plate, filed); T.equal(Lookup.plate, nil)
+    T.equal(c.ran.plate, nil); T.equal(c.reason, nil)
+    T.equal(c.proof["lfr.offense.expired_registration"], nil)
+    pick("Let the driver go"); run(5)
+end)
+
 T.test("lookup: a late return is discarded on a different car, changed plate or cancellation", function()
     for _, change in { "car", "plate", "cancel" } do
         T.wait(0)

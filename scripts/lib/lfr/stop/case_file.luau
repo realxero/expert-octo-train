@@ -102,8 +102,28 @@ function CaseFile.confirm(case: Talk.Case, id: string, reference: string?): Sche
     return p
 end
 
+-- Store retries each key separately. If a records write lagged behind the other
+-- files at shutdown, never reuse a person or contact ID they still refer to.
+local function last_stop(key: string): number?
+    local ok, value = pcall(Store.get, key)
+    if not ok then
+        return nil
+    end
+    if type(value) == "table" and value.version == 1 and Schema.integer(value.last_stop, 0, Schema.MAX_SEQUENCE - 1) then
+        return value.last_stop
+    end
+    return 0 -- no saved sequence before this version
+end
+
 function CaseFile.start()
-    local b = Records.new(Store, function() return vise.time.now() end, math.random)
+    local court, career = last_stop("lfr.court"), last_stop("lfr.career")
+    if court == nil or career == nil then
+        book, open, ahead, loading = nil, nil, nil, false
+        Log.info("records: could not read the last issued contact ID")
+        return
+    end
+    local last = math.max(court, career)
+    local b = Records.new(Store, function() return vise.time.now() end, math.random, last)
     book, open, ahead = b, nil, nil
     local status = b.status()
     loading = status == "loading"
@@ -404,17 +424,14 @@ function CaseFile.close(case: Talk.Case, completed: boolean)
     end
     local result = outcome(case)
     local p = b.getPerson(o.person)
-    local warrant = if case.booked and p ~= nil and CaseFile.warrant(p) == "active" then p.warrant else nil
+    local served = if completed and case.booked and p ~= nil and CaseFile.warrant(p) == "active" then p.warrant.reference else nil
     open = nil
-    result.warrant_arrest = warrant ~= nil
-    local ok, saved, why = pcall(b.finish, o.stop, result, completed)
+    result.warrant_arrest = served ~= nil
+    local ok, saved, why = pcall(b.finish, o.stop, result, completed, served)
     if not ok or not saved then
         Log.info("records: not closed: " .. tostring(if ok then why else saved))
         Events.emit("notice", { topic = "records", id = "records.no_close", slow = true })
         return
-    end
-    if warrant ~= nil then
-        b.setWarrant(o.person, { status = "cleared", reference = warrant.reference })
     end
     to_court({ stop = o.stop, person = o.person, name = case.person.name, citations = result.citations, charges = result.charges, proof = case.proof,
         checks = case.checks })

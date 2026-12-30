@@ -359,6 +359,33 @@ T.test("office: a rejected booking does not hide a filed ticket or cause another
     T.equal(#Office.open(), 1); T.equal(#told, 1)
 end)
 
+T.test("office: a reload after closing the contact keeps both filings and no live methods", function()
+    T.wait(0)
+    fresh()
+    local id = stop("Last button", {}, {}, "observation")
+    local c = { stop = "s-000000090", person = id, name = "Last button", profile = "sandbox",
+        citations = { { id = SPEEDING, fine = 120 } }, charges = { RECKLESS }, proof = { [SPEEDING] = { "measurement" } },
+        checks = { case = { findings = function() return {} end } } }
+    Events.emit("case.closed", c)
+    local kept = Office.keep()
+    T.equal(#kept, 1); T.equal(kept[1].checks, nil)
+    Office.stop("reload")
+    Office.restore(kept)
+    restart()
+    T.equal(#Office.open(), 2)
+    T.equal(#Office.keep(), 0)
+    for _, row in Office.open() do
+        if row.view.source == "citation" then T.equal(row.view.charges[1].score, 7) end
+    end
+    T.wait(0)
+    Office.restore(kept)
+    restart()
+    T.equal(#Office.open(), 2)
+    Office.restore({ { stop = "bad", person = id, name = "Broken" } })
+    restart()
+    T.equal(#Office.open(), 2)
+end)
+
 T.test("office: old saves load and a failed contact close sends nothing to court", function()
     T.wait(0)
     fresh()
@@ -402,6 +429,11 @@ T.test("office: the file stays small, also when the court is full", function()
     count(saved())
     T.truthy(bytes < 16000, tostring(bytes)); T.truthy(values < 1024)
     T.truthy(Store.flush())
+    T.wait(0)
+    restart()
+    T.wait(0)
+    T.equal(#Office.open(), 40)
+    T.equal(#saved().waiting, 4)
 end)
 
 T.test("pages: open cases with their evidence, verdicts with all that came of them, and the file of the person", function()

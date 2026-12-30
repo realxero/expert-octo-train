@@ -272,8 +272,9 @@ function Court.new(clock: Clock, random: Random, data: any, offenses: any): (Eng
             filed_day = now, court_day = now + delay, seed = seed, priors = input.prior_convictions,
             improper = input.improper_search, ready = false, charges = charges}
         table.insert(if wait then waiting else cases, c)
-        return {waiting = wait, case = view(model, c), filed_line = Content.line(model, "filed", seed),
-            date_line = Content.line(model, "court_date", seed)}, nil
+        local result: Filing = {waiting = #waiting > 0, case = view(model, c), filed_line = Content.line(model, "filed", seed),
+            date_line = Content.line(model, "court_date", seed)}
+        return result, nil
     end
 
     -- Move, never refile: keep the ID, evidence, fine and random seed, and start the delay on admission.

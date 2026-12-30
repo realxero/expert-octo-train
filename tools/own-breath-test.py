@@ -9,9 +9,12 @@ still needs the game's skeleton (which way each joint turns).
 """
 import math
 
-NEAR, SECONDS, HERTZ = 0.72, 12.0, 10
+NEAR, SECONDS, HERTZ = 0.78, 12.0, 10
 MOUTH_AHEAD, MOUTH_DOWN = 0.095, 0.07  # from the middle of the head: the eyes are level with it, the mouth is below them
-UPPER, FORE, GRIP = 0.29, 0.27, 0.10  # arm lengths, and from the wrist to the tester's mouthpiece
+UPPER, FORE = 0.29, 0.27  # arm lengths
+# The tester lies in the palm like a remote control: from the wrist to the mouthpiece, along it and across it.
+ALONG, ABOVE = 0.165, 0.028
+MIDDLE = 0.09  # from the mouthpiece back to the middle of the tester
 
 
 def ease(t, a, b):
@@ -23,19 +26,24 @@ def mix(a, b, p):
     return tuple(x + (y - x) * p for x, y in zip(a, b))
 
 
+def unit(a):
+    long = math.sqrt(sum(v * v for v in a))
+    return tuple(v / long for v in a)
+
+
 def arm(shoulder, hand, out):
     """The elbow for a hand at this place, hanging down and a little to the outside."""
     way = [h - s for h, s in zip(hand, shoulder)]
     far = min(math.sqrt(sum(v * v for v in way)), (UPPER + FORE) * 0.985)
-    unit = [v / max(math.sqrt(sum(v * v for v in way)), 1e-6) for v in way]
+    straight = unit(way)
     along = (UPPER ** 2 - FORE ** 2 + far ** 2) / (2 * far)
     off = math.sqrt(max(UPPER ** 2 - along ** 2, 0))
     down = [out * 0.35, 0, -1]
-    dot = sum(a * b for a, b in zip(down, unit))
-    side = [d - dot * u for d, u in zip(down, unit)]
+    dot = sum(a * b for a, b in zip(down, straight))
+    side = [d - dot * u for d, u in zip(down, straight)]
     long = math.sqrt(sum(v * v for v in side))
-    elbow = tuple(s + along * u + off * v / long for s, u, v in zip(shoulder, unit, side))
-    return elbow, tuple(s + far * u for s, u in zip(shoulder, unit))
+    elbow = tuple(s + along * u + off * v / long for s, u, v in zip(shoulder, straight, side))
+    return elbow, tuple(s + far * u for s, u in zip(shoulder, straight))
 
 
 def person(t, tall, lean, hand, sway):
@@ -64,6 +72,7 @@ def text(p):
 
 def main():
     print(f"rec: mouth {round(MOUTH_AHEAD * 1000)} {round(-MOUTH_DOWN * 1000)}")
+    print("rec: held")
     print(f"rec: take own_breath near {round(NEAR * 1000)} seconds {SECONDS} you - - them - -")
     for n in range(int(SECONDS * HERTZ) + 1):
         t = n / HERTZ
@@ -81,19 +90,21 @@ def main():
         at = mix(at, chest, ease(t, 8.4, 9.4))  # back, to read it
         at = mix(at, rest, ease(t, 11.0, 12.0))
         out = ease(t, 2.0, 3.0) - ease(t, 8.4, 9.4)
-        turn = mix((0, 0.0, 1.0), (0, 0.985, 0.17), out)  # the way from the wrist to the mouthpiece
-        long = math.sqrt(sum(v * v for v in turn))
-        wrist = tuple(a - GRIP * v / long for a, v in zip(at, turn))
+        look = ease(t, 0.4, 1.4) - ease(t, 11.0, 12.0)
+        turn = mix((0, 0.6, -0.8), (-0.25, 0.8, 0.5), look)  # the way the tester points: down at the side, tilted to read it
+        turn = unit(mix(turn, (0, 0.985, 0.17), out))  # and to the mouth
+        over = unit(tuple((0, 0, 1)[i] - turn[2] * turn[i] for i in range(3)))  # out of the palm
+        left = (over[1] * turn[2] - over[2] * turn[1], over[2] * turn[0] - over[0] * turn[2], over[0] * turn[1] - over[1] * turn[0])
+        wrist = tuple(a - ALONG * v - ABOVE * u for a, v, u in zip(at, turn, over))
         officer = person(t, 1.8, 0.05 * out, wrist, -breath)
         for who, j, y, way, heading in (("y", officer, 0, 1, 0), ("t", driver, NEAR, -1, 3142)):
             put = [text((p[0] * way, y + p[1] * way, p[2])) for p in (j[k] for k in NAMES)]
             for half in (0, 1):
                 print(f"rec: {who}{half + 1} {round(t * 1000)} -1 | 0 {round(y * 1000)} 0 {heading} | " + " ".join(put[half * 8:half * 8 + 8]))
-        real = tuple(w + GRIP * v / long for w, v in zip(officer["r_hand"], turn))
-        # the thing is drawn around its first point, 15 cm long: its middle is half of that behind the mouthpiece
-        middle = tuple(p - 0.075 * v / long for p, v in zip(real, turn))
-        tip = tuple(p + 0.1 * v / long for p, v in zip(middle, turn))
-        print(f"rec: p {round(t * 1000)} | {text(middle)} | {text(tip)} | {text((middle[0] + 0.1, middle[1], middle[2]))}")
+        real = tuple(w + ALONG * v + ABOVE * u for w, v, u in zip(officer["r_hand"], turn, over))
+        middle = tuple(p - MIDDLE * v for p, v in zip(real, turn))
+        ends = [tuple(p + 0.1 * v for p, v in zip(middle, way)) for way in (turn, left)]
+        print(f"rec: p {round(t * 1000)} | {text(middle)} | {text(ends[0])} | {text(ends[1])}")
         gap = math.dist(real, mouth)
         if 4.2 <= t <= 8.0:
             worst.append(gap)

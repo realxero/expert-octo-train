@@ -204,7 +204,8 @@ end
 
 -- Key presses run after the court tick. A just-closed stop may still be waiting for its first filing.
 function Office.keep(): { Submission }
-    return table.clone(queue)
+    -- The new script may itself reload before Runner starts the modules.
+    return table.clone(if #incoming > 0 then incoming else queue)
 end
 
 function Office.restore(rows: any)

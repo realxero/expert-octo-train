@@ -373,6 +373,27 @@ T.test("records: full retention prunes oldest unprotected record and preserves w
     T.truthy(newest.person.id~=old.person.id)
 end)
 
+T.test("records: pending cases get priority until every eligible contact has a pending case",function()
+    local f=fake(); local r=f.open()
+    local first=contact(r,"Old pending",nil)
+    local second=contact(r,"Old settled",nil)
+    local ids={[first.person.id]=true}
+    for i=3,Schema.MAX_PEOPLE do
+        local other=contact(r,"Driver "..i,nil)
+        ids[other.person.id]=true
+    end
+    r.setPending(ids)
+    local last=contact(r,"New case",nil)
+    T.truthy(r.getPerson(first.person.id))
+    T.equal(r.getPerson(second.person.id),nil)
+    ids[last.person.id]=true
+    r.setPending(ids)
+    contact(r,"Another case",nil)
+    T.equal(r.getPerson(first.person.id),nil)
+    T.truthy(r.getPerson(last.person.id))
+    T.truthy(Schema.encodedSize(f.disk[Records.KEY])<=Schema.MAX_ENCODED_BYTES)
+end)
+
 T.test("records: full protected save refuses write, clear one warrant then admit",function()
     local f=fake(); local r=f.open()
     local first

@@ -3,7 +3,7 @@
 -- what they mean for each person. Pure: text rows in and out, no game, no storage.
 --
 -- It has its own place in the file, apart from the records: those hold 16,000 bytes, and all of the mod 64 KiB. The rows here
--- stay under about 15,000 bytes: 40 cases of at most 160, their names, MAX_RESULT_BYTES of verdicts and a line for each person.
+-- include at most 40 cases plus four waiting. Trim the oldest verdicts first so everything fits, including JSON escapes.
 local Codec = require("lfr/court/codec")
 local Content = require("lfr/court/content")
 
@@ -28,14 +28,14 @@ export type Verdict = {
 -- back: the license they get back when the suspension is over
 export type Standing = { convictions: number, jail_until: number, suspended_until: number, back: string }
 export type Docket = {
-    minutes: number, next_id: number,
+    minutes: number, next_id: number, last_stop: number,
     names: { [string]: string }, -- of the open cases
     verdicts: { Verdict }, -- the newest last
     people: { [string]: Standing },
 }
 
 function Docket.empty(): Docket
-    return { minutes = 0, next_id = 1, names = {}, verdicts = {}, people = {} }
+    return { minutes = 0, next_id = 1, last_stop = 0, names = {}, verdicts = {}, people = {} }
 end
 
 local function short(id: string): string
@@ -92,39 +92,63 @@ local function decode_verdict(row: any): Verdict?
         warrant = f[7] == "1", note = f[8], charges = charges }
 end
 
--- cases: the rows of court/court. The oldest verdicts make room.
-function Docket.encode(d: Docket, cases: { string }): any
+-- Reserve room for JSON string quotes, separator and array index even if the writer uses object keys.
+local function size(s: string): number
+    local _, extra = string.gsub(s, '[\\"\t\n]', "")
+    return #s + extra + 10
+end
+
+function Docket.encode(d: Docket, cases: { string }, waiting: { string }?): any
+    local left = 16000 - 256 -- top-level field names, counters, braces and storage key
+    local people: { string } = {}
+    for id, p in d.people do
+        local row = table.concat({ id, tostring(p.convictions), tostring(p.jail_until), tostring(p.suspended_until), p.back }, "\t")
+        table.insert(people, row)
+        left -= size(row)
+    end
+    table.sort(people)
+    local held = waiting or {}
+    for _, row in cases do left -= size(row) end
+    for _, row in held do left -= size(row) end
+    local names: { [string]: string } = {}
+    for id, name in d.names do
+        local cost = size(id) + size(name)
+        -- A pathological all-escaped name may be omitted. The case and its person ID always stay.
+        if cost <= left then
+            names[id] = name
+            left -= cost
+        end
+    end
     local verdicts: { string } = {}
     local bytes = 0
     for i = #d.verdicts, math.max(1, #d.verdicts - Docket.MAX_RESULTS + 1), -1 do
         local row = encode_verdict(d.verdicts[i])
         bytes += #row
-        if bytes > Docket.MAX_RESULT_BYTES and #verdicts > 0 then
+        local cost = size(row)
+        if cost > left or bytes > Docket.MAX_RESULT_BYTES then
             break
         end
         table.insert(verdicts, 1, row)
+        left -= cost
     end
-    local people: { string } = {}
-    for id, p in d.people do
-        table.insert(people, table.concat({ id, tostring(p.convictions), tostring(p.jail_until), tostring(p.suspended_until), p.back }, "\t"))
-    end
-    table.sort(people)
-    return { version = Docket.VERSION, minutes = math.floor(d.minutes), next_id = d.next_id, cases = cases, names = table.clone(d.names),
-        verdicts = verdicts, people = people }
+    return { version = Docket.VERSION, minutes = math.floor(d.minutes), next_id = d.next_id, last_stop = d.last_stop,
+        cases = cases, waiting = held, names = names, verdicts = verdicts, people = people }
 end
 
 -- nil when the file is damaged or from a newer version: it must not be written over then. Otherwise a row that does not make sense
 -- is left out. The second value: the rows for court/court, which looks at them itself.
-function Docket.decode(raw: any): (Docket?, { any })
+function Docket.decode(raw: any): (Docket?, { any }, { any })
     if raw == nil then
-        return Docket.empty(), {}
+        return Docket.empty(), {}, {}
     elseif type(raw) ~= "table" or raw.version ~= Docket.VERSION or not Content.integer(raw.minutes, 0, MAX_MINUTES)
         or not Content.integer(raw.next_id, 1, 999999999) or type(raw.cases) ~= "table" or type(raw.names) ~= "table"
-        or type(raw.verdicts) ~= "table" or type(raw.people) ~= "table" then
-        return nil, {}
+        or type(raw.verdicts) ~= "table" or type(raw.people) ~= "table"
+        or (raw.waiting ~= nil and type(raw.waiting) ~= "table")
+        or (raw.last_stop ~= nil and not Content.integer(raw.last_stop, 0, 999999998)) then
+        return nil, {}, {}
     end
     local d = Docket.empty()
-    d.minutes, d.next_id = raw.minutes, raw.next_id
+    d.minutes, d.next_id, d.last_stop = raw.minutes, raw.next_id, raw.last_stop or 0
     for id, name in raw.names do
         if Codec.id(id, "c") and type(name) == "string" and #name <= 80 then
             d.names[id] = clean(name)
@@ -146,7 +170,7 @@ function Docket.decode(raw: any): (Docket?, { any })
             end
         end
     end
-    return d, raw.cases
+    return d, raw.cases, raw.waiting or {}
 end
 
 return Docket

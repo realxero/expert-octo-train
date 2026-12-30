@@ -196,6 +196,29 @@ T.test("cad: a name needs the license in your hand, and their file shows only af
     CaseFile.close(c, true)
 end)
 
+T.test("cad: the return and the file use the same confirmation and lose it on a different warrant", function()
+    T.wait(0)
+    fresh()
+    local c = met("Ana Test")
+    c.papers = true
+    local b, id = CaseFile.book(), CaseFile.current().person
+    b.setWarrant(id, { status = "active", reference = "A" })
+    go_to(3); key("RETURN"); run(1.5)
+    T.truthy(sees(t("cad.alert.confirmed")) and row_is(t("cad.warrant"), t("cad.active")))
+    T.equal(sees(t("cad.alert.warrant")), false)
+    for _ = 1, 10 do key("DOWN") end
+    key("RETURN")
+    T.truthy(sees(t("cad.alert.confirmed")))
+    b.setWarrant(id, { status = "active", reference = "B" }); run(0.4)
+    T.truthy(sees(t("cad.alert.warrant")) and row_is(t("cad.warrant"), t("cad.possible")))
+    key("BACK")
+    T.truthy(sees(t("cad.alert.warrant")) and row_is(t("cad.warrant"), t("cad.possible")))
+    b.setWarrant(id, { status = "cleared", reference = "B" }); run(0.4)
+    T.truthy(row_is(t("cad.warrant"), t("cad.none")))
+    T.equal(sees(t("cad.alert.warrant")) or sees(t("cad.alert.confirmed")), false)
+    CaseFile.close(c, true)
+end)
+
 T.test("cad: what you did at a stop, down to the fine, and the car they drove", function()
     fresh()
     local c = met("Ana Test")

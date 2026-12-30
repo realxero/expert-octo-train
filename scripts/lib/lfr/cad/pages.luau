@@ -39,7 +39,7 @@ local WORDS: { [string]: { string } } = {
 local ALERTS: { [string]: string } = {
     ["license.suspended"] = "cad.alert.suspended", ["license.suspended_unaware"] = "cad.alert.suspended",
     ["license.none"] = "cad.alert.no_license", ["registration.expired"] = "cad.alert.expired",
-    ["insurance.none"] = "cad.alert.uninsured", ["warrant.active"] = "cad.alert.warrant",
+    ["insurance.none"] = "cad.alert.uninsured", ["warrant.active"] = "cad.alert.confirmed",
     ["warrant.possible"] = "cad.alert.warrant", ["stolen.stolen"] = "cad.alert.stolen",
 }
 local STAGES: { [string]: string } = { offered = "cad.call.offered", en_route = "panel.call.en_route", on_scene = "panel.call.on_scene" }
@@ -175,12 +175,14 @@ local function name_page(book: Book?): View
     end
     local p = Lookup.person
     if not searching(rows, "name") and p ~= nil then
+        local file = if p.id ~= nil and book ~= nil and problem(book) == nil then book.getPerson(p.id) else nil
+        local warrant = if file ~= nil then CaseFile.warrant(file) else "unknown"
         add(rows, "head", t("cad.return", { what = p.name }))
-        alerts(rows, { "warrant." .. p.warrant, p.license })
+        alerts(rows, { "warrant." .. warrant, p.license })
         add(rows, "field", t("cad.name"), p.name)
         add(rows, "field", t("cad.age"), tostring(p.age))
         status(rows, t("cad.license"), p.license)
-        status(rows, t("cad.warrant"), "warrant." .. p.warrant)
+        status(rows, t("cad.warrant"), "warrant." .. warrant)
         local b = p.before
         if b ~= nil then
             add(rows, "field", t("cad.before.stops"), tostring(b.stops))
@@ -188,10 +190,10 @@ local function name_page(book: Book?): View
             add(rows, "field", t("cad.before.citations"), tostring(b.citations))
             add(rows, "field", t("cad.before.arrests"), tostring(b.arrests), if b.arrests > 0 then "warn" else nil)
         else
-            add(rows, "field", t("cad.before.stops"), t("cad.none"))
+            add(rows, "field", t("cad.before.stops"), t(if file ~= nil then "cad.none" else "cad.unknown"))
         end
-        if p.id ~= nil and book ~= nil and problem(book) == nil and book.getPerson(p.id) ~= nil then
-            link(rows, t("cad.open_file"), nil, "person." .. p.id)
+        if file ~= nil then
+            link(rows, t("cad.open_file"), nil, "person." .. file.id)
         end
     end
     return { title = t("cad.tab.name"), rows = rows }
@@ -330,7 +332,10 @@ local function verdict_page(id: string): View
     local rows: { Row } = {}
     for _, v in Office.verdicts() do
         if v.id == id then
-            if v.warrant then
+            local book = CaseFile.book()
+            if book ~= nil and problem(book) == nil and book.getPerson(v.person) == nil then
+                add(rows, "note", t("court.said.archived"))
+            elseif v.warrant then
                 add(rows, "alert", t("cad.court.warrant"))
             end
             add(rows, "field", t("cad.court.kind"), t(if v.source == "arrest" then "cad.court.arrest" else "cad.court.citation"))
@@ -377,10 +382,11 @@ local function person_page(book: Book, id: string): View
         add(rows, "note", t("cad.gone"))
         return { title = t("cad.tab.history"), rows = rows }
     end
-    alerts(rows, { "warrant." .. p.warrant.status, p.license })
+    local warrant = CaseFile.warrant(p)
+    alerts(rows, { "warrant." .. warrant, p.license })
     add(rows, "field", t("cad.age"), tostring(p.age))
     status(rows, t("cad.license"), p.license)
-    status(rows, t("cad.warrant"), "warrant." .. p.warrant.status)
+    status(rows, t("cad.warrant"), "warrant." .. warrant)
     add(rows, "field", t("cad.convictions"), tostring(Office.convictions(id)))
     if Office.in_jail(id) then
         add(rows, "field", t("cad.in_jail"), t("cad.yes"), "warn")

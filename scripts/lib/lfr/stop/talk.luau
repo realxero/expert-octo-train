@@ -38,7 +38,7 @@ export type Case = {
     cited: { { id: string, fine: number } },
     charges: { string }, -- the offenses they were booked for
     proof: { [string]: { string } }, -- how you know of an offense, for the court: "observation", "record", "measurement"
-    wanted: boolean, -- a check showed a warrant
+    check_warrant: (() -> boolean)?, -- still confirmed for this person and stop
     booked: boolean,
     said: number, -- how often you spoke, and how often of these in the friendly tone
     friendly: number,
@@ -68,7 +68,7 @@ local at = 1 -- the row to stand on
 
 function Talk.new_case(person: Types.Person, seen: { string }): Case
     return { person = person, reason = seen[1], chosen = nil, found = table.clone(seen), met = false, papers = false, warned = false,
-        warned_for = nil, cited = {}, charges = {}, proof = {}, wanted = false, booked = false, said = 0, friendly = 0, again = nil, before = nil, on_meet = nil, on_act = nil,
+        warned_for = nil, cited = {}, charges = {}, proof = {}, check_warrant = nil, booked = false, said = 0, friendly = 0, again = nil, before = nil, on_meet = nil, on_act = nil,
         on_arrest = nil, checks = nil, out = false, on_out = nil, ran = {}, resume = nil, play = nil, acting = false,
         can_calm = nil, on_calm = nil }
 end
@@ -180,8 +180,16 @@ local function choose(c: Case, id: string)
     Log.info("stop: the reason is " .. id)
 end
 
+-- The records keep only so many things for one stop.
+local function room(c: Case): number
+    return Schema.MAX_ACTIONS - #c.cited - (if c.warned_for ~= nil then 1 else 0)
+end
+
 local function citable(c: Case): { Types.Offense }
-    local list = {}
+    local list: { Types.Offense } = {}
+    if room(c) <= 0 then
+        return list
+    end
     for _, id in c.found do
         local offense = Person.offense(id)
         if offense ~= nil and offense.citation and not is_cited(c, id) and #list < MAX_ROWS - 1 then
@@ -189,11 +197,6 @@ local function citable(c: Case): { Types.Offense }
         end
     end
     return list
-end
-
--- The records keep only so many things for one stop.
-local function room(c: Case): number
-    return Schema.MAX_ACTIONS - #c.cited - (if c.warned_for ~= nil then 1 else 0)
 end
 
 -- What you can arrest them for.
@@ -253,7 +256,15 @@ function Talk.search_prisoner(c: Case, charges: { string })
     end)
 end
 
+function Talk.wanted(c: Case): boolean
+    return c.check_warrant ~= nil and c.check_warrant()
+end
+
 local function arrest(c: Case, offenses: { Types.Offense })
+    if #offenses == 0 and not Talk.wanted(c) then -- the warrant row may already be on screen
+        page, at = "main", 1
+        return
+    end
     local ids = {}
     for _, offense in offenses do
         table.insert(ids, offense.id)
@@ -302,8 +313,7 @@ function Talk.checked(c: Case, what: string, says: { string })
     c.ran[what] = true
     local new = false
     for _, s in says do
-        if s == "warrant.active" and not c.wanted then
-            c.wanted, new = true, true
+        if s == "warrant.active" and Talk.wanted(c) and not State.now.custody.on then
             notice("talk.can_arrest", { offense = t("talk.warrant") })
         end
         local id = if s == "license.not_carried" or s == "insurance.no_proof" then nil else Person.proves(s) -- on file it is in order
@@ -324,7 +334,7 @@ function Talk.checked(c: Case, what: string, says: { string })
             end
         end
     end
-    if new and case == c and open then -- the list on the screen still has the old rows
+    if (new or what == "name") and case == c and open then -- refresh even when a warrant was cleared
         open = false
         GameUI.close_menu()
         wait = AGAIN_S
@@ -332,6 +342,9 @@ function Talk.checked(c: Case, what: string, says: { string })
 end
 
 local function cite(c: Case, offense: Types.Offense)
+    if room(c) <= 0 or is_cited(c, offense.id) then
+        return
+    end
     local fine = Person.fine(offense, math.random)
     table.insert(c.cited, { id = offense.id, fine = fine })
     Log.info(string.format("stop: citation %s, %d", offense.id, fine))
@@ -351,7 +364,10 @@ local function main_rows(c: Case): { Row }
         { text = t("talk.row.question"), enabled = true, act = function(x: Case) say(x, "questioning") end },
         { text = if reason ~= nil then t("talk.row.reason", { offense = reason.name }) else t("talk.row.reason.none"), enabled = true,
             act = function() page, at = "reason", 1 end },
-        { text = t("talk.row.warning"), enabled = not c.warned, act = function(x: Case)
+        { text = t("talk.row.warning"), enabled = not c.warned and room(c) > 0, act = function(x: Case)
+            if x.warned or room(x) <= 0 then
+                return
+            end
             local about = Person.offense(x.found[1] or "")
             x.warned = true
             x.warned_for = if about ~= nil and about.warning then about.id else nil
@@ -362,7 +378,7 @@ local function main_rows(c: Case): { Row }
         end },
         { text = t("talk.row.citation"), enabled = #citable(c) > 0, act = function() page, at = "citation", 1 end },
         { text = t("talk.row.checks"), enabled = c.checks ~= nil, act = function() page, at = "checks", 1 end },
-        { text = t("talk.row.arrest"), enabled = c.on_arrest ~= nil and (c.wanted or #chargeable(c) > 0),
+        { text = t("talk.row.arrest"), enabled = c.on_arrest ~= nil and (Talk.wanted(c) or #chargeable(c) > 0),
             act = function() page, at = "arrest", 1 end },
         { text = t("talk.row.radio"), enabled = true, act = function() page, at = "radio", 1 end },
         { text = t(TONE_ROWS[tone]), enabled = true, act = function() tone = tone % #TONES + 1 end },
@@ -397,7 +413,7 @@ end
 local function arrest_rows(c: Case): { Row }
     local rows: { Row } = {}
     local list = chargeable(c)
-    if c.wanted then -- it is served whatever you book them for
+    if Talk.wanted(c) then -- it is served whatever you book them for
         table.insert(rows, { text = t("talk.warrant"), enabled = true, act = function(x: Case) arrest(x, {}) end })
     end
     if #list > 1 then
@@ -480,7 +496,9 @@ local function show(c: Case): boolean
         local row = rows[i]
         if case == c and row ~= nil then
             wait, at = AGAIN_S, i
-            row.act(c)
+            if row.enabled then
+                row.act(c)
+            end
         end
     end
     local function back()

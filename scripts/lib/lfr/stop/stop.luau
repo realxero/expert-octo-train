@@ -306,11 +306,6 @@ local function begin(me: string)
         who.checks = Checks.new(who.person.personality)
     end
     case.checks = who.checks
-    local returned = who.returned
-    if returned ~= nil and returned.car == taken.car then -- you ran the plate before
-        Talk.checked(case, "plate", { returned.registration, returned.insurance })
-        case.reason = case.reason or case.found[1]
-    end
     now = { taken = taken, case = case, parked = false, marker = nil, prompt = Prompt.new(), outside = nil, custody = nil, sure = 0,
         check = CHECK_S, mark = 0, away = 0, armed = false, calm = 0, aimed = 0, hinted = false, seeks = false, at_gun = false,
         chase = Chase.new(taken, who.person, who.checks), runs = nil, resists = false, approached = false, out_again = false, hands = false }
@@ -448,7 +443,7 @@ end
 
 local function booked(s: Current, c: Custody.Custody)
     s.case.charges, s.case.booked = c.charges, true
-    finish("arrest.booked", { name = c.name, charges = names_of(c.charges, s.case.wanted) }, nil, true)
+    finish("arrest.booked", { name = c.name, charges = names_of(c.charges, Talk.wanted(s.case)) }, nil, true)
     Events.emit("stop.booked", { charges = c.charges })
 end
 
@@ -456,6 +451,11 @@ local function hold_prisoner(s: Current, c: Custody.Custody, me: string, dt: num
     s.sure = math.max(0, s.sure - dt)
     if Acting.is_on() then -- you search them
         Prompt.drop(c.prompt)
+        return
+    end
+    -- Recheck a warrant-only arrest before Custody can hand the driver over at the station.
+    if #c.charges == 0 and (c.step == "booking" or s.check == CHECK_S) and not Talk.wanted(s.case) and not Custody.moving(c) then
+        finish("arrest.warrant_changed")
         return
     end
     local result = Custody.tick(c, me, distance(me, s.taken.driver) or math.huge, dt)
@@ -595,7 +595,7 @@ local function captured(s: Current, ch: Chase.Chase, how: string)
     end
     s.hands = how == "surrendered" and (c == nil or not c.cuffed)
     s.mark = 0
-    tell(if how == "caught" then "chase.held" else "chase.caught", { name = who_is(s), charges = names_of(charges, s.case.wanted) })
+    tell(if how == "caught" then "chase.held" else "chase.caught", { name = who_is(s), charges = names_of(charges, Talk.wanted(s.case)) })
 end
 
 -- What the driver just did, see Chase.tick.

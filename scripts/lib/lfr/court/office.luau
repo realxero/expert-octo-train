@@ -62,7 +62,7 @@ local function save()
     local e = engine
     if e ~= nil then
         saved_at = docket.minutes
-        Store.set(SAVED, Docket.encode(docket, e.save()))
+        Store.set(SAVED, Docket.encode(docket, e.save(), e.save(true)))
     end
 end
 
@@ -106,6 +106,24 @@ local function close_down(why: string)
     Log.info("court: closed, " .. why)
 end
 
+-- This index is derived, never another save key. Rebuild it from both active and waiting cases.
+local function retain(e: Court.Engine)
+    local book = CaseFile.book()
+    local keep: { [string]: boolean } = {}
+    local pending = e.pending()
+    for _, person in pending do
+        keep[person] = true
+    end
+    if book ~= nil then
+        book.setPending(keep)
+    end
+    for id in docket.names do
+        if pending[id] == nil then
+            docket.names[id] = nil
+        end
+    end
+end
+
 -- In two ticks: the rules, then the file.
 local function begin()
     local new = made
@@ -117,27 +135,19 @@ local function begin()
         end
         return
     end
-    local d, rows = Docket.decode(Store.get(SAVED))
+    local d, rows, held = Docket.decode(Store.get(SAVED))
     if d == nil then
         close_down("the saved file is damaged or from a newer version")
         return
     end
     engine, docket, status, saved_at = new, d, "ready", d.minutes
-    local report, why = new.restore(rows)
+    local report, why = new.restore(rows, held)
     if report == nil then
         Log.info("court: the cases could not be read: " .. tostring(why))
     elseif #report.rejected > 0 then
         Log.info(string.format("court: %d cases could not be read", #report.rejected))
     end
-    for id in table.clone(d.names) do -- a case that was lost needs no name
-        local there = false
-        for _, view in new.list() do
-            there = there or view.id == id
-        end
-        if not there then
-            d.names[id] = nil
-        end
-    end
+    retain(new)
     Log.info(string.format("court: day %d, %d cases, %d verdicts", today(), #new.list(), #d.verdicts))
 end
 
@@ -175,25 +185,49 @@ local function evidence(c: CaseFile.Closed, id: string): { Court.Finding }
     return out
 end
 
-local function file_one(e: Court.Engine, c: CaseFile.Closed, source: string, charges: { Court.ChargeInput }): number?
+local function file_one(e: Court.Engine, c: CaseFile.Closed, source: string, charges: { Court.ChargeInput }): Court.Filing?
     if #charges == 0 then
         return nil
     end
     local id = string.format("c-%09d", docket.next_id)
     local filed, why = e.file({ id = id, person_id = c.person, source = source, charges = charges, improper_search = false,
-        prior_convictions = Office.convictions(c.person) })
+        prior_convictions = Office.convictions(c.person) }, true)
     if filed == nil then
-        Log.info("court: not filed: " .. tostring(why))
+        Log.info("court: " .. source .. " for " .. c.person .. " not filed: " .. tostring(why))
         return nil
     end
     docket.next_id += 1
     docket.names[id] = c.name
-    Log.info(string.format("court: %s filed, %s of %s, %d charges, day %d", id, source, c.person, #charges, filed.case.court_day))
-    return filed.case.court_day - today()
+    Log.info(string.format("court: %s %s, %s of %s, %d charges", id, if filed.waiting then "waiting" else "filed", source, c.person, #charges))
+    return filed
 end
 
--- Citations and an arrest are two cases.
+local function part(f: Court.Filing?): string
+    if f == nil then
+        return t("court.part.refused")
+    elseif f.waiting then
+        return t("court.part.waiting")
+    end
+    return t("court.part.filed", { days = f.case.court_day - today() })
+end
+
+local function failed(name: string)
+    Events.emit("notice", { topic = "court", id = "court.not_filed", values = { name = name }, slow = true })
+end
+
+local function scheduled(name: string, case: Court.View)
+    local days = case.court_day - today()
+    Events.emit("notice", { topic = "court", id = if days == 1 then "court.filed.one" else "court.filed", values = { name = name, days = days },
+        slow = true })
+end
+
+-- Contacts close in sequence. Persist the last submitted stop alongside both case IDs so a replay cannot file either again.
 local function file(e: Court.Engine, c: CaseFile.Closed)
+    local seq = Schema.sequence(c.stop, "s")
+    if seq ~= nil and seq <= docket.last_stop then
+        Log.info("court: ignored replay of " .. c.stop)
+        return
+    end
     local tickets: { Court.ChargeInput }, booked: { Court.ChargeInput } = {}, {}
     for _, x in c.citations do
         table.insert(tickets, { id = x.id, evidence = evidence(c, x.id), fine = x.fine })
@@ -202,14 +236,21 @@ local function file(e: Court.Engine, c: CaseFile.Closed)
         table.insert(booked, { id = id, evidence = evidence(c, id) })
     end
     local a, b = file_one(e, c, "citation", tickets), file_one(e, c, "arrest", booked)
-    local days = if a ~= nil and b ~= nil then math.min(a, b) else a or b
-    if days == nil then
-        Events.emit("notice", { topic = "court", id = "court.not_filed", values = { name = c.name } })
-        return
+    if a ~= nil or b ~= nil then
+        docket.last_stop = seq or docket.last_stop
+        retain(e)
+        save()
     end
-    save()
-    Events.emit("notice", { topic = "court", id = if days == 1 then "court.filed.one" else "court.filed", values = { name = c.name, days = days },
-        slow = true })
+    local one = a or b
+    if #tickets > 0 and #booked > 0 then
+        Events.emit("notice", { topic = "court", id = "court.parts", values = { name = c.name, ticket = part(a), booking = part(b) }, slow = true })
+    elseif one == nil then
+        failed(c.name)
+    elseif one.waiting then
+        Events.emit("notice", { topic = "court", id = "court.waiting", values = { name = c.name }, slow = true })
+    else
+        scheduled(c.name, one.case)
+    end
 end
 
 local function won(v: Docket.Verdict): number
@@ -225,7 +266,7 @@ local SAID: { [string]: string } = {
     not_guilty = "court.said.not_guilty", dismissed = "court.said.dismissed",
 }
 
-local function tell(v: Docket.Verdict)
+local function tell(v: Docket.Verdict, archived: boolean)
     local fine, jail, suspension = 0, 0, 0
     for _, c in v.charges do
         fine += c.fine
@@ -235,12 +276,14 @@ local function tell(v: Docket.Verdict)
     if fine > 0 then
         table.insert(parts, t("court.said.fine", { fine = fine }))
     end
-    if v.warrant then
+    if archived then
+        table.insert(parts, t("court.said.archived"))
+    elseif v.warrant then
         table.insert(parts, t("court.said.warrant"))
     elseif jail > 0 then
         table.insert(parts, t("court.said.jail", { days = jail }))
     end
-    if suspension > 0 then
+    if not archived and suspension > 0 then
         table.insert(parts, t("court.said.suspended", { days = suspension }))
     end
     Events.emit("notice", { topic = "court." .. v.id, id = "court.verdict", values = { name = v.name, result = table.concat(parts, " ") }, slow = true })
@@ -285,10 +328,11 @@ local function hear(e: Court.Engine, book: CaseFile.Book): boolean
         end
     end
     e.ack(r.id)
+    retain(e)
     save()
     behind = true
     Log.info(string.format("court: %s decided, %d of %d charges%s", r.id, won(v), #v.charges, if v.warrant then ", warrant" else ""))
-    tell(v)
+    tell(v, person == nil)
     return true
 end
 
@@ -353,6 +397,10 @@ function Office.start()
     clock_at, behind, check, pause = nil, true, 0, 0
     table.clear(queue)
     Events.on("case.closed", function(c: any)
+        if status == "unreadable" or #queue >= 4 then
+            failed(c.name)
+            return
+        end
         table.insert(queue, c)
     end)
 end
@@ -361,6 +409,14 @@ function Office.tick(dt: number)
     pause = math.max(0, pause - dt)
     check += dt
     local e = engine
+    if e ~= nil then
+        local admitted = e.promote()
+        if admitted ~= nil then
+            save()
+            scheduled(docket.names[admitted.id] or t("cad.unknown"), admitted)
+            return
+        end
+    end
     if e ~= nil and #queue > 0 then
         file(e, table.remove(queue, 1) :: CaseFile.Closed)
         return
@@ -371,6 +427,7 @@ function Office.tick(dt: number)
     check = 0
     local book = CaseFile.book()
     if status == "unreadable" then
+        for _, c in queue do failed(c.name) end
         table.clear(queue)
         return
     elseif e == nil then
@@ -403,9 +460,11 @@ function Office.stop(_reason: string)
         for _, c in queue do -- the game may close right after a stop
             file(e, c)
         end
-        table.clear(queue)
         save()
+    else
+        for _, c in queue do failed(c.name) end
     end
+    table.clear(queue)
 end
 
 return Office :: typeof(Office) & Types.Module

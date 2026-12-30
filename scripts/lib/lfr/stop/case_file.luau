@@ -28,7 +28,6 @@ export type Known = {
     record: string?,
     car: string?, car_model: string?, -- the record of the car they were in, and its model
     checks: Checks.Checks?, -- what they carry stays the same when you stop them twice
-    returned: { car: string, registration: string, insurance: string }?, -- what came back when you ran the plate of that car
 }
 
 export type Book = typeof(Records.new(Store, vise.time.now, math.random))
@@ -38,10 +37,10 @@ type Ahead = { case: Talk.Case, known: Known, model: string, car: string, parked
 export type Car = { id: string?, plate: string, owner_name: string?, registration: string, insurance: string, stolen: string }
 -- What goes to court. proof: how you know of each offense, as court/court names it. checks: with what the tests and searches found
 export type Closed = {
-    person: string, name: string, citations: { { id: string, fine: number } }, charges: { string },
+    stop: string, person: string, name: string, citations: { { id: string, fine: number } }, charges: { string },
     proof: { [string]: { string } }, checks: Checks.Checks?,
 }
-type Open = { stop: string, case: Talk.Case, person: string, car: string? }
+type Open = { stop: string, case: Talk.Case, person: string, car: string?, confirmed: string? }
 
 local book: Book? = nil
 local loading = false
@@ -66,6 +65,41 @@ function CaseFile.case(): (Talk.Case?, Known?)
         return nil, nil
     end
     return a.case, a.known
+end
+
+function CaseFile.matches(known: Known, car: string, model: string): boolean
+    local a = ahead
+    return a ~= nil and a.known == known and a.car == car and a.model == model
+end
+
+-- A stored flag alone is a possible match. Only the same stop, person and warrant can still be confirmed.
+function CaseFile.warrant(p: Schema.Person): string
+    local o, w = open, p.warrant
+    if w.status ~= "active" then
+        return w.status
+    end
+    if o ~= nil and o.person == p.id and o.confirmed ~= nil and o.confirmed == w.reference
+        and o.case.person.name == p.name and o.case.person.age == p.age then
+        return "active"
+    end
+    return "possible"
+end
+
+-- Check the file again when dispatch answers. A different warrant needs its own check.
+function CaseFile.confirm(case: Talk.Case, id: string, reference: string?): Schema.Person?
+    local o, b = open, book
+    if o == nil or o.case ~= case or o.person ~= id or b == nil then
+        return nil
+    end
+    o.confirmed = nil
+    local p = b.getPerson(id)
+    if p == nil or p.id ~= id or p.name ~= case.person.name or p.age ~= case.person.age then
+        return nil
+    end
+    if reference ~= nil and p.warrant.status == "active" and p.warrant.reference == reference and b.setWarrant(id, p.warrant) then
+        o.confirmed = reference
+    end
+    return p
 end
 
 function CaseFile.start()
@@ -260,10 +294,19 @@ function CaseFile.meet(case: Talk.Case, known: Known, car_model: string, plate: 
     local ok, met, why = pcall(begin, b, known, car_model, plate)
     if not ok or met == nil then
         Log.info("records: this stop is not recorded: " .. tostring(if ok then why else met))
+        Events.emit("notice", { topic = "records", id = "records.no_stop", slow = true })
         return
     end
     local e = met :: Records.Encounter
     open = { stop = e.stop_id, case = case, person = e.person.id, car = if e.vehicle ~= nil then e.vehicle.id else nil }
+    case.check_warrant = function()
+        local o = open
+        if o == nil or o.case ~= case or o.confirmed == nil then
+            return false
+        end
+        local p = b.getPerson(o.person)
+        return p ~= nil and CaseFile.warrant(p) == "active"
+    end
     known.record = e.person.id
     if e.vehicle ~= nil then
         known.car, known.car_model = e.vehicle.id, car_model
@@ -306,10 +349,11 @@ function CaseFile.open_contact(p: Types.Person): Contact?
     return { person = e.person.id, stop = e.stop_id }
 end
 
-function CaseFile.close_contact(c: Contact, citations: { { id: string, fine: number } }, completed: boolean)
+-- A matching finish is terminal even on refusal. Never submit the same contact a second time.
+function CaseFile.close_contact(c: Contact, citations: { { id: string, fine: number } }, completed: boolean): boolean
     local b = book
     if b == nil then
-        return
+        return false
     end
     local o = Schema.emptyOutcome()
     for _, x in citations do
@@ -318,16 +362,18 @@ function CaseFile.close_contact(c: Contact, citations: { { id: string, fine: num
     local ok, saved, why = pcall(b.finish, c.stop, o, completed)
     if not ok or not saved then
         Log.info("records: contact not closed: " .. tostring(if ok then why else saved))
-        return
+        return false
     end
     local p = b.getPerson(c.person)
     local proof: { [string]: { string } } = {}
     for _, x in citations do
         proof[x.id] = { "witness", "admission" } -- in every scene with an offense both of them say so
     end
-    if p ~= nil then
-        to_court({ person = p.id, name = p.name, citations = citations, charges = {}, proof = proof, checks = nil })
+    if p == nil then
+        return false
     end
+    to_court({ stop = c.stop, person = p.id, name = p.name, citations = citations, charges = {}, proof = proof, checks = nil })
+    return true
 end
 
 -- A warning or a citation was given.
@@ -339,6 +385,7 @@ function CaseFile.acted(case: Talk.Case)
     local ok, saved, why = pcall(b.checkpoint, o.stop, outcome(case))
     if not ok or not saved then
         Log.info("records: not written: " .. tostring(if ok then why else saved))
+        Events.emit("notice", { topic = "records", id = "records.no_update", slow = true })
     end
 end
 
@@ -355,22 +402,21 @@ function CaseFile.close(case: Talk.Case, completed: boolean)
         b.discardCandidate() -- you never talked: the next stop may draw again
         return
     end
-    open = nil
     local result = outcome(case)
     local p = b.getPerson(o.person)
-    local warrant = if case.booked and p ~= nil and p.warrant.status == "active" then p.warrant else nil
-    if warrant ~= nil then
-        result.warrant_arrest = b.setWarrant(o.person, warrant) -- the records want it confirmed during this stop
-    end
+    local warrant = if case.booked and p ~= nil and CaseFile.warrant(p) == "active" then p.warrant else nil
+    open = nil
+    result.warrant_arrest = warrant ~= nil
     local ok, saved, why = pcall(b.finish, o.stop, result, completed)
     if not ok or not saved then
         Log.info("records: not closed: " .. tostring(if ok then why else saved))
+        Events.emit("notice", { topic = "records", id = "records.no_close", slow = true })
         return
     end
     if warrant ~= nil then
         b.setWarrant(o.person, { status = "cleared", reference = warrant.reference })
     end
-    to_court({ person = o.person, name = case.person.name, citations = result.citations, charges = result.charges, proof = case.proof,
+    to_court({ stop = o.stop, person = o.person, name = case.person.name, citations = result.citations, charges = result.charges, proof = case.proof,
         checks = case.checks })
 end
 

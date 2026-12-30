@@ -15,7 +15,7 @@ Dispatch.AVAILABLE_GRACE=10
 local RETRY_GAP=15
 local WEIGHT: {[string]: number}={low=1,medium=3,high=5}
 local CANCEL: {[string]: boolean}={player_cancelled=true,scene_unavailable=true,entity_lost=true,
-    off_duty=true,death=true,reload=true,unload=true,unavailable=true,clock_reset=true}
+    off_duty=true,death=true,reload=true,unload=true,unavailable=true,clock_reset=true,record_refused=true}
 
 export type Context={on_duty: boolean,available: boolean,location_types: {[string]: boolean}}
 export type Clock=()->number
@@ -26,6 +26,8 @@ export type LaterEncounter={slot_id: string,person_id: string,trigger: string,re
 export type Event={kind: string,token: number,callout_id: string,state: string,previous: string?,
     reason: string?,radio_situation: string?,definition: Content.Callout?,outcome_id: string?,
     record_updates: {RecordUpdate}?,later_encounter: LaterEncounter?,save_error: string?}
+
+type Resolution={active: Active,outcome: Content.Outcome,updates: {RecordUpdate},follow: LaterEncounter?}
 
 local function context(v: any): boolean
     if type(v)~="table" or type(v.on_duty)~="boolean" or type(v.available)~="boolean" or type(v.location_types)~="table" then return false end
@@ -303,7 +305,7 @@ function Dispatch.new(store: History.Store,clock: Clock,random: Radio.Random,inp
 
     -- Explicit outcome chosen by the host from actual player action and
     -- independently established evidence. No RNG and no records writes.
-    function API.resolve(id: number,outcomeId: string): (Event?,string?)
+    local function plan(id: number,outcomeId: string): (Resolution?,string?)
         local a,err=requireActive(id)
         if not a then return nil,err end
         if a.state~="on_scene" then return nil,"invalid_transition" end
@@ -325,7 +327,21 @@ function Dispatch.new(store: History.Store,clock: Clock,random: Radio.Random,inp
             if not pid then return nil,"unbound_person:"..f.person_id end
             follow={slot_id=f.person_id,person_id=pid,trigger=f.trigger,require_same_persistent_person=true}
         end
-        return close(a,"resolved",nil,chosen,updates,follow),nil
+        return {active=a,outcome=chosen,updates=updates,follow=follow},nil
+    end
+
+    -- Validate bindings and return detached updates before the host closes a
+    -- contact. A refused contact must not leave a resolved citation in history.
+    function API.planResolution(id: number,outcomeId: string): ({RecordUpdate}?,string?)
+        local result,err=plan(id,outcomeId)
+        if not result then return nil,err end
+        return result.updates,nil
+    end
+
+    function API.resolve(id: number,outcomeId: string): (Event?,string?)
+        local result,err=plan(id,outcomeId)
+        if not result then return nil,err end
+        return close(result.active,"resolved",nil,result.outcome,result.updates,result.follow),nil
     end
 
     function API.cancel(id: number,reason: string): (Event?,string?)

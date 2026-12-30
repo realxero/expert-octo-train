@@ -111,7 +111,7 @@ local function unit(): string
     return t("call.unit", { agency = if agency ~= nil then agency.short else "LFR" })
 end
 
--- Use the duty topic so signing off or checking in replaces any waiting instructions.
+-- Keep the duty announcement. Checking in replaces only the waiting dispatch instructions.
 local function brief(station: boolean)
     if first_shift and duty.on and dispatch ~= nil and Settings.get("callouts") then
         if first_shift == "new" then
@@ -120,7 +120,7 @@ local function brief(station: boolean)
             Store.set(AUTO, "pending")
         end
         local id = if station and Settings.get("patrol_car") then "call.first_station" else "call.first_shift"
-        Events.emit("notice", { topic = "duty", id = id, values = { unit = unit(), menu = key("menu") }, slow = true })
+        Events.emit("notice", { topic = "call.availability", id = id, values = { unit = unit(), menu = key("menu") }, slow = true })
     end
 end
 
@@ -132,7 +132,7 @@ local function check_in(on: any)
         first_shift, shared.automatic = nil, on
         Store.set(AUTO, on)
     end
-    Events.emit("notice", { topic = "duty", id = if on then "call.available" else "call.paused" })
+    Events.emit("notice", { topic = "call.availability", id = if on then "call.available" else "call.paused" })
 end
 
 local function radio(d: typeof(assert(dispatch)), situation: string, place: string)

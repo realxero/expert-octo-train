@@ -59,6 +59,7 @@ T.test("dispatch: first shift shows real bindings and waits for an explicit chec
     duty(true, false)
     local note = notices[1]
     T.equal(note.id, "call.first_shift")
+    T.equal(note.topic, "call.availability")
     T.equal(note.values.unit, Text.t("call.unit", { agency = "VCPD" }))
     T.equal(note.values.menu, Keybinds.label("menu", false))
     T.truthy(string.find(Text.t(note.id, note.values), "Alt + L", 1, true))

@@ -259,6 +259,36 @@ T.test("a surrender without observed flight resumes the stop without inventing r
     T.equal(stages[#stages], "parked"); T.truthy(not has("arrest.begin"))
     near(DRIVER); run(1); T.equal(prompt.text, "TALK")
     key(); run(8); T.equal(#bookings, 0); clean()
+    T.equal(things[CAR].halt, nil); T.truthy(things[CAR].v > 2)
+end)
+
+T.test("release retries a refused halt cancellation only on the car it stopped", function()
+    T.wait(0)
+    local cancel = "VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT"
+    world()
+    local t = Driving.claim(CAR, DRIVER, "stop")
+    Driving.halt(t); things[CAR].v = 0
+    refuse[cancel] = true
+    Driving.release(t)
+    T.truthy(things[CAR].halt)
+    refuse[cancel] = nil
+    run(7)
+    T.equal(things[CAR].halt, nil); T.truthy(things[CAR].v > 2)
+    T.equal(things[CAR].mission, false)
+
+    world()
+    t = Driving.claim(CAR, DRIVER, "stop")
+    Driving.halt(t)
+    things[CAR].model = "0xF"
+    Driving.release(t, true)
+    T.equal(table.find(calls, cancel), nil)
+
+    world()
+    t = Driving.claim(CAR, DRIVER, "stop")
+    refuse["VEHICLE::BRING_VEHICLE_TO_HALT"] = true
+    Driving.halt(t)
+    Driving.release(t, true)
+    T.equal(table.find(calls, cancel), nil)
 end)
 
 T.test("a failed sight check keeps a nearby foot pursuit playable without adding an offense", function()

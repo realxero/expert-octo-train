@@ -651,7 +651,7 @@ T.test("calls: manual and automatic gas station offers have a playable scene eve
     end
     local place = offer("gas_station")
     T.truthy(playable[now.call.title])
-    -- After declining, even the lone playable ID is recent. An unfinished one must never beat it.
+    -- Even when all playable IDs are recent, an unfinished one must never beat them.
     for _ = 1, 4 do
         Events.emit("key.decline")
         clean()

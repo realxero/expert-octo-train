@@ -24,12 +24,16 @@ local gap = 0.0
 local warned = false
 
 -- A new message replaces a waiting one on the same topic, so quick on-off-on does not queue up old news.
-local function show(topic: string, title: string, body: string, gap_s: number?)
+local function discard(topic: string)
     for i = #waiting, 1, -1 do
         if waiting[i].topic == topic then
             table.remove(waiting, i)
         end
     end
+end
+
+local function show(topic: string, title: string, body: string, gap_s: number?)
+    discard(topic)
     if #waiting >= MAX_WAITING then
         table.remove(waiting, 1)
     end
@@ -39,12 +43,16 @@ end
 function Notices.start()
     Events.on("duty.changed", function(e: any)
         if not e.on then
+            discard("call.availability")
             show("duty", t("duty.off.title"), t("duty.off.body"))
         elseif e.agency ~= nil then
             show("duty", t("duty.on.title"), t("duty.on.body", { agency = e.agency.name }))
         else
             show("duty", t("duty.on.title"), t("duty.on.body_no_agency"))
         end
+    end)
+    Events.on("setting.changed", function(e: any)
+        if e.id == "callouts" and not e.value then discard("call.availability") end
     end)
     Events.on("duty.refused", function(why: any)
         show("duty", t("duty.refused.title"), t(why))

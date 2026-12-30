@@ -413,6 +413,8 @@ T.test("office: a reload after closing the contact keeps both filings and no liv
     T.equal(#kept, 1); T.equal(kept[1].checks, nil)
     Office.stop("reload")
     Office.restore(kept)
+    T.equal(#Office.keep(), 1)
+    Office.restore(Office.keep()) -- another reload before the first tick
     restart()
     T.equal(#Office.open(), 2)
     T.equal(#Office.keep(), 0)

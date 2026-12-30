@@ -68,6 +68,7 @@ T.test("all entry kinds and outcome names count; duplicate and invalid entries a
         T.equal(ok, true); T.equal(status, "duplicate")
     end
     local initial = e.save()
+    T.wait(0)
     for _, row in ipairs({
         {id = 17, kind = "other"}, stop(17, "ticket", true), stop(17, "citation", true, false, 0),
         stop(17, "warning", true, false, 1), stop(17, "warning", "yes"), chase(17, "unknown"),
@@ -79,6 +80,7 @@ T.test("all entry kinds and outcome names count; duplicate and invalid entries a
         if row.kind == "call" and row.fits == true then row.callout_id = "bad|id" end
         T.equal(e.note(row), false)
         T.truthy(same(initial, e.save()))
+        T.wait(0)
     end
     clock.now = 110
     local r = assert(e.finish())
@@ -100,9 +102,14 @@ T.test("late verdicts queue off duty, case dedup survives restore, and bounded w
     assert(e.start("vcpd")); assert(e.note(arrest(1, "booked"))); assert(e.finish())
     assert(e.note(verdict(2, 100, {"guilty"})))
     local a = engine(clock)
-    T.equal(assert(a.restore(e.save())).accepted, 3)
+    local saved = e.save()
+    T.wait(0)
+    T.equal(assert(a.restore(saved)).accepted, 3)
+    T.wait(0)
     local ok, status = a.note(verdict(3, 100, {"guilty"}))
     T.equal(ok, true); T.equal(status, "duplicate_case")
+    ok, status = a.note(verdict(3, 101, {"guilty"}))
+    T.equal(ok, true); T.equal(status, "duplicate")
     for i = 1, 20 do assert(a.start("vcpd")); assert(a.finish()); T.wait(0) end
     assert(a.note(verdict(4, 2, {"plea_deal"}))) -- unseen, out of order, later shift
     assert(a.start("vcpd"))
@@ -132,10 +139,13 @@ T.test("equal warnings and citations, diminishing rewards, safety first and smal
         id += 1
         assert(e.note(stop(id, "warning", true)))
         local saved = e.save()
+        T.wait(0)
         local copy = engine(clock); assert(copy.restore(saved))
+        T.wait(0)
         local r = assert(copy.finish())
         awards[i] = points(r, "stop") - last
         last = points(r, "stop")
+        T.wait(0)
     end
     T.truthy(awards[1] > awards[3] and awards[3] > awards[5] and awards[5] > awards[7])
     local warning = assert(e.finish())
@@ -238,9 +248,11 @@ T.test("profiles pause independently and both survive a mid-shift save with a cl
     assert(e.select("sandbox")); assert(e.start("vcpd")); assert(e.note(stop(1,"citation",true)))
     clock.now = 1080
     local saved = e.save()
+    T.wait(0)
     clock.now = 10
     local b = engine(clock)
     T.equal(assert(b.restore(saved)).accepted, 3)
+    T.wait(0)
     T.equal(assert(b.view()).profile, "sandbox")
     clock.now = 40
     local sandbox = assert(b.finish())
@@ -268,18 +280,22 @@ T.test("damaged rows preserve good profiles, legacy R1 keeps sequences and unkno
     assert(e.start("vcpd")); assert(e.note(verdict(1,1,{"paid"}))); assert(e.finish())
     assert(e.select("sandbox")); assert(e.start("vcpd")); assert(e.note(stop(1,"warning",true))); assert(e.finish())
     local saved = e.save()
+    T.wait(0)
     local b = engine(clock)
     local r = assert(b.restore({saved[1], saved[2], saved[3] .. "0"}))
     T.equal(r.accepted, 2); T.equal(r.rejected[1], 3)
     T.equal(assert(b.view("career")).total_xp, 30)
     T.equal(assert(b.view("sandbox")).lifetime.warnings, 0)
+    T.wait(0)
     assert(b.restore({saved[3]}))
+    T.wait(0)
     T.equal(assert(b.view("sandbox")).lifetime.warnings, 1)
     local fields = string.split(saved[2], "|")
     fields[1] = "R1"
     local legacy = Codec.checked(table.concat(fields, "|", 1, 7))
     r = assert(b.restore({legacy, Codec.checked("R9|career"), "junk", [5]=saved[3], bad="bad"}))
     T.equal(r.accepted, 2); T.equal(#r.rejected, 2); T.equal(r.invalid_keys, true)
+    T.wait(0)
     T.equal(assert(b.view("career")).entry_high, 1)
     assert(b.select("career"))
     local ok, dup = b.note(verdict(2,1,{"paid"}))
@@ -301,7 +317,10 @@ T.test("maximum fixed-width profile rows stay within the full save budget", func
     end
     for _, w in ipairs({profile.entries, profile.cases}) do
         local size = #w.words * 32
-        for i = Codec.MAX - size + 1, Codec.MAX do Codec.mark(w, i) end
+        for i = Codec.MAX - size + 1, Codec.MAX do
+            Codec.mark(w, i)
+            if i % 32 == 0 then T.wait(0) end
+        end
     end
     T.wait(0)
     local career = Codec.encode("career", profile)
@@ -314,5 +333,36 @@ T.test("maximum fixed-width profile rows stay within the full save budget", func
     T.truthy(bytes + 30 < 2500)
     local b = engine({now=0})
     T.equal(assert(b.restore(rows)).accepted, 3)
+    T.wait(0)
     T.truthy(same(b.save(), rows))
+end)
+
+T.test("sequence windows retain exact boundaries and never reopen an evicted ID", function()
+    local p = Codec.profile()
+    for _, w in ipairs({p.entries, p.cases}) do
+        local width = #w.words * 32
+        Codec.mark(w, 1)
+        Codec.mark(w, 31)
+        Codec.mark(w, 32)
+        Codec.mark(w, width)
+        T.equal(Codec.seen(w, 1), "duplicate")
+        T.equal(Codec.seen(w, 31), "duplicate")
+        T.equal(Codec.seen(w, 32), "duplicate")
+        T.equal(Codec.seen(w, 33), "new")
+        Codec.mark(w, width + 1)
+        T.equal(Codec.seen(w, 1), "stale")
+        T.equal(Codec.seen(w, width + 1), "duplicate")
+        T.equal(Codec.seen(w, 31), "duplicate")
+        Codec.mark(w, width * 3)
+        T.equal(Codec.seen(w, width + 1), "stale")
+        T.equal(Codec.seen(w, width * 3 - 1), "new")
+        T.wait(0)
+    end
+    local row = Codec.encode("career", p)
+    T.wait(0)
+    local name, decoded = Codec.decode(row)
+    T.equal(name, "career")
+    T.equal(Codec.seen(decoded.entries, 1536), "duplicate")
+    T.equal(Codec.seen(decoded.cases, 3072), "duplicate")
+    T.equal(Codec.seen(decoded.cases, 2048), "stale")
 end)

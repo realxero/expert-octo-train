@@ -3,6 +3,7 @@
 -- Not GameUI.hint: that one is a dark panel over the lower part of the screen (seen in game, 2026-12-23).
 local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
+local Store = require("lfr/core/store")
 local Events = require("lfr/core/events")
 local Keybinds = require("lfr/core/keybinds")
 local Log = require("lfr/core/log")
@@ -20,6 +21,7 @@ local MAX_WAITING = 5
 
 local waiting: { { topic: string, title: string, body: string, gap: number } } = {}
 local gap = 0.0
+local warned = false
 
 -- A new message replaces a waiting one on the same topic, so quick on-off-on does not queue up old news.
 local function show(topic: string, title: string, body: string, gap_s: number?)
@@ -49,6 +51,12 @@ function Notices.start()
     end)
     Events.on("notice", function(e: any)
         show(e.topic, t("mod.name"), t(e.id, e.values), if e.slow then SLOW_GAP_S else nil)
+        if e.id == "duty.confirm" then
+            -- The decision expires, so it must precede ordinary tips.
+            local last = table.remove(waiting)
+            if last ~= nil then table.insert(waiting, 1, last) end
+            gap = 0
+        end
     end)
     Events.on("speech", function(e: any)
         if not State.now.subtitles then
@@ -65,7 +73,16 @@ end
 
 function Notices.tick(dt: number)
     gap = math.max(0, gap - dt)
-    if gap > 0 or #waiting == 0 or not State.now.player.visible or State.now.player.ped == nil then
+    if gap > 0 or not State.now.player.visible or State.now.player.ped == nil then
+        return
+    end
+    -- Check the queue just before display. Never show a stale success or enqueue a warning every retry.
+    local interrupted = Store.interrupted()
+    if interrupted ~= warned and (#waiting == 0 or waiting[1].topic ~= "duty") then
+        warned = interrupted
+        table.insert(waiting, 1, { topic = "storage", title = t("mod.name"),
+            body = t(if interrupted then "save.interrupted" else "save.recovered"), gap = SLOW_GAP_S })
+    elseif #waiting == 0 then
         return
     end
     local n = table.remove(waiting, 1)

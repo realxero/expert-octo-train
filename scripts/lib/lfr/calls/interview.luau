@@ -87,6 +87,7 @@ local function ask(c: Case)
     end
     local before = Interview.heard_all(c)
     c.heard[slot] = true
+    shared.pending[slot] = nil
     if Interview.heard_all(c) and not before then
         Events.emit("notice", { topic = "call.summary", id = "call.summary", values = { summary = c.scene.summary[c.truth] }, slow = true })
     end

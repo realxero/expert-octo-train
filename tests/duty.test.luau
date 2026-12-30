@@ -44,7 +44,7 @@ T.test("F3 goes on duty: nearest agency, no wanted level, police calm, story pau
     T.wait(800)
     T.equal(last("LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED", "h,b")[2], true)
     T.wait(2000)
-    T.logged("notice: ON DUTY: On duty with Vice City Police Department.")
+    T.logged("choose Available for offers or Busy to skip.") -- a new player gets the first steps instead of the plain notice
 end)
 
 T.test("stars from before the shift are cleared first, and only then the wanted system goes off", function()

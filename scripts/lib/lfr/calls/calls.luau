@@ -64,6 +64,7 @@ type Now = {
     marker: number?,
     route: boolean,
     shots: boolean, -- they run from you
+    stop: string?, -- closed contact, only after records accepted it
     fits: boolean?, -- did you decide what fits, see core/events
     prompt: Prompt.Prompt,
     check: number,
@@ -78,14 +79,19 @@ local stage: string? = nil -- of a traffic stop
 local reach: { [string]: { Spots.Place } } = {} -- by kind, the closest first
 local look = 0.0
 local last: string? = nil -- the callout before
+local AUTO = "lfr.dispatch_available"
+local first_shift = false
 
 local scenes: { [string]: Content.Scene } = {}
 for _, s in Scenes do
     scenes[s.id] = s
 end
+-- Several definitions can share one kind of place. Only pass finished IDs to the automatic picker.
+local ready: { Content.Callout } = {}
 local playable: { [string]: { string } } = {} -- the kind of place -> its callouts
 for _, c in Callouts do
     if scenes[c.id] ~= nil then
+        table.insert(ready, c)
         local list = playable[c.location_type] or {}
         table.insert(list, c.id)
         playable[c.location_type] = list
@@ -100,9 +106,32 @@ local function key(id: string): string
     return Keybinds.label(id, State.now.pad)
 end
 
-local function radio(d: typeof(assert(dispatch)), situation: string, place: string)
+local function unit(): string
     local agency = Agencies.get(duty.agency)
-    local values = { unit = t("call.unit", { agency = if agency ~= nil then agency.short else "LFR" }), location = place }
+    return t("call.unit", { agency = if agency ~= nil then agency.short else "LFR" })
+end
+
+-- Use the duty topic so signing off or checking in replaces any waiting instructions.
+local function brief(station: boolean)
+    if first_shift and duty.on and dispatch ~= nil and Settings.get("callouts") then
+        local id = if station and Settings.get("patrol_car") then "call.first_station" else "call.first_shift"
+        Events.emit("notice", { topic = "duty", id = id, values = { unit = unit(), menu = key("menu") }, slow = true })
+    end
+end
+
+local function check_in(on: any)
+    if type(on) ~= "boolean" or not duty.on or not Settings.get("callouts") or dispatch == nil then
+        return
+    end
+    if first_shift or shared.automatic ~= on then
+        first_shift, shared.automatic = false, on
+        Store.set(AUTO, on)
+    end
+    Events.emit("notice", { topic = "duty", id = if on then "call.available" else "call.paused" })
+end
+
+local function radio(d: typeof(assert(dispatch)), situation: string, place: string)
+    local values = { unit = unit(), location = place }
     local parts = {}
     local first = Radio.first(situation)
     for _, speaker in { first, if first == "officer" then "dispatcher" else "officer" } do
@@ -156,9 +185,9 @@ local function look_around(dt: number)
     end
 end
 
-local function is_free(): boolean
+local function available(): boolean
     local me = player.ped
-    return Settings.get("callouts") and now == nil and stage == nil and not State.now.custody.on and me ~= nil and player.visible
+    return duty.on and Settings.get("callouts") and stage == nil and not State.now.custody.on and me ~= nil and player.visible
         and not Native.is_dead(me)
 end
 
@@ -167,13 +196,12 @@ local function context(): Dispatch.Context
     local n = now
     if n ~= nil then
         kinds[n.call.location_type] = true -- an offer stays good while you drive around
-        return { on_duty = duty.on, available = Settings.get("callouts") and stage == nil and not State.now.custody.on and player.visible,
-            location_types = kinds }
+    else
+        for kind in reach do
+            kinds[kind] = true
+        end
     end
-    for kind in reach do
-        kinds[kind] = true
-    end
-    return { on_duty = duty.on, available = is_free(), location_types = kinds }
+    return { on_duty = duty.on, available = available(), location_types = kinds }
 end
 
 local function unmark(n: Now)
@@ -208,6 +236,8 @@ local function clean_up()
     local n = now
     now = nil -- first, so that nothing below can end it twice
     shared.stage, shared.title, shared.with = nil, nil, nil
+    shared.token, shared.place, shared.line, shared.deadline = nil, nil, nil, nil
+    table.clear(shared.pending)
     Interview.close()
     Lookup.hold(nil)
     if n == nil then
@@ -244,9 +274,13 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
         Log.once("calls.save", "calls: the list of recent calls is not saved: " .. e.save_error)
     end
     if e.state == "offered" then
-        local call = e.definition :: Content.Callout
+        local call = e.definition
+        if call == nil or call.id ~= e.callout_id or scenes[call.id] == nil or scenes[call.id].id ~= call.id then
+            on_event(d, d.cancel(e.token, "scene_unavailable"))
+            return
+        end
         local list = reach[call.location_type]
-        if list == nil then
+        if list == nil or #list == 0 then
             on_event(d, d.cancel(e.token, "scene_unavailable"))
             return
         end
@@ -254,6 +288,7 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
         local n: Now = { token = e.token, call = call, place = place, case = nil, group = nil, things = nil, staged = false, marker = nil, route = false, shots = false, fits = nil,
             prompt = Prompt.new(), check = 0, away = 0, sure = 0 }
         now, last = n, call.id
+        shared.token, shared.place, shared.line, shared.deadline = n.token, place.name, call.dispatch_line, e.deadline
         set_stage(n, "offered")
         say_dispatch(call.dispatch_line .. " " .. t("call.where", { place = place.name }))
         tell("call.offered", { title = call.title, place = place.name, accept = key("accept"), decline = key("decline"),
@@ -264,11 +299,18 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
     if n == nil or n.token ~= e.token then
         return
     end
+    local scene = scenes[n.call.id]
+    if e.state == "accepted" and (scene == nil or scene.id ~= n.call.id or scene.titles[scene.subject] == nil) then
+        on_event(d, d.cancel(n.token, "scene_unavailable"))
+        return
+    end
     if e.radio_situation ~= nil then
         radio(d, e.radio_situation, n.place.name)
     end
     if e.state == "accepted" then
-        n.case = Interview.new_case(n.call, scenes[n.call.id], math.random)
+        shared.deadline = nil
+        shared.pending = table.clone(scene.titles)
+        n.case = Interview.new_case(n.call, scene, math.random)
         on_event(d, d.advance(n.token, "en_route"))
     elseif e.state == "en_route" then
         local _, _, z = Native.position(player.ped or "")
@@ -284,7 +326,7 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
         tell("call.on_scene", nil, true)
     else -- it is over
         clean_up()
-        Events.emit("call.over", { id = n.call.id, fits = n.fits, result = if e.state == "resolved" or e.state == "declined" then e.state
+        Events.emit("call.over", { stop = n.stop, id = n.call.id, fits = n.fits, result = if e.state == "resolved" or e.state == "declined" then e.state
             elseif e.state == "expired" then "missed" elseif e.reason == "player_cancelled" and not n.shots then "abandoned" else "cancelled" })
         local id = if e.state == "resolved" or e.reason == nil then nil elseif n.shots then "call.shots" else ENDED[e.reason]
         if id ~= nil then
@@ -311,37 +353,37 @@ local function settle(n: Now, decision: string)
     local subject = case.scene.subject
     local who = case.people[subject]
     local contact = CaseFile.open_contact(who)
-    local event: Dispatch.Event? = nil
+    local recorded = false
     local citations: { { id: string, fine: number } } = {}
     if contact ~= nil then
         local bound, why = d.bindPerson(n.token, subject, contact.person)
+        local updates: { Dispatch.RecordUpdate }? = nil
         if bound then
-            event, why = d.resolve(n.token, outcome)
+            updates, why = d.planResolution(n.token, outcome)
         end
-        local updates: { Dispatch.RecordUpdate } = {}
-        if event ~= nil and event.record_updates ~= nil then
-            updates = event.record_updates
-        end
-        for _, u in updates do
-            for _, id in u.offense_ids do
-                local offense = Person.offense(id)
-                if u.disposition == "citation" and offense ~= nil then
-                    table.insert(citations, { id = id, fine = Person.fine(offense, math.random) })
+        if updates ~= nil then
+            for _, u in updates do
+                for _, id in u.offense_ids do
+                    local offense = Person.offense(id)
+                    if u.disposition == "citation" and offense ~= nil then
+                        table.insert(citations, { id = id, fine = Person.fine(offense, math.random) })
+                    end
                 end
             end
-        end
-        CaseFile.close_contact(contact, citations, event ~= nil)
-        if event == nil then
+        else
             Log.info("calls: not settled: " .. tostring(why))
         end
+        -- Even a refused finish is terminal. Do not reopen the contact or repeat the court handoff.
+        recorded = CaseFile.close_contact(contact, citations, updates ~= nil) and updates ~= nil
     end
-    if event ~= nil then
+    if recorded and contact ~= nil then
+        n.stop = contact.stop
         if Interview.heard_all(case) or decision == "cite" then
             n.fits = true -- whoever heard everybody may also let them go
         elseif case.offense ~= nil then
             n.fits = false -- sent home before the other side was heard
         end
-        on_event(d, event)
+        on_event(d, d.resolve(n.token, outcome))
         local c = citations[1]
         local offense = if c ~= nil then Person.offense(c.id) else nil
         if c ~= nil and offense ~= nil then
@@ -350,8 +392,7 @@ local function settle(n: Now, decision: string)
             tell("call.cleared", nil, true)
         end
     else -- no records: the call still ends, and nobody claims that something was written down
-        on_event(d, d.cancel(n.token, "unavailable"))
-        clean_up()
+        cancel("record_refused")
         tell("call.no_record", nil, true)
     end
     say_dispatch(t("call.code4"))
@@ -361,6 +402,10 @@ local function on_accept()
     local d, n = dispatch, now
     if d == nil or n == nil or shared.stage ~= "offered" then
         tell("call.none")
+        return
+    end
+    if not available() then -- a stop can begin between the last tick and the key press
+        cancel("unavailable")
         return
     end
     on_event(d, d.accept(n.token))
@@ -386,7 +431,7 @@ local function on_request()
     if d == nil or not duty.on then
         tell("car.off_duty")
         return
-    elseif not is_free() or d.status() ~= "ready" then
+    elseif now ~= nil or not available() or d.status() ~= "ready" then
         tell("call.busy")
         return
     end
@@ -444,6 +489,11 @@ local function talk_to(n: Now, me: string, dt: number)
 end
 
 local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
+    local case = n.case
+    if case == nil or case.scene == nil or case.scene.id ~= n.call.id or case.people[case.scene.subject] == nil then
+        cancel("scene_unavailable")
+        return
+    end
     n.sure = math.max(0, n.sure - dt)
     local g = n.group
     if g ~= nil then
@@ -459,16 +509,16 @@ local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
             return
         end
         local ok, shooting = Native.call("PED::IS_PED_SHOOTING", "h->b", me)
-        local x, y = Native.position(People.of(g, scenes[n.call.id].subject) or "")
+        local x, y = Native.position(People.of(g, case.scene.subject) or "")
         if ok and shooting == true and x ~= nil and y ~= nil and (far_from(x, y) or math.huge) <= SHOT_M then
             Log.info("calls: shots, the people run")
             n.shots = true
             cancel("entity_lost")
             return
         end
-        if not n.staged and n.case ~= nil then
+        if not n.staged then
             n.staged = true
-            n.things = Things.new(n.call.id, n.case.truth, g)
+            n.things = Things.new(n.call.id, case.truth, g)
         end
         if n.things ~= nil then
             Things.tick(n.things, me, dt)
@@ -484,7 +534,7 @@ local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
     end
     local step = n.check
     n.check = 0
-    local at = if g ~= nil then People.of(g, scenes[n.call.id].subject) else nil
+    local at = if g ~= nil then People.of(g, case.scene.subject) else nil
     local x, y, z = n.place.x, n.place.y, 0
     if at ~= nil then
         local px, py, pz = Native.position(at)
@@ -527,23 +577,36 @@ end
 
 function Calls.start()
     local d = Dispatch.new(Store, function() return State.now.clock end, math.random,
-        { callouts = Callouts, radio_lines = RadioLines, offenses = Offenses, personalities = Personalities })
+        { callouts = ready, radio_lines = RadioLines, offenses = Offenses, personalities = Personalities })
     dispatch = d
+    -- Existing players keep automatic offers. A new patrol stays quiet until the officer checks in.
+    local ok, saved = pcall(Store.get, AUTO)
+    local book = CaseFile.book()
+    first_shift = ok and saved == nil and d.historyStatus() == "new" and (book == nil or book.status() == "new")
+    shared.automatic = if ok and type(saved) == "boolean" then saved else not first_shift
+    brief(false) -- reloaded while on duty
     Log.info("calls: list of recent calls: " .. d.historyStatus())
     Events.on("key.accept", on_accept)
     Events.on("key.decline", on_decline)
     Events.on("call.request", on_request)
+    Events.on("call.availability", check_in)
     Events.on("stop.stage", function(name: any)
         stage = name
     end)
     Events.on("duty.changed", function(e: any)
         if not e.on then
             shut("off_duty")
+        else
+            brief(e.station == true)
         end
     end)
     Events.on("setting.changed", function(e: any)
-        if e.id == "callouts" and not e.value then
-            cancel("player_cancelled")
+        if e.id == "callouts" then
+            if e.value then
+                brief(false)
+            else
+                cancel("player_cancelled")
+            end
         end
     end)
     Events.on("module.failed", function(name: any)
@@ -582,7 +645,11 @@ function Calls.tick(dt: number)
         return
     end
     look_around(dt)
-    on_event(d, d.tick(context()))
+    local ctx = context()
+    if n == nil and not shared.automatic then
+        ctx.available = false -- Busy pauses new offers only. Keep explicit requests and accepted calls alive.
+    end
+    on_event(d, d.tick(ctx))
 end
 
 function Calls.stop(reason: string)

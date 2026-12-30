@@ -17,6 +17,7 @@
 #endif
 #include <windows.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -67,13 +68,87 @@ std::filesystem::path plugins_folder()
 
 class Helper {
 public:
-    // nullptr when it runs
+    // Windows takes up to 0.1 s to start a program, and the game stood still for it (88 ms in Nate's log of 2026-12-30). So a
+    // thread of its own does it, and the ticks ask started() how it went. nullptr: it is on its way.
     const char *start()
     {
-        if (process_ != nullptr)
+        if (runs() || starting())
             return nullptr;
         if (starts_ >= MAX_STARTS)
             return "it ended three times, see vise.log";
+        launched_ = false;
+        try {
+            launcher_ = std::thread([this] {
+                try {
+                    why_ = launch();
+                } catch (...) {
+                    why_ = "lfr_voice.exe could not be started";
+                }
+                launched_ = true;
+            });
+        } catch (...) {
+            return "no thread to start lfr_voice.exe";
+        }
+        return nullptr;
+    }
+
+    bool starting() const { return launcher_.joinable(); }
+
+    // Once, when the start is over: true, and why it failed or nullptr.
+    bool started(const char *&why)
+    {
+        if (!starting() || !launched_)
+            return false;
+        launcher_.join();
+        why = why_;
+        if (why == nullptr)
+            reader_ = std::thread([this] { listen(); });
+        return true;
+    }
+
+    void stop()
+    {
+        if (starting()) { // right after the start: what it made has to be complete before it can be taken back
+            launcher_.join();
+            if (why_ == nullptr)
+                reader_ = std::thread([this] { listen(); });
+        }
+        if (process_ == nullptr)
+            return;
+        CloseHandle(write_);
+        CloseHandle(job_); // ends it at once, which closes its side of the pipe
+        reader_.join();
+        CloseHandle(read_);
+        CloseHandle(process_);
+        process_ = write_ = read_ = job_ = nullptr;
+        ready = false;
+        lines_.clear();
+    }
+
+    void send(const std::string &line)
+    {
+        // The helper reads all the time, so the pipe never fills up while it is well.
+        const std::string all = line + "\n";
+        DWORD n = 0;
+        if (process_ != nullptr)
+            WriteFile(write_, all.data(), static_cast<DWORD>(all.size()), &n, nullptr);
+    }
+
+    std::vector<std::string> heard()
+    {
+        const std::lock_guard hold(lock_);
+        return std::exchange(lines_, {});
+    }
+    bool runs() const { return !starting() && process_ != nullptr; }
+    bool ended() const { return process_ != nullptr && WaitForSingleObject(process_, 0) == WAIT_OBJECT_0; }
+    void forgive() { starts_ = 0; }
+
+    bool ready = false;
+
+private:
+    // On the launcher's thread. Until it is joined nobody else touches what this sets.
+    const char *launch()
+    {
         const auto plugins = plugins_folder();
         if (plugins.empty())
             return "lfr_voice.exe is missing";
@@ -125,45 +200,9 @@ public:
         CloseHandle(pi.hThread);
         process_ = pi.hProcess;
         ++starts_;
-        reader_ = std::thread([this] { listen(); });
         return nullptr;
     }
 
-    void stop()
-    {
-        if (process_ == nullptr)
-            return;
-        CloseHandle(write_);
-        CloseHandle(job_); // ends it at once, which closes its side of the pipe
-        reader_.join();
-        CloseHandle(read_);
-        CloseHandle(process_);
-        process_ = write_ = read_ = job_ = nullptr;
-        ready = false;
-        lines_.clear();
-    }
-
-    void send(const std::string &line)
-    {
-        // The helper reads all the time, so the pipe never fills up while it is well.
-        const std::string all = line + "\n";
-        DWORD n = 0;
-        if (process_ != nullptr)
-            WriteFile(write_, all.data(), static_cast<DWORD>(all.size()), &n, nullptr);
-    }
-
-    std::vector<std::string> heard()
-    {
-        const std::lock_guard hold(lock_);
-        return std::exchange(lines_, {});
-    }
-    bool runs() const { return process_ != nullptr; }
-    bool ended() const { return process_ != nullptr && WaitForSingleObject(process_, 0) == WAIT_OBJECT_0; }
-    void forgive() { starts_ = 0; }
-
-    bool ready = false;
-
-private:
     void listen()
     {
         std::string line;
@@ -185,6 +224,9 @@ private:
 
     HANDLE process_ = nullptr, write_ = nullptr, read_ = nullptr, job_ = nullptr;
     int starts_ = 0;
+    std::thread launcher_;
+    std::atomic<bool> launched_{false};
+    const char *why_ = nullptr;
     std::thread reader_;
     std::mutex lock_;
     std::vector<std::string> lines_;
@@ -212,8 +254,6 @@ void VISE_CALL on_event(void *, vise_str_view_t, vise_str_view_t json)
         }
         if (const char *why = g_helper.start(); why != nullptr)
             off(why);
-        else
-            log_line(VISE_LOG_INFO, "the helper starts");
     } else if (line == "stop") {
         g_helper.stop();
         g_helper.forgive();
@@ -224,6 +264,11 @@ void VISE_CALL on_event(void *, vise_str_view_t, vise_str_view_t json)
 
 void VISE_CALL on_tick(void *, double)
 {
+    if (const char *why = nullptr; g_helper.started(why)) {
+        if (why != nullptr)
+            return off(why);
+        log_line(VISE_LOG_INFO, "the helper starts");
+    }
     if (!g_helper.runs())
         return;
     const bool ended = g_helper.ended(); // asked first, so that its last words are not lost

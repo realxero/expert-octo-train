@@ -200,8 +200,11 @@ local function defaultKind(id: string): string?
 end
 
 function Career.new(clock: Clock, random: Random, agencyKind: AgencyKind?): Engine
-    local resolve = agencyKind or defaultKind
-    local profiles: {[ProfileName]: Codec.Profile} = {career = Codec.profile(), sandbox = Codec.profile()}
+    local function resolve(id: string): string?
+        if agencyKind ~= nil then return agencyKind(id) end
+        return defaultKind(id)
+    end
+    local profiles: {[string]: Codec.Profile} = {career = Codec.profile(), sandbox = Codec.profile()}
     local selected: ProfileName = "career"
     local anchor: number? = nil
     local function now(): number?
@@ -221,7 +224,7 @@ function Career.new(clock: Clock, random: Random, agencyKind: AgencyKind?): Engi
         if n == nil then return false, "invalid_profile" end
         if n ~= selected then
             advance()
-            selected = n
+            selected = n :: ProfileName
             anchor = if profiles[selected].agency ~= "" then now() else nil
         end
         return true
@@ -332,7 +335,7 @@ function Career.new(clock: Clock, random: Random, agencyKind: AgencyKind?): Engi
         for i, award in ipairs(Data.commendations) do
             if bit32.band(p.awards, bit32.lshift(1, i - 1)) ~= 0 then table.insert(ids, award.id) end
         end
-        return {profile = n, active = p.agency ~= "", agency_id = if p.agency ~= "" then p.agency else nil,
+        return {profile = n :: ProfileName, active = p.agency ~= "", agency_id = if p.agency ~= "" then p.agency else nil,
             lifetime = table.clone(p.life), current = table.clone(p.shift), total_xp = if n == "career" then p.xp else nil,
             rank_level = if n == "career" then rankLevel(p.xp) else nil, commendations = ids,
             entry_high = p.entries.high, case_high = p.cases.high}
@@ -350,14 +353,14 @@ function Career.new(clock: Clock, random: Random, agencyKind: AgencyKind?): Engi
             else result.invalid_keys = true end
         end
         table.sort(indices)
-        local replacements: {[ProfileName]: Codec.Profile} = {}
+        local replacements: {[string]: Codec.Profile} = {}
         local newSelection: ProfileName? = nil
         for _, i in ipairs(indices) do
             local row = rows[i]
             local accepted = false
             if type(row) == "string" and string.sub(row, 1, 1) == "S" then
                 local n = name(Codec.readSelection(row))
-                if n ~= nil and newSelection == nil then newSelection = n; accepted = true end
+                if n ~= nil and newSelection == nil then newSelection = n :: ProfileName; accepted = true end
             else
                 local profile, p = Codec.decode(row)
                 local n = name(profile)
@@ -368,7 +371,7 @@ function Career.new(clock: Clock, random: Random, agencyKind: AgencyKind?): Engi
         if result.accepted > 0 then
             advance()
             for n, p in pairs(replacements) do profiles[n] = p end
-            if newSelection ~= nil then selected = newSelection end
+            if newSelection ~= nil then selected = newSelection :: ProfileName end
             anchor = if profiles[selected].agency ~= "" then now() else nil
         end
         return result

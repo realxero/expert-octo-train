@@ -10,6 +10,7 @@ still needs the game's skeleton (which way each joint turns).
 import math
 
 NEAR, SECONDS, HERTZ = 0.72, 12.0, 10
+MOUTH_AHEAD, MOUTH_DOWN = 0.095, 0.07  # from the middle of the head: the eyes are level with it, the mouth is below them
 UPPER, FORE, GRIP = 0.29, 0.27, 0.10  # arm lengths, and from the wrist to the tester's mouthpiece
 
 
@@ -62,16 +63,17 @@ def text(p):
 
 
 def main():
+    print(f"rec: mouth {round(MOUTH_AHEAD * 1000)} {round(-MOUTH_DOWN * 1000)}")
     print(f"rec: take own_breath near {round(NEAR * 1000)} seconds {SECONDS} you - - them - -")
     for n in range(int(SECONDS * HERTZ) + 1):
         t = n / HERTZ
         breath = 0.004 * math.sin(t * 1.6)
         blows = ease(t, 3.2, 4.0) - ease(t, 8.0, 8.8)
-        driver = person(t, 1.75, 0.02 + 0.10 * blows, None, breath)
+        driver = person(t, 1.75, 0.02 + 0.06 * blows, None, breath)
         head = driver["head"]
-        mouth = (-head[0], NEAR - head[1] - 0.10, head[2] - 0.02)  # seen by the officer, who is opposite
+        mouth = (-head[0], NEAR - head[1] - MOUTH_AHEAD, head[2] - MOUTH_DOWN)  # seen by the officer, who is opposite
         chest = (0.10, 0.27, 0.27)
-        ready = (mouth[0] + 0.02, mouth[1] - 0.10, mouth[2] - 0.03)  # held out, just short of the mouth
+        ready = (mouth[0] + 0.02, mouth[1] - 0.10, mouth[2] - 0.02)  # held out, just short of the mouth
         rest = (0.25, 0.07, -0.06)
         at = mix(rest, chest, ease(t, 0.4, 1.4))  # up to the chest, a look at it
         at = mix(at, ready, ease(t, 2.0, 3.0))
@@ -79,7 +81,7 @@ def main():
         at = mix(at, chest, ease(t, 8.4, 9.4))  # back, to read it
         at = mix(at, rest, ease(t, 11.0, 12.0))
         out = ease(t, 2.0, 3.0) - ease(t, 8.4, 9.4)
-        turn = mix((0, 0.0, 1.0), (0, 0.94, 0.34), out)  # the way from the wrist to the mouthpiece
+        turn = mix((0, 0.0, 1.0), (0, 0.985, 0.17), out)  # the way from the wrist to the mouthpiece
         long = math.sqrt(sum(v * v for v in turn))
         wrist = tuple(a - GRIP * v / long for a, v in zip(at, turn))
         officer = person(t, 1.8, 0.05 * out, wrist, -breath)

@@ -28,8 +28,10 @@ spec.loader.exec_module(preview)
 FPS = 10
 THICK = {"pelvis": 0.13, "spine": 0.15, "neck": 0.06, "head": 0.1, "l_leg": 0.09, "r_leg": 0.09, "l_knee": 0.06, "r_knee": 0.06}
 LIMB = 0.045
+EYES_UP = 0.075  # above the mouth
 WALKS = {"walk_turn"}  # takes where the driver needs room along the car
 MOMENTS = 8
+CLOSE = 0.95  # metres across the picture of the heads
 GAP_M = 0.25  # half a body: closer to the car than this, an arm or a leg can touch it
 
 
@@ -106,6 +108,24 @@ def body(who, frames, mat):
                 key(ball, n + 1, bones[b], (THICK.get(b, LIMB),) * 3)
 
 
+def face(who, frames, white, dark, skin):
+    """Eyes, a nose and a mouth, so that anybody sees which is which. They turn with the body, not with the head."""
+    parts = {n: solid("ball", f"{who} {n}", m) for n, m in (("left eye", white), ("right eye", white), ("left pupil", dark),
+                                                            ("right pupil", dark), ("nose", skin), ("lips", dark))}
+    for n, f in enumerate(frames):
+        if who not in f or "head" not in f[who]["bones"]:
+            continue
+        fx, fy = preview.ahead(f[who]["turn"])
+        ahead, right, up = Vector((fx, fy, 0)), Vector((fy, -fx, 0)), Vector((0, 0, 1))
+        mouth, turn = Vector(preview.mouth(f[who])), ahead.to_track_quat("Y", "Z")
+        for side, name in ((-1, "left"), (1, "right")):
+            eye = mouth + up * EYES_UP + right * side * 0.034 - ahead * 0.008
+            key(parts[name + " eye"], n + 1, eye, (0.017, 0.01, 0.013), turn)
+            key(parts[name + " pupil"], n + 1, eye + ahead * 0.008, (0.008, 0.005, 0.009), turn)
+        key(parts["nose"], n + 1, mouth + up * 0.036 + ahead * 0.006, (0.012, 0.018, 0.018), turn)
+        key(parts["lips"], n + 1, mouth, (0.028, 0.008, 0.008), turn)
+
+
 def car_box(first, side, away, size):
     """The car next to somebody who looks along it: its middle, on their right (1) or left (-1)."""
     fx, fy = preview.ahead(first["turn"])
@@ -140,17 +160,17 @@ def build(take, near, away, size):
     if not frames:
         return None
     blue, red = material("you", (0.05, 0.14, 0.5)), material("driver", (0.55, 0.1, 0.08))
-    green, grey, black = material("thing", (0.02, 0.6, 0.15)), material("ground", (0.5, 0.5, 0.5)), material("mouth", (0, 0, 0))
+    green, grey, black = material("thing", (0.02, 0.6, 0.15)), material("ground", (0.5, 0.5, 0.5)), material("dark", (0.01, 0.01, 0.01))
     body("y", frames, blue)
     body("t", frames, red)
-    thing, mouth = solid("rod", "thing", green), solid("ball", "mouth", black)
+    white = material("eyes", (1, 1, 1))
+    face("y", frames, white, black, blue)
+    face("t", frames, white, black, red)
+    thing = solid("rod", "thing", green)
     for n, f in enumerate(frames):
         if "thing" in f and len(f["thing"]) == 3:
             at, x, _ = f["thing"]
             key(thing, n + 1, at, (0.02, 0.02, 0.15), (x - at).to_track_quat("Z", "Y"))
-        m = preview.mouth(f["t"]) if "t" in f and f["t"]["bones"].get("head") else None
-        if m:
-            key(mouth, n + 1, m, (0.015,) * 3)
     if not any(len(f.get("thing", ())) == 3 for f in frames):
         bpy.data.objects.remove(thing)
     low = floor_of(frames)
@@ -189,7 +209,7 @@ def pictures(take, frames, folder):
     scene.render.engine = "CYCLES"  # the only one that needs no graphics card
     scene.cycles.device, scene.cycles.samples = "CPU", 12
     scene.render.resolution_x, scene.render.resolution_y = 420, 420
-    sheet = Image.new("RGB", (420 * MOMENTS, 420 * 3), "white")
+    sheet = Image.new("RGB", (420 * MOMENTS, 420 * 4), "white")
     pen = ImageDraw.Draw(sheet)
     spots = [f[w]["at"] for f in frames for w in "yt" if w in f]
     reach = max(max(p[i] for p in spots) - min(p[i] for p in spots) for i in (0, 1))
@@ -198,8 +218,11 @@ def pictures(take, frames, folder):
     for n in range(MOMENTS):
         at = round(n * (len(frames) - 1) / (MOMENTS - 1))
         scene.frame_set(at + 1)
-        for row, (name, way) in enumerate((("front", Vector((0, -1, 0))), ("side", Vector((-1, 0, 0))), ("top", Vector((0, 0, 1))))):
-            look(camera, middle, way, wide)
+        heads = [frames[at][w]["bones"]["head"] for w in "yt" if w in frames[at] and "head" in frames[at][w]["bones"]]
+        between = sum(heads, Vector()) / len(heads) - Vector((0, 0, 0.1)) if heads else middle
+        for row, (name, way, to, across) in enumerate((("front", Vector((0, -1, 0)), middle, wide), ("side", Vector((-1, 0, 0)), middle, wide),
+                                                       ("top", Vector((0, 0, 1)), middle, wide), ("close, side", Vector((-1, 0, 0)), between, CLOSE))):
+            look(camera, to, way, across)
             scene.render.filepath = os.path.join(folder, "one.png")
             bpy.ops.render.render(write_still=True)
             sheet.paste(Image.open(scene.render.filepath).convert("RGB"), (420 * n, 420 * row))

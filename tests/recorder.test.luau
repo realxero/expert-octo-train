@@ -62,7 +62,7 @@ local function clean()
 end
 
 T.test("recorder: every take is played and written down, and nothing is left", function()
-    world(); press(); run(140)
+    world(); press(); run(145)
     T.equal(notices[1], "recorder.begin"); T.equal(notices[2], "recorder.done"); clean()
     for _, take in Recorder.takes do T.equal(has("rec: take " .. take.name .. " near"), 1, take.name) end
     T.truthy(has("rec: y1 ") > 900 and has("rec: y1 ") == has("rec: t2 ") and has("rec: p ") > 200)

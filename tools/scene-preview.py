@@ -20,7 +20,9 @@ BONES = ["pelvis", "spine", "neck", "head", "l_arm", "l_elbow", "l_hand", "r_arm
 LINKS = [("pelvis", "spine"), ("spine", "neck"), ("neck", "head"), ("neck", "l_arm"), ("l_arm", "l_elbow"), ("l_elbow", "l_hand"),
          ("neck", "r_arm"), ("r_arm", "r_elbow"), ("r_elbow", "r_hand"), ("pelvis", "l_leg"), ("l_leg", "l_knee"),
          ("l_knee", "l_foot"), ("pelvis", "r_leg"), ("r_leg", "r_knee"), ("r_knee", "r_foot")]
-MOUTH = (0.10, -0.02)  # ahead of and above the middle of the head. A guess, as in the recorder
+# Ahead of and above the head joint. In our own scenes that joint is the middle of the head and the log says where the mouth is.
+# In the game's it is not known yet where in the head the joint sits, so this is a guess, as in the recorder.
+MOUTH = [0.10, -0.02]
 FEET = 1.0  # how far below a body's middle the pictures end
 
 
@@ -37,6 +39,10 @@ def read(path):
             if at < 0:
                 continue
             text = line[at + 5:].strip()
+            own = re.match(r"mouth (-?\d+) (-?\d+)", text)
+            if own:
+                MOUTH[:] = int(own[1]) / 1000, int(own[2]) / 1000
+                continue
             head = re.match(r"take (\S+) near (\d+) seconds ([\d.]+)", text)
             if head:
                 if any(t["name"] == head[1] for t in takes):

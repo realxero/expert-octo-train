@@ -302,6 +302,16 @@ local function ready(job: Assignment, me: string, track_mode: boolean): boolean
     return ok and type(speed) == "number" and speed >= 0 and speed < 0.45
 end
 
+-- Called once when the menu opens. The request repeats the live checks.
+function K9.available(): boolean
+    local job, me = assignment, now.player.ped
+    if current ~= nil or job == nil or me == nil or not now.duty.on or not now.player.visible then return false end
+    local k = job.checks
+    if now.stop.chase == nil and (k == nil or k.indicated ~= nil or k.searched.search_vehicle) then return false end
+    if now.stop.chase ~= nil and (now.stop.chase == "vehicle" or Native.vehicle(me) ~= nil) then return true end
+    return ready(job, me, now.stop.chase ~= nil)
+end
+
 local function request(me: string?)
     local job = assignment
     if job == nil or me == nil or not now.duty.on or not now.player.visible then tell("k9.unavailable") return end

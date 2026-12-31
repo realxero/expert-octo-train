@@ -87,7 +87,8 @@ local off = false
 local waiting_for: { string } = {} -- asked for, but first it is looked who lies around you
 local said: { string } = {}
 -- Only labels and a temporary selection number leave the host.
-type Choice = { service: string, ped: string, model: string }
+type Choice = { service: string, entity: string, model: string }
+export type Shortcut = { service: string, label: string, dispatch: () -> () }
 local choices: { Choice } = {}
 local labels: { string } = {}
 local until_time = 0
@@ -377,29 +378,35 @@ local function nobody(service: string, now: Scene.Input): string
         else NOTHING[service]
 end
 
+local function nearby_label(me: string, entity: string, service: string): string?
+    local x, y, z = Native.position(me)
+    if x == nil or y == nil or z == nil then return nil end
+    local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", me)
+    local u, v, w = Native.position(entity)
+    if u == nil or v == nil or w == nil then return nil end
+    local dx, dy = u - x, v - y
+    local far = math.sqrt(dx ^ 2 + dy ^ 2 + (w - z) ^ 2)
+    local where = ""
+    if ok and type(fx) == "number" and type(fy) == "number" then
+        local ahead, right = fx * dx + fy * dy, fy * dx - fx * dy
+        where = if math.abs(right) > math.abs(ahead) then (if right > 0 then t("services.right") else t("services.left"))
+            elseif ahead >= 0 then t("services.ahead") else t("services.behind")
+    end
+    return t("services.person", { unit = t(MARKER[service]), metres = tostring(math.floor(far + 0.5)), side = where })
+end
+
 local function list_people(me: string)
     forget_choices()
     local scene = snapshot()
-    local x, y, z = Native.position(me)
-    if scene == nil or x == nil or y == nil or z == nil then return end
-    local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", me)
+    if scene == nil then return end
     for _, p in scene.people do
         local ped = Scan.handle(p.id)
         if ped == nil or Scan.called[ped] ~= nil or Scan.held[ped] ~= nil then continue end
         local model = Native.model(ped)
-        local u, v, w = Native.position(ped)
-        if model == nil or u == nil or v == nil or w == nil then continue end
         local service = if p.dead then "coroner" else "ems"
-        local dx, dy = u - x, v - y
-        local far = math.sqrt(dx ^ 2 + dy ^ 2 + (w - z) ^ 2)
-        local where = ""
-        if ok and type(fx) == "number" and type(fy) == "number" then
-            local ahead, right = fx * dx + fy * dy, fy * dx - fx * dy
-            where = if math.abs(right) > math.abs(ahead) then (if right > 0 then t("services.right") else t("services.left"))
-                elseif ahead >= 0 then t("services.ahead") else t("services.behind")
-        end
-        local label = t("services.person", { unit = t(MARKER[service]), metres = tostring(math.floor(far + 0.5)), side = where })
-        table.insert(choices, { service = service, ped = ped, model = model })
+        local label = nearby_label(me, ped, service)
+        if model == nil or label == nil then continue end
+        table.insert(choices, { service = service, entity = ped, model = model })
         table.insert(labels, label)
     end
     until_time = State.now.clock + 20
@@ -455,11 +462,22 @@ function send(service: string, choice: Choice?): boolean
         return false
     end
     if choice ~= nil then
-        for _, p in now.people do
-            if Scan.handle(p.id) == choice.ped and Native.model(choice.ped) == choice.model
-                and ((service == "ems" and p.hurt and not p.dead) or (service == "coroner" and p.dead)) then
-                now.target_id = p.id
-                break
+        if Native.exists(choice.entity) and Native.model(choice.entity) == choice.model then
+            if service == "tow" then
+                for _, v in now.vehicles do
+                    if Scan.handle(v.id) == choice.entity and v.occupants == 0 and not v.unsafe then
+                        now.target_id = v.id
+                        break
+                    end
+                end
+            else
+                for _, p in now.people do
+                    if Scan.handle(p.id) == choice.entity
+                        and ((service == "ems" and p.hurt and not p.dead) or (service == "coroner" and p.dead)) then
+                        now.target_id = p.id
+                        break
+                    end
+                end
             end
         end
         if now.target_id == nil then
@@ -521,6 +539,47 @@ function Host.stage(service: string): string?
         end
     end
     return nil
+end
+
+-- One snapshot when the officer opens the menu on foot. Never turn a
+-- stale suggestion into a request for a different person or vehicle.
+function Host.shortcuts(): { Shortcut }
+    local rows: { Shortcut } = {}
+    local me = State.now.player.ped
+    if off or me == nil or not State.now.duty.on or State.now.stop.chase ~= nil then return rows end
+    local scene = snapshot()
+    if scene == nil or not scene.on_foot then return rows end
+    local scope = table.clone(scene)
+    scope.search_id = nil -- no area helicopter proposal for an ordinary street scene
+    local until_clock = State.now.clock + 15
+    for _, hint in engine.suggest(scope) do
+        local service = hint.service
+        if Host.stage(service) ~= nil then continue end
+        if service == "fire" then
+            table.insert(rows, { service = service, label = t("services.fire"), dispatch = function()
+                if State.now.player.ped == me and State.now.clock < until_clock then Host.request("fire")
+                else tell("services.changed") end
+            end })
+        elseif service == "ems" or service == "coroner" or service == "tow" then
+            local h = Scan.handle(hint.target_id)
+            if h == nil or Scan.called[h] ~= nil or Scan.held[h] ~= nil then continue end
+            local car = Scene.vehicle(scope, hint.target_id)
+            if car ~= nil and (car.occupants ~= 0 or car.unsafe) then continue end
+            local model = Native.model(h)
+            local label = nearby_label(me, h, service)
+            if model == nil or label == nil then continue end
+            local choice: Choice = { service = service, entity = h, model = model }
+            table.insert(rows, { service = service, label = label, dispatch = function()
+                if off or not State.now.duty.on or State.now.player.ped ~= me or State.now.clock >= until_clock
+                    or State.now.stop.chase ~= nil or Host.stage(service) ~= nil or Native.vehicle(me) ~= nil then
+                    tell("services.changed")
+                    return
+                end
+                send(service, choice)
+            end })
+        end
+    end
+    return rows
 end
 
 function Host.busy(): boolean

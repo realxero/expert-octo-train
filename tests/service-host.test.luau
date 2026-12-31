@@ -878,3 +878,45 @@ T.test("services: distant facing ramps never replace a surface street in a wide 
     T.truthy(#search.found > 0)
     for _, candidate in search.found do T.equal(candidate.spot.x, 85) end
 end)
+
+T.test("services: opening the menu suggests help by distance and never changes the target", function()
+    fresh()
+    local h = add(2, 0, 4, { health = 15 })
+    local car = add(1, 5, 0)
+    local Rows = require("lfr/ui/panel_rows")
+    local pages = Rows.pages(function() end)
+    local facts = { vehicle = false, lights = false }
+    T.wait(0)
+    Rows.context(pages, facts)
+    T.equal(pages.root.rows[1].id, "instant.ems")
+    T.truthy(string.find(pages.root.rows[1].label, "4 m", 1, true) ~= nil)
+    T.equal(pages.root.rows[2].id, "instant.tow")
+    T.equal(Host.busy(), false)
+    things[h] = nil
+    add(2, 0, 1, { health = 20 })
+    Rows.act("instant.ems", nil)
+    T.truthy(was("services.changed"))
+    T.equal(Host.busy(), false)
+    local _, nearer = add(1, 0, 1)
+    Rows.act("instant.tow", nil)
+    T.equal(Host.stage("tow"), "services.stage.requesting")
+    run_until(over, 150)
+    T.truthy(things[car].on ~= nil)
+    T.equal(nearer.on, nil)
+    clean()
+end)
+
+T.test("services: expired suggestions and replacement cars are never towed", function()
+    fresh()
+    local _, car = add(1, 2, 4)
+    local offer = Host.shortcuts()[1]
+    T.equal(offer.service, "tow")
+    car.model = "0x44"
+    offer.dispatch()
+    T.equal(Host.busy(), false)
+    offer = Host.shortcuts()[1]
+    now.clock += 16
+    offer.dispatch()
+    T.equal(Host.busy(), false)
+    T.truthy(was("services.changed"))
+end)

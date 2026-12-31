@@ -49,6 +49,7 @@ local Rows = {}
 
 local SIDES = { [0] = "arrow.off", "arrow.left", "arrow.right", "arrow.both" }
 local BACKUP: { [string]: string } = { requested = "backup.stage.requested", en_route = "backup.stage.en_route", on_scene = "backup.stage.on_scene" }
+local standard: { Menu.Row } = {}
 local actions: { [string]: Action } = {}
 local updates: { [Menu.Page]: () -> () } = {} -- pages that say something new each time
 
@@ -488,7 +489,10 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
         value = function() return PatrolTest.running() end,
         act = function(on: any) PatrolTest.set(on == true) end,
     })
-    fill_career(add("career_page", t("panel.career"), t("panel.career.help")), pages)
+    local career = add("career_page", t("panel.career"), t("panel.career.help"))
+    table.insert(pages.duty_page.rows, root.rows[#root.rows])
+    table.remove(root.rows)
+    fill_career(career, pages)
     row(root, "street_contact", "button", t("panel.contact"), t("panel.contact.help"), {
         enabled = function(facts: Facts)
             local now = State.now
@@ -507,7 +511,74 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
         end
     end
     row(pages.hud, "hud_reset", "button", t("panel.hud_reset"), t("panel.hud_reset.help"), { act = function() reset_hud() end })
+    standard = table.clone(root.rows)
     return pages
+end
+
+-- Capture at open. Leaving a vehicle or getting a new call must never move
+-- another action under a finger already on the confirm button.
+function Rows.context(pages: Menu.Pages, facts: Facts)
+    local root, now = pages.root, State.now
+    for _, r in root.rows do
+        if string.sub(r.id, 1, 8) == "instant." then actions[r.id] = nil end
+    end
+    table.clear(root.rows)
+    local driver, offered, licence = now.stop.driver, now.call.title, Lookup.holds()
+    local function quick(page: Menu.Page, id: string, valid: () -> boolean)
+        if #root.rows >= 2 or not valid() then return end
+        local original = actions[id]
+        local can = original.enabled
+        if can ~= nil and not can(facts) then return end
+        for _, r in page.rows do
+            if r.id ~= id then continue end
+            row(root, "instant." .. id, "button", r.label, r.help or "", {
+                closes = true, text = original.text,
+                enabled = function(f: Facts) return now.duty.on and valid() and (can == nil or can(f)) end,
+                act = function(value: any)
+                    if now.duty.on and valid() and (can == nil or can(facts)) then original.act(value) end
+                end,
+            })
+            break
+        end
+    end
+    local radio, services = pages.radio_page, pages.services_page
+    local function offer(): boolean return now.call.stage == "offered" and now.call.title == offered end
+    local function chasing(): boolean return now.stop.chase ~= nil and driver ~= nil and driver == now.stop.driver end
+    if now.duty.on then
+        if chasing() then
+            quick(radio, "backup_request", function() return chasing() and now.backup.units < 2 end)
+            quick(services, "service_helicopter", function() return chasing() and now.stop.chase == "vehicle" and Services.stage("helicopter") == nil end)
+        elseif not facts.vehicle then
+            for _, hint in Services.shortcuts() do
+                row(root, "instant." .. hint.service, "button", hint.label, t("services.quick.help"), {
+                    enabled = function(f: Facts) return now.duty.on and not f.vehicle and now.stop.chase == nil and Services.stage(hint.service) == nil end,
+                    act = hint.dispatch, closes = true,
+                })
+            end
+            quick(services, "service_pickup", function() return not Pickup.active() and now.stop.driver == driver and not facts.vehicle end)
+        end
+        quick(radio, "call_accept", offer)
+        quick(radio, "call_decline", offer)
+        local pursuit = now.stop.chase ~= nil
+        if #root.rows < 2 and K9.available() then
+            quick(services, "service_k9", function()
+                return not K9.busy() and (now.stop.chase ~= nil) == pursuit and now.stop.driver == driver
+            end)
+        end
+        if driver ~= nil and not now.custody.on and not pursuit then
+            quick(radio, "radio_name", function() return licence ~= nil and Lookup.holds() == licence and now.stop.driver == driver end)
+            quick(radio, "radio_plate", function() return now.stop.driver == driver and not now.call.priority end)
+        end
+        if now.call.priority then
+            quick(radio, "backup_request", function() return now.call.priority and now.backup.units == 0 and now.stop.chase == nil end)
+        end
+    end
+    for _, r in standard do
+        if r.id == "computer" and (not now.duty.on or not facts.vehicle) then continue end
+        if r.id == "street_contact" and (facts.vehicle or not now.duty.on or driver ~= nil or now.custody.on or now.call.stage ~= nil) then continue end
+        if not now.duty.on and (r.id == "radio_page" or r.id == "stop_page" or r.id == "services_page" or r.id == "lights_page") then continue end
+        table.insert(root.rows, r)
+    end
 end
 
 -- What is true now for the rows of one page, as the kit wants it.

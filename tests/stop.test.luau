@@ -1910,7 +1910,12 @@ T.test("own clips: a partner still angled twelve degrees off gets another placem
         T.truthy(not Acting.spoiled.breath)
         T.equal(things[ME].clip, OFFICER_ACTS)
         Native.call = inner
-        body.go(15); calm(); let_go()
+        -- The fallback runs for 18.667 s after it has positioned both actors.
+        for _ = 1, 20 do
+            if not State.now.stop.acting then break end
+            body.go(1)
+        end
+        calm(); let_go()
     end)
 end)
 

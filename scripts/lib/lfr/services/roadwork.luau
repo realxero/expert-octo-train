@@ -71,6 +71,11 @@ local current: Roadwork? = nil
 function Roadwork.new(kind: string, choice: Types.Choice): Roadwork
     if kind == "spike_strip" then
         Native.call("STREAMING::REQUEST_MODEL", "u64->", STRIP)
+    else
+        -- Native.model normalizes hashes. Match Maker's comparison for both
+        -- catalogue presets and captured cars without changing the garage.
+        choice = table.clone(choice)
+        choice.model = "0x" .. string.upper(string.sub(choice.model, 3))
     end
     local who = State.now.stop.driver
     local car = if who ~= nil then Native.vehicle(who) else nil

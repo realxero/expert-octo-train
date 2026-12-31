@@ -28,6 +28,9 @@ cp "$vise"/scripts/lib/*.luau "$tmp/mod/scripts/lib/"
 echo "== Text ids, file sizes, mods.json"
 python3 -I tools/check-files.py || fail=1
 
+echo "== Rebuild and measure LFR animation clips"
+python3 -I -B tests/owned-clips.py "$vise" || fail=1
+
 echo "== Game content"
 python3 -I tools/content.py --check || fail=1
 python3 -I tests/callouts-content.py --check || fail=1

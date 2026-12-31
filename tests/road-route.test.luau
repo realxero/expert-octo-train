@@ -138,6 +138,11 @@ T.test("a busy object queue is bounded and lost equipment ends the road service"
     T.equal(Roadwork.tick(r, ME, 0.05), "crew_lost")
     Roadwork.clear(r)
     T.equal(returns, 2)
+    local preset = { model = "0x1234567890abcdef" }
+    r = Roadwork.new("roadblock", preset)
+    T.equal(r.choice.model, "0x1234567890ABCDEF")
+    T.equal(preset.model, "0x1234567890abcdef")
+    Roadwork.clear(r)
     for key, value in original do Native[key] = value end
     stop.driver, stop.chase = previous, mode
 end)

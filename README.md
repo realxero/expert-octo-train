@@ -9,7 +9,7 @@ A free police mod for **GTA VI on PC**, in the spirit of LSPDFR, built on [VISE]
 1. Go on duty. Under **Duty**, choose a radio number and the calls you prefer for this department. The number follows you across the HUD, computer and radio. **Ask for a call** favors a new nearby scene of that kind, with other calls available when none fit. Automatic dispatch keeps its full range.
 2. On free patrol, walk up to a pedestrian and select **Talk to a pedestrian** from the main menu. Ask about their welfare, request a first name or offer directions. People can decline or walk away. Voluntary contacts create no police record.
 3. Open the LFR menu for up to two shortcuts for the current scene. Actions stay in place until you reopen it. Follow the dispatch prompts and check **Calls** in the computer. On a routine incident, make the scene safe and inspect the relevant object or activity before taking statements. Career is under **Duty**.
-4. Request up to two backup units in **Radio**. Use **Hold here** for a unit on foot, **Regroup** to bring the officer back or **Send away** to release just that unit. A posted officer stays out of a pursuit. Use **Services** to request specialist units.
+4. Open **Radio → Request six units** to fill the available patrol slots, or use **Alt+B** for a single unit. Choose **Select backup unit** to hold, regroup or dismiss one car. Open **Services** for specialist crews.
 5. Run an observed plate. In **PLATE** on the computer, ask for a follow-up on a clear result. Return next shift and read the response. A theft report is a lead. Confirm the plate, vehicle model and papers during a stop to send a sighting with an incident number, or refer an unresolved report to detectives on a later shift. A match alone never authorizes an arrest. The board keeps up to six leads and replaces closed ones first.
 
 **Which ZIP to use.** Choose `LeonidaFirstResponder-Offline.zip` for ordinary offline patrol testing. It uses standard pursuit odds and disables the Test page. The separate development ZIP keeps the higher odds and Test page. Restore your previous build and its matching data together to roll back.
@@ -60,7 +60,7 @@ LFR menu, page *Test*, on duty: start any playable call a few steps ahead of you
 
 ## Traffic stop
 
-1. On duty and at the wheel, get right behind a car, closer than 150 feet, and press Alt+R. A blue marker shows which car it is. It drives to the right and stops. In a crossing, in a turn, at a red light or where the side of the road is taken it first drives on to the next place at the side of the road (new, not tried in the game yet).
+1. On duty and at the wheel, follow within 150 feet and press **Alt+R**. A blue marker identifies the car. Leave room for the driver to change lanes. LFR checks the right curb, the approach and the length of the vehicle. A driver already stopped for your siren can stay there if the spot still checks out. At a junction or an obstruction the driver may have to continue to another spot.
 2. Get out, walk up to the driver, who lowers the window, and press TALK. On a truck the button is outside the driver's door, within reach from the road (new, not tried in the game yet). In the list you ask for the papers, ask what happened, pick the reason for the stop, such as speeding or reckless driving, give a warning, write a citation for that reason or for anything you found, open the sobriety tests and searches, and choose your tone.
 3. *Let the driver go* ends the stop. Alt+R does so at any moment, and so do the end of your shift and driving far away.
 
@@ -86,7 +86,11 @@ Police cars, ambulances and fire trucks are never picked. Most drivers stop, see
 
 **Radar.** In your patrol car on duty the HUD shows the speed limit of the street, and how fast the car in front of you and the one behind you drive, up to 150 feet away. The limit comes from the speed limit signs you drive past: *SIGN* under the number. Until you have passed one on a street it is an estimate, *EST.*: what signs mostly say where the game sets its traffic to such a speed. A sign you have seen is remembered until the game closes. The game's traffic does not go by the signs: 30 to 40 mph is normal where they say 25. So where a sign says less than 40, a car turns yellow only when it is faster than the traffic there too, mostly above 40 mph, and red from 5 mph more. On highways, where traffic goes past the sign as well, it is measured the same way against the game's number there. Elsewhere it is yellow above the limit and red from 5 mph above it. The number with the plus counts from the limit; only red with SPD counts as speeding. In front it reads the car that Alt+R would stop. `--` means no car, or no limit known there. In the game on 2026-12-27 the limit followed the signs. Not tried yet: that it stays when you get out and in again, and on short pieces of road without a name.
 
-**Backup.** On duty, press Alt+B or take *Request backup* on the Radio page of the LFR menu, during a stop, an arrest, a call or anywhere else. A patrol car with one officer comes from the department whose station is closest, with lights and siren, and is on your map while it drives. It stops behind your patrol car if that stands at the road near you, else at the side of the road. The siren goes off, the light bar stays on, and the officer gets out, stands by you and watches whoever you deal with. Ask again for a second unit, from another department; two is the most. *Send backup away* on the same page lets them all go back on patrol, and so do the end of your shift, your death and driving off without them. When the stop, arrest or call is over and you sit in a car again, they leave by themselves, also when they are still on their way. Where a car cannot reach you, such as a pedestrian area, the officer walks the last part and is on your map. When a driver runs from you, units without a hold order can join in. They go after the car, get back into theirs for it, or run after somebody on foot and hold them for you. The arrest stays yours: they do not cuff anyone or take your prisoner yet. Tried in the game on 2026-12-27; leaving by themselves and walking the last part came after that and are not tried yet, and neither is joining a chase.
+**Backup.** Press **Alt+B** to add one unit. **Radio → Request six units** fills the remaining slots up to six. Dispatch assigns a number first, then sends cars one at a time. The Radio page shows the number assigned, including requests still being prepared. Each responding car gets a matching numbered shield on the map. A failed request frees its slot.
+
+Use **Radio → Select backup unit** to choose a number. **Hold here** keeps an officer on foot at their post. **Regroup** brings them back into the response. **Send selected unit away** releases that unit. **Send backup away** dismisses the whole group, including pending requests. New occupants of a vacant slot get fresh orders. Officers who are free to follow join a pursuit with different following distances. They can leave their cars to cover the last stretch on foot.
+
+**Silent Alarm at the Bank.** The Test menu can stage the call. On arrival LFR asks the game to ignore reports against the responding officer and watches identified bank security for targeting the officer. The temporary changes end when the scene clears, you leave or you take the prisoner into custody. The bank's own scripts can still intervene. The first shot is the key check in play.
 
 ### Services
 
@@ -98,7 +102,21 @@ On duty, open **LFR menu → Services**. Choose **Ambulance** or **Coroner** for
 
 **Settings → Vehicle search items** shows physical items in car searches when the models load. **Local ID photos** optionally captures a small portrait from the screen on this computer. Poor camera angles can crop the wrong area. Leave this off if you do not want local images.
 
-**Settings → Service animations** controls responder gestures, the pilot's glance and equipment deployment. Treatment, towing and firefighting continue if a clip fails to load. The fire crew uses a hose-handling motion and a nozzle prop. Water spray is not simulated. The development build also offers **Roadblock** and **Tire strip** during vehicle pursuits. These remain experimental and are hidden in the offline ZIP. The strip only affects the pursued vehicle. The new behavior needs in-game validation.
+**Settings → Service animations** controls role-specific crew actions. Medics can check the casualty and prepare a kit from separate positions. The coroner photographs, examines, lifts and loads a body. The tow operator works at the vehicle before using the winch controls. Firefighters attempt a water effect from an attached nozzle. If an animation or effect is unavailable, crews can still finish their work.
+
+During a vehicle pursuit in the Test build, choose **Roadblock** or **Spike strip**. Dispatch stages the equipment and checks the road ahead for up to 45 seconds once it is ready. Continue following the vehicle. The marker appears only after placement checks succeed. A roadblock can use one car on a narrow street or two on a wider street, with space left to pass. A spike strip targets the original pursued car. Bridges, junctions, crowds or unavailable ground can still prevent deployment. The offline package hides both options.
+
+**Map key.** Each symbol follows a responding unit or marks deployed equipment. If custom sprites are unavailable, VISE can show a standard marker instead.
+
+| Symbol | Unit | Symbol | Unit |
+| --- | --- | --- | --- |
+| <img src="scripts/lfr/icons/ems.png" width="32" alt=""> | Ambulance | <img src="scripts/lfr/icons/coroner.png" width="32" alt=""> | Coroner |
+| <img src="scripts/lfr/icons/tow.png" width="32" alt=""> | Tow truck | <img src="scripts/lfr/icons/fire.png" width="32" alt=""> | Fire engine |
+| <img src="scripts/lfr/icons/helicopter.png" width="32" alt=""> | Police helicopter | <img src="scripts/lfr/icons/k9.png" width="32" alt=""> | K-9 |
+| <img src="scripts/lfr/icons/spike_strip.png" width="32" alt=""> | Spike strip | <img src="scripts/lfr/icons/roadblock.png" width="32" alt=""> | Roadblock |
+| <img src="scripts/lfr/icons/transport.png" width="32" alt=""> | Prisoner pickup | <img src="scripts/lfr/icons/unit_1.png" width="32" alt=""> | Backup units 1–6 |
+
+In the last played Test build (`79f60ad`), some drivers failed to find a curb, bank security targeted the officer after shots, service actions were hard to see and dispatch rejected road equipment. The revised behavior has simulation coverage. It still needs a single-player patrol on the installed game.
 
 
 ## Callouts

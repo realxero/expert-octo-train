@@ -513,3 +513,36 @@ T.test("panel: backup and air support lead a chase menu and go stale when it end
     T.truthy(menu_is_open())
     T.equal(got, {})
 end)
+
+T.test("panel: full dispatch and the sixth unit share a compact selector, stale orders expire", function()
+    local Rows = require("lfr/ui/panel_rows")
+    local Backup = require("lfr/backup/backup")
+    local oldView, oldOn, oldCount = Backup.view, State.now.duty.on, State.now.backup.units
+    local token, dispatched, target = 620, 0, nil
+    State.now.duty.on, State.now.backup.units = true, 0
+    Events.on("backup.full", function() dispatched += 1 end)
+    Events.on("backup.command", function(e) target = e.token end)
+    Backup.view = function(slot)
+        if slot == 6 then return { token = token, ready = true, held = false, agency = "LFR", stage = "on_scene" } end
+        return nil
+    end
+    local radio = Rows.pages(function() end).radio_page
+    local facts = { vehicle = false, lights = false }
+    local values = Rows.values(radio, facts)
+    T.truthy(values["backup_full.enabled"])
+    Rows.act("backup_full", nil)
+    T.equal(dispatched, 1)
+    State.now.backup.units = 6
+    Rows.act("backup_slot", 6)
+    values = Rows.values(radio, facts)
+    T.equal(values["backup_full.enabled"], false)
+    T.equal(values.backup_slot, 6)
+    T.truthy(values["unit.hold.enabled"])
+    token = 621
+    Rows.act("unit.hold", nil)
+    T.equal(target, nil)
+    Rows.values(radio, facts)
+    Rows.act("unit.hold", nil)
+    T.equal(target, 621)
+    Backup.view, State.now.duty.on, State.now.backup.units = oldView, oldOn, oldCount
+end)

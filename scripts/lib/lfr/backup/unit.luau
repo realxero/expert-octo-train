@@ -53,6 +53,7 @@ export type Unit = {
     time: number, -- in this step
     check: number,
     maker: Maker.Maker?,
+    begin: (() -> Maker.Maker)?,
     taken: Driving.Taken?, -- car and officer, once it is on the road
     place: number, -- how many others stop before it
     goal: Roads.Spot?,
@@ -75,7 +76,8 @@ export type Unit = {
 }
 
 function Unit.new(agency: Types.Agency, choice: Types.Choice, officer: string, place: number): Unit
-    return { agency = agency, step = "making", time = 0, check = 0, maker = Maker.new(choice, officer), taken = nil, place = place,
+    return { agency = agency, step = "making", time = 0, check = 0, maker = nil, taken = nil, place = place,
+        begin = function() return Maker.new(choice, officer) end,
         goal = nil, anchor = { x = 0, y = 0 }, since_order = math.huge, slow = false, best = math.huge, stuck = 0, tries = 0, siren = 0,
         loud = true, task = 0, looks_at = nil, away = 0, after = nil,
         busy = false, done = 0, waits = false, post = nil }
@@ -178,7 +180,7 @@ local function chase(u: Unit, t: Driving.Taken, dt: number): boolean
         if not ok then
             return false
         end
-        Native.call("TASK::SET_TASK_VEHICLE_CHASE_IDEAL_PURSUIT_DISTANCE", "h,f32->", t.driver, GAP_M)
+        Native.call("TASK::SET_TASK_VEHICLE_CHASE_IDEAL_PURSUIT_DISTANCE", "h,f32->", t.driver, GAP_M + 7 * u.place)
         u.after = who
     end
     u.time = 0 -- however long it takes
@@ -332,7 +334,7 @@ local function walk(u: Unit, t: Driving.Taken, me: string, far: number, dt: numb
     u.task -= dt
     if u.task <= 0 then
         u.task = WALK_S
-        Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", t.driver, me, -1, BESIDE_M, 2.0)
+        Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", t.driver, me, -1, BESIDE_M + u.place * 0.55, 2.0)
     end
     if u.stuck >= NO_WAY_S and not u.waits then
         u.waits = true
@@ -371,9 +373,9 @@ local function stand_by(u: Unit, t: Driving.Taken, me: string, far: number, dt: 
         end
         return
     end
-    if far > FOLLOW_M or (u.looks_at == nil and far > BESIDE_M + 1) then
+    if far > FOLLOW_M or (u.looks_at == nil and far > BESIDE_M + u.place * 0.55 + 1) then
         u.task, u.looks_at = WALK_S, nil
-        Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", t.driver, me, -1, BESIDE_M, if far > HURRY_M then 2.0 else 1.0)
+        Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", t.driver, me, -1, BESIDE_M + u.place * 0.55, if far > HURRY_M then 2.0 else 1.0)
         return
     end
     local who = State.now.stop.driver or State.now.call.with
@@ -470,6 +472,7 @@ local function lost(u: Unit, t: Driving.Taken): boolean
 end
 
 local function gone(u: Unit)
+    u.begin = nil
     u.taken, u.maker = nil, nil
     go(u, "gone")
 end
@@ -517,6 +520,11 @@ end
 -- "done" it is over and you are back in your car. After "none" and the last four the unit is on its way out by itself. me: nil while you are dead or not there.
 function Unit.tick(u: Unit, me: string?, dt: number): string?
     u.time += dt
+    -- A queued slot owns no streaming requests until its turn to create a car.
+    local begin = u.begin
+    if u.step == "making" and me ~= nil and begin ~= nil then
+        u.maker, u.begin = begin(), nil
+    end
     local m, t = u.maker, u.taken
     if u.step == "gone" then
         return nil

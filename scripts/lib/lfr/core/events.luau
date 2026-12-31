@@ -35,6 +35,7 @@
 --   court.history       persisted verdicts on load. Only credit a known profile and a previously unseen case.
 --   call.request        the player asks dispatch for a call now
 --   call.availability   boolean: available for automatic offers when free, or busy until the next check-in
+--   backup.full         fill all remaining patrol slots, one new vehicle at a time
 --   backup.request      somebody wants another unit: the menu, the key or a chase
 --   contact.request     offer a voluntary conversation while on foot
 --   backup.command      { token: number, order: string } for one unit ("hold", "regroup", "dismiss")

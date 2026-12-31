@@ -197,10 +197,27 @@ local function fill_stop(page: Menu.Page)
 end
 
 -- Capture the unit that was displayed. A later occupant of this slot must not inherit its orders.
-local function unit_controls(page: Menu.Page, slot: number)
+local function unit_controls(page: Menu.Page)
+    local slot = 1
+    local names: { string } = {}
+    row(page, "backup_slot", "choice", t("unit.select"), t("unit.select.help"), {
+        enabled = function() return State.now.duty.on and State.now.backup.units > 0 end,
+        value = function() return slot end,
+        act = function(value: any)
+            if type(value) == "number" and value % 1 == 0 and value >= 1 and value <= Backup.MAX then slot = value end
+        end,
+    })
+    page.rows[#page.rows].options = names
+    updates[page] = function()
+        for i = 1, Backup.MAX do
+            local unit = Backup.view(i)
+            names[i] = tostring(i) .. " / " .. (if unit then unit.agency else t("unit.free"))
+        end
+    end
+    updates[page]()
     local function order(name: string, label: string, help: string)
         local token: number? = nil
-        row(page, "unit." .. tostring(slot) .. "." .. name, "button", label, help, {
+        row(page, "unit." .. name, "button", label, help, {
             enabled = function()
                 local u = Backup.view(slot)
                 token = nil
@@ -217,14 +234,14 @@ local function unit_controls(page: Menu.Page, slot: number)
             act = function()
                 local target = token
                 token = nil
-                if target ~= nil then Events.emit("backup.command", { token = target, order = name }) end
+                local selected = Backup.view(slot)
+                if selected ~= nil and target == selected.token then Events.emit("backup.command", { token = target, order = name }) end
             end,
         })
     end
-    local n = { slot = slot }
-    order("hold", t("unit.hold", n), t("unit.hold.help"))
-    order("regroup", t("unit.regroup", n), t("unit.regroup.help"))
-    order("dismiss", t("unit.dismiss", n), t("unit.dismiss.help"))
+    order("hold", t("unit.hold"), t("unit.hold.help"))
+    order("regroup", t("unit.regroup"), t("unit.regroup.help"))
+    order("dismiss", t("unit.dismiss"), t("unit.dismiss.help"))
 end
 
 local function fill_radio(page: Menu.Page)
@@ -257,14 +274,18 @@ local function fill_radio(page: Menu.Page)
     setting(page, "callouts")
     local backup = State.now.backup
     row(page, "backup_request", "button", t("panel.radio.backup"), t("panel.radio.backup.help", keys("backup")), {
-        text = function() return if backup.stage ~= nil then t(BACKUP[backup.stage]) else "" end,
-        enabled = on_duty, act = emit("backup.request"), closes = true,
+        text = function() return tostring(backup.units) .. " / " .. tostring(Backup.MAX) end,
+        enabled = function() return State.now.duty.on and backup.units < Backup.MAX end,
+        act = emit("backup.request"), closes = true,
+    })
+    row(page, "backup_full", "button", t("panel.radio.full"), t("panel.radio.full.help"), {
+        enabled = function() return State.now.duty.on and backup.units < Backup.MAX end,
+        act = emit("backup.full"), closes = true,
     })
     row(page, "backup_dismiss", "button", t("panel.radio.dismiss"), t("panel.radio.dismiss.help"), {
         enabled = function() return backup.units > 0 end, act = emit("backup.dismiss"), closes = true,
     })
-    unit_controls(page, 1)
-    unit_controls(page, 2)
+    unit_controls(page)
 end
 
 -- What can be sent for besides patrol cars.
@@ -546,7 +567,7 @@ function Rows.context(pages: Menu.Pages, facts: Facts)
     local function chasing(): boolean return now.stop.chase ~= nil and driver ~= nil and driver == now.stop.driver end
     if now.duty.on then
         if chasing() then
-            quick(radio, "backup_request", function() return chasing() and now.backup.units < 2 end)
+            quick(radio, "backup_request", function() return chasing() and now.backup.units < Backup.MAX end)
             quick(services, "service_helicopter", function() return chasing() and now.stop.chase == "vehicle" and Services.stage("helicopter") == nil end)
         elseif not facts.vehicle then
             for _, hint in Services.shortcuts() do
@@ -570,7 +591,7 @@ function Rows.context(pages: Menu.Pages, facts: Facts)
             quick(radio, "radio_plate", function() return now.stop.driver == driver and not now.call.priority end)
         end
         if now.call.priority then
-            quick(radio, "backup_request", function() return now.call.priority and now.backup.units == 0 and now.stop.chase == nil end)
+            quick(radio, "backup_request", function() return now.call.priority and now.backup.units < Backup.MAX and now.stop.chase == nil end)
         end
     end
     for _, r in standard do

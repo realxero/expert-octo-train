@@ -1,6 +1,8 @@
 --!strict
 -- All identifiers are session-local names supplied by the host, not game handles.
+local Data = require("lfr/services/data")
 local Scene = {}
+Scene.MAX_PATROL = Data.limits.patrol_units
 
 export type Vehicle = {id: string, player: boolean, police: boolean, occupants: number,
     evidence: boolean, released: boolean, unsafe: boolean}
@@ -73,7 +75,7 @@ end
 
 function Scene.valid(s: any, max: number): boolean
     if not row(s) or not flags(s, {"on_duty", "alive", "far", "on_foot", "road", "water", "serious"})
-        or not Scene.integer(s.backup_units, 0, 2)
+        or not Scene.integer(s.backup_units, 0, Scene.MAX_PATROL)
         or (s.backup_stage ~= nil and s.backup_stage ~= "requested" and s.backup_stage ~= "en_route" and s.backup_stage ~= "on_scene")
         or (s.backup_units == 0) ~= (s.backup_stage == nil)
         or (s.target_id ~= nil and not Scene.id(s.target_id)) or (s.search_id ~= nil and not Scene.id(s.search_id))

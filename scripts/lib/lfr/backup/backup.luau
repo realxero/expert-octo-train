@@ -2,7 +2,7 @@
 -- Backup: you call for it over the radio, a patrol unit comes with lights and siren, gets out and stands by you until you
 -- send it away. backup/unit is one unit, this module sends them, says what they do and marks them on the map.
 --
--- Emit "backup.request", "backup.dismiss" or "backup.command" with the token from Backup.view.
+-- Emit "backup.request", "backup.full", "backup.dismiss" or "backup.command" with the token from Backup.view.
 --
 -- Who comes: the department whose station is closest to you, as the area is theirs. The second unit is from your own one if
 -- you are out of its area, else from the next one: mutual aid.
@@ -19,6 +19,7 @@ local Officers = require("lfr/data/backup_officers")
 local RadioLines = require("lfr/data/radio_lines")
 local Garage = require("lfr/duty/garage")
 local Places = require("lfr/duty/places")
+local Scene = require("lfr/services/scene")
 local Unit = require("lfr/backup/unit")
 local Icons = require("lfr/world/icons")
 local Native = require("lfr/world/native")
@@ -27,7 +28,7 @@ local t = Text.t
 
 local Backup = { name = "backup", start = nil :: any, tick = nil :: any, stop = nil :: any }
 
-Backup.MAX = 2 -- units at a time
+Backup.MAX = Scene.MAX_PATROL
 
 local AGAIN_S = 1.5 -- between two calls
 local MARK_S, ICON_SIZE = 0.5, 1
@@ -35,7 +36,8 @@ local COAST_GUARD = "uscg" -- comes only when it is your own
 
 local SAYS: { [string]: string } = { left = "backup.left", walks = "backup.walks", waits = "backup.waits", done = "backup.done" }
 
-type Sent = { unit: Unit.Unit, marker: number?, token: number }
+type Wave = { moving: boolean, arrived: boolean }
+type Sent = { unit: Unit.Unit, marker: number?, token: number, wave: Wave? }
 export type View = { token: number, stage: string, agency: string, held: boolean, ready: boolean }
 
 local serial = 0 -- session-local, never give a replacement the previous unit's order
@@ -152,18 +154,14 @@ local function active(): number
     return n
 end
 
-local function choose(me: string): Types.Agency?
-    local x, y = Native.position(me)
-    if x == nil or y == nil then
-        return nil
-    end
+local function choose(list: { string }): Types.Agency?
+    if #list == 0 then return nil end
     local there: { [string]: boolean } = {}
     for _, s in sent do
         if s.unit.step ~= "gone" and s.unit.step ~= "returning" then
             there[s.unit.agency.id] = true
         end
     end
-    local list = Backup.departments(x, y)
     for _, id in list do
         if not there[id] then
             return Agencies.get(id)
@@ -172,7 +170,7 @@ local function choose(me: string): Types.Agency?
     return Agencies.get(list[1])
 end
 
--- Keep the second unit in its slot when the first leaves. No entity handles or game calls in the menu.
+-- Each unit keeps its slot even when a lower number leaves. No entity handles or game calls in the menu.
 function Backup.view(slot: number): View?
     for _, s in sent do
         local u = s.unit
@@ -211,8 +209,9 @@ local function command(e: any)
     end
 end
 
--- True when a unit was sent.
-function Backup.request(): boolean
+-- Reserve the lowest free slots now, but start only the oldest outstanding
+-- maker each tick. Two simultaneous creations can adopt each other's car.
+local function request(full: boolean): boolean
     local me = player.ped
     if off then
         radio("backup_unavailable")
@@ -220,33 +219,48 @@ function Backup.request(): boolean
     elseif not duty.on then
         tell("car.off_duty")
         return false
-    elseif me == nil or not player.visible or Native.is_dead(me) or wait > 0 then
+    elseif me == nil or not player.visible or Native.is_dead(me) then
         return false
     elseif active() >= Backup.MAX then
         tell("backup.max")
         return false
+    elseif not full and wait > 0 then
+        return false
     end
-    for _, s in sent do
-        if s.unit.step == "making" then -- one at a time: they are told apart by what is new around you
-            tell("backup.busy")
-            return false
-        end
+    local x, y = Native.position(me)
+    if x == nil or y == nil then return false end
+    local list = Backup.departments(x, y)
+    local wave: Wave? = if full then { moving = false, arrived = false } else nil
+    local count = 0
+    for slot = 1, Backup.MAX do
+        if Backup.view(slot) ~= nil then continue end
+        local agency = choose(list)
+        if agency == nil then break end
+        local officers = Officers[agency.id]
+        local unit = Unit.new(agency, (Garage.chosen(agency.id)), officers[math.random(#officers)], slot - 1)
+        serial += 1
+        table.insert(sent, { unit = unit, marker = nil, token = serial, wave = wave })
+        Log.info(string.format("backup: unit %d requested, %s token %d", slot, agency.id, serial))
+        count += 1
+        if not full then break end
     end
-    wait = AGAIN_S
-    local agency = choose(me)
-    if agency == nil then
+    if count == 0 then
         radio("backup_unavailable")
         return false
     end
-    local officers = Officers[agency.id]
-    local place = if Backup.view(1) == nil then 0 else 1
-    local unit = Unit.new(agency, (Garage.chosen(agency.id)), officers[math.random(#officers)], place)
-    serial += 1
-    table.insert(sent, { unit = unit, marker = nil, token = serial })
-    Log.info("backup: asked for, " .. agency.id)
+    wait = AGAIN_S
     radio("request_backup")
+    if full then tell("backup.wave", { count = count }) end
     update()
     return true
+end
+
+function Backup.request(): boolean
+    return request(false)
+end
+
+function Backup.full(): boolean
+    return request(true)
 end
 
 function Backup.dismiss()
@@ -282,7 +296,7 @@ local function put_markers(dt: number)
         if x == nil or y == nil or z == nil then
             unmark(s)
         elseif s.marker == nil then
-            s.marker = Icons.add("car", ICON_SIZE, x, y, z, t("backup.marker", { agency = s.unit.agency.short }))
+            s.marker = Icons.add("car", ICON_SIZE, x, y, z, t("backup.marker", { agency = s.unit.agency.short, slot = s.unit.place + 1 }))
         else
             Native.call("MAP::SET_BLIP_COORDS", "i32,v3->b", s.marker, x, y, z)
         end
@@ -290,14 +304,20 @@ local function put_markers(dt: number)
 end
 
 local function happened(s: Sent, what: string)
-    local agency = s.unit.agency
+    local agency, wave = s.unit.agency, s.wave
+    Log.info(string.format("backup: unit %d %s token %d", s.unit.place + 1, what, s.token))
     if what == "en_route" then
+        if wave ~= nil and wave.moving then return end
+        if wave ~= nil then wave.moving = true end
         radio("backup_en_route")
         tell(if agency.id == duty.agency then "backup.en_route" else "backup.en_route.other", { agency = agency.name })
     elseif what == "on_scene" then
+        if wave ~= nil and wave.arrived then return end
+        if wave ~= nil then wave.arrived = true end
         radio("backup_arrived")
     elseif what == "none" then
-        radio("backup_unavailable")
+        if active() == 0 then radio("backup_unavailable")
+        else tell("backup.missed", { slot = s.unit.place + 1 }) end
     elseif what == "moved" then
         tell("backup.order_failed", { agency = agency.short })
     elseif what == "lost" then
@@ -328,6 +348,7 @@ end
 function Backup.start()
     Events.on("key.backup", Backup.request)
     Events.on("backup.request", Backup.request)
+    Events.on("backup.full", Backup.full)
     Events.on("backup.dismiss", Backup.dismiss)
     Events.on("backup.command", command)
     Events.on("duty.changed", function(e: any)
@@ -353,8 +374,13 @@ function Backup.tick(dt: number)
         all_leave()
         me = nil
     end
+    local oldest: Sent? = nil
+    for _, s in sent do
+        if s.unit.step == "making" then oldest = s; break end
+    end
     for i = #sent, 1, -1 do
         local s = sent[i]
+        if s.unit.step == "making" and s ~= oldest then continue end
         local what = Unit.tick(s.unit, me, dt)
         if what ~= nil then
             happened(s, what)

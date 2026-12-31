@@ -118,6 +118,7 @@ Native.call = function(name, _, ...)
     elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, -math.sin(o.h), math.cos(o.h), 0
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, if a[1] == world.car then world.speed else o.speed
     elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.ours = true
+    elseif name == "TASK::SET_TASK_VEHICLE_CHASE_IDEAL_PURSUIT_DISTANCE" then o.gap = a[2]
     elseif name == "TASK::TASK_VEHICLE_CHASE" then
         if world.no_chase then return false end
         world.chases = (world.chases or 0) + 1; things[o.car].goal = things[things[a[2]].car]; o.chases = a[2]
@@ -187,7 +188,7 @@ local function run(s)
         Driving.tick(STEP)
         Backup.tick(STEP)
         frames += 1
-        if frames % 25 == 0 then T.wait(0) end
+        if frames % (if now.backup.units > 2 then 4 else 20) == 0 then T.wait(0) end
     end
 end
 local function run_until(what, most)
@@ -280,7 +281,7 @@ T.test("backup: comes with lights and siren, stands by without the siren, and le
     clean()
 end)
 
-T.test("backup: the closest department first, then another one, and never more than two", function()
+T.test("backup: the closest department first, then another one, with distinct parking positions", function()
     fresh()
     local list = Backup.departments(world.x, world.y)
     T.truthy(#list >= 2)
@@ -288,10 +289,6 @@ T.test("backup: the closest department first, then another one, and never more t
     T.equal(Backup.request(), true)
     T.equal(Backup.request(), false)
     run(1.6)
-    if now.backup.stage == "requested" then
-        T.equal(Backup.request(), false)
-        T.truthy(was("backup.busy"))
-    end
     run_until(stage("on_scene"), 60)
     T.equal(Backup.request(), true)
     T.equal(now.backup.units, 2)
@@ -300,8 +297,6 @@ T.test("backup: the closest department first, then another one, and never more t
     T.truthy(OfficerAgency[cops[1].o.model] ~= OfficerAgency[cops[2].o.model])
     T.truthy((cars[1].o.x - cars[2].o.x) ^ 2 + (cars[1].o.y - cars[2].o.y) ^ 2 > 5 ^ 2)
     run(2)
-    T.equal(Backup.request(), false)
-    T.truthy(was("backup.max"))
     Events.emit("backup.dismiss")
     run(60)
     clean()
@@ -604,6 +599,82 @@ end)
 local function order(token, name)
     Events.emit("backup.command", { token = token, order = name })
 end
+
+T.test("backup: six independent slots, once per wave, a seventh refused and a gap filled safely", function()
+    fresh()
+    Events.emit("backup.full")
+    T.equal(Backup.MAX, 6)
+    T.equal(now.backup.units, 6)
+    T.equal(#spoken, 1)
+    T.equal(#units("car"), 0)
+    T.truthy(was("backup.wave"))
+    local tokens = {}
+    for i = 1, 6 do
+        local u = Backup.view(i)
+        T.truthy(u and not u.ready and not tokens[u.token])
+        tokens[u.token] = true
+    end
+    T.equal(Backup.request(), false)
+    T.truthy(was("backup.max"))
+    run_until(function() return #now.backup.officers == 6 end, 150)
+    T.equal(#units("car"), 6)
+    T.equal(#units("ped"), 6)
+    T.equal(#spoken, 3)
+    local sixth, third = Backup.view(6), Backup.view(3)
+    order(sixth.token, "hold")
+    T.truthy(Backup.view(6).held)
+    order(third.token, "dismiss")
+    T.equal(Backup.view(3), nil)
+    T.equal(now.backup.units, 5)
+    T.truthy(Backup.request())
+    T.truthy(Backup.view(3).token ~= third.token)
+    order(third.token, "dismiss")
+    T.equal(now.backup.units, 6)
+    T.equal(Backup.view(6).token, sixth.token)
+    T.truthy(Backup.view(6).held)
+    Backup.dismiss()
+    run(65)
+    clean()
+end)
+
+T.test("backup: one key request followed by all remaining units, cancelled before creation", function()
+    fresh()
+    Events.emit("key.backup")
+    local first = Backup.view(1)
+    Events.emit("backup.full")
+    T.equal(now.backup.units, 6)
+    T.equal(first.token, Backup.view(1).token)
+    order(Backup.view(2).token, "dismiss")
+    T.equal(now.backup.units, 5)
+    Backup.dismiss()
+    run(3)
+    T.equal(#units("car"), 0)
+    clean()
+end)
+
+T.test("backup: six pursuit cars receive distinct following distances and leave on duty end", function()
+    fresh()
+    runs("vehicle")
+    T.truthy(Backup.full())
+    run_until(function()
+        local n = 0
+        for _, u in units("ped") do if u.o.chases == RUNNER and u.o.gap then n += 1 end end
+        return n == 6
+    end, 100)
+    local gaps = {}
+    for _, u in units("ped") do
+        T.truthy(u.o.gap >= 15 and not gaps[u.o.gap])
+        gaps[u.o.gap] = true
+    end
+    T.equal(#units("car"), 6)
+    run(0.6)
+    T.equal(marks(), 6)
+    now.duty.on = false
+    Events.emit("duty.changed", { on = false })
+    over()
+    run(5)
+    clean()
+end)
 
 T.test("backup: hold a post during a chase, then regroup on foot", function()
     T.wait(0)

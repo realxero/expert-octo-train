@@ -64,7 +64,7 @@ def validate(d):
         assert all(type(n) is int and 0 < n <= 1000 for n in d[section].values())
     assert d["limits"]["active"] == 3 and d["limits"]["attempts"] == 3
     assert d["timeouts"]["setting_up"] == d["road"]["setup_s"]
-    assert d["limits"]["patrol_units"] == 2 and d["limits"]["queue"] <= len(SERVICES)
+    assert d["limits"]["patrol_units"] == 6 and d["limits"]["queue"] <= len(SERVICES)
     for s, row in d["services"].items():
         fields = {"label", "priority", "vehicles", "people"}
         if s not in {"roadblock", "spike_strip"}:

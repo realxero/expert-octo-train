@@ -6,7 +6,7 @@
     "vehicles": 5,
     "people": 8,
     "attempts": 3,
-    "patrol_units": 2,
+    "patrol_units": 6,
     "road_cooldown_s": 45,
     "max_scene_items": 64
   },

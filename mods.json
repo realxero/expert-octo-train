@@ -51,6 +51,7 @@
     "scripts/lib/lfr/core/keybinds.luau",
     "scripts/lib/lfr/core/log.luau",
     "scripts/lib/lfr/core/pace.luau",
+    "scripts/lib/lfr/core/patrol_test.luau",
     "scripts/lib/lfr/core/runner.luau",
     "scripts/lib/lfr/core/settings.luau",
     "scripts/lib/lfr/core/state.luau",

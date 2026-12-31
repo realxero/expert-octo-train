@@ -6,6 +6,7 @@ local Services = require("lfr/services/host")
 local Backup = require("lfr/backup/backup")
 local Assignment = require("lfr/duty/assignment")
 local Packs = require("lfr/community/packs")
+local PatrolTest = require("lfr/core/patrol_test")
 local Events = require("lfr/core/events")
 local Keybinds = require("lfr/core/keybinds")
 local Settings = require("lfr/core/settings")
@@ -409,6 +410,10 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
         end
     end
     fill_packs(options, pages)
+    row(options, "patrol.test", "switch", t("patrol.test"), t("patrol.test.help"), {
+        value = function() return PatrolTest.running() end,
+        act = function(on: any) PatrolTest.set(on == true) end,
+    })
     fill_career(add("career_page", t("panel.career"), t("panel.career.help")), pages)
     row(root, "street_contact", "button", t("panel.contact"), t("panel.contact.help"), {
         enabled = function(facts: Facts)

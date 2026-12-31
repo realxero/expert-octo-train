@@ -27,6 +27,7 @@ end)
 local Log = require("lfr/core/log")
 local Keybinds = require("lfr/core/keybinds")
 local Runner = require("lfr/core/runner")
+local PatrolTest = require("lfr/core/patrol_test")
 local VERSION = require("lfr/version")
 
 -- Our own menu and HUD. Handlers for drawing are only taken while the script loads.
@@ -75,6 +76,7 @@ Runner.add(require("lfr/stop/recorder"))
 Runner.add(require("lfr/ui/f4_menu"))
 Runner.add(Panel)
 Runner.add(Cad) -- after the menu, which can open it
+Runner.add(PatrolTest)
 Runner.add({ name = "keybinds", tick = function(dt: number) -- last, so every module already listens
     if Panel.has_buttons() then
         Keybinds.tick_quiet("menu")
@@ -93,6 +95,7 @@ vise.on_tick(function(dt: number)
     -- a stall (loading, alt-tab) must not count as minutes of game time
     local step = if dt > 0 and dt < 0.5 then dt else 1 / 60
     State.now.clock += step
+    PatrolTest.interval = dt -- measure before the stall correction
     Runner.tick(step)
     Store.tick(step)
     Log.flush()

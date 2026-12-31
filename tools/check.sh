@@ -44,6 +44,9 @@ echo "== Department fleet SDK"
 python3 -I tools/fleet-pack.py check || fail=1
 python3 -I tests/fleet-pack.py || fail=1
 
+echo "== Offline package safeguards"
+python3 -I tests/offline-package.py || fail=1
+
 echo "== Words dispatch says"
 python3 -I tools/voice-words.py --check || fail=1
 

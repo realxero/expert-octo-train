@@ -63,7 +63,7 @@ local function protect()
 end
 
 function Packs.start()
-    table.clear(disabled)
+    disabled = {} -- the previous snapshot may still belong to the store
     local ok, raw = pcall(Store.get, KEY)
     writable = ok and decode(raw)
     if not writable then protect() end

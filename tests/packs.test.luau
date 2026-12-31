@@ -48,7 +48,9 @@ T.test("packs: off-duty switches are independent and changes survive reload", fu
     T.equal(Packs.allows(id), false)
     T.truthy(Packs.allows(Calls[1].id))
     T.truthy(Packs.fleet("vcpd"))
+    local snapshot = disk[KEY]
     Packs.start()
+    T.equal(snapshot.disabled["calls.coast"], true)
     T.equal(Packs.allows(id), false)
     state.duty.on = true
     T.equal(Rows.values(pages.packs, {})["packs.calls.coast.enabled"], false)

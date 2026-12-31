@@ -645,11 +645,32 @@ local function run_priority(d: typeof(assert(dispatch)), n: Now, job: Priority.J
     if now ~= n then return end
     if result == "arrived" then
         on_event(d, d.advance(n.token, "on_scene"))
+    elseif result == "traffic" and job.lane ~= nil then
+        local contact, index = job.lane.contact, job.lane.outcome
+        local outcome = if index ~= nil then n.call.outcomes[index] else nil
+        local bound = contact ~= nil and d.bindPerson(n.token, "driver", contact.person)
+        local plan = if bound and outcome ~= nil then d.planResolution(n.token, outcome.id) else nil
+        if contact == nil or outcome == nil or plan == nil or #plan ~= 1 or plan[1].person_id ~= contact.person then
+            n.ending = "lane.unresolved"
+            cancel("record_refused")
+            return
+        end
+        n.stop, n.fits = contact.stop, true
+        local resolved = d.resolve(n.token, outcome.id)
+        if resolved == nil then
+            n.ending = "lane.unresolved"
+            cancel("record_refused")
+            return
+        end
+        on_event(d, resolved, nil)
+        tell("lane.closed")
+        say_dispatch(t("call.code4"))
+        return
     elseif result == "booked" or result == "cleared" or result == "referred" then
         finish_priority(d, n, job, result)
         return
     elseif result ~= nil then
-        n.ending = if result == "revoked" then "wcheck.invalid" elseif result == "medical" then "incident.medical" elseif result == "lost" then "incident.lost"
+        n.ending = if result == "unfinished" then "lane.unresolved" elseif result == "revoked" then "wcheck.invalid" elseif result == "medical" then "incident.medical" elseif result == "lost" then "incident.lost"
             elseif result == "timeout" then "incident.timeout" else "incident.unavailable"
         cancel(if result == "failed" then "scene_unavailable" else "entity_lost")
         return

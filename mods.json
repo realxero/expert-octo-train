@@ -54,6 +54,7 @@
     "scripts/lib/lfr/calls/ground.luau",
     "scripts/lib/lfr/calls/inquiry.luau",
     "scripts/lib/lfr/calls/interview.luau",
+    "scripts/lib/lfr/calls/lane.luau",
     "scripts/lib/lfr/calls/people.luau",
     "scripts/lib/lfr/calls/performance.luau",
     "scripts/lib/lfr/calls/priority.luau",

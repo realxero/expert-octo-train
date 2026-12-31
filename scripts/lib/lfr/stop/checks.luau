@@ -56,12 +56,14 @@ function Checks.start()
 end
 
 -- Draws what there is to find on a driver and in the car. nil: no tests and searches with this one.
-function Checks.new(personality: string): Checks?
+-- A staged traffic incident can choose its starting profile. The same
+-- clue, refusal, testing and evidence rules still decide what is provable.
+function Checks.new(personality: string, profile: string?): Checks?
     local e = engine
     if e == nil then
         return nil
     end
-    local case, err = e.begin(personality, true) -- you saw them drive
+    local case, err = e.begin(personality, true, profile) -- you saw them drive
     if case == nil then
         Log.info("checks: none for this driver: " .. tostring(err))
         return nil

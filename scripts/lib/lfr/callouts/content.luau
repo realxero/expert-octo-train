@@ -115,8 +115,8 @@ local function callRow(row: any, index: Index, peopleIds: {[string]: boolean}, o
         or not Content.atom(row.location_type) or not literal(row.dispatch_line,160) or not literal(row.setup,600) then
         return "invalid title, priority, location_type, dispatch_line or setup"
     end
-    local np,no=Content.array(row.people_involved,4),Content.array(row.outcomes,3)
-    if not np or np<1 or not no or no<2 then return "expected 1-4 people and 2-3 outcomes" end
+    local np,no=Content.array(row.people_involved,4),Content.array(row.outcomes,4)
+    if not np or np<1 or not no or no<2 then return "expected 1-4 people and 2-4 outcomes" end
     local people: {[string]: boolean} = {}
     for i,p in ipairs(row.people_involved) do
         if not fields(p,{id=true,role=true,personality_id=true}) or not Content.atom(p.id) or people[p.id]

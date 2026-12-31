@@ -233,6 +233,18 @@ local lines: { [string]: string } = {
     ["wcheck.thanks"] = "I thought I'd lost everything. Thanks for checking.",
     ["wcheck.served"] = "Warrant served at booking. No additional charges.",
     ["incident.order.serve"] = "Take into custody on the confirmed warrant",
+    ["incident.start.late_night_swerve"] = "Locate the driver the caller pointed out. Follow the car at a safe distance.",
+    ["incident.ask.late_night_swerve"] = "Watch the reported car moving from your patrol car.",
+    ["incident.witness.late_night_swerve"] = "That car kept drifting across the lines. It's leaving again. Please check on the driver.",
+    ["lane.ready"] = "You saw the driver moving. Get behind the marked car and use the normal traffic stop control.",
+    ["lane.drift"] = "You saw the car drift and correct twice on a clear, straight road.",
+    ["lane.wrong"] = "Get directly behind the marked vehicle and watch it moving before signaling.",
+    ["lane.sick"] = "I feel faint. I need help. Could you call an ambulance?",
+    ["lane.medic"] = "The driver appears ill. Ask for an ambulance through Services and stay until treatment is confirmed.",
+    ["lane.helped"] = "The ambulance crew has treated this driver. Speak to them and finish the stop when ready.",
+    ["lane.closed"] = "The traffic call was closed on the original stop record.",
+    ["lane.unresolved"] = "No completed traffic record for this call.",
+    ["lane.dismissed"] = "Dispatch closed the call. The roadside stop remains yours.",
 }
 
 return lines

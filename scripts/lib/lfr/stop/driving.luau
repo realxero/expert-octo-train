@@ -284,12 +284,11 @@ function Driving.on_foot(driver: string): Taken?
         wheel = nil, window = false, left = true, who = "call" }
 end
 
--- Takes a car for the traffic stop and sends it to the side.
-function Driving.take(car: string, driver: string): Taken?
-    local t = Driving.claim(car, driver, "stop")
-    if t == nil then
-        return nil
-    end
+-- Use the same roadside checks for a traffic stop and a call car already in our care.
+function Driving.approach(t: Taken): Taken?
+    if Driving.lost(t) ~= nil then return nil end
+    local car = t.car
+    t.who = "stop"
     local v = Driving.speed(car)
     Log.info(string.format("stop: taken at %.1f m/s%s", v, if Roadside.at_red(car) then ", at a red light" else ""))
     local there, why = steer(t, nearest_for(t))
@@ -297,6 +296,11 @@ function Driving.take(car: string, driver: string): Taken?
         seek(t, why)
     end
     return t
+end
+
+function Driving.take(car: string, driver: string): Taken?
+    local t = Driving.claim(car, driver, "stop")
+    return if t ~= nil then Driving.approach(t) else nil
 end
 
 local function in_crossing(t: Taken): boolean

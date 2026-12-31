@@ -596,3 +596,120 @@ T.test("setting: with it off every driver does as you say", function()
     T.equal(stages[#stages], "parked"); T.truthy(not has("chase.car"))
     Settings.set("runners", true); key(); run(8)
 end)
+
+-- Follow a dispatched lane report into the existing stop. The actual key,
+-- target selection, roadside, evidence rules, records and booking are used.
+local Lane = require("lfr/calls/lane")
+local Cues = require("lfr/armed/cues")
+local Roads = require("lfr/backup/roads")
+local Person = require("lfr/stop/person")
+local Talk = require("lfr/stop/talk")
+local File = require("lfr/stop/case_file")
+local function reported(roll)
+    world()
+    State.now.call.priority = true
+    leave(DRIVER)
+    local who = Person.make(function() return 0.6 end)
+    who.personality = "lfr.personality.reserved"
+    Lane.random = function() return roll end
+    local r = Lane.new(Cues.new("Lane"), DRIVER, "0xD", CAR, "0xE", who, HELP)
+    T.truthy(r)
+    T.equal(Lane.tick(r, ME, 0.1), "driving")
+    return r
+end
+local function watch(r, duration)
+    for i = 1, math.ceil(duration * 10) do
+        run(0.1)
+        if i % 4 == 0 then T.wait(0) end
+        T.equal(Lane.tick(r, ME, 0.1), nil)
+    end
+end
+local function pull(r)
+    key()
+    T.truthy(r.adopted)
+    T.equal(State.now.stop.driver, DRIVER)
+    run(10)
+    T.equal(stages[#stages], "parked")
+    near(DRIVER)
+    run(0.7)
+    local case = File.case()
+    T.equal(case.person, r.who)
+    Talk.meet(case)
+    return case
+end
+local function resolved(r, n)
+    T.equal(Lane.tick(r, ME, 0.1), "traffic")
+    T.equal(r.outcome, n)
+    T.truthy(r.contact ~= nil)
+    T.equal(File.book().recent(1)[1].id, r.contact.person)
+    Lane.stop(r)
+    State.now.call.priority = false
+    run(8)
+    clean()
+end
+
+T.test("lane: cannot use a report to stop a different car or an unseen one", function()
+    local r = reported(0.9)
+    key()
+    T.equal(State.now.stop.driver, nil)
+    sight = false
+    watch(r, 3)
+    T.equal(r.ready, false)
+    sight = true
+    watch(r, 2.5)
+    T.truthy(r.ready)
+    T.equal(Lane.adopt(r, ME, MINE, DRIVER), nil)
+    T.equal(Lane.adopt(r, ME, CAR, ME), nil)
+    T.equal(r.adopted, false)
+    local case = pull(r)
+    T.equal(table.find(case.found, "lfr.offense.careless_driving"), nil)
+    key()
+    resolved(r, 4)
+end)
+
+T.test("lane: a medical report is only treated by the matching crew result", function()
+    local r = reported(0.1)
+    watch(r, 3)
+    local case = pull(r)
+    T.equal(State.now.stop.patient, DRIVER)
+    T.truthy(has("lane.medic"))
+    T.equal(Checks.risk(case.checks).impaired, false)
+    Events.emit("services.treated", { ped = HELP, model = "0xD" })
+    Events.emit("services.treated", { ped = DRIVER, model = "0xB" })
+    T.equal(r.treated, false)
+    Events.emit("services.treated", { ped = DRIVER, model = "0xD" })
+    T.truthy(r.treated and has("lane.helped"))
+    T.equal(State.now.stop.patient, nil)
+    key()
+    resolved(r, 1)
+end)
+
+T.test("lane: real measured deviations support careless driving and a single linked citation", function()
+    local original = Roads.closest
+    Roads.closest = function(x, y, z) return { x = x, y = y, z = z, heading = 0 } end
+    local r = reported(0.9)
+    watch(r, 5)
+    Roads.closest = original
+    T.equal(r.drifts, 2)
+    local case = pull(r)
+    T.truthy(table.find(case.found, "lfr.offense.careless_driving"))
+    T.equal(case.proof["lfr.offense.careless_driving"], { "observation" })
+    table.insert(case.cited, { id = "lfr.offense.careless_driving", fine = 100 })
+    key()
+    resolved(r, 3)
+end)
+
+T.test("lane: dispatch does not charge DUI, the completed test and booking do", function()
+    local r = reported(0.5)
+    watch(r, 3)
+    local case = pull(r)
+    local id = "lfr.offense.dui"
+    T.equal(table.find(Checks.found(case.checks), id), nil)
+    local breath = case.checks.case.test("breath")
+    T.truthy(breath and breath.over_limit)
+    T.truthy(table.find(Checks.found(case.checks), id))
+    case.on_arrest({ id })
+    T.equal(r.outcome, nil)
+    T.truthy(table.find(to_booking(), id))
+    resolved(r, 2)
+end)

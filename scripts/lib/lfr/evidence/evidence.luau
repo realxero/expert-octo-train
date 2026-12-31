@@ -39,7 +39,7 @@ export type Case = {
     vehicle_scent: () -> boolean?,
     close: () -> (string, string?),
 }
-export type Engine = { begin: (string, boolean) -> (Case?, string?) }
+export type Engine = { begin: (string, boolean, string?) -> (Case?, string?) }
 type Clock = () -> number
 
 local function finite(v: any): boolean
@@ -454,13 +454,13 @@ function Evidence.new(clock: Clock, random: Facts.Random, data: any, offenses: a
     if model == nil then return nil, err end
     local validated: Content.Model = model
     local engine = {}
-    function engine.begin(personalityId: string, drivingObserved: boolean): (Case?, string?)
+    function engine.begin(personalityId: string, drivingObserved: boolean, requested: string?): (Case?, string?)
         local personality = validated.personalities[personalityId]
         if personality == nil then return nil, "unknown_personality" end
         if type(drivingObserved) ~= "boolean" then return nil, "driving_observed_required" end
         local okClock, started = pcall(clock)
         if not okClock or not finite(started) then return nil, "invalid_clock" end
-        local ok, hidden = pcall(Facts.generate, validated, personality, random)
+        local ok, hidden = pcall(Facts.generate, validated, personality, random, requested)
         if not ok then return nil, tostring(hidden) end
         return makeCase(validated, hidden, clock, started, drivingObserved), nil
     end

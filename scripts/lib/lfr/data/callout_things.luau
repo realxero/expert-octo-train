@@ -36,6 +36,11 @@ local things: { [string]: { Thing } } = {
     ["lfr.callout.shots_fired"] = {
         { kind = "object", models = { "0x79B47A828FED0E8D" }, beside = "witness", only = "lfr.callout.shots_fired.outcome.01" }, -- vise-validate: model-hash; prop_am_box_cardboard_firework_empty_01a
     },
+    ["lfr.callout.late_night_swerve"] = {
+        { kind = "crash", parked = true, roadway = true, models = {
+            "0x3E06C57806FDECD2", "0xF859BABFBA9680C7", "0x334A71C4C0F2E29E", -- vise-validate: model-hash; Asterope, Intruder, Primo
+        } },
+    },
     ["lfr.callout.drive_by"] = {
         { kind = "crash", parked = true, roadway = true, models = {
             "0x3E06C57806FDECD2", "0xF859BABFBA9680C7", "0x334A71C4C0F2E29E", -- vise-validate: model-hash; Asterope, Intruder, Primo

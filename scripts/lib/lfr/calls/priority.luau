@@ -24,6 +24,7 @@ local Casework = require("lfr/armed/casework")
 
 local Inquiry = require("lfr/calls/inquiry")
 local Warrant = require("lfr/calls/warrant")
+local Lane = require("lfr/calls/lane")
 
 local Priority = {}
 local shared = State.now
@@ -32,7 +33,7 @@ export type Job = {
     phase: string, time: number, age: number, away: number, harmless: boolean, conflicting: boolean,
     g: People.Group?, set: Things.Set?, who: Types.Person?, kit: Kit.Item?, foot: Foot.Scene?, run: Drive.Run?,
     custody: Custody.Custody?, file: Casework.File?, visit: Inquiry.Visit?, proof: { string },
-    warrant: Warrant.Check?, match: Warrant.Source?,
+    warrant: Warrant.Check?, match: Warrant.Source?, lane: Lane.Run?,
     tagged: boolean, closed: boolean, hand: string?,
 }
 
@@ -44,7 +45,7 @@ end
 
 function Priority.new(call: Content.Callout, x: number, y: number): Job?
     local def = Incidents[call.id]
-    if def == nil or #call.outcomes ~= (if def.inquiry or def.warrant then 3 else 2) then return nil end
+    if def == nil or #call.outcomes ~= (if def.traffic then 4 elseif def.inquiry or def.warrant then 3 else 2) then return nil end
     if not def.warrant and not Person.offense(def.offense) then return nil end
     local updates = call.outcomes[2].record_updates
     if #updates ~= 1 or updates[1].person_id ~= call.people_involved[1].id or updates[1].disposition ~= "arrest" then return nil end
@@ -77,7 +78,10 @@ end
 
 local function release_set(j: Job)
     shared.call.vehicle = nil
-    if j.set ~= nil then Things.release(j.set) j.set = nil end
+    if j.set ~= nil then
+        Things.release(j.set)
+        j.set = nil
+    end
 end
 
 -- A live driver and their car go back together. A parked call car is left at
@@ -99,7 +103,13 @@ function Priority.stop(j: Job, immediate: boolean?)
     j.closed = true
     untag(j)
     Cues.close(j.c)
-    if j.foot ~= nil then Foot.stop(j.foot) j.foot = nil end
+    if j.foot ~= nil then
+        Foot.stop(j.foot)
+        j.foot = nil
+    end
+    if j.lane ~= nil then
+        Lane.stop(j.lane)
+    end
     if j.warrant ~= nil then
         Warrant.stop(j.warrant)
         j.warrant = nil
@@ -108,12 +118,21 @@ function Priority.stop(j: Job, immediate: boolean?)
         Inquiry.stop(j.visit)
         j.visit = nil
     end
-    if j.file ~= nil then Casework.stop(j.file) j.file = nil end
+    if j.file ~= nil then
+        Casework.stop(j.file)
+        j.file = nil
+    end
     if j.hand ~= nil or j.kit ~= nil then Hands.drop() end
     leave_car(j)
     Kit.clear(j.kit)
-    if j.custody ~= nil then Custody.release(j.custody, immediate) j.custody = nil end
-    if j.g ~= nil then People.release(j.g, nil) j.g = nil end
+    if j.custody ~= nil then
+        Custody.release(j.custody, immediate)
+        j.custody = nil
+    end
+    if j.g ~= nil then
+        People.release(j.g, nil)
+        j.g = nil
+    end
     release_set(j)
     Lookup.hold(nil)
     Log.info(string.format("armed: %s closed at %s %.1f s", j.def.key, j.phase, j.age))
@@ -166,7 +185,14 @@ local function stage(j: Job, me: string, dt: number): string?
         if m == nil or not Native.exists(m.entity) or Native.model(m.entity) ~= m.model then return "failed" end
     end
     if Motion.distance(ped, me) > 30 then return nil end
-    if j.def.warrant then
+    if j.def.traffic then
+        if j.who == nil or set == nil then return "failed" end
+        local m = set.made[1]
+        j.lane = Lane.new(j.c, ped, g.list[1].model, m.entity, m.model, j.who, w)
+        if j.lane == nil then return "failed" end
+        shared.call.vehicle = m.entity
+        change(j, "lane")
+    elseif j.def.warrant then
         if j.who == nil or set == nil then return "failed" end
         local m = set.made[1]
         j.warrant = Warrant.new(j.c, j.who, j.match, g, m.entity, m.model)
@@ -296,6 +322,22 @@ function Priority.tick(j: Job, me: string, dt: number): string?
     j.time += dt
     j.age += dt
     if j.custody ~= nil then return transport(j, j.custody, me, dt) end
+    if j.lane ~= nil then
+        local result = Lane.tick(j.lane, me, dt)
+        if result ~= "driving" then return result end
+        -- The moving driver and car are owned by Lane until Stop adopts them.
+        if j.g ~= nil then
+            j.g.list[1].ped = nil
+            People.release(j.g, nil)
+            j.g = nil
+        end
+        if j.set ~= nil then
+            table.clear(j.set.made)
+            Things.release(j.set)
+            j.set = nil
+        end
+        return nil
+    end
     if j.phase == "approach" or j.phase == "cast" or j.phase == "load" then return stage(j, me, dt) end
     local g = j.g
     if g == nil then return "failed" end
@@ -359,6 +401,8 @@ end
 -- Follow objectives without revealing a fleeing actor behind a wall.
 function Priority.target(j: Job, me: string): string?
     if j.custody ~= nil then return nil end
+    local lane = j.lane
+    if lane ~= nil then return if not lane.adopted and Motion.sees(me, lane.car) then lane.car else nil end
     if j.warrant ~= nil then return Warrant.target(j.warrant) end
     if j.visit ~= nil then return Inquiry.target(j.visit) end
     local f, g = j.file, j.g

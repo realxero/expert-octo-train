@@ -290,7 +290,7 @@
       "id": "lfr.callout.late_night_swerve",
       "title": "Lane Trouble",
       "priority": "high",
-      "location_type": "highway",
+      "location_type": "arterial",
       "dispatch_line": "Caller reports a vehicle weaving across lanes.",
       "setup": "Locate vehicle and independently establish driving behavior and impairment; medical causes remain possible.",
       "people_involved": [
@@ -340,6 +340,19 @@
                 "lfr.offense.careless_driving"
               ],
               "note": "Traffic citation pending adjudication.",
+              "conviction": false
+            }
+          ]
+        },
+        {
+          "id": "lfr.callout.late_night_swerve.outcome.04",
+          "description": "Roadside investigation completed without a supported impairment booking or careless driving citation.",
+          "record_updates": [
+            {
+              "person_id": "driver",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Traffic inquiry closed. Any independent action is on the original stop.",
               "conviction": false
             }
           ]

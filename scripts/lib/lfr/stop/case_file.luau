@@ -415,9 +415,12 @@ function CaseFile.identify(known: Known): Talk.Case?
         local old = b.getPerson(known.record)
         if old == nil or old.name ~= p.name or old.age ~= p.age then return nil end
     end
-    local ok, met = pcall(b.begin, { name = p.name, age = p.age, personality = p.personality, license = p.license },
+    local ok, met, why = pcall(b.begin, { name = p.name, age = p.age, personality = p.personality, license = p.license },
         nil, officer(), known.record)
-    if not ok or met == nil then return nil end
+    if not ok or met == nil then
+        Log.info("records: ID check refused: " .. tostring(if ok then why else met))
+        return nil
+    end
     local case = Talk.new_case(p, {})
     case.met, case.papers = true, true
     attach(b, met :: Records.Encounter, case, known, nil)

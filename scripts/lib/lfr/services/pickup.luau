@@ -330,13 +330,22 @@ function Pickup.advance(source: Driving.Taken, me: string, dt: number): string?
     if j == nil and requested == source then
         requested = nil
         j = begin(source, me)
-        if j == nil then tell("pickup.unavailable") return nil end
+        if j == nil then
+            tell("pickup.unavailable")
+            return nil
+        end
         current, cancel = j, false
     end
     if j == nil or j.source ~= source or j.leaving then return nil end
-    if cancel and j.stage ~= "depart" then end_request(j, "pickup.cancelled") return "resume" end
+    if cancel and j.stage ~= "depart" then
+        end_request(j, "pickup.cancelled")
+        return "resume"
+    end
     local result = advance(j, me, dt)
-    if result == "failed" then end_request(j, "pickup.failed") return "resume" end
+    if result == "failed" then
+        end_request(j, "pickup.failed")
+        return "resume"
+    end
     return result or "wait"
 end
 
@@ -371,7 +380,10 @@ end
 function Pickup.tick(dt: number)
     local j = current
     if j == nil then return end
-    if not shared.duty.on or shared.player.ped == nil then end_request(j, nil) return end
+    if not shared.duty.on or shared.player.ped == nil then
+        end_request(j, nil)
+        return
+    end
     if not j.leaving then return end
     j.time += dt
     j.again -= dt
@@ -379,10 +391,19 @@ function Pickup.tick(dt: number)
     j.again = 0.5
     local s, u, station = j.source, j.ride.taken, j.station
     if u == nil or not same_car(u) or not Driving.driver_here(s) or station == nil or not Driving.driver_here(u)
-        or Native.is_dead(s.driver) or Native.is_dead(u.driver) then end_request(j, nil) return end
+        or Native.is_dead(s.driver) or Native.is_dead(u.driver) then
+        end_request(j, nil)
+        return
+    end
     local x, y = Native.position(u.car)
-    if x == nil or y == nil then end_request(j, nil) return end
-    if j.time > 180 then end_request(j, nil) return end
+    if x == nil or y == nil then
+        end_request(j, nil)
+        return
+    end
+    if j.time > 180 then
+        end_request(j, nil)
+        return
+    end
     if j.stage == "unload" then
         if Native.vehicle(s.driver) == nil then
             if not WalkIn.begin(s.driver, s.driver_model) then Native.delete(s.driver) end

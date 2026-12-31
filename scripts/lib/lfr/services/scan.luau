@@ -195,7 +195,8 @@ local function people(me: string, at: Point, ours: { [string]: boolean }, vehicl
         end
         listed[ped] = true
         local dead = Work.dead(ped)
-        local hurt = not dead and (held == "ems" or Native.is_dead(ped))
+        local symptom = State.now.stop.patient == ped and State.now.stop.driver == ped
+        local hurt = not dead and (held == "ems" or symptom or Native.is_dead(ped))
         if not dead and not hurt then
             local ok, down = Native.call("PED::IS_PED_FATALLY_INJURED", "h->b", ped)
             local now, most = Work.health(ped)
@@ -228,6 +229,8 @@ local function people(me: string, at: Point, ours: { [string]: boolean }, vehicl
     local around = Nearby.people(me)
     local known = Lying.known()
     table.move(known, 1, #known, #around + 1, around)
+    local patient = State.now.stop.patient
+    if patient ~= nil and patient == State.now.stop.driver and Native.exists(patient) then table.insert(around, patient) end
     local driver = recent
     if driver ~= nil and recent_model ~= nil and Native.exists(driver) and Native.model(driver) == recent_model then
         table.insert(around, driver)

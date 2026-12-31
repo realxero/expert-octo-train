@@ -920,3 +920,22 @@ T.test("services: expired suggestions and replacement cars are never towed", fun
     T.equal(Host.busy(), false)
     T.truthy(was("services.changed"))
 end)
+
+T.test("services: a conscious driver who reports symptoms can get help without reducing their health", function()
+    fresh()
+    local car = add(1, 1, 5)
+    local h, patient = add(2, 1, 5, { car = car, seat = -1 })
+    now.stop.driver, now.stop.patient = h, h
+    local result = nil
+    Events.on("services.treated", function(e) result = e.ped end)
+    local quick = Host.shortcuts()
+    T.equal(quick[1].service, "ems")
+    quick[1].dispatch()
+    T.equal(result, nil)
+    run_until(over, 150)
+    T.equal(result, h)
+    T.equal(patient.health, 100)
+    T.equal(patient.car, car)
+    now.stop.driver, now.stop.patient = nil, nil
+    clean()
+end)

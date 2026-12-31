@@ -169,6 +169,11 @@ local function report(s: Sent, what: string)
         what = "gone" -- however it went: nobody is there any more
     end
     local ok, why, actions = engine.report(s.id, what, v.token, now, s.target)
+    local patient = s.entity
+    if ok and s.service == "ems" and what == "treated" and patient ~= nil and Native.exists(patient) and not Work.down(patient) then
+        local model = Native.model(patient)
+        if model ~= nil then Events.emit("services.treated", { ped = patient, model = model }) end
+    end
     Log.info(string.format("services: %s reports %s: %s after %.2fs", s.service, what, if ok then "ok" else tostring(why), elapsed(s.service)))
     perform(actions)
 end

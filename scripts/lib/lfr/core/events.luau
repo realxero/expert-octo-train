@@ -47,6 +47,7 @@
 --   radio.wait          how many seconds the player keeps the radio in hand for an answer
 --   setting.changed     { id: string, value: boolean }
 --   keys.changed        the player picked another key
+--   services.treated    { ped: string, model: string } EMS confirmed treatment of this patient
 --   module.failed       the name of a module that was switched off after repeated errors
 local Log = require("lfr/core/log")
 

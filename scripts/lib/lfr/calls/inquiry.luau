@@ -111,7 +111,10 @@ local function inspect(v: Visit, me: string, h: string, dt: number)
         end
         return
     end
-    if not close then next_step(v, "find") return end
+    if not close then
+        next_step(v, "find")
+        return
+    end
     if car and Plates.of(h) == nil and v.time >= v.waiting then
         Plates.again()
         v.waiting += 0.6

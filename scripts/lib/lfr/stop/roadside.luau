@@ -14,7 +14,6 @@ export type Spot = {
     x: number, y: number, z: number,
     fx: number, fy: number, -- along the road there
     ahead: number,
-    known: boolean, -- the side of the road from the game, not our guess
 }
 
 local STEP_M, STEPS = 8, 6
@@ -23,11 +22,11 @@ local CROSSING = 0x80
 local NODE_M, LEVEL_M, SLOPE = 20, 4, 0.1
 local TURNING_M = 10 -- the road this close must run the way the car points, or it is turning
 local SAME_WAY = 0.8 -- cosine
-local SIDE_MIN_M, SIDE_MAX_M, SIDE_ALONG_M = 1, 13, 8 -- from the far left one of three lanes it is 11 m
+local SIDE_MIN_M, SIDE_MAX_M, SIDE_ALONG_M = 1.6, 13, 8 -- from the far left one of three lanes it is 11 m
 local MIDDLE_M = 0.5 -- the side of the road is right of its middle, or it is the one of the oncoming traffic
 local LANES_M, BESIDE_M = 9, 12 -- a road point this close tells where the road is: we stay right of its middle
 local FREE_M = 4.5 -- no other car this close to the place
-local GUESS_M = 2.5 -- to the right, where the game does not know the side
+local ANGLE = 0.30 -- about 17 degrees of lateral travel, before handing the route to traffic
 
 local out, head, flags = buffer.create(32), buffer.create(16), buffer.create(16)
 
@@ -83,7 +82,9 @@ end
 
 local function cars_around(me: string): { { number } }
     local list: { { number } } = {}
-    for _, car in Nearby.vehicles(me) do
+    local driver = Native.driver(me)
+    if driver == nil then return list end
+    for _, car in Nearby.vehicles(driver) do
         local x, y, z = Native.position(car)
         if car ~= me and x ~= nil and y ~= nil and z ~= nil then
             table.insert(list, { x, y, z })
@@ -101,12 +102,48 @@ local function free(cars: { { number } }, x: number, y: number, z: number): bool
     return true
 end
 
+-- Park parallel to the road. A lateral correction needs a long approach, even for a car
+-- already stopped in a queue. Never let the driving task aim across the bonnet.
+function Roadside.shallow(x: number, y: number, fx: number, fy: number, sx: number, sy: number): boolean
+    local along = (sx - x) * fx + (sy - y) * fy
+    local right = (sx - x) * fy - (sy - y) * fx
+    return along >= 12 and along <= 55 and right >= 1.4 and right <= along * ANGLE
+end
+
+-- The same occupancy and visibility questions used for callout placement in calls/ground.
+-- Check the full bay and the diagonal approach, including somebody who just walked out.
+-- An unanswered probe is a reason to keep going. A line of sight is not a collision sweep.
+function Roadside.clear(car: string, x: number, y: number, z: number, s: Spot): boolean
+    local function empty(px: number, py: number, pz: number): boolean
+        local ok, busy = Native.call("MISC::IS_POSITION_OCCUPIED", "v3,f32,b,b,b,b,b,h,b->b",
+            px, py, pz, 1.65, false, true, true, false, false, car, false)
+        return ok and busy == false
+    end
+    for _, offset in { 0, 2.6, -2.6 } do
+        local ax, ay = s.x + offset * s.fx, s.y + offset * s.fy
+        if not empty(ax, ay, s.z) then return false end
+        -- Check the inside wheels for road and the outer edge for a wall or fence.
+        local road, on = Native.call("PATH::IS_POINT_ON_ROAD", "v3->b", ax - s.fy, ay + s.fx, s.z)
+        if not road or on ~= true then return false end
+        local sight, clear = Native.call("ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD", "h,v3,b,b->b",
+            car, ax + s.fy, ay - s.fx, s.z + 0.7, true, false)
+        if not sight or clear ~= true then return false end
+    end
+    local length = math.sqrt((s.x - x)^2 + (s.y - y)^2)
+    for d = 4, math.min(length - 2, 55), 3 do
+        local f = d / length
+        if not empty(x + f * (s.x - x), y + f * (s.y - y), z + f * (s.z - z)) then return false end
+    end
+    return true
+end
+
 -- The first good place for that car, which points along (fx, fy), at least `nearest` metres ahead. Without one it has to drive
 -- on, and the second value says why. straight: it surely does not turn, whatever way the closest road runs.
 function Roadside.look(car: string, x: number, y: number, z: number, fx: number, fy: number, nearest: number, straight: boolean?): (Spot?, string)
     if Roadside.crossing(x, y, z) then
         return nil, "in a crossing"
     end
+    local start_fx, start_fy = fx, fy
     local far, rx, ry = road(x, y, z, fx, fy)
     if far ~= nil and rx * fx + ry * fy >= SAME_WAY then
         fx, fy = rx, ry
@@ -114,7 +151,7 @@ function Roadside.look(car: string, x: number, y: number, z: number, fx: number,
         return nil, "in a turn"
     end
     local red = Roadside.at_red(car)
-    local best: Spot?, guess: Spot? = nil, nil
+    local best: Spot? = nil
     local px, py, ahead = x, y, 0
     local crossing = false
     local cars = cars_around(car)
@@ -139,10 +176,10 @@ function Roadside.look(car: string, x: number, y: number, z: number, fx: number,
         end
         if best == nil and ahead >= nearest then
             local sx, sy, sz = side(px, py, z, fx, fy, ahead, mx, my)
-            if sx ~= nil and free(cars, sx, sy, sz) then
-                best = { x = sx, y = sy, z = sz, fx = fx, fy = fy, ahead = ahead, known = true }
-            elseif guess == nil and free(cars, px + fy * GUESS_M, py - fx * GUESS_M, z) then
-                guess = { x = px + fy * GUESS_M, y = py - fx * GUESS_M, z = z, fx = fx, fy = fy, ahead = ahead, known = false }
+            if sx ~= nil and free(cars, sx, sy, sz) and start_fx * fx + start_fy * fy >= 0.90
+                and Roadside.shallow(x, y, start_fx, start_fy, sx, sy) and not Roadside.crossing(sx, sy, sz) then
+                local bay = { x = sx, y = sy, z = sz, fx = fx, fy = fy, ahead = ahead }
+                if Roadside.clear(car, x, y, z, bay) then best = bay end
             end
         end
         if best ~= nil and not red then
@@ -152,7 +189,7 @@ function Roadside.look(car: string, x: number, y: number, z: number, fx: number,
     if red and not crossing then
         return nil, "at a red light"
     end
-    return best or guess, if crossing then "before a crossing" else "all full"
+    return best, if crossing then "before a crossing" else "no clear shoulder"
 end
 
 return Roadside

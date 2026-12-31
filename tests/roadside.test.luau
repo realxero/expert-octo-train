@@ -47,6 +47,9 @@ Native.call = function(name, _, ...)
         if street.side == nil then return true, false end
         buffer.writef32(a[5], 0, street.side); buffer.writef32(a[5], 4, a[2])
         return true, true
+    elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, street.block and street.block(a[1], a[2]) or false
+    elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD" then return true, street.wall == nil or a[2] < street.wall
+    elseif name == "PATH::IS_POINT_ON_ROAD" then return true, not street.sidewalk
     elseif name == GO then car.goal, car.halt = { x = a[3], y = a[4] }, nil
     elseif name == WANDER then car.goal, car.top = nil, a[3]
     elseif name == HALT then car.halt = true
@@ -97,11 +100,11 @@ T.test("at a red light it waits, crosses, and stands at the side behind the cros
     T.equal(Driving.seeks(t), false)
 end)
 
-T.test("at a red light, with no crossing shown by the game, it is not sent ahead, and stands there when red stays", function()
+T.test("at a red light, with no crossing shown by the game, it is not sent ahead, and never locks the car in its lane when red stays", function()
     world(0, { red = 15.5, side = 3.5 })
     local t = Driving.take(CAR, DRIVER)
     T.equal(run(t, 50), nil); T.equal(count(GO), 0)
-    T.equal(run(t, 15), "parked"); T.equal(car.y, 15); T.equal(car.brake, true)
+    T.equal(run(t, 15), "failed"); T.equal(car.y, 15); T.equal(car.brake, nil)
 end)
 
 T.test("in the queue, far enough before the crossing, it pulls over at once", function()
@@ -119,33 +122,33 @@ T.test("enough road before the crossing is used, and what is in a crossing is no
     T.equal(run(t, 15), "parked"); T.truthy(car.y > 38); T.near(car.x, 3, 0.8)
 end)
 
-T.test("a car that turns gets no place until it is on the road, and a bend is followed", function()
+T.test("a car that turns gets no place until it is on the road, and a bend without a shoulder is skipped", function()
     world(4, { side = 3, heading = function() return 0 end })
     car.fx, car.fy = 0.8, 0.6
     local t = Driving.take(CAR, DRIVER)
     T.equal(count(GO), 0)
     car.fx, car.fy = 0, 1; run(t, 1); T.equal(count(GO), 1)
     world(4, { heading = function(_, y) return math.clamp((y - 15) * 0.03, 0, 1.5) end }) -- to the left
-    T.truthy(Roadside.look(CAR, 0, 15, 0, 0, 1, 12).x < 1, "not straight on, into the hedge")
+    T.equal(Roadside.look(CAR, 0, 15, 0, 0, 1, 12), nil)
 end)
 
-T.test("a side of the road that is the other one, or far off, is not taken: it drives on, and in the end a guess will do", function()
+T.test("a side of the road that is the other one, or far off, is not taken: it never guesses", function()
     for _, side in { -4, 20 } do
         world(5, { side = side })
-        T.equal(Roadside.look(CAR, 0, 15, 0, 0, 1, 12).known, false)
+        T.equal(Roadside.look(CAR, 0, 15, 0, 0, 1, 12), nil)
         local t = Driving.take(CAR, DRIVER); T.equal(count(GO), 0)
         run(t, 7); T.equal(count(GO), 0)
-        run(t, 2); T.equal(count(GO), 1); T.near(car.goal.x, 2.5, 0.01)
+        run(t, 3); T.equal(count(GO), 0); T.equal(count(HALT), 0)
     end
 end)
 
 T.test("the side of the oncoming traffic is not taken, also when the car is on its lane", function()
     local function along() return 0 end
     world(5, { side = 2, heading = along, middle = 6 }) -- the middle is 6 m right of the car, and 2 is left of it
-    T.equal(Roadside.look(CAR, 0, 15, 0, 0, 1, 12).known, false)
+    T.equal(Roadside.look(CAR, 0, 15, 0, 0, 1, 12), nil)
     world(5, { side = 11, heading = along, middle = 6 })
     local spot = Roadside.look(CAR, 0, 15, 0, 0, 1, 12)
-    T.equal(spot.known, true); T.near(spot.x, 11, 0.01)
+    T.truthy(spot.y - 15 >= 11 / 0.30); T.near(spot.x, 11, 0.01)
 end)
 
 T.test("a place where another car stands is left out", function()
@@ -160,7 +163,7 @@ T.test("late but on its way, or held up in the traffic: it gets there, and is no
     car.stuck = true; T.equal(run(t, 14), nil)
     car.stuck = false; T.equal(run(t, 10), "parked"); T.near(car.x, 4, 0.8); T.equal(count(HALT), 0)
     world(5, { side = 4 }); t = Driving.take(CAR, DRIVER)
-    car.stuck = true; local r, s = run(t, 40); T.equal(r, "parked"); T.truthy(s < 27) -- for ever: there
+    car.stuck = true; T.equal(run(t, 40), nil); T.equal(count(HALT), 0)
 end)
 
 T.test("a road that only seems to run across, on a bridge above, does not keep a car from stopping", function()
@@ -168,30 +171,57 @@ T.test("a road that only seems to run across, on a bridge above, does not keep a
     T.equal(run(Driving.take(CAR, DRIVER), 15), "parked"); T.near(car.x, 3, 0.8); T.equal(count(HALT), 0)
 end)
 
-T.test("braked for good only where it found nothing, and never in the crossing", function()
+T.test("no parking on a crossing, even after a timeout", function()
     world(5, { everywhere = true })
     local r, s = run(Driving.take(CAR, DRIVER), 60)
-    T.equal(r, "parked"); T.truthy(s > 30 and s < 50); T.equal(count(HALT), 1)
+    T.equal(r, "failed"); T.truthy(s >= 30 and s < 50); T.equal(count(HALT), 0)
     -- it did not get to its place in time and is in a crossing by now: on, and stand behind it
     world(5, { side = 3 })
     local t = Driving.take(CAR, DRIVER)
-    car.goal = nil; car.top = 5; run(t, 7.5); street.crossing = car.y + 5
+    car.goal = nil; car.top = 5; run(t, 1); street.crossing = car.y + 5
     T.equal(run(t, 30), "parked"); T.truthy(car.y > street.crossing + 10); T.equal(count(HALT), 0)
 end)
 
-T.test("too far left of its place it tries once more, but one that stood already does not", function()
+T.test("too far left of its place it tries once more, including one that stood already", function()
     world(5, { side = 5 })
     local t = Driving.take(CAR, DRIVER)
     car.goal.x = 0
     T.equal(run(t, 20), "parked"); T.equal(count(GO), 2); T.near(car.x, 5, 0.8)
     world(0, { side = 5 })
     t = Driving.take(CAR, DRIVER); car.goal.x = 0
-    T.equal(run(t, 20), "parked"); T.equal(count(GO), 1)
+    T.equal(run(t, 20), "parked"); T.equal(count(GO), 2)
 end)
 
-T.test("orders the game refuses end in braking, not in waiting for ever", function()
+T.test("a refused order ends the attempt without braking into traffic", function()
     world(5, { side = 3 }); refuse[GO] = true
-    T.equal(run(Driving.take(CAR, DRIVER), 5), "parked"); T.equal(count(HALT), 1)
+    T.equal(run(Driving.take(CAR, DRIVER), 5), "failed"); T.equal(count(HALT), 0)
     world(5, { crossing = 20 }); refuse[WANDER] = true
     T.truthy(run(Driving.take(CAR, DRIVER), 35))
+end)
+
+T.test("a wall by the outer wheels, sidewalk or missing clearance answer vetoes the bay", function()
+    for _, street_case in { { side = 3.5, wall = 4.2 }, { side = 3.5, sidewalk = true } } do
+        world(7, street_case)
+        Driving.take(CAR, DRIVER)
+        T.equal(count(GO), 0); T.equal(count(WANDER), 1)
+    end
+    world(6, { side = 4 }); refuse["MISC::IS_POSITION_OCCUPIED"] = true
+    Driving.take(CAR, DRIVER); T.equal(count(GO), 0)
+end)
+
+T.test("somebody walks into the approach, the car waits for a new one", function()
+    world(5, { side = 3.5 })
+    local t = Driving.take(CAR, DRIVER)
+    T.equal(count(GO), 1)
+    street.block = function(_, y) return y >= 22 and y < 27 end
+    run(t, 0.5); T.equal(count(WANDER), 1); T.equal(count(HALT), 0)
+    street.block = nil
+    T.equal(run(t, 15), "parked"); T.equal(count(GO), 2)
+end)
+
+T.test("a driver who cranks right loses the target before reaching the wall", function()
+    world(6, { side = 4 })
+    local t = Driving.take(CAR, DRIVER)
+    car.fx, car.fy = 0.8, 0.6
+    run(t, 0.5); T.equal(count(WANDER), 1); T.equal(car.brake, false)
 end)

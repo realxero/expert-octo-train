@@ -12,15 +12,13 @@ local Roadside = require("lfr/stop/roadside")
 local Driving = {}
 
 local OBEY_TRAFFIC = 786603 -- the driving style
-local MISS_M = 1.5 -- further left of its place than this is still in the lane: steer once more
-local NEAREST_M, FURTHEST_M, AGAIN_M = 12, 45, 8 -- so far ahead a place is looked for, at least
+local MISS_M = 1.15 -- lateral error allowed at the curb
+local NEAREST_M, FURTHEST_M = 12, 45 -- so far ahead a place is looked for, at least
 local ARRIVED_M = 4.0
 local PULL_MPS, ON_MPS = 8.0, 12.0
-local DRIVE_S = 8 -- so long it may drive to the side, and longer when that is far, then it is braked
-local GIVE_UP_S = 12 -- of braking
+local DRIVE_S = 8
 local LOOK_S = 0.5
 local ROLLS_ON_S, RED_S = 30, 60 -- so long it may drive on to find a place, and wait at a red light on the way
-local GUESS_S = 8 -- so long it drives on for a side of the road that the game knows, before our guess will do
 local LATE_S, NEAR_M = 25, 6 -- who is not there in time gets so long while they come closer, or stand in traffic further off than this
 local STRAIGHT = 0.995 -- cosine, from one look to the next
 local STILL_MPS = 1.0
@@ -31,7 +29,7 @@ local WATCH_S = 4 -- so long the log looks at the steering after that
 local ROLL_S, ROLL_TRIES, ROLLING_MPS = 2.5, 4, 2.0
 
 -- x, y: where it was when it got the order. spot: where it is to stand.
-type Pull = { x: number, y: number, fx: number, fy: number, spot: Roadside.Spot, limit: number, far: number, since: number }
+type Pull = { x: number, y: number, fx: number, fy: number, spot: Roadside.Spot, limit: number, far: number, since: number, probe: number }
 -- It drives on until there is a place. rolls, red: for how long already.
 -- fx, fy: where it pointed at the last look. why: what was in the way then.
 type Seek = { look: number, rolls: number, red: number, fx: number, fy: number, why: string }
@@ -46,8 +44,7 @@ export type Taken = {
     driver_model: string,
     pull: Pull?,
     seek: Seek?,
-    again: boolean, -- it had its second try
-    stay: boolean, -- it stood already, so it is not pushed any further over
+    retries: number,
     total: number, -- since it was taken
     steered: boolean, -- the driver took the order to drive to the side
     braked: boolean,
@@ -204,12 +201,6 @@ function Driving.halt(t: Taken)
     halt(t, math.clamp(Driving.speed(t.car) * 1.6, 5, 45))
 end
 
-local function brake(t: Taken)
-    t.braked, t.timer = true, 0
-    halt(t, 10.0)
-    Driving.handbrake(t.car, true)
-end
-
 -- Sends the driver to that point.
 function Driving.go(t: Taken, x: number, y: number, z: number, mps: number): boolean
     wake(t)
@@ -223,7 +214,7 @@ local function wander(t: Taken, mps: number): boolean
 end
 
 -- Looks for a place at the side of the road and sends the driver there. False when there is none yet, and why.
-local function steer(t: Taken, nearest: number, only_known: boolean): (boolean, string)
+local function steer(t: Taken, nearest: number): (boolean, string)
     local x, y, z = Native.position(t.car)
     local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", t.car)
     if x == nil or y == nil or z == nil or not ok or type(fx) ~= "number" or type(fy) ~= "number" then
@@ -237,15 +228,13 @@ local function steer(t: Taken, nearest: number, only_known: boolean): (boolean, 
     local spot, why = Roadside.look(t.car, x, y, z, fx, fy, nearest, straight)
     if spot == nil then
         return false, why
-    elseif only_known and not spot.known then
-        return false, "no side of the road known"
     end
     local far = math.sqrt((spot.x - x) ^ 2 + (spot.y - y) ^ 2)
-    t.pull = { x = x, y = y, fx = fx, fy = fy, spot = spot, limit = math.max(DRIVE_S, far / PULL_MPS * 1.5 + 3), far = far, since = 0 }
+    t.pull = { x = x, y = y, fx = fx, fy = fy, spot = spot, limit = math.max(DRIVE_S, far / PULL_MPS * 1.5 + 3), far = far, since = 0, probe = 0.35 }
     t.seek, t.timer, t.braked = nil, 0, false
     t.steered = Driving.go(t, spot.x, spot.y, spot.z, PULL_MPS)
-    Log.info(string.format("stop: a place %.0f m ahead and %.1f m to the right (%s): %s", far,
-        Driving.right_of(spot.x, spot.y, x, y, fx, fy), if spot.known then "side of the road" else "guess", tostring(t.steered)))
+    Log.info(string.format("stop: a place %.0f m ahead and %.1f m to the right on the shoulder: %s", far,
+        Driving.right_of(spot.x, spot.y, x, y, fx, fy), tostring(t.steered)))
     return true, ""
 end
 
@@ -267,7 +256,7 @@ function Driving.claim(car: string, driver: string, who: string): Taken?
         return nil
     end
     local t: Taken = { car = car, driver = driver, car_model = car_model, driver_model = driver_model, pull = nil,
-        seek = nil, again = false, stay = false, total = 0, steered = false, braked = false, timer = 0, waits = false, wheel = nil, window = false, left = false, who = who }
+        seek = nil, retries = 0, total = 0, steered = false, braked = false, timer = 0, waits = false, wheel = nil, window = false, left = false, who = who }
     Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", car, true, true)
     Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", driver, true, true)
     obey(driver, true)
@@ -281,9 +270,8 @@ function Driving.take(car: string, driver: string): Taken?
         return nil
     end
     local v = Driving.speed(car)
-    t.stay = v < ROLLING_MPS
     Log.info(string.format("stop: taken at %.1f m/s%s", v, if Roadside.at_red(car) then ", at a red light" else ""))
-    local there, why = steer(t, nearest_for(t), true)
+    local there, why = steer(t, nearest_for(t))
     if not there then
         seek(t, why)
     end
@@ -295,7 +283,7 @@ local function in_crossing(t: Taken): boolean
     return x ~= nil and y ~= nil and z ~= nil and Roadside.crossing(x, y, z)
 end
 
--- It drives on, and a place is looked for on the way. True when it stands at a red light for good.
+-- It drives on, and a place is looked for on the way. True on timeout. A traffic queue is never a parking place.
 local function seeking(t: Taken, k: Seek, dt: number): boolean
     local red = Roadside.at_red(t.car)
     if red then
@@ -306,7 +294,7 @@ local function seeking(t: Taken, k: Seek, dt: number): boolean
     k.look -= dt
     if k.look <= 0 then
         k.look = LOOK_S
-        local there, why = steer(t, nearest_for(t), k.rolls < GUESS_S)
+        local there, why = steer(t, nearest_for(t))
         if there then
             return false
         elseif why ~= k.why then
@@ -314,15 +302,7 @@ local function seeking(t: Taken, k: Seek, dt: number): boolean
             Log.info("stop: still no place: " .. why)
         end
     end
-    if red and k.red >= RED_S then
-        Log.info("stop: the light stays red, it stands there")
-        return true
-    elseif k.rolls >= (if in_crossing(t) then ROLLS_ON_S * 1.5 else ROLLS_ON_S) then
-        Log.info("stop: found no place, braking it where it is")
-        t.seek = nil
-        brake(t)
-    end
-    return false
+    return k.red >= RED_S or k.rolls >= ROLLS_ON_S
 end
 
 -- Drives on because there is nowhere to stand, for a while now?
@@ -339,57 +319,68 @@ local function on_the_way(t: Taken, p: Pull, x: number, y: number, v: number, dt
     elseif v < STILL_MPS then
         p.since = 0
     end
-    return t.timer < p.limit or (t.timer < LATE_S and (if v < STILL_MPS then far > NEAR_M and not t.again else p.since < 2))
+    return t.timer < p.limit or (t.timer < LATE_S and (if v < STILL_MPS then far > NEAR_M else p.since < 2))
 end
 
--- Every tick until it says "parked", or "failed" when the car would not stop.
+-- Replace an unsafe target with ordinary low-speed traffic AI before looking again.
+local function reconsider(t: Taken, why: string): string?
+    t.retries += 1
+    if t.retries > 3 then
+        Log.info("stop: no safe approach after three retries, releasing the car")
+        return "failed"
+    end
+    clear_halt(t)
+    Driving.handbrake(t.car, false)
+    seek(t, why)
+    return if t.steered then nil else "failed"
+end
+
 function Driving.pull_over(t: Taken, dt: number): string?
     t.timer += dt
     t.total += dt
-    local v = Driving.speed(t.car)
-    local x, y = Native.position(t.car)
+    if not t.steered or t.total > RED_S + ROLLS_ON_S then return "failed" end
     local k, p = t.seek, t.pull
-    local parked = false
-    if k ~= nil and t.steered then
-        parked = seeking(t, k, dt)
-    elseif t.steered and not t.braked and p ~= nil and x ~= nil and y ~= nil and on_the_way(t, p, x, y, v, dt) then
-        -- one that stands early waits at a light or in a queue
-        local left = (p.spot.x - x) * p.spot.fx + (p.spot.y - y) * p.spot.fy
-        parked = t.timer > 2.5 and v < STILL_MPS and left <= ARRIVED_M
-    elseif not t.braked and v >= STILL_MPS then
-        if not t.again and in_crossing(t) then
-            t.again = true
-            seek(t, "in a crossing")
-            return nil
-        end
-        Log.info(string.format("stop: still %.1f m/s after %.0f s, braking it", v, t.total))
-        brake(t)
-    else
-        parked = v < STILL_MPS
-        if not parked and t.timer > GIVE_UP_S then
+    if k ~= nil then
+        if seeking(t, k, dt) then
+            Log.info("stop: no shoulder in time, releasing the car in traffic")
             return "failed"
         end
-    end
-    if not parked then
         return nil
     end
-    if p ~= nil and x ~= nil and y ~= nil then
-        local miss = -Driving.right_of(x, y, p.spot.x, p.spot.y, p.spot.fx, p.spot.fy)
-        Log.info(string.format("stop: stands %.1f m to the right, %.1f m %s of its place, after %.0f s%s",
-            Driving.right_of(x, y, p.x, p.y, p.fx, p.fy), math.abs(miss),
-            if miss >= 0 then "left" else "right", t.total, if t.again then ", second try" else ""))
-        if t.steered and miss > MISS_M and not t.stay and not t.again and t.timer < LATE_S then
-            t.again = true
-            clear_halt(t)
-            Driving.handbrake(t.car, false)
-            if steer(t, AGAIN_M, true) then
-                return nil
-            end
+    local x, y, z = Native.position(t.car)
+    if p == nil or x == nil or y == nil or z == nil then return "failed" end
+    local v = Driving.speed(t.car)
+    local s = p.spot
+    local left = (s.x - x) * s.fx + (s.y - y) * s.fy
+    local sideways = math.abs(Driving.right_of(s.x, s.y, x, y, s.fx, s.fy))
+    local still = v < STILL_MPS and t.timer > 2.5 and math.abs(left) <= ARRIVED_M
+    p.probe -= dt
+    if p.probe <= 0 or still then
+        p.probe = 0.35
+        local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", t.car)
+        if not ok or type(fx) ~= "number" or type(fy) ~= "number" or fx * s.fx + fy * s.fy < 0.86
+            or left < -ARRIVED_M or (sideways > MISS_M and sideways > left * 0.48) then
+            return reconsider(t, string.format("missed approach, %.1f ahead and %.1f across", left, sideways))
         end
+        if not Roadside.clear(t.car, x, y, z, s) then
+            return reconsider(t, "someone or something is in the way")
+        end
+        if still then
+            if sideways > MISS_M or in_crossing(t) or Roadside.at_red(t.car) or fx * s.fx + fy * s.fy < 0.94 then
+                return reconsider(t, "not parallel at the shoulder")
+            end
+            Log.info(string.format("stop: parked after %.1f s, %.1f m off, %d retries", t.total, sideways, t.retries))
+            Driving.lock(t)
+            t.seek, t.timer = nil, 0
+            return "parked"
+        end
+        Native.call("TASK::SET_DRIVE_TASK_CRUISE_SPEED", "h,f32->", t.driver,
+            math.clamp(math.sqrt(6 * math.max(0, left - 1)), 2.0, PULL_MPS))
     end
-    Driving.lock(t)
-    t.seek, t.timer = nil, 0
-    return "parked"
+    if not on_the_way(t, p, x, y, v, dt) then
+        return reconsider(t, "no progress to the shoulder")
+    end
+    return nil
 end
 
 -- The driver's window, down for the talk and up again before it drives on. 0 is the front left one in the GTA games before.

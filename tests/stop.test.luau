@@ -129,6 +129,7 @@ Native.call = function(name, _, ...)
     elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then o.brake = a[2]
     elseif name == "VEHICLE::SET_VEHICLE_ENGINE_ON" then o.engine = a[2]
     elseif name == "VEHICLE::BRING_VEHICLE_TO_HALT" then o.halt = true
+    elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD" or name == "PATH::IS_POINT_ON_ROAD" then return true, true
     elseif name == "PATH::GET_POSITION_BY_SIDE_OF_ROAD" then
         buffer.writef32(a[5], 0, 3.5); buffer.writef32(a[5], 4, a[2])
         return true, true
@@ -542,14 +543,12 @@ T.test("stop: backing out of the list keeps the stop, and TALK comes back", func
     key(); run(4); clean()
 end)
 
-T.test("stop: a driver who does not listen is braked, and one who cannot be braked is let go", function()
-    world(); things[CAR].stubborn = true; key(); run(24) -- braked, and asked once more to go to the side
-    T.equal(count("VEHICLE::BRING_VEHICLE_TO_HALT"), 1); T.truthy(table.find(told, "stop.parked"))
-    key(); run(4)
+T.test("stop: a driver who ignores every approach is released without being braked in a lane", function()
     world(); things[CAR].stubborn = true
-    refuse["VEHICLE::BRING_VEHICLE_TO_HALT"], refuse["VEHICLE::SET_VEHICLE_HANDBRAKE"] = true, true
     things[MINE].fy = 1; key()
-    for _ = 1, 21 do things[ME].seat = MINE; things[MINE].y = things[CAR].y - 15; run(1) end
+    for _ = 1, 45 do things[ME].seat = MINE; things[MINE].y = things[CAR].y - 15; run(1) end
+    T.equal(count("VEHICLE::BRING_VEHICLE_TO_HALT"), 0)
+    T.equal(table.find(told, "stop.parked"), nil)
     T.truthy(table.find(told, "stop.failed")); run(12)
     T.equal(things[CAR].mission, false); T.equal(things[DRIVER].mission, false)
 end)

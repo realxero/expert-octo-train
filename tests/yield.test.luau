@@ -46,6 +46,8 @@ Native.call = function(name, _, ...)
     elseif name == "VEHICLE::IS_THIS_MODEL_A_BIKE" then return true, false
     elseif name == "VEHICLE::IS_VEHICLE_STOPPED_AT_TRAFFIC_LIGHTS" then return true, o.red == true
     elseif name == "VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE" then return true, 0
+    elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD" or name == "PATH::IS_POINT_ON_ROAD" then return true, true
+    elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, false
     elseif name == "PATH::GET_POSITION_BY_SIDE_OF_ROAD" then
         if side == nil then return true, false end
         buffer.writef32(a[5], 0, side); buffer.writef32(a[5], 4, a[2]); buffer.writef32(a[5], 8, a[3])
@@ -93,7 +95,7 @@ local function world(v)
     State.now.duty.on = true
     Stop.stop("reload"); Yield.stop("reload"); Events.emit("duty.changed", { on = false })
     table.clear(things); table.clear(calls); table.clear(refuse)
-    side = nil
+    side = 3.5
     things[ME] = { model = "0xA", seat = MINE }
     things[MINE] = { x = 0, y = 0, fx = 0, fy = 1, v = v or 25, model = "0xC", driver = ME }
     State.now.player.ped, State.now.player.visible = ME, true
@@ -146,7 +148,7 @@ end)
 T.test("the side of the road is used where it makes sense", function()
     world(20); side = 5; local h = car(3, 0, 50, 10); run(0.5); T.equal(things[h].task.x, 5)
     for _, wrong in { -5, 20 } do
-        world(20); side = wrong; h = car(3, 0, 50, 10); run(0.5); T.equal(things[h].task.x, 3.5)
+        world(20); side = wrong; h = car(3, 0, 50, 10); run(0.5); T.equal(count("TASK::TASK_VEHICLE_DRIVE_TO_COORD"), 0)
     end
 end)
 

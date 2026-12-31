@@ -5,6 +5,8 @@ local State = require("lfr/core/state")
 local Services = require("lfr/services/host")
 local Backup = require("lfr/backup/backup")
 local Assignment = require("lfr/duty/assignment")
+local Packs = require("lfr/community/packs")
+local PatrolTest = require("lfr/core/patrol_test")
 local Events = require("lfr/core/events")
 local Keybinds = require("lfr/core/keybinds")
 local Settings = require("lfr/core/settings")
@@ -132,6 +134,16 @@ local function fill_duty(page: Menu.Page)
     end
     preference("number", t("patrol.id"), t("patrol.id.help"))
     preference("beat", t("patrol.beat"), t("patrol.beat.help"))
+    local shown: string? = nil
+    row(page, "patrol.reset", "button", t("patrol.reset"), t("patrol.reset.help"), {
+        enabled = function()
+            shown = State.now.duty.agency
+            return State.now.duty.on and Assignment.editable(shown)
+        end,
+        act = function()
+            if State.now.duty.on and shown == State.now.duty.agency then Assignment.reset(shown) end
+        end,
+    })
 end
 
 local function fill_car(page: Menu.Page)
@@ -374,6 +386,25 @@ local function fill_test(page: Menu.Page)
     })
 end
 
+local function fill_packs(options: Menu.Page, pages: Menu.Pages)
+    local page: Menu.Page = { title = t("packs.title"), rows = {} }
+    pages.packs = page
+    table.insert(options.rows, { id = "packs", kind = "folder", page = "packs", label = page.title, help = t("packs.help") })
+    for _, pack in Packs.list() do
+        local key = pack.key
+        local label = t(if pack.fleet then "packs.fleet" else "packs.calls", { name = pack.title })
+        row(page, "packs." .. key, "switch", label, t("packs.item", { info = pack.info }), {
+            enabled = function() return Packs.editable() end,
+            value = function() return Packs.enabled(key) end,
+            act = function(on: any) Packs.set(key, on) end,
+        })
+    end
+    if #page.rows == 0 then
+        table.insert(page.rows, { id = "packs.empty", kind = "button", label = t("packs.empty"),
+            help = t("packs.empty.help"), enabled = false })
+    end
+end
+
 -- reset_hud: puts the parts of the HUD back where they were at first.
 function Rows.pages(reset_hud: () -> ()): Menu.Pages
     table.clear(actions)
@@ -419,6 +450,11 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
             end
         end
     end
+    fill_packs(options, pages)
+    row(options, "patrol.test", "switch", t("patrol.test"), t("patrol.test.help"), {
+        value = function() return PatrolTest.running() end,
+        act = function(on: any) PatrolTest.set(on == true) end,
+    })
     fill_career(add("career_page", t("panel.career"), t("panel.career.help")), pages)
     row(root, "street_contact", "button", t("panel.contact"), t("panel.contact.help"), {
         enabled = function(facts: Facts)

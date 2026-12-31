@@ -1,0 +1,20 @@
+{
+  "sdk_version": 1,
+  "id": "coast_patrol",
+  "name": "Coast Patrol",
+  "version": "1.0.0",
+  "agencies": [
+    {
+      "id": "vbpd",
+      "cars": ["buffalo_2", "lowline_3"],
+      "number": "42",
+      "beat": "coast"
+    },
+    {
+      "id": "klpd",
+      "cars": ["granger", "bison_1"],
+      "number": "21",
+      "beat": "road"
+    }
+  ]
+}

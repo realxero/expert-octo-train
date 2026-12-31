@@ -3,6 +3,7 @@
 -- Automatic offers always use the full list of reachable scenes.
 local Types = require("lfr/core/types")
 local Store = require("lfr/core/store")
+local Packs = require("lfr/community/packs")
 local Events = require("lfr/core/events")
 local Text = require("lfr/core/text")
 local Agencies = require("lfr/data/agencies")
@@ -68,8 +69,15 @@ function Assignment.current(id: string?, field: string): number
     local agency = Agencies.get(id)
     if agency == nil then return 1 end
     local c = chosen[agency.id]
-    if field == "number" then return if c ~= nil then c.number else 1 end
-    return if c ~= nil then c.beat else defaults(agency)
+    if c ~= nil then return if field == "number" then c.number else c.beat end
+    local fleet = Packs.fleet(agency.id)
+    if field == "number" then
+        return if fleet == nil then 1 else table.find(numbers, fleet.number) or 1
+    end
+    if fleet ~= nil then
+        return table.find(beats, "patrol." .. fleet.beat) or defaults(agency)
+    end
+    return defaults(agency)
 end
 
 function Assignment.editable(id: string?): boolean
@@ -86,10 +94,17 @@ function Assignment.set(id: string?, field: string, index: any): boolean
     return true
 end
 
+function Assignment.reset(id: string?): boolean
+    if id == nil or not Assignment.editable(id) or chosen[id] == nil then return false end
+    chosen[id] = nil
+    Store.set(KEY, { version = 1, choices = table.clone(chosen) })
+    return true
+end
+
 function Assignment.unit(agency: Types.Agency?): string
-    local c = if agency ~= nil then chosen[agency.id] else nil
-    if agency ~= nil and c ~= nil and c.number ~= 1 then
-        return Text.t("patrol.number", { agency = agency.short, number = numbers[c.number] })
+    if agency ~= nil then
+        local index = Assignment.current(agency.id, "number")
+        return Text.t("patrol.number", { agency = agency.short, number = numbers[index] })
     end
     return Text.t("call.unit", { agency = if agency ~= nil then agency.short else "LFR" })
 end

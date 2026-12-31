@@ -145,6 +145,7 @@ end
 now.player.ped, now.player.visible = ME, true
 now.duty.on, now.duty.agency = true, "vcpd"
 CaseFile.start()
+require("lfr/community/packs").start()
 Calls.start()
 
 -- Asks for a call at a certain kind of place: you stand 500 m from the first one, and nothing else is near.

@@ -1,5 +1,7 @@
 # LFR community callout SDK v1
 
+See also [department fleet packs](FLEET.md). After rebuilding, open **Settings > Community packs** while off duty. Toggle a callout pack by ID. Automatic offers and manual requests skip disabled packs. Your past incidents stay in the record. The same ID can be used for a fleet and a callout pack, with independent switches.
+
 This SDK adds playable English callouts to a source checkout. Authors share a single UTF-8 JSON file. The tool accepts data only and uses the checkout's existing content, fixture and dispatch vocabulary tools. It does not load plugins, execute pack code, download assets or install anything into a live game.
 
 ## Try the example

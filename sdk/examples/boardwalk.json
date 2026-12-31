@@ -1,0 +1,40 @@
+{
+  "sdk_version": 1,
+  "id": "boardwalk",
+  "version": "1.0.0",
+  "calls": [
+    {
+      "id": "towel_stand",
+      "title": "The Last Beach Towel",
+      "priority": "low",
+      "location_type": "beach_parking",
+      "dispatch_line": "Two people arguing over a missing bag at the beach.",
+      "setup": "A beach vendor says a visitor went behind the counter after closing to look for a lost bag.",
+      "subject": {
+        "title": "Visitor",
+        "personality_id": "lfr.personality.hurried",
+        "opening": "My bag was under the towels when they pulled down the shutter.",
+        "topic": "Permission to stay",
+        "question": "Who let you search behind the counter?"
+      },
+      "witness": {
+        "title": "Vendor",
+        "personality_id": "lfr.personality.reserved",
+        "opening": "I was counting the till when I heard the towel rack fall over.",
+        "topic": "Notice to leave",
+        "question": "Did you ask the visitor to leave the stand?"
+      },
+      "contact": {
+        "subject": "The vendor let me look. I knocked the rack over with my elbow and helped set it back up.",
+        "witness": "I waved them in. The rack tipped, but it's fine. We found the bag under the very last towel.",
+        "summary": "The vendor invited the visitor inside. Both report an accident with no damage."
+      },
+      "citation": {
+        "subject": "I heard the vendor say to leave the stand. I stayed behind the counter until I found my bag.",
+        "witness": "I told them twice to leave my stand. They refused and kept going through my stock.",
+        "summary": "Both confirm the visitor stayed inside the private stand after the vendor ordered them to leave.",
+        "offense_id": "lfr.offense.trespass"
+      }
+    }
+  ]
+}

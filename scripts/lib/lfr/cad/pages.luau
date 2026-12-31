@@ -7,6 +7,7 @@ local Settings = require("lfr/core/settings")
 local Text = require("lfr/core/text")
 local Paint = require("lfr/ui/kit/paint")
 local Agencies = require("lfr/data/agencies")
+local Assignment = require("lfr/duty/assignment")
 local Docket = require("lfr/court/docket")
 local Office = require("lfr/court/office")
 local Schema = require("lfr/records/schema")
@@ -145,7 +146,7 @@ local function calls_page(): View
     local agency = Agencies.get(now.duty.agency)
     local call = now.call
     add(rows, "head", t("cad.unit"))
-    add(rows, "field", t("cad.unit.name"), t("call.unit", { agency = if agency ~= nil then agency.short else "LFR" }))
+    add(rows, "field", t("cad.unit.name"), Assignment.unit(agency))
     add(rows, "field", t("cad.unit.status"), t(if CaseFile.case() ~= nil then "panel.busy"
         elseif call.stage ~= nil and call.stage ~= "offered" then "panel.on_call"
         elseif now.custody.on or not call.automatic or not Settings.get("callouts") then "panel.radio.busy" else "cad.available"))
@@ -178,6 +179,47 @@ local function searching(rows: { Row }, what: string): boolean
     return false
 end
 
+local LEAD: { [string]: string } = {
+    pending = "bolo.pending", stolen = "bolo.stolen", clear = "bolo.clear", located = "bolo.located", referred = "bolo.referred",
+}
+
+local function lookouts(rows: { Row }, v: CaseFile.Car?)
+    local board, model = CaseFile.lookouts(), Lookup.model
+    if board == nil then return end
+    if not board.available() then
+        add(rows, "alert", t("bolo.unavailable"))
+        return
+    end
+    if v ~= nil and model ~= nil and v.stolen == "clear" and board.find(v.plate, model) == nil then
+        action(rows, t("bolo.flag"), v.plate, Lookup.busy() == nil, function() Lookup.flag(v) end)
+    end
+    local list = board.list()
+    if #list == 0 then return end
+    add(rows, "head", t("bolo.title"))
+    local free = Lookup.busy() == nil
+    for _, row in list do
+        local hit = row.stage == "stolen"
+        add(rows, "field", row.plate, t(LEAD[row.stage]), if hit then "bad" else nil)
+        if row.stage == "pending" and row.ready then
+            action(rows, t("bolo.review"), row.plate, free, function() Lookup.resolve(row, nil) end)
+        elseif hit then
+            local incident = Lookup.sighting(row)
+            if incident ~= nil then
+                action(rows, t("bolo.submit"), incident, free, function() Lookup.resolve(row, incident) end)
+            else
+                add(rows, "note", t("bolo.verify"))
+                if row.ready then
+                    action(rows, t("bolo.refer"), row.plate, free, function() Lookup.resolve(row, nil) end)
+                end
+            end
+        elseif row.stage == "pending" then
+            add(rows, "note", t("bolo.later"))
+        elseif row.stop ~= nil then
+            add(rows, "field", t("cad.incident"), row.stop)
+        end
+    end
+end
+
 local function plate_page(): View
     local rows: { Row } = {}
     local stopped = CaseFile.case() ~= nil
@@ -193,6 +235,7 @@ local function plate_page(): View
         else
             add(rows, "note", t("cad.plate.none"))
         end
+        lookouts(rows, v)
     end
     return { title = t("cad.tab.plate"), rows = rows }
 end
@@ -455,6 +498,8 @@ local function car_page(book: Book, id: string): View
         add(rows, "note", t("cad.gone"))
         return { title = t("cad.tab.history"), rows = rows }
     end
+    local board = CaseFile.lookouts()
+    if board ~= nil and board.reported(v.plate, v.model) then v.stolen = "stolen" end
     car_rows(rows, v)
     return { title = v.plate, rows = rows }
 end

@@ -4,6 +4,7 @@
 local State = require("lfr/core/state")
 local Text = require("lfr/core/text")
 local Agencies = require("lfr/data/agencies")
+local Assignment = require("lfr/duty/assignment")
 local Roads = require("lfr/backup/roads")
 local Target = require("lfr/stop/target")
 local Ground = require("lfr/calls/ground")
@@ -326,7 +327,7 @@ function Scan.look(me: string, scene: string, far: boolean, ours: { [string]: bo
     local units = math.clamp(shared.backup.units, 0, 2)
     return {
         id = scene, target_id = nil, search_id = if running == nil then "around" else nil,
-        unit = t("call.unit", { agency = if agency ~= nil then agency.short else "LFR" }), area = nil, plate = nil,
+        unit = Assignment.unit(agency), area = nil, plate = nil,
         on_duty = shared.duty.on, alive = not Native.is_dead(me), far = far, on_foot = Native.vehicle(me) == nil,
         road = road ~= nil and (road.x - x) ^ 2 + (road.y - y) ^ 2 <= ROAD_M ^ 2, water = ok and wet == true, serious = running ~= nil,
         backup_units = units, backup_stage = if units > 0 then shared.backup.stage or "requested" else nil,

@@ -209,6 +209,15 @@ T.test("calls: the lists fit together", function()
         local kind, n = known[s.id].location_type, 0
         for _, p in real do if p.kind == kind then n += 1 end end
         T.truthy(n >= 5)
+        if s.inquiry then
+            for slot in s.titles do
+                local q = s.inquiry[slot]
+                T.truthy(q and #q.opening > 0 and #q.opening <= 160 and #q.topic > 0 and #q.topic <= 30)
+                T.truthy(#q.question <= 60 and string.sub(q.question, -1) == "?")
+                T.equal(string.find(q.opening .. q.topic .. q.question, "[:{}%c]"), nil)
+            end
+            for slot in s.inquiry do T.truthy(s.titles[slot]) end
+        end
     end
     for _, p in real do
         T.truthy(#p.name <= 48 and string.find(p.name, "[:{}\128-\255]") == nil)
@@ -245,7 +254,21 @@ for _, scene in Scenes do
             prompt.press()
             T.equal(#list.rows, 5)
             T.equal(list.rows[3].enabled, false); T.equal(list.rows[4].enabled, false)
-            pick(1); run(0.5)
+            local function hear(id)
+                local q = if scene.inquiry then scene.inquiry[id] else nil
+                pick(1); run(0.5)
+                if q then
+                    T.truthy(string.find(spoken[#spoken], q.opening, 1, true))
+                    T.truthy(string.find(now.call.pending[id], q.topic, 1, true))
+                    T.equal(list.rows[1].text, q.question)
+                    T.truthy(not was("call.summary"))
+                    pick(1); run(0.5)
+                    T.truthy(string.find(spoken[#spoken], q.question, 1, true))
+                end
+                T.equal(now.call.pending[id], nil)
+                T.wait(0)
+            end
+            hear(scene.subject)
             T.equal(list.rows[4].enabled, false)
             T.truthy(not was("call.summary"))
             pick(5); run(0.5)
@@ -253,9 +276,10 @@ for _, scene in Scenes do
             walk_to("TALK: " .. scene.titles[other])
             prompt.press()
             T.equal(#list.rows, 3)
-            pick(1)
+            hear(other)
             T.truthy(was("call.summary"))
-            run(0.5); pick(3)
+            T.equal(#list.rows, 4)
+            pick(4)
             walk_to("TALK: " .. scene.titles[scene.subject])
             prompt.press()
             T.equal(list.rows[3].enabled, truth == 2)
@@ -274,6 +298,85 @@ for _, scene in Scenes do
         end)
     end
 end
+
+T.test("calls: opening accounts do not prove a charge and stale callbacks cannot switch witnesses", function()
+    T.wait(0)
+    local place = offer("beach_parking", "lfr.callout.beach_bag")
+    local make = Interview.new_case
+    Interview.new_case = function(c, s)
+        local current = make(c, s, math.random)
+        current.truth = c.outcomes[2].id
+        current.offense = c.outcomes[2].record_updates[1].offense_ids[1]
+        return current
+    end
+    arrive(place)
+    Interview.new_case = make
+    walk_to("TALK: Visitor"); prompt.press()
+    local first = list.opts
+    pick(1); run(0.5)
+    T.truthy(now.call.pending.visitor)
+    first.on_select(1) -- must not answer the follow-up
+    T.truthy(now.call.pending.visitor)
+    pick(3)
+    walk_to("TALK: Beachgoer"); prompt.press()
+    first.on_cancel()
+    T.wait(0)
+    T.equal(now.call.talking, true)
+    pick(1); run(0.5)
+    T.truthy(now.call.pending.holder and now.call.pending.visitor)
+    T.equal(list.rows[3].enabled, false)
+    list.opts.on_select(3) -- a disabled option must be rejected even when the host calls it
+    T.equal(now.call.stage, "on_scene")
+    pick(1); run(0.5)
+    T.equal(now.call.pending.holder, nil)
+    T.equal(list.rows[3].enabled, false)
+    local said = spoken[#spoken]
+    pick(1); run(0.5)
+    T.equal(spoken[#spoken], said)
+    T.wait(0)
+    pick(5)
+    walk_to("TALK: Visitor"); prompt.press()
+    pick(1); run(0.5)
+    T.equal(next(now.call.pending), nil)
+    T.truthy(was("call.summary"))
+    table.clear(told)
+    pick(3); run(0.5)
+    T.truthy(was("call.summary"))
+    T.wait(0)
+    pick(4)
+    walk_to("TALK: Beachgoer"); prompt.press()
+    T.equal(list.rows[3].enabled, true)
+    local old = list.opts
+    world.car = CAR -- between ticks
+    pick(3)
+    T.equal(now.call.talking, false)
+    T.equal(now.call.stage, "on_scene")
+    T.truthy(not was("call.cited"))
+    world.car = nil
+    run(0.5)
+    walk_to("TALK: Beachgoer"); prompt.press()
+    old.on_select(3)
+    T.equal(now.call.talking, true)
+    T.equal(now.call.stage, "on_scene")
+    pick(4)
+    T.truthy(was("call.cleared")); T.truthy(not was("call.cited"))
+    clean()
+end)
+
+T.test("calls: a vanished interviewee cannot be selected between checks", function()
+    T.wait(0)
+    arrive(offer("drive_through"))
+    walk_to("TALK: Customer")
+    local ped = prompt.ped
+    prompt.press()
+    world.people[ped] = nil
+    pick(1)
+    T.equal(now.call.talking, false)
+    T.truthy(now.call.pending.customer)
+    run(0.5)
+    T.truthy(was("call.lost"))
+    clean()
+end)
 
 T.test("calls: the alligator lies there, bites nobody, and goes once you are far away", function()
     local place = offer("drive_through")
@@ -573,6 +676,13 @@ T.test("calls: no talk while a prisoner is with you or from the car", function()
     local place = offer("beach_parking")
     arrive(place)
     walk_to("TALK: Beachgoer")
+    local stale = prompt.press
+    world.me.z += 10 -- nearby on the map but on a different floor
+    stale()
+    T.equal(now.call.talking, false)
+    run(0.5)
+    T.equal(prompt.gone, true)
+    world.me.z -= 10; run(0.5)
     now.custody.on = true; run(0.5)
     T.equal(prompt.gone, true)
     now.custody.on = false; run(0.5)

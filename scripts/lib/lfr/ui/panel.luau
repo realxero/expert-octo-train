@@ -13,6 +13,7 @@ local Settings = require("lfr/core/settings")
 local Store = require("lfr/core/store")
 local Text = require("lfr/core/text")
 local Agencies = require("lfr/data/agencies")
+local Assignment = require("lfr/duty/assignment")
 local Talk = require("lfr/stop/talk")
 local Native = require("lfr/world/native")
 local Input = require("lfr/ui/panel_input")
@@ -164,7 +165,7 @@ local function snapshot(): Hud.Snapshot?
     return {
         visible = true,
         vehicle = facts.lights,
-        unit = t("call.unit", { agency = if agency ~= nil then agency.short else "LFR" }),
+        unit = Assignment.unit(agency),
         pursuit = stage == "chase",
         status = t(if stage ~= nil then "panel.busy" elseif call ~= nil and call ~= "offered" then "panel.on_call"
             elseif now.custody.on or not now.call.automatic or not Settings.get("callouts") then "panel.radio.busy" else "panel.on_duty"),

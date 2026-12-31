@@ -3,6 +3,8 @@
 -- shows what the module that owns the thing says.
 local State = require("lfr/core/state")
 local Services = require("lfr/services/host")
+local Backup = require("lfr/backup/backup")
+local Assignment = require("lfr/duty/assignment")
 local Events = require("lfr/core/events")
 local Keybinds = require("lfr/core/keybinds")
 local Settings = require("lfr/core/settings")
@@ -112,6 +114,22 @@ local function fill_duty(page: Menu.Page)
     })
     row(page, "travel", "button", t("menu.travel"), t("menu.travel.help"), { act = emit("station.travel"), closes = true })
     row(page, "station_here", "button", t("menu.station_here"), t("menu.station_here.help"), { act = emit("station.move_here") })
+    local function preference(field: string, label: string, help: string)
+        local shown: string? = nil
+        row(page, "patrol." .. field, "choice", label, help, {
+            enabled = function()
+                shown = State.now.duty.agency
+                return State.now.duty.on and Assignment.editable(shown)
+            end,
+            value = function() return Assignment.current(State.now.duty.agency, field) end,
+            act = function(i: any)
+                if State.now.duty.on and shown == State.now.duty.agency then Assignment.set(shown, field, i) end
+            end,
+        })
+        page.rows[#page.rows].options = Assignment.options(field)
+    end
+    preference("number", t("patrol.id"), t("patrol.id.help"))
+    preference("beat", t("patrol.beat"), t("patrol.beat.help"))
 end
 
 local function fill_car(page: Menu.Page)
@@ -161,6 +179,37 @@ local function fill_stop(page: Menu.Page)
     })
 end
 
+-- Capture the unit that was displayed. A later occupant of this slot must not inherit its orders.
+local function unit_controls(page: Menu.Page, slot: number)
+    local function order(name: string, label: string, help: string)
+        local token: number? = nil
+        row(page, "unit." .. tostring(slot) .. "." .. name, "button", label, help, {
+            enabled = function()
+                local u = Backup.view(slot)
+                token = nil
+                if not State.now.duty.on or u == nil then return false end
+                if name ~= "dismiss" and (not u.ready or u.held ~= (name == "regroup")) then return false end
+                token = u.token
+                return true
+            end,
+            text = function()
+                local u = Backup.view(slot)
+                if u == nil then return "" end
+                return u.agency .. " " .. (if u.held then t("unit.held") else t(BACKUP[u.stage]))
+            end,
+            act = function()
+                local target = token
+                token = nil
+                if target ~= nil then Events.emit("backup.command", { token = target, order = name }) end
+            end,
+        })
+    end
+    local n = { slot = slot }
+    order("hold", t("unit.hold", n), t("unit.hold.help"))
+    order("regroup", t("unit.regroup", n), t("unit.regroup.help"))
+    order("dismiss", t("unit.dismiss", n), t("unit.dismiss.help"))
+end
+
 local function fill_radio(page: Menu.Page)
     local call = State.now.call
     row(page, "call_request", "button", t("panel.radio.request"), t("panel.radio.request.help"), {
@@ -197,6 +246,8 @@ local function fill_radio(page: Menu.Page)
     row(page, "backup_dismiss", "button", t("panel.radio.dismiss"), t("panel.radio.dismiss.help"), {
         enabled = function() return backup.units > 0 end, act = emit("backup.dismiss"), closes = true,
     })
+    unit_controls(page, 1)
+    unit_controls(page, 2)
 end
 
 -- What can be sent for besides patrol cars.
@@ -328,6 +379,14 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
         end
     end
     fill_career(add("career_page", t("panel.career"), t("panel.career.help")), pages)
+    row(root, "street_contact", "button", t("panel.contact"), t("panel.contact.help"), {
+        enabled = function(facts: Facts)
+            local now = State.now
+            return now.duty.on and not facts.vehicle and facts.stage == nil and not now.custody.on
+                and not now.call.talking and now.call.stage == nil and now.stop.driver == nil
+        end,
+        act = emit("contact.request"), closes = true,
+    })
     -- the pages for the parts of the HUD come with the kit
     for id, page in KitPages.make() do
         if id == "hud" or string.sub(id, 1, 4) == "hud." then

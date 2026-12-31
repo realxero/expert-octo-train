@@ -37,6 +37,9 @@ python3 -I tests/court-content.py --check || fail=1
 python3 -I tests/career-content.py --check || fail=1
 python3 -I tests/services-content.py --check || fail=1
 
+echo "== Community callout SDK"
+python3 -I tests/callout-pack.py || fail=1
+
 echo "== Words dispatch says"
 python3 -I tools/voice-words.py --check || fail=1
 

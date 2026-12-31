@@ -40,6 +40,7 @@ local STILL_MPS = 1
 local OUT_S, OUT_AGAIN_S, HALT_AGAIN_S, HALT_MAX_S = 8, 3, 2.5, 15
 local BESIDE_M, FOLLOW_M, HURRY_M, WALK_S = 3.5, 7, 15, 2.5
 local LEFT_M, LEFT_S = 150, 10
+local POST_M = 4 -- an accepted order to stand still may be ignored or interrupted
 local AT_CAR_M, RETURN_S = 5, 30
 local GAP_M = 15 -- behind the car they chase
 local CHASE_S, CHASE_AGAIN_S, CHASE_SLOW_MPS = 1, 5, 2 -- who is stuck is told again
@@ -69,6 +70,7 @@ export type Unit = {
     after: string?, -- the driver they chase in the car
     busy: boolean, -- there was a stop, an arrest or a call while it was here or on its way
     done: number,
+    post: { x: number, y: number, z: number }?, -- where the officer was asked to wait
     waits: boolean, -- the officer finds no way to you on foot
 }
 
@@ -76,7 +78,7 @@ function Unit.new(agency: Types.Agency, choice: Types.Choice, officer: string, p
     return { agency = agency, step = "making", time = 0, check = 0, maker = Maker.new(choice, officer), taken = nil, place = place,
         goal = nil, anchor = { x = 0, y = 0 }, since_order = math.huge, slow = false, best = math.huge, stuck = 0, tries = 0, siren = 0,
         loud = true, task = 0, looks_at = nil, away = 0, after = nil,
-        busy = false, done = 0, waits = false }
+        busy = false, done = 0, waits = false, post = nil }
 end
 
 local function go(u: Unit, step: string)
@@ -368,13 +370,52 @@ local function stand_by(u: Unit, t: Driving.Taken, me: string, dt: number)
     end
 end
 
-local function quiet(u: Unit)
+-- A held officer does not follow the player or take part in a chase. Cancel only their own order.
+local function clear_post(u: Unit)
     local t = u.taken
-    if t ~= nil and Native.exists(t.car) and not t.left then
+    if u.post ~= nil and t ~= nil and Driving.driver_here(t) and not Native.is_dead(t.driver) and Native.vehicle(t.driver) == nil then
+        Native.call("TASK::CLEAR_PED_TASKS", "h,b->", t.driver, true)
+    end
+    u.post = nil
+end
+
+function Unit.hold(u: Unit, hold: boolean): boolean
+    local t = u.taken
+    if u.step ~= "on_scene" or t == nil or Driving.lost(t) ~= "out" or Native.vehicle(t.driver) ~= nil then
+        return false
+    elseif (u.post ~= nil) == hold then
+        return true
+    end
+    if hold then
+        local x, y, z = Native.position(t.driver)
+        if x == nil or y == nil or z == nil or not Native.call("TASK::TASK_STAND_STILL", "h,i32->", t.driver, -1) then
+            return false
+        end
+        u.post = { x = x, y = y, z = z }
+    else
+        if not Native.call("TASK::CLEAR_PED_TASKS", "h,b->", t.driver, true) then return false end
+        u.post = nil
+    end
+    u.task, u.looks_at, u.done = 0, nil, 0
+    return true
+end
+
+local function quiet(u: Unit)
+    clear_post(u)
+    local t = u.taken
+    if t ~= nil and not t.left and Native.exists(t.car) and Native.model(t.car) == t.car_model then
         signal(t.car, false, false)
         Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
         Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", t.car, false)
     end
+end
+
+-- A second reading only for the log. Never reacquire or send orders to a replacement.
+local function identity(entity: string, model: string): string
+    if not Native.exists(entity) then return "missing" end
+    local found = Native.model(entity)
+    if found == nil then return "unknown" end
+    return if found == model then "present" else "changed"
 end
 
 local function gone(u: Unit)
@@ -446,6 +487,8 @@ function Unit.tick(u: Unit, me: string?, dt: number): string?
     end
     local why = Driving.lost(t) -- every tick: nothing below may ask about a car that is gone
     if why == "gone" or why == "dead" or (why == "out" and (u.step == "en_route" or u.step == "stopping")) then
+        Log.info(string.format("backup: %s lost during %s after %.1f s (%s), car %s, officer %s",
+            u.agency.short, u.step, u.time, tostring(why), identity(t.car, t.car_model), identity(t.driver, t.driver_model)))
         quiet(u)
         Driving.give_back(t)
         gone(u)
@@ -465,6 +508,22 @@ function Unit.tick(u: Unit, me: string?, dt: number): string?
     end
     keep_signal(u, t.car, dt)
     if me == nil then
+        return nil
+    end
+    local post = u.post
+    if post ~= nil then
+        -- A post survives the end of a call. The normal distance limit and cleanup still apply.
+        local x, y, z = Native.position(t.driver)
+        if x ~= nil and y ~= nil and z ~= nil and (x - post.x) ^ 2 + (y - post.y) ^ 2 + (z - post.z) ^ 2 > POST_M ^ 2 then
+            Log.info("backup: " .. u.agency.short .. " left its post")
+            clear_post(u)
+            return "moved"
+        end
+        u.away = if distance(t.driver, me) > LEFT_M then u.away + dt else 0
+        if u.away >= LEFT_S then
+            Unit.leave(u)
+            return "left"
+        end
         return nil
     end
     if done(u, me, dt) then -- also when it is still on its way
@@ -521,15 +580,15 @@ end
 
 -- The officer on foot, who can hold somebody.
 function Unit.officer(u: Unit): string?
-    return if u.taken ~= nil and u.step == "on_scene" then u.taken.driver else nil
+    return if u.taken ~= nil and u.step == "on_scene" and u.post == nil then u.taken.driver else nil
 end
 
--- For the marker: the car on the way to you, or the officer who walks the rest.
+-- Mark the car on its way, or the officer walking the rest of the way or holding position.
 function Unit.marked(u: Unit): string?
     local t = u.taken
     if t == nil then
         return nil
-    elseif u.step == "walking" then
+    elseif u.step == "walking" or u.post ~= nil then
         return t.driver
     end
     return if u.step == "en_route" or u.step == "stopping" then t.car else nil

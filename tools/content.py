@@ -187,6 +187,14 @@ def scenes(calls):
         need(set(s.get("titles", {})) == people and all(map(text, s["titles"].values())), s, "titles do not name everybody")
         need(set(s.get("summary", {})) == set(outcomes) and all(text(x) and len(x) <= MAX_LINE for x in s["summary"].values()),
              s, "summary does not have every outcome, or is too long")
+        if "inquiry" in s:
+            questions = s["inquiry"]
+            need(isinstance(questions, dict) and set(questions) == people, s, "one follow-up required per person")
+            for slot, q in (questions.items() if isinstance(questions, dict) else []):
+                limits = {"opening": MAX_LINE, "topic": 30, "question": 60}
+                need(isinstance(q, dict) and set(q) == set(limits)
+                     and all(text(q[k]) and len(q[k]) <= limit and not re.search(r"[:{}\x00-\x1f\x7f]", q[k])
+                             for k, limit in limits.items()) and q["question"].endswith("?"), s, f"bad follow-up for {slot}")
         kinds = []
         for o in outcomes.values():
             updates = o["record_updates"]

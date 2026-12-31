@@ -36,6 +36,8 @@
 --   call.request        the player asks dispatch for a call now
 --   call.availability   boolean: available for automatic offers when free, or busy until the next check-in
 --   backup.request      somebody wants another unit: the menu, the key or a chase
+--   contact.request     offer a voluntary conversation while on foot
+--   backup.command      { token: number, order: string } for one unit ("hold", "regroup", "dismiss")
 --   backup.dismiss      all units can go
 --   backup.stage        { stage: string?, units: number }: State.now.backup changed
 --   services.request    the id of a service in content/services.json: the player asks for a tow truck, an ambulance and so on

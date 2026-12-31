@@ -19,7 +19,7 @@ local world, things, told, spoken, blips
 local made = 0
 
 local function reset()
-    world = { x = 0, y = 0, z = 4, dead = false, wall = false, hopeless = false, blocked = false, bridge = false, no_attach = false }
+    world = { x = 0, y = 0, z = 4, dead = false, wall = false, hopeless = false, blocked = false, bridge = false, no_attach = false, shy = false, stands = nil, no_roads = 0, made = {} }
     things, told, spoken, blips = {}, {}, {}, {}
     things[MINE] = { kind = 1, x = 2, y = -12, z = 4, h = 0, model = "0x1", speed = 0 }
 end
@@ -59,7 +59,7 @@ local function near(kind)
     local out = {}
     for h, o in things do
         local x, y = at(h)
-        if o.kind == kind and (x - world.x) ^ 2 + (y - world.y) ^ 2 < 50 ^ 2 then table.insert(out, h) end
+        if o.kind == kind and not (world.shy and kind == 2 and (o.car ~= nil or (o.born or 0) > now.clock - 0.3)) and (x - world.x) ^ 2 + (y - world.y) ^ 2 < 50 ^ 2 then table.insert(out, h) end
     end
     return out
 end
@@ -73,7 +73,8 @@ Parts.add = function(car, part) local o = things[car]; o.parts = o.parts or {}; 
 
 local function create(kind, a)
     made += 1
-    things[T.handle(100 + made)] = { kind = kind, x = a[2], y = a[3], z = a[4], h = 0, model = a[1], speed = 0, health = 100 }
+    world.made[a[1]] = (world.made[a[1]] or 0) + 1
+    things[T.handle(100 + made)] = { kind = kind, x = a[2], y = a[3], z = a[4], h = 0, model = a[1], speed = 0, health = 100, born = now.clock }
     return true, 1
 end
 Native.call = function(name, _, ...)
@@ -88,7 +89,15 @@ Native.call = function(name, _, ...)
             if o.kind == 3 and not o.frozen and (o.x - a[1]) ^ 2 + (o.y - a[2]) ^ 2 + (o.z - a[3]) ^ 2 < a[4] ^ 2 then return true, h end
         end
         return true, nil
-    elseif name == "VEHICLE::GET_CLOSEST_VEHICLE" or name == "PED::GET_CLOSEST_PED" then return true, nil
+    elseif name == "VEHICLE::GET_CLOSEST_VEHICLE" then return true, nil
+    elseif name == "PED::GET_CLOSEST_PED" then -- it also gives those who sit in a car
+        for h, one in things do
+            if world.shy and one.kind == 2 and one.car ~= nil and one.car ~= MINE then
+                buffer.writestring(a[7], 0, h)
+                return true, true
+            end
+        end
+        return true, false
     elseif name == "MISC::GET_MODEL_DIMENSIONS" then
         local w, l = 1, 2.3
         if a[1] == Units.tow.model then l = 5 elseif a[1] == "0xB16" then l = 6 elseif a[1] == STRIP then w, l = 1.5, 0.3 end
@@ -97,6 +106,7 @@ Native.call = function(name, _, ...)
     elseif name == "VEHICLE::IS_THIS_MODEL_A_CAR" then return true, true
     elseif name == "PED::SET_PED_INTO_VEHICLE" then o.car, o.seat = a[2], a[3]
     elseif name == "PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING" then -- one long road to the north, at x = 0
+        if world.no_roads > 0 then world.no_roads -= 1 return true, false end
         buffer.writef32(a[4], 0, 0); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[4], 8, 4); buffer.writef32(a[5], 0, 0)
         return true, true
     elseif name == "PATH::GET_POSITION_BY_SIDE_OF_ROAD" then
@@ -144,7 +154,7 @@ Native.call = function(name, _, ...)
         buffer.writef32(a[1], 0, 6); buffer.writef32(a[1], 4, 12); buffer.writef32(a[1], 8, 4)
         return true, true
     elseif name == "FIRE::STOP_FIRE_IN_RANGE" then world.fire = false
-    elseif name == "FIRE::IS_ENTITY_ON_FIRE" then return true, false
+    elseif name == "FIRE::IS_ENTITY_ON_FIRE" then return true, o ~= nil and o.burns == true
     elseif name == "TASK::TASK_HELI_CHASE" then o.flies, o.offset = a[2], { a[3], a[4], a[5] }
     elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY" then return true, not world.blocked
     elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then things[a[2]].goal = { x = a[3], y = a[4], v = a[6] }
@@ -179,7 +189,8 @@ local function step_to(o, gx, gy, mps)
 end
 local function move()
     for h, o in things do
-        if o.kind == 1 and o.goal ~= nil and not world.wall then
+        if o.kind == 1 and o.goal ~= nil and world.stands ~= nil and o.y ~= nil and world.stands(o) then o.speed = 0
+        elseif o.kind == 1 and o.goal ~= nil and not world.wall then
             o.speed = o.goal.v
             step_to(o, o.goal.x, o.goal.y, o.goal.v)
         elseif o.kind == 2 and o.car == nil then
@@ -364,6 +375,67 @@ T.test("services: firefighters put a fire out, and the medics wait for them", fu
     run_until(function() return Host.stage("fire") == nil end, 60)
     run_until(function() return ped.health == 100 end, 120)
     run_until(over, 60)
+    clean()
+end)
+
+T.test("services: the driver is not taken for the one next to them, who looks the same", function()
+    for service, target in { ems = function() add(2, 5, 8, { down = true, dying = true, health = 5 }) end, fire = function() world.fire = true end } do
+        fresh()
+        world.shy = true
+        target()
+        ask(service)
+        run_until(stage(service, "services.stage.there"), 40)
+        T.equal(count(Units[service].model), 1)
+        T.equal(count(Units[service].crew[1]), 2)
+        run_until(over, 90)
+        clean()
+    end
+end)
+
+T.test("services: firefighters still come when the burning car is gone, or the fire went out by itself", function()
+    for _, gone in { "car", "fire" } do
+        fresh()
+        world.fire = true
+        local car = add(1, 6, 12, { burns = gone == "car" })
+        ask("fire")
+        run(2)
+        things[car] = nil
+        if gone == "fire" then world.fire = false end
+        run_until(stage("fire", "services.stage.there"), 40)
+        T.equal(count(Units.fire.model), 1)
+        run_until(over, 90)
+        clean()
+    end
+end)
+
+T.test("services: a truck that does not get on is put on another road closer by", function()
+    fresh()
+    world.fire = true
+    local from = nil
+    world.stands = function(o)
+        if o.model ~= Units.fire.model then return false end
+        from = from or o.y
+        return math.abs(o.y - from) < 1
+    end
+    ask("fire")
+    run_until(stage("fire", "services.stage.there"), 60)
+    T.equal(count(Units.fire.model), 1)
+    run_until(over, 90)
+    clean()
+end)
+
+T.test("services: with no road in the usual reach a start further away is looked for", function()
+    fresh()
+    add(1, 3, 6)
+    ask("tow")
+    run_until(function()
+        local truck = of(Units.tow.model)
+        return truck ~= nil and Native.driver(truck) ~= nil
+    end, 10)
+    world.no_roads = 50 -- each place is asked for twice
+    run_until(stage("tow", "services.stage.there"), 60)
+    T.equal(world.made[Units.tow.model], 1)
+    run_until(over, 90)
     clean()
 end)
 

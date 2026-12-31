@@ -61,6 +61,7 @@ export type Maker = {
     last: Point?, -- where you were a tick ago
     vx: number, vy: number, -- how fast you are
     searches: number,
+    wide: boolean, -- there was nothing in the usual reach
     passed: boolean, -- you came close to a place it could start from
     at: Point,
     again: number,
@@ -92,7 +93,7 @@ function Maker.new(choice: Types.Choice, officer: string?, extra: Extra?): Maker
         end
     end
     local m: Maker = { models = all, step = "load", time = 0, choice = choice, officer = officer, extra = extra or {}, crew = {}, car = nil, ped = nil, fit = nil, known = {},
-        asked = 0, spots = {}, last = nil, vx = 0, vy = 0, searches = 0, passed = false,
+        asked = 0, spots = {}, last = nil, vx = 0, vy = 0, searches = 0, wide = false, passed = false,
         at = { x = 0, y = 0, z = 0 }, again = 0, search = nil, landing = 1, why = nil }
     for _, model in m.models do
         Native.call("STREAMING::REQUEST_MODEL", "u64->", model)
@@ -206,7 +207,8 @@ end
 -- Of the ones it was asked for the first that is there. again: the step that asks once more.
 local function find(m: Maker, me: string, model: string, list: { string }, again: string): string?
     for _, h in list do
-        if not m.known[h] and Native.model(h) == plain(model) then
+        -- the driver has the model of the one next to them, and must not be taken for the new one (seen in game, 2026-12-30)
+        if not m.known[h] and table.find(m.crew, h) == nil and Native.model(h) == plain(model) then
             local x, y, z = Native.position(h)
             for _, p in m.spots do
                 if x ~= nil and y ~= nil and z ~= nil and (x - p.x) ^ 2 + (y - p.y) ^ 2 <= FOUND_M ^ 2 and math.abs(z - p.z) <= HEIGHT_M then
@@ -296,8 +298,12 @@ local function land(m: Maker, me: string, car: string): Driving.Taken?
         if m.passed and m.searches < MAX_SEARCHES then
             m.search, m.landing, m.passed = nil, 1, false
             go(m, "road")
+        elseif not m.wide then
+            Log.info("backup: no start close by, looking further: " .. if s ~= nil then Roads.why(s) else "")
+            m.search, m.landing, m.passed, m.wide = nil, 1, false, true
+            go(m, "road")
         else
-            fail(m, "no road for it")
+            fail(m, "no road for it: " .. if s ~= nil then Roads.why(s) else "")
         end
         return nil
     end
@@ -437,7 +443,7 @@ function Maker.tick(m: Maker, me: string, dt: number): Driving.Taken?
         if s == nil then
             local x, y, z = Native.position(me)
             if x ~= nil and y ~= nil and z ~= nil then
-                m.search = Roads.search(x, y, z)
+                m.search = Roads.search(x, y, z, m.wide)
                 m.searches += 1
             end
         elseif Roads.step(s, me) then

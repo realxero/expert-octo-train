@@ -24,6 +24,7 @@ local RadioLines = require("lfr/data/radio_lines")
 local Offenses = require("lfr/data/offenses")
 local Personalities = require("lfr/data/personalities")
 local Agencies = require("lfr/data/agencies")
+local Assignment = require("lfr/duty/assignment")
 local Native = require("lfr/world/native")
 local CaseFile = require("lfr/stop/case_file")
 local Lookup = require("lfr/stop/lookup")
@@ -108,7 +109,7 @@ end
 
 local function unit(): string
     local agency = Agencies.get(duty.agency)
-    return t("call.unit", { agency = if agency ~= nil then agency.short else "LFR" })
+    return Assignment.unit(agency)
 end
 
 -- Keep the duty announcement. Checking in replaces only the waiting dispatch instructions.
@@ -192,7 +193,7 @@ end
 
 local function available(): boolean
     local me = player.ped
-    return duty.on and Settings.get("callouts") and stage == nil and not State.now.custody.on and me ~= nil and player.visible
+    return duty.on and Settings.get("callouts") and (now ~= nil or not shared.talking) and stage == nil and not State.now.custody.on and me ~= nil and player.visible
         and not Native.is_dead(me)
 end
 
@@ -352,7 +353,8 @@ end
 local function settle(n: Now, decision: string)
     local d, case = dispatch, n.case
     local outcome = if case ~= nil then Interview.outcome(case, decision) else nil
-    if d == nil or case == nil or outcome == nil or now ~= n then
+    if d == nil or case == nil or outcome == nil or now ~= n or shared.stage ~= "on_scene" or not Interview.heard_all(case)
+        or (decision == "cite" and (case.offense == nil or outcome ~= case.truth)) then
         return
     end
     local subject = case.scene.subject
@@ -383,11 +385,7 @@ local function settle(n: Now, decision: string)
     end
     if recorded and contact ~= nil then
         n.stop = contact.stop
-        if Interview.heard_all(case) or decision == "cite" then
-            n.fits = true -- whoever heard everybody may also let them go
-        elseif case.offense ~= nil then
-            n.fits = false -- sent home before the other side was heard
-        end
+        n.fits = true -- once all the statements are in, the officer may also let them go
         on_event(d, d.resolve(n.token, outcome))
         local c = citations[1]
         local offense = if c ~= nil then Person.offense(c.id) else nil
@@ -440,16 +438,17 @@ local function on_request()
         tell("call.busy")
         return
     end
-    local ids, others = {}, {}
+    local ids: { string }, others: { string }, preferred: { string } = {}, {}, {}
     for kind in reach do
         for _, id in playable[kind] do
             table.insert(ids, id)
             if id ~= last then
                 table.insert(others, id)
+                if Assignment.prefers(duty.agency, kind) then table.insert(preferred, id) end
             end
         end
     end
-    local list = if #others > 0 then others else ids
+    local list = if #preferred > 0 then preferred elseif #others > 0 then others else ids
     if #list == 0 then
         tell("call.no_place")
         return
@@ -462,19 +461,20 @@ local function talk_to(n: Now, me: string, dt: number)
     if g == nil or case == nil then
         return
     end
-    local on_foot = stage == nil and not State.now.custody.on and Native.vehicle(me) == nil
-    local x, y = Native.position(me)
+    local on_foot = player.visible and stage == nil and not State.now.custody.on and Native.vehicle(me) == nil
+    local x, y, z = Native.position(me)
     local best: string?, best_m = nil, math.huge
     for _, s in g.list do
-        local px, py = Native.position(s.ped or "")
-        if x ~= nil and y ~= nil and px ~= nil and py ~= nil then
-            local m = math.sqrt((px - x) ^ 2 + (py - y) ^ 2)
-            if Interview.slot() == s.slot and (m > LEAVE_TALK_M or not on_foot) then
-                Interview.close()
-            end
-            if m < best_m then
-                best, best_m = s.slot, m
-            end
+        local px, py, pz = Native.position(s.ped or "")
+        local m = math.huge
+        if x ~= nil and y ~= nil and z ~= nil and px ~= nil and py ~= nil and pz ~= nil then
+            m = math.sqrt((px - x) ^ 2 + (py - y) ^ 2 + (pz - z) ^ 2)
+        end
+        if Interview.slot() == s.slot and (m > LEAVE_TALK_M or not on_foot) then
+            Interview.close()
+        end
+        if m < best_m then
+            best, best_m = s.slot, m
         end
     end
     local slot = best
@@ -483,12 +483,23 @@ local function talk_to(n: Now, me: string, dt: number)
         Prompt.drop(n.prompt)
         return
     end
-    -- the words name who it is: with somebody else the prompt is made anew over them
-    Prompt.offer(n.prompt, ped, t("call.talk", { who = case.scene.titles[slot] }), dt, function()
-        if now == n and not Interview.is_on() then
+    -- The menu callback can arrive before the next position or death check, or after changing speakers.
+    local function here(): boolean
+        if now ~= n or shared.stage ~= "on_scene" or not available() or player.ped ~= me or Native.vehicle(me) ~= nil
+            or People.lost(g) or People.of(g, slot) ~= ped then
+            return false
+        end
+        local px, py, pz = Native.position(me)
+        local sx, sy, sz = Native.position(ped)
+        if px == nil or py == nil or pz == nil or sx == nil or sy == nil or sz == nil then return false end
+        local reach = if Interview.is_on() then LEAVE_TALK_M else TALK_M
+        return (px - sx)^2 + (py - sy)^2 + (pz - sz)^2 <= reach^2
+    end
+    local label = t("call.talk", { who = case.scene.titles[slot] })
+    Prompt.offer(n.prompt, ped, label, dt, function()
+        if n.prompt.on == label and Interview.start(case, slot, function(decision: string) settle(n, decision) end, here) then
             People.look_at(ped, me)
             shared.with = ped
-            Interview.start(case, slot, function(decision: string) settle(n, decision) end)
         end
     end)
 end

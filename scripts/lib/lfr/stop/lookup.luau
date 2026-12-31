@@ -10,8 +10,10 @@ local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Text = require("lfr/core/text")
 local Agencies = require("lfr/data/agencies")
+local Assignment = require("lfr/duty/assignment")
 local RadioLines = require("lfr/data/radio_lines")
 local Native = require("lfr/world/native")
+local Board = require("lfr/lookout/board")
 local CaseFile = require("lfr/stop/case_file")
 local Known = require("lfr/stop/known")
 local Person = require("lfr/stop/person")
@@ -42,15 +44,86 @@ local Lookup = {
     name = "lookup", start = nil :: any, tick = nil :: any, stop = nil :: any,
     -- what came back last, for the screen
     plate = nil :: CaseFile.Car?,
+    model = nil :: string?, -- present only for an observed plate return
     person = nil :: Name?,
 }
 
 local job: Job? = nil
 local returned: { target: Ahead, plate: CaseFile.Car }? = nil -- one return, consumed by the next stop
+local checked: Talk.Case? = nil -- the stop to which that exact return was applied
 local held: Types.Person? = nil -- whose license you have at a callout
 
 local function tell(id: string)
     Events.emit("notice", { topic = "lookup", id = id })
+end
+
+local function bulletin(id: string, plate: string)
+    Events.emit("notice", { topic = "lookout", id = id, values = { plate = plate }, slow = true })
+end
+
+local function accepted(ok: boolean, why: string?): boolean
+    if why == "full" then tell("bolo.full")
+    elseif why == "unavailable" then tell("bolo.unavailable") end
+    return ok
+end
+
+-- A matching plate and model can justify a follow-up, never a charge.
+local function observe(v: CaseFile.Car, model: string?)
+    Lookup.model = model
+    local board = CaseFile.lookouts()
+    if model == nil or board == nil then return end
+    if board.reported(v.plate, model) then v.stolen = "stolen" end
+    if v.stolen == "stolen" then
+        if board.add(v.plate, model, true) or board.reported(v.plate, model) then
+            bulletin("bolo.match", v.plate)
+        elseif not board.available() then
+            tell("bolo.unavailable")
+        else
+            tell("bolo.full")
+        end
+    elseif not board.available() then
+        v.stolen = "unknown"
+    end
+end
+
+local function brief()
+    local board = CaseFile.lookouts()
+    if board == nil or not accepted(board.nextShift()) then return end
+    for _, row in board.list() do
+        if row.stage == "stolen" then
+            bulletin("bolo.brief", row.plate)
+            return
+        elseif row.stage == "pending" then
+            tell("bolo.ready")
+            return
+        end
+    end
+end
+
+function Lookup.flag(v: CaseFile.Car)
+    local board, model = CaseFile.lookouts(), Lookup.model
+    if State.now.duty.on and job == nil and board ~= nil and model ~= nil and v == Lookup.plate and v.stolen == "clear" then
+        accepted(board.add(v.plate, model, false))
+    end
+end
+
+function Lookup.sighting(row: Board.Lead): string?
+    local v = Lookup.plate
+    if not State.now.duty.on or job ~= nil or checked == nil or checked ~= CaseFile.case() or v == nil
+        or v.plate ~= row.plate or Lookup.model ~= row.model or row.stage ~= "stolen" then return nil end
+    return CaseFile.sighting(row.plate, row.model)
+end
+
+function Lookup.resolve(row: Board.Lead, incident: string?)
+    local board = CaseFile.lookouts()
+    if not State.now.duty.on or board == nil or job ~= nil then return end
+    if incident ~= nil and incident ~= Lookup.sighting(row) then return end
+    if accepted(board.resolve(row, incident)) and row.stage == "pending" and board.reported(row.plate, row.model) then
+        CaseFile.report_theft(row.plate, row.model)
+        local v = Lookup.plate
+        if v ~= nil and v.plate == row.plate and Lookup.model == row.model then v.stolen = "stolen" end
+        bulletin("bolo.brief", row.plate)
+    end
 end
 
 -- The license you were shown at a callout. nil: the call is over.
@@ -77,7 +150,7 @@ end
 
 local function unit(): string
     local agency = Agencies.get(State.now.duty.agency)
-    return t("call.unit", { agency = if agency ~= nil then agency.short else "LFR" })
+    return Assignment.unit(agency)
 end
 
 -- One of dispatch's lines for this, filled in. A line that needs something else is passed over.
@@ -102,7 +175,7 @@ local function answer_plate(v: CaseFile.Car): { string }
     local values = { unit = unit(), plate = v.plate }
     local expired, uninsured = v.registration == "registration.expired", v.insurance == "insurance.none"
     local first = if v.stolen == "stolen" then line_for("stolen_vehicle", values)
-        elseif not expired and not uninsured then line_for("plate_clear", values) else nil
+        elseif v.stolen == "clear" and not expired and not uninsured then line_for("plate_clear", values) else nil
     local more: { string } = {}
     if v.owner_name ~= nil then
         table.insert(more, t("lookup.say.owner", { name = v.owner_name }))
@@ -156,11 +229,13 @@ local function apply_return(): boolean
     local car = if recorded then CaseFile.car() else nil
     if not CaseFile.matches(a.known, a.car, a.model) or (plate ~= nil and plate ~= v.plate)
         or (recorded and (car == nil or car.plate ~= v.plate)) then
-        returned, Lookup.plate = nil, nil
+        returned, Lookup.plate, Lookup.model, checked = nil, nil, nil, nil
         return false
     end
     if plate ~= nil then
         returned = nil
+        checked = case
+        if Lookup.plate == v and Lookup.model == nil then observe(v, CaseFile.observed(v.plate)) end
         Talk.checked(case, "plate", { v.registration, v.insurance })
         if case.reason == nil then
             case.reason = Person.proves(v.registration) or (if v.insurance == "insurance.none" then Person.proves(v.insurance) else nil)
@@ -174,17 +249,26 @@ local function answer(j: Job)
     local current = CaseFile.case()
     local parts: { string } = {}
     if v ~= nil then
+        local model: string? = nil
+        checked = nil
         if j.ahead ~= nil then
-            returned = { target = j.ahead, plate = v }
+            local a = j.ahead
+            if Native.exists(a.car) and Native.model(a.car) == a.model and Plates.of(a.car) == v.plate then
+                model = a.model
+            end
+            returned = { target = a, plate = v }
             if not apply_return() then
                 return
             end
         elseif j.case ~= nil and j.case == current then
+            model = CaseFile.observed(v.plate)
+            checked = current
             Talk.checked(j.case, "plate", { v.registration, v.insurance })
         else
             return
         end
         Lookup.plate = v
+        observe(v, model)
         parts = answer_plate(v)
     elseif p ~= nil then
         if j.case ~= current or j.subject ~= Lookup.holds() then
@@ -288,12 +372,16 @@ function Lookup.start()
     Events.on("radio.run", function(what: any)
         Lookup.run(what, "radio")
     end)
-    Events.on("duty.changed", function()
+    local onDuty = State.now.duty.on
+    Events.on("duty.changed", function(e: any)
         job, returned, held, Lookup.plate, Lookup.person = nil, nil, nil, nil, nil
+        Lookup.model, checked = nil, nil
+        if e.on and not onDuty then brief() end
+        onDuty = e.on == true
     end)
     Events.on("stop.stage", function(stage: any)
         if stage == nil then
-            job, returned = nil, nil
+            job, returned, checked = nil, nil, nil
         elseif stage == "pulling_over" then
             Lookup.person = nil
             local a = if job ~= nil then job.ahead else nil

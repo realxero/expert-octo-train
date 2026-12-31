@@ -11,6 +11,7 @@ local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Store = require("lfr/core/store")
 local Native = require("lfr/world/native")
+local Board = require("lfr/lookout/board")
 local Records = require("lfr/records/records")
 local Schema = require("lfr/records/schema")
 local Checks = require("lfr/stop/checks")
@@ -45,6 +46,7 @@ export type Closed = {
 type Open = { stop: string, case: Talk.Case, person: string, car: string?, confirmed: string? }
 
 local book: Book? = nil
+local lookouts: typeof(Board.new(Store))? = nil
 local loading = false
 local open: Open? = nil
 local ahead: Ahead? = nil
@@ -117,7 +119,44 @@ local function last_stop(key: string): number?
     return 0 -- no saved sequence before this version
 end
 
+function CaseFile.lookouts(): typeof(Board.new(Store))?
+    return lookouts
+end
+
+-- The plugin supplied this plate for the same car. A guessed plate or a previous
+-- car of the same model cannot be used to create a lead or confirm a sighting.
+function CaseFile.observed(plate: string): string?
+    local a = ahead
+    if a ~= nil and Plates.of(a.car) == plate and Native.exists(a.car) and Native.model(a.car) == a.model then
+        return a.model
+    end
+    return nil
+end
+
+function CaseFile.sighting(plate: string, model: string): string?
+    local a, b, o = ahead, book, open
+    if a == nil or b == nil or o == nil or o.car == nil or a.case ~= o.case or not o.case.papers
+        or CaseFile.observed(plate) ~= model or not select(2, b.status()) then return nil end
+    local v = b.getVehicle(o.car)
+    return if v ~= nil and v.plate == plate and v.model == model then o.stop else nil
+end
+
+-- Persist a later dispatch hit only against an unambiguous record. The board
+-- remains the source of the report even if the driver was never contacted.
+function CaseFile.report_theft(plate: string, model: string)
+    local b = book
+    if b == nil then return end
+    local result = b.lookupPlate(plate)
+    if result.status ~= "match" then return end
+    local v = result.matches[1]
+    if v.model == model and not b.setVehicleStatus(v.id, v.registration, v.insurance, "stolen") then
+        Events.emit("notice", { topic = "records", id = "records.no_update", slow = true })
+    end
+end
+
 function CaseFile.start()
+    local board = Board.new(Store)
+    lookouts = board
     local court, career = last_stop("lfr.court"), last_stop("lfr.career")
     if court == nil or career == nil then
         book, open, ahead, loading = nil, nil, nil, false
@@ -125,6 +164,10 @@ function CaseFile.start()
         return
     end
     local last = math.max(court, career)
+    -- A queued sighting can also have reached disk before its incident.
+    for _, row in board.list() do
+        last = math.max(last, Schema.sequence(row.stop, "s") or 0)
+    end
     local b = Records.new(Store, function() return vise.time.now() end, math.random, last)
     book, open, ahead = b, nil, nil
     local status = b.status()
@@ -230,9 +273,16 @@ local function same_car(b: Book, known: Known, car_model: string, on_car: string
     return nil
 end
 
-local function new_car(known: Known, plate: string): Car
+local function reported(plate: string, model: string): boolean
+    local board = lookouts
+    return Board.initial(plate, model) or (board ~= nil and board.reported(plate, model))
+end
+
+local function new_car(known: Known, plate: string, model: string?): Car
     local p = known.person
-    return { id = nil, plate = plate, owner_name = p.name, registration = p.registration, insurance = p.insurance, stolen = "clear" }
+    local hit = model ~= nil and reported(plate, model)
+    return { id = nil, plate = plate, owner_name = if hit then nil else p.name, registration = p.registration,
+        insurance = p.insurance, stolen = if hit then "stolen" else "clear" }
 end
 
 -- A stop begins. car: its handle.
@@ -270,17 +320,17 @@ function CaseFile.car(): Car?
         a.made_up = made_up(b)
     end
     local plate = on_car or a.made_up
-    return if plate ~= nil then new_car(a.known, plate) else nil
+    return if plate ~= nil then new_car(a.known, plate, if on_car ~= nil then a.model else nil) else nil
 end
 
 -- The same for a car you have not stopped, by the plate on it.
 function CaseFile.look_up(known: Known, car_model: string, plate: string): Car
     local b = book
     if b == nil then
-        return new_car(known, plate)
+        return new_car(known, plate, car_model)
     end
     b.discardCandidate() -- running a plate is no contact: the next driver may be somebody you know again
-    return same_car(b, known, car_model, plate) or new_car(known, plate)
+    return same_car(b, known, car_model, plate) or new_car(known, plate, car_model)
 end
 
 local function begin(b: Book, known: Known, car_model: string, on_car: string?): (Records.Encounter?, string?)
@@ -296,8 +346,9 @@ local function begin(b: Book, known: Known, car_model: string, on_car: string?):
     else
         local text = on_car or (if ahead ~= nil and ahead.known == known then ahead.made_up else nil) or made_up(b)
         if text ~= nil then
-            vehicle = { plate = text, model = car_model, owner_is_driver = true, registration = p.registration,
-                insurance = p.insurance, stolen = "clear" }
+            local hit = on_car ~= nil and reported(text, car_model)
+            vehicle = { plate = text, model = car_model, owner_is_driver = not hit, registration = p.registration,
+                insurance = p.insurance, stolen = if hit then "stolen" else "clear" }
         end
     end
     -- the oldest records make room for new ones, so theirs may be gone

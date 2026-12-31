@@ -5,7 +5,8 @@
     "What the people at a callout from callouts.json say. A callout with a row here can be played in the game, the others wait.",
     "When you take a call the game draws which outcome is the true one. Each person then says what fits it. The citation opens only when it is true and you have heard everybody.",
     "subject is the person the record_updates in callouts.json are about. summary is what the officer knows after hearing everybody.",
-    "No colon in a line: the subtitles take what stands before one for the speaker."
+    "No colon in a line: the subtitles take what stands before one for the speaker.",
+    "With inquiry, opening is the first account. Ask the person's question to hear their full statement. The matching variant is used for both people."
   ],
   "scenes": [
     {
@@ -98,6 +99,18 @@
       "summary": {
         "lfr.callout.beach_bag.outcome.01": "Two bags that look the same, and an honest mix-up. Hand them back and clear the call.",
         "lfr.callout.beach_bag.outcome.02": "The tag names the visitor, and the other one admits taking the bag. That is petit theft."
+      },
+      "inquiry": {
+        "holder": {
+          "opening": "I picked up a bag near the water. Now this person's yelling at me.",
+          "topic": "bag contents",
+          "question": "Whose things are in that bag?"
+        },
+        "visitor": {
+          "opening": "I swam out to the buoy. By the time I got back, my spot was empty.",
+          "topic": "identification",
+          "question": "How can you tell which bag is yours?"
+        }
       }
     },
     {
@@ -120,7 +133,7 @@
           "person_id": "suspect",
           "outcome_id": "lfr.callout.parking_lot_bump.outcome.02",
           "text_en": [
-            "Okay, I heard a crunch. I had a meeting! I only came back for my hubcap.",
+            "Okay, I heard a crunch. I had a meeting, so I left without a word! I only came back for my hubcap.",
             "It was a tiny bump. I drove off because I was in a hurry. I figured nobody saw it."
           ]
         },
@@ -144,6 +157,18 @@
       "summary": {
         "lfr.callout.parking_lot_bump.outcome.01": "The driver left their details, and the owner has them. No offense, only a scratched bumper.",
         "lfr.callout.parking_lot_bump.outcome.02": "The driver admits leaving after the crash without a word. That is leaving the scene with property damage."
+      },
+      "inquiry": {
+        "suspect": {
+          "opening": "I was here earlier. Yeah, the bumper on my car looks pretty bad.",
+          "topic": "exchange of details",
+          "question": "What did you do after the impact?"
+        },
+        "owner": {
+          "opening": "I saw the scrape on my bumper. I thought the driver had left without giving me a number.",
+          "topic": "contact details",
+          "question": "Did anyone leave their details?"
+        }
       }
     },
     {
@@ -205,7 +230,7 @@
           "outcome_id": "lfr.callout.sprinkler_feud.outcome.01",
           "text_en": [
             "I tripped over it in the dark, officer. I offered to replace it, in writing, and I kept a copy.",
-            "It sprays my driveway every morning at six. I moved it with my foot and the head came off. I didn't mean to break it."
+            "I tripped on it trying to get to my driveway in the dark. I didn't mean to break anything."
           ]
         },
         {
@@ -220,7 +245,7 @@
           "person_id": "caller",
           "outcome_id": "lfr.callout.sprinkler_feud.outcome.01",
           "text_en": [
-            "Fine. It was dark and they fell over it. They even said sorry. I'm still mad, but not at the sprinkler part.",
+            "Fine. My door camera caught them tripping over it. They even said sorry. I'm still mad about the lawn.",
             "I looked at my door camera. They tripped. It was an accident. Don't tell them I said that."
           ]
         },
@@ -229,13 +254,25 @@
           "outcome_id": "lfr.callout.sprinkler_feud.outcome.02",
           "text_en": [
             "They smashed it! I've got it on my door camera, the golf club and everything. Look at my sprinkler!",
-            "They looked right at me and stomped on it. Then they did it again! Who does that?"
+            "Watch my door camera. They looked straight at me and stomped on it. Then they did it again!"
           ]
         }
       ],
       "summary": {
         "lfr.callout.sprinkler_feud.outcome.01": "The sprinkler broke by accident, and the caller's camera shows it. A quarrel between neighbors, no offense.",
         "lfr.callout.sprinkler_feud.outcome.02": "The neighbor admits breaking the sprinkler on purpose, and there is video. That is criminal mischief."
+      },
+      "inquiry": {
+        "neighbor": {
+          "opening": "Have you ever opened your front door and gotten a face full of water? Every day this week.",
+          "topic": "cause of damage",
+          "question": "How did the sprinkler head come off?"
+        },
+        "caller": {
+          "opening": "That sprinkler was working when I left for work. The argument's been going on for weeks.",
+          "topic": "camera footage",
+          "question": "What did your door camera show?"
+        }
       }
     },
     {
@@ -258,7 +295,7 @@
           "person_id": "customer",
           "outcome_id": "lfr.callout.unpaid_pump.outcome.02",
           "text_en": [
-            "Okay. Okay. I saw nobody was at the counter and I just drove. I only came back because I forgot my gas can.",
+            "Okay. I saw nobody was at the counter and drove off without paying. I only came back because I forgot my gas can.",
             "I didn't pay. I thought about it the whole way home. Then I thought about the cameras."
           ]
         },
@@ -282,6 +319,18 @@
       "summary": {
         "lfr.callout.unpaid_pump.outcome.01": "The payment went through late, and the receipt matches. No offense.",
         "lfr.callout.unpaid_pump.outcome.02": "The customer admits driving off without paying, and there is video. That is petit theft."
+      },
+      "inquiry": {
+        "customer": {
+          "opening": "I came back to the station. Everyone's staring at me like I robbed a bank.",
+          "topic": "payment",
+          "question": "How did you pay for the fuel?"
+        },
+        "clerk": {
+          "opening": "I had a line out the door when the car at pump four left. I only caught the end of it.",
+          "topic": "pump log",
+          "question": "Could you check the pump log again?"
+        }
       }
     },
     {
@@ -351,7 +400,7 @@
           "outcome_id": "lfr.callout.plastic_date.outcome.02",
           "text_en": [
             "The sign said everything must go. She's part of everything. No, I didn't pay. Was I supposed to?",
-            "She was standing by the door. I thought she wanted to leave too. The register was so far away."
+            "Nothing. She was standing by the door. I thought she wanted to leave too. The register was so far away."
           ]
         },
         {
@@ -374,6 +423,18 @@
       "summary": {
         "lfr.callout.plastic_date.outcome.01": "The store sold the mannequin and the clerk did not know. No offense.",
         "lfr.callout.plastic_date.outcome.02": "The customer took the mannequin past the register without paying. That is petit theft."
+      },
+      "inquiry": {
+        "customer": {
+          "opening": "I was walking her home when all the shouting started. She's a terrible witness.",
+          "topic": "purchase",
+          "question": "What did you pay for the mannequin?"
+        },
+        "clerk": {
+          "opening": "We were swapping shifts. I saw the empty stand and ran outside.",
+          "topic": "sales record",
+          "question": "Can you check whether it was sold?"
+        }
       }
     },
     {
@@ -420,6 +481,18 @@
       "summary": {
         "lfr.callout.fruit_stand.outcome.01": "The vendor found the twelve dollars under the scale, right where they asked the customer to put it.",
         "lfr.callout.fruit_stand.outcome.02": "The vendor said to pay first. The customer took the twelve-dollar bag without paying and meant to use all six mangoes for drinks."
+      },
+      "inquiry": {
+        "customer": {
+          "opening": "Six mangoes in a little paper bag. You'd think I took the whole stand.",
+          "topic": "sale terms",
+          "question": "What did you agree to pay?"
+        },
+        "vendor": {
+          "opening": "The money box came up short. Twelve dollars, exactly the price of that bag.",
+          "topic": "missing cash",
+          "question": "Where else could the money be?"
+        }
       }
     },
     {
@@ -558,6 +631,18 @@
       "summary": {
         "lfr.callout.chair_holiday.outcome.01": "The vendor wrote the sale on the back of the rental tag. The beachgoer paid twenty dollars for Earl.",
         "lfr.callout.chair_holiday.outcome.02": "The vendor said no. The beachgoer took the twenty-dollar chair to bolt to a porch. The vendor got Earl back."
+      },
+      "inquiry": {
+        "beachgoer": {
+          "opening": "I folded up Earl and headed toward the parking lot. The whole beach heard the whistle.",
+          "topic": "permission",
+          "question": "Who said you could take the chair?"
+        },
+        "vendor": {
+          "opening": "I counted twice. We were one chair down when I shouted for them to come back.",
+          "topic": "rental tag",
+          "question": "Could you check both sides of the tag?"
+        }
       }
     },
     {
@@ -650,6 +735,18 @@
       "summary": {
         "lfr.callout.squeegee_review.outcome.01": "The clerk saw the handle split at an old crack during a normal wipe. No deliberate damage.",
         "lfr.callout.squeegee_review.outcome.02": "Denied a free refill, the customer snapped the station's squeegee over a knee to get even. A new one costs eighteen dollars."
+      },
+      "inquiry": {
+        "customer": {
+          "opening": "We talked about a refill. I brought the two pieces back to the counter myself.",
+          "topic": "timeline",
+          "question": "When did the handle break?"
+        },
+        "clerk": {
+          "opening": "The squeegee's in two pieces. I've got a line of cars waiting on the next pump.",
+          "topic": "broken handle",
+          "question": "What did you see when it snapped?"
+        }
       }
     },
     {

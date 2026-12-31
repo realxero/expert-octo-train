@@ -2,7 +2,7 @@
 -- Backup: you call for it over the radio, a patrol unit comes with lights and siren, gets out and stands by you until you
 -- send it away. backup/unit is one unit, this module sends them, says what they do and marks them on the map.
 --
--- For the rest of the mod: emit "backup.request" and "backup.dismiss", listen to "backup.stage", read State.now.backup.
+-- Emit "backup.request", "backup.dismiss" or "backup.command" with the token from Backup.view.
 --
 -- Who comes: the department whose station is closest to you, as the area is theirs. The second unit is from your own one if
 -- you are out of its area, else from the next one: mutual aid.
@@ -14,6 +14,7 @@ local Text = require("lfr/core/text")
 local Radio = require("lfr/callouts/radio")
 local Content = require("lfr/callouts/content")
 local Agencies = require("lfr/data/agencies")
+local Assignment = require("lfr/duty/assignment")
 local Officers = require("lfr/data/backup_officers")
 local RadioLines = require("lfr/data/radio_lines")
 local Garage = require("lfr/duty/garage")
@@ -34,7 +35,12 @@ local COAST_GUARD = "uscg" -- comes only when it is your own
 
 local SAYS: { [string]: string } = { left = "backup.left", walks = "backup.walks", waits = "backup.waits", done = "backup.done" }
 
-type Sent = { unit: Unit.Unit, marker: number? }
+type Sent = { unit: Unit.Unit, marker: number?, token: number }
+export type View = { token: number, stage: string, agency: string, held: boolean, ready: boolean }
+
+local serial = 0 -- session-local, never give a replacement the previous unit's order
+local rank: { [string]: number } = { making = 1, en_route = 2, stopping = 2, getting_out = 2, walking = 2, boarding = 2, on_scene = 3 }
+local stages = { "requested", "en_route", "on_scene" }
 
 local duty, player, shared = State.now.duty, State.now.player, State.now.backup
 local sent: { Sent } = {}
@@ -63,7 +69,7 @@ end
 
 local function radio(situation: string)
     local agency = Agencies.get(duty.agency)
-    local values = { unit = t("call.unit", { agency = if agency ~= nil then agency.short else "LFR" }) }
+    local values = { unit = Assignment.unit(agency) }
     local first = Radio.first(situation)
     local parts = {}
     for _, speaker in { first, if first == "officer" then "dispatcher" else "officer" } do
@@ -79,7 +85,6 @@ end
 
 -- "requested", "en_route" or "on_scene": how far the one is that got furthest.
 local function update()
-    local rank = { making = 1, en_route = 2, stopping = 2, getting_out = 2, walking = 2, boarding = 2, on_scene = 3 } :: { [string]: number }
     local best, n = 0, 0
     table.clear(shared.officers)
     for _, s in sent do
@@ -93,7 +98,7 @@ local function update()
             best = math.max(best, r)
         end
     end
-    local stage = ({ "requested", "en_route", "on_scene" })[best]
+    local stage = stages[best]
     if stage ~= shared.stage or n ~= shared.units then
         shared.stage, shared.units = stage, n
         Events.emit("backup.stage", { stage = stage, units = n })
@@ -167,6 +172,45 @@ local function choose(me: string): Types.Agency?
     return Agencies.get(list[1])
 end
 
+-- Keep the second unit in its slot when the first leaves. No entity handles or game calls in the menu.
+function Backup.view(slot: number): View?
+    for _, s in sent do
+        local u = s.unit
+        local r = rank[u.step]
+        if u.place + 1 == slot and r ~= nil then
+            local view: View = { token = s.token, stage = stages[r], agency = u.agency.short,
+                held = u.post ~= nil, ready = u.step == "on_scene" }
+            return view
+        end
+    end
+    return nil
+end
+
+-- A command targets one dispatch, never the car or the officer currently occupying its slot.
+local function command(e: any)
+    local me = player.ped
+    if off or not duty.on or me == nil or not player.visible or type(e) ~= "table" or type(e.token) ~= "number"
+        or (e.order ~= "hold" and e.order ~= "regroup" and e.order ~= "dismiss") or Native.is_dead(me) then
+        return
+    end
+    for _, s in sent do
+        local u = s.unit
+        if s.token ~= e.token or rank[u.step] == nil then continue end
+        local values: { [string]: any } = { agency = u.agency.short }
+        if e.order == "dismiss" then
+            Unit.leave(u)
+            tell("backup.dismissed", values)
+        elseif Unit.hold(u, e.order == "hold") then
+            tell(if u.post ~= nil then "backup.hold" else "backup.regroup", values)
+        else
+            tell("backup.order_failed", values)
+            return
+        end
+        update()
+        return
+    end
+end
+
 -- True when a unit was sent.
 function Backup.request(): boolean
     local me = player.ped
@@ -195,8 +239,10 @@ function Backup.request(): boolean
         return false
     end
     local officers = Officers[agency.id]
-    local unit = Unit.new(agency, (Garage.chosen(agency.id)), officers[math.random(#officers)], active())
-    table.insert(sent, { unit = unit, marker = nil })
+    local place = if Backup.view(1) == nil then 0 else 1
+    local unit = Unit.new(agency, (Garage.chosen(agency.id)), officers[math.random(#officers)], place)
+    serial += 1
+    table.insert(sent, { unit = unit, marker = nil, token = serial })
     Log.info("backup: asked for, " .. agency.id)
     radio("request_backup")
     update()
@@ -252,6 +298,8 @@ local function happened(s: Sent, what: string)
         radio("backup_arrived")
     elseif what == "none" then
         radio("backup_unavailable")
+    elseif what == "moved" then
+        tell("backup.order_failed", { agency = agency.short })
     elseif what == "lost" then
         tell("backup.lost", { agency = agency.short })
     elseif what == "blocked" then
@@ -281,6 +329,7 @@ function Backup.start()
     Events.on("key.backup", Backup.request)
     Events.on("backup.request", Backup.request)
     Events.on("backup.dismiss", Backup.dismiss)
+    Events.on("backup.command", command)
     Events.on("duty.changed", function(e: any)
         if not e.on then
             all_leave()

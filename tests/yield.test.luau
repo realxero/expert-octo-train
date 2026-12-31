@@ -431,6 +431,8 @@ T.test("a traffic stop inherits the easing driver, with no imaginary bay and no 
     T.equal(count("let_go", h), 0)
     Events.emit("key.stop")
     run(4)
+    T.equal(count("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", h), 1)
+    T.equal(count("let_go", h), 1)
     clean(h)
 end)
 

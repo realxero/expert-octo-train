@@ -55,6 +55,7 @@ local cars: { Car } = {}
 local asked: { [string]: number } = {} -- driver -> next eligible time, on the mod's clock
 local wait, halted, logged = 0.0, 0.0, 0
 local paused, off, sound_failed = false, false, false
+local paused_driver: string? = nil
 local out = buffer.create(32)
 
 local function log(line: string)
@@ -170,6 +171,7 @@ end
 -- A traffic stop took this car: it is no longer ours, and the others drive on.
 function Yield.pause(car: string)
     paused = true
+    paused_driver = Native.driver(car)
     for i = #cars, 1, -1 do
         if cars[i].taken.car == car then
             table.remove(cars, i)
@@ -180,7 +182,10 @@ function Yield.pause(car: string)
 end
 
 function Yield.resume()
-    paused = false
+    -- A released stop must clear the patrol car before it can be asked to
+    -- yield again. This covers both a short handoff and a lengthy stop.
+    if paused_driver ~= nil then asked[paused_driver] = State.now.clock + AGAIN_S end
+    paused_driver, paused = nil, false
 end
 
 local function fits(car: string, driver: string): boolean
@@ -365,6 +370,7 @@ function Yield.start()
         if not e.on then
             let_all("off duty")
             table.clear(asked)
+            paused_driver = nil
             logged = 0
         end
     end)

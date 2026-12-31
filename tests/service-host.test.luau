@@ -50,7 +50,10 @@ end
 Native.exists = function(h) return h == ME or things[h] ~= nil end
 Native.delete = function(h) things[h] = nil end
 Native.is_dead = function(h) return if h == ME then world.dead else things[h] ~= nil and (things[h].dead == true or things[h].dying == true) end
-Native.model = function(h) return things[h] and things[h].model end
+Native.model = function(h)
+    if h == world.blind then return nil end
+    return things[h] and things[h].model
+end
 Native.vehicle = function(h) return if h == ME then world.car else things[h] and things[h].car end
 Native.in_seat = function(h, seat)
     for ped, o in things do if o.car == h and (o.seat or -1) == seat then return ped end end
@@ -288,6 +291,11 @@ Native.call = function(name, _, ...)
     elseif name == "TASK::TASK_HELI_CHASE" then o.flies, o.offset = a[2], { a[3], a[4], a[5] }
     elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY" then return true, not world.blocked
     elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then
+        if world.reject_drive then
+            world.reject_drive = false
+            world.rejected = now.clock
+            return false
+        end
         things[a[2]].goal = { x = a[3], y = a[4], v = a[6] }
         if world.joint then
             for other in world.joint do
@@ -659,6 +667,67 @@ T.test("services: recover a wrong turn without dropping a truck into view", func
         run_until(over, 90)
         clean()
     end
+end)
+
+T.test("services: a screened approach needs a confirmed street, clear ground, an empty lane and no camera", function()
+    fresh()
+    local scene = { x = 0, y = 0, z = 4 }
+    T.equal(#Roads.recovery(scene, ME), 0)
+    world.freeway, world.freeway_heading = 145, 0
+    local approaches = Roads.recovery(scene, ME)
+    T.truthy(#approaches > 0)
+    for _, place in approaches do
+        T.truthy(place.spot.y <= -25 and place.spot.y >= -65 and place.spot.x == 0)
+    end
+    for _, key in { "visible", "traffic", "unknown_traffic", "crossing" } do
+        world[key] = true
+        T.equal(#Roads.recovery(scene, ME), 0, key)
+        world[key] = nil
+    end
+    world.deck = true
+    T.equal(#Roads.recovery(scene, ME), 0)
+end)
+
+T.test("services: a unit stranded 58 metres short cannot end its trip there", function()
+    fresh()
+    world.fire, world.freeway, world.freeway_heading = true, 144, 0
+    ask("fire")
+    run_until(function()
+        local _, truck = of(Units.fire.model)
+        return truck ~= nil and truck.goal ~= nil
+    end, 20)
+    local _, truck = of(Units.fire.model)
+    local at = truck.goal.y
+    truck.x, truck.y = 0, at - 58
+    world.track_move = true
+    world.stands = function(o) return o == truck and math.abs(o.y - (at - 58)) < 1 end
+    run_until(stage("fire", "services.stage.there"), 24)
+    T.truthy(world.move_to ~= nil and world.move_to < world.move_from)
+    T.truthy(math.abs(truck.y - at) <= 32)
+    T.equal(world.made[Units.fire.model], 1)
+    run_until(over, 75)
+    clean()
+end)
+
+T.test("services: refused drive and a short crew read gap recover without replacing the medics", function()
+    fresh()
+    local _, patient = add(2, 5, 8, { down = true, health = 5 })
+    world.reject_drive = true
+    ask("ems")
+    run_until(function() return world.rejected ~= nil end, 20)
+    run_until(function()
+        local _, truck = of(Units.ems.model)
+        return truck ~= nil and truck.goal ~= nil
+    end, 2)
+    run_until(stage("ems", "services.stage.there"), 32)
+    world.blind = of(Units.ems.crew[1])
+    run(0.8)
+    T.truthy(Host.stage("ems") == "services.stage.there" and patient.health == 5)
+    world.blind = nil
+    run_until(function() return patient.health == 100 end, 60)
+    T.equal(world.made[Units.ems.model], 1)
+    run_until(over, 60)
+    clean()
 end)
 
 T.test("services: with no road in the usual reach a start further away is looked for", function()

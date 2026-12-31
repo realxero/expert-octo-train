@@ -132,11 +132,20 @@ Ride.tick = function(r)
         r.step = "en_route"
         return "spawned"
     end
+    if w.stuck then
+        w.stuck = false
+        return "blocked"
+    end
     r.step = "there"
     return "arrived"
 end
 Ride.drop = function() w.drops += 1 end
-Events.on("notice", function(e) if w then w.told[e.id] = true end end)
+Events.on("notice", function(e)
+    if w then
+        w.told[e.id] = true
+        if e.id == "pickup.driving" then w.driving = (w.driving or 0) + 1 end
+    end
+end)
 Pickup.start()
 
 local function beat(seconds)
@@ -215,6 +224,21 @@ T.test("pickup: a blocked approach never promises arrival", function()
     start(); w.unreachable = true; beat(2)
     T.truthy(w.told["pickup.failed"] and not w.told["pickup.driving"] and not w.told["pickup.arrived"])
     retained()
+end)
+
+T.test("pickup: a stranded unit is replaced once without losing the prisoner or announcing twice", function()
+    start()
+    w.stuck = true
+    beat(0.5)
+    T.equal(w.drops, 1)
+    T.truthy(now.custody.on and not w.told["pickup.arrived"] and not w.told["pickup.failed"])
+    handover()
+    T.equal(w.driving, 1)
+    Events.emit("pickup.request")
+    beat(1)
+    T.equal(w.drops, 2)
+    T.truthy(not w.booked and now.custody.on and c.cuffed)
+    Custody.release(c)
 end)
 
 T.test("pickup: a full vehicle cannot collect the prisoner", function()

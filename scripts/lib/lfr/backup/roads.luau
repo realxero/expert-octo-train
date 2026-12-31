@@ -10,7 +10,7 @@ local Roads = {}
 export type Spot = { x: number, y: number, z: number, heading: number }
 type Point = { x: number, y: number, z: number }
 -- seen: you could see it come from nowhere there
-export type Start = { spot: Spot, cost: number, seen: boolean }
+export type Start = { spot: Spot, cost: number, seen: boolean, near: boolean? }
 export type Search = {
     x: number, y: number, z: number, asked: number, found: { Start },
     goal: Point?, -- where the unit is wanted
@@ -24,7 +24,8 @@ local WIDE_RINGS = { 80, 110, 150, 200, 250 }
 local WIDE_PROBE_M, WIDE_LEVEL_M, WIDE_SLOPE = 120, 12, 0.2
 local ASK_A_TICK = 4
 local PROBE_M = 45 -- a road further than this from where it was looked for is another one's answer
-local FROM_ME_M = 70 -- never closer, or it would come out of nowhere
+local FROM_ME_M = 70 -- normal starts
+local HIDDEN_M = 25 -- only a screened, streamed recovery on the same approach
 local SAME_M = 5
 local LEVEL_M, SLOPE = 4, 0.1
 local CAR_M = 5
@@ -58,10 +59,15 @@ function Roads.closest(x: number, y: number, z: number): Spot?
 end
 
 local density, flags = buffer.create(16), buffer.create(16)
-local function freeway(spot: Spot): boolean
+local function road_kind(spot: Spot): boolean?
     buffer.fill(flags, 0, 0)
     local ok, found = Native.call("PATH::GET_VEHICLE_NODE_PROPERTIES", "v3,buf,buf->b", spot.x, spot.y, spot.z, density, flags)
-    return ok and found == true and bit32.band(buffer.readu32(flags, 0), FREEWAY) ~= 0
+    if not ok or found ~= true then return nil end
+    return bit32.band(buffer.readu32(flags, 0), FREEWAY) ~= 0
+end
+
+local function freeway(spot: Spot): boolean
+    return road_kind(spot) == true
 end
 
 local function level(s: Search, spot: Spot, far: number): boolean
@@ -109,17 +115,27 @@ local function cost(s: Search, spot: Spot, me: string, seen: boolean): number?
         + (if s.routed then math.abs(spot.z - s.z) * 12 else 0)
 end
 
-local function trace(s: Search, goal: Point, me: string)
+function Roads.hidden(spot: Spot, me: string): boolean
+    local mx, my = Native.position(me)
+    return mx ~= nil and my ~= nil and (mx - spot.x)^2 + (my - spot.y)^2 >= HIDDEN_M^2
+        and not Roads.visible(spot) and not Roadside.crossing(spot.x, spot.y, spot.z)
+        and Ground.vacant(spot.x, spot.y, spot.z + 1, CAR_M, me)
+        and Ground.at(spot.x, spot.y, spot.z) ~= nil
+end
+
+local function trace(s: Search, goal: Point, me: string, near: boolean?)
     local first = Roads.access(goal.x, goal.y, goal.z)
     if first == nil then
         return
     end
-    s.freeway = freeway(first)
+    local kind = road_kind(first)
+    if near and kind == nil then return end
+    s.freeway = kind == true
     local fx, fy = -math.sin(first.heading), math.cos(first.heading)
     local px, py, pz, lead = first.x, first.y, first.z, 0
-    while lead < TRACE_MAX_M do
+    while lead < (if near then 65 else TRACE_MAX_M) do
         local n = Roads.closest(px - fx * TRACE_M, py - fy * TRACE_M, pz)
-        if n == nil or freeway(n) ~= s.freeway or math.abs(n.z - first.z) > TRACE_LEVEL_M then
+        if n == nil or (if near then road_kind(n) ~= s.freeway else freeway(n) ~= s.freeway) or math.abs(n.z - first.z) > TRACE_LEVEL_M then
             return
         end
         local dx, dy = px - n.x, py - n.y
@@ -130,6 +146,13 @@ local function trace(s: Search, goal: Point, me: string)
         fx, fy = dx / d, dy / d
         px, py, pz = n.x, n.y, n.z
         lead += d
+        if near then
+            if lead >= 22 and lead <= 65 and -math.sin(n.heading) * fx + math.cos(n.heading) * fy >= BEND
+                and Roads.hidden(n, me) then
+                table.insert(s.found, { spot = n, seen = false, near = true, cost = math.abs(lead - 44) })
+            end
+            continue
+        end
         local mx, my = Native.position(me)
         local mine = if mx ~= nil and my ~= nil then math.sqrt((mx - n.x) ^ 2 + (my - n.y) ^ 2) else 0
         -- only where the traffic goes that way too, and not in the middle of a crossing
@@ -145,6 +168,15 @@ end
 
 function Roads.search(x: number, y: number, z: number, wide: boolean?, goal: Point?): Search
     return { x = x, y = y, z = z, asked = 0, found = {}, goal = goal, routed = goal ~= nil, freeway = false, traced = 0, wide = wide == true, none = 0, off = 0, unfit = 0 }
+end
+
+-- After a failed landing or a stalled approach, trace the final street again.
+-- No grid search here. A parallel ramp at the right distance is still the wrong road.
+function Roads.recovery(goal: Point, me: string): { Start }
+    local s = Roads.search(goal.x, goal.y, goal.z, false, goal)
+    trace(s, goal, me, true)
+    table.sort(s.found, function(a, b) return a.cost < b.cost end)
+    return s.found
 end
 
 function Roads.why(s: Search): string

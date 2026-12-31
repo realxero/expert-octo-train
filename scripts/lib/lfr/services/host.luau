@@ -276,7 +276,8 @@ local function spawn(a: Services.Action)
                 s.at, s.entity = Scan.fire(a.target_id)
             end
         end
-        s.ride = Ride.new(a.service, aim(s))
+        local ride = Ride.new(a.service, aim(s))
+        ride.subject, s.ride = s.entity, ride
     end
 end
 
@@ -673,7 +674,7 @@ local function units(me: string, dt: number)
         local ride, air, road = s.ride, s.air, s.road
         if ride ~= nil then
             what = Ride.tick(ride, me, dt)
-            if what == nil and s.work ~= nil and ride.step == "there" then
+            if what == nil and s.work ~= nil and ride.step == "there" and ride.uncertain == 0 then
                 what = Work.tick(s.work, dt)
                 if (what == "work_finished" or what == "hospital") and #ride.load > 0 then
                     Ride.loaded(ride, what)

@@ -38,6 +38,7 @@ local Field = require("lfr/calls/field")
 local Plans = require("lfr/data/fieldwork")
 local Things = require("lfr/calls/things")
 local Priority = require("lfr/calls/priority")
+local Bank = require("lfr/armed/bank")
 local Warrant = require("lfr/calls/warrant")
 local Incidents = require("lfr/data/incidents")
 local GameUI = require("game_ui")
@@ -87,6 +88,12 @@ type Now = {
 local duty, player, shared = State.now.duty, State.now.player, State.now.call
 local dispatch: typeof(Dispatch.new({} :: any, os.clock, math.random, {} :: any))? = nil
 local now: Now? = nil
+local clearing: Bank.After? = nil
+
+local function clear_bank(me: string?, dt: number)
+    local a = clearing
+    if a ~= nil and not Bank.finish(a, me, dt) then clearing = nil end
+end
 local stage: string? = nil -- of a traffic stop
 local reach: { [string]: { Spots.Place } } = {} -- by kind, the closest first
 local look = 0.0
@@ -670,6 +677,11 @@ local function run_priority(d: typeof(assert(dispatch)), n: Now, job: Priority.J
         finish_priority(d, n, job, result)
         return
     elseif result ~= nil then
+        if job.bank ~= nil then
+            clear_bank(nil, 0)
+            clearing = Bank.handoff(job.bank, job.x, job.y, result)
+            if clearing ~= nil then job.bank = nil end -- only the officer and guards remain
+        end
         n.ending = if result == "unfinished" then "lane.unresolved" elseif result == "revoked" then "wcheck.invalid" elseif result == "medical" then "incident.medical" elseif result == "lost" then "incident.lost"
             elseif result == "timeout" then "incident.timeout" else "incident.unavailable"
         cancel(if result == "failed" then "scene_unavailable" else "entity_lost")
@@ -789,6 +801,7 @@ end
 
 -- Closes the call at once, without a word: the shift is over, you died, or the mod goes away.
 local function shut(reason: string)
+    clear_bank(nil, 0)
     local d = dispatch
     if d ~= nil then
         local e = d.shutdown(reason)
@@ -827,6 +840,7 @@ function Calls.start()
         end
     end)
     Events.on("setting.changed", function(e: any)
+        if (e.id == "priority_calls" or e.id == "callouts") and not e.value then clear_bank(nil, 0) end
         if e.id == "priority_calls" and not e.value and now ~= nil and Incidents[now.call.id] ~= nil then
             if now.priority == nil or not Priority.moving(now.priority) then cancel("player_cancelled") end
         elseif e.id == "callouts" then
@@ -847,6 +861,7 @@ function Calls.start()
 end
 
 function Calls.tick(dt: number)
+    if clearing ~= nil then clear_bank(if duty.on and now == nil then player.ped else nil, dt) end
     local d = dispatch
     Things.tick_old(player.ped, dt)
     if d == nil then

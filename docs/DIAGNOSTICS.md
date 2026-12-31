@@ -46,7 +46,7 @@ The client can request a fresh summary of this one file with an optional integer
 
 Use `--section clips` after a patrol. A crew role can have several phases. The last phase start is measured from the start of that role. A missing clip, an interrupted clip and a missing prop are different problems. The worst closest distance is the largest of the minimum measured hand gaps per interaction. A requested transfer can still fail. The separate in-hand count comes from the vehicle exhibit's attachment check.
 
-Use `--section incidents` for the bank. A successful native request cannot confirm that a scripted alarm stayed silent. Only the officer, the spawned suspect and verified security are considered by the perimeter logic.
+Use `--section incidents` for the bank. The first observed shot and cleanup each sample whether the game reports active witnesses for the officer. These counters cannot identify a caller or confirm that a scripted alarm stayed silent. Guard redirects count sampled task requests. The separate clear observation checks the target on a later tick. Only the officer, the spawned suspect and verified security are considered by the perimeter logic.
 
 ## Limits
 

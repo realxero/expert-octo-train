@@ -20,7 +20,14 @@ local function reset()
 end
 Nearby.people = function() return { me, guard, other, witness, subject, shopper } end
 Native.exists = function(h) return row[h] ~= nil end
-Native.model = function(h) return row[h].model end
+Native.model = function(h)
+    local p = row[h]
+    if (p.misses or 0) > 0 then
+        p.misses -= 1
+        return nil
+    end
+    return p.model
+end
 Native.position = function(h) return row[h].x or 10, 0, row[h].z or 0 end
 Native.vehicle = function(h) return row[h].vehicle end
 Native.is_dead = function(h) return row[h].dead end
@@ -30,6 +37,17 @@ Native.call = function(name, sig, h, b)
         T.equal(sig, "h,b->")
         if refusal then return false end
         table.insert(reports, { h, b })
+    elseif name == "LAW::_SUPPRESS_LAW_REACTIONS_TO_PED" then
+        T.truthy(h == me or h == second)
+        T.equal(sig, "h,b->")
+        if refusal then return false end
+        p.reactions = b
+    elseif name == "LAW::ARE_WITNESSES_ACTIVE" then
+        T.truthy(h == me or h == second)
+        T.equal(sig, "h->b")
+        p.probes = (p.probes or 0) + 1
+        return true, p.witnesses == true
+    elseif name == "PED::IS_PED_SHOOTING" then return true, p.shooting == true
     elseif name == "LAW::_SUPPRESS_WITNESS_REPORTS_FOR_PED" then
         T.equal(sig, "h,b->")
         T.truthy(h == me or h == second or h == subject)
@@ -37,13 +55,17 @@ Native.call = function(name, sig, h, b)
         table.insert(ambient, { h, b })
         p.muted = b
     elseif name == "PED::GET_PED_RELATIONSHIP_GROUP_HASH" then return true, p.group
-    elseif name == "PED::SET_PED_RELATIONSHIP_GROUP_HASH" then p.group = b
+    elseif name == "PED::SET_PED_RELATIONSHIP_GROUP_HASH" then
+        if p.refuse then return false end
+        if not p.ignored then p.group = b end
     elseif name == "PED::_GET_BLOCKING_OF_NON_TEMPORARY_EVENTS" then return true, p.blocked == true
-    elseif name == "PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS" then p.blocked = b
+    elseif name == "PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS" then
+        if not p.ignored then p.blocked = b end
     elseif name == "PED::_IS_PED_TARGETTING_ENTITY" then return true, p.aim == b
     elseif name == "PED::GET_CURRENT_TARGET_FOR_PED" then return true, p.target
     elseif name == "PED::IS_PED_IN_COMBAT" then return true, p.combat == b
     elseif name == "TASK::CLEAR_PED_TASKS_IMMEDIATELY" then p.clears = (p.clears or 0) + 1
+    elseif name == "TASK::TASK_STAND_STILL" then p.held = b
     else error(name) end
     return true
 end
@@ -128,7 +150,7 @@ T.test("bank: duplicate reports are scoped to the responding officer and the ver
     T.equal(row[me].muted, true); T.equal(row[subject].muted, true)
     T.equal(row[witness].muted, nil); T.equal(row[shopper].muted, nil)
     T.equal(row[guard].muted, nil); T.equal(row[other].muted, nil)
-    row[subject].x = 46
+    row[subject].x = 66
     update(s)
     T.equal(row[subject].muted, false); T.equal(row[me].muted, true)
     row[subject].x = 15
@@ -158,4 +180,120 @@ T.test("bank: neither a reused handle nor a refused request can take ownership o
     T.equal(row[subject].muted, nil); T.equal(row[me].muted, nil)
     T.equal(#ambient, 2)
     T.equal(#reports, 1)
+end)
+
+T.test("bank: one lost guard reading preserves original ownership and a recycled ID stays untouched", function()
+    local s = reset()
+    update(s)
+    row[guard].misses, row[guard].target = 1, me
+    row[subject].misses = 1
+    update(s)
+    T.equal(row[guard].clears, nil)
+    T.equal(row[subject].muted, true)
+    update(s)
+    T.equal(row[guard].clears, 1)
+    row[other] = { model = "somebody else", group = 75, target = me }
+    update(s)
+    row[guard].misses, row[subject].misses, row[me].misses = 1, 1, 1
+    Bank.stop(s)
+    T.equal(row[guard].group, 2)
+    T.equal(row[guard].blocked, false)
+    T.equal(row[subject].muted, false)
+    T.equal(row[me].reactions, false)
+    T.equal(row[other].clears, nil)
+    T.equal(row[other].blocked, nil)
+    T.equal(row[other].group, 75)
+end)
+
+T.test("bank: a guard resumes hostility while a colleague still engages the robber", function()
+    local s = reset()
+    row[guard].ignored, row[other].refuse = true, true
+    update(s)
+    T.equal(row[guard].group, 2)
+    T.equal(row[other].group, 3)
+    row[guard].ignored, row[other].refuse = false, false
+    row[guard].target = me
+    row[other].combat, row[other].aim, row[other].target = me, me, subject
+    update(s)
+    T.equal(row[guard].group, 1)
+    T.equal(row[other].group, 1)
+    T.equal(row[guard].blocked, true)
+    T.equal(row[guard].clears, 1)
+    row[guard].blocked, row[guard].group, row[other].group = false, 2, 77
+    Bank.tick(s, me, 0, 0, subject, witness, 0.02, model)
+    T.equal(row[guard].clears, 1)
+    update(s)
+    T.equal(row[guard].blocked, true)
+    T.equal(row[guard].group, 1)
+    T.equal(row[guard].clears, 2)
+    T.equal(row[guard].held, 900)
+    T.equal(row[other].clears, nil)
+    T.equal(row[other].group, 77)
+    row[guard].target = subject
+    update(s)
+    T.equal(row[guard].clears, 2)
+    Bank.stop(s)
+    T.equal(row[guard].group, 2)
+    T.equal(row[other].group, 77)
+end)
+
+T.test("bank: cover beyond the bank door stays inside the active firing perimeter", function()
+    local s = reset()
+    row[subject].x, row[me].x = 41, 7
+    update(s)
+    T.equal(row[subject].muted, true)
+    T.equal(row[me].reactions, true)
+    T.equal(row[subject].reactions, nil)
+    T.equal(row[witness].muted, nil)
+    row[me].x = -6
+    update(s)
+    T.equal(row[subject].muted, false)
+    row[subject].x, row[me].x = 61, 44
+    update(s)
+    T.equal(row[subject].muted, false)
+    Bank.stop(s)
+    T.equal(row[me].reactions, false)
+end)
+
+T.test("bank: lethal shot on the closing tick does not immediately release hostile security", function()
+    for _, first in { me, subject } do
+        local s = reset()
+        update(s)
+        T.equal(Bank.handoff(s, 0, 0, "medical"), nil)
+        row[first].shooting, row[me].witnesses = true, true
+        update(s)
+        T.equal(row[me].probes, 1)
+        T.equal(Bank.handoff(s, 0, 0, "failed"), nil)
+        local a = Bank.handoff(s, 0, 0, if first == me then "medical" else "lost")
+        T.truthy(a ~= nil)
+        T.equal(row[subject].muted, false)
+        row[guard].target = me
+        T.equal(Bank.finish(a, me, 0.5), true)
+        T.equal(row[guard].clears, 1)
+        T.equal(row[me].muted, true)
+        row[guard].target = nil
+        T.equal(Bank.finish(a, me, 3.05), false)
+        T.equal(row[me].probes, 2)
+        T.equal(row[me].muted, false)
+        T.equal(row[me].reactions, false)
+        T.equal(row[guard].group, 2)
+        T.equal(row[guard].blocked, false)
+    end
+end)
+
+T.test("bank: leaving, cancelling, death and body changes end the handoff immediately", function()
+    for _, why in { "leave", "cancel", "death", "swap" } do
+        local s = reset()
+        row[me].shooting = true
+        update(s)
+        local a = Bank.handoff(s, 0, 0, "medical")
+        if why == "leave" then row[me].x = 65 end
+        if why == "death" then row[me].dead = true end
+        local next_body = if why == "cancel" then nil elseif why == "swap" then second else me
+        T.equal(Bank.finish(a, next_body, 0.03), false)
+        T.equal(row[me].muted, false)
+        T.equal(row[me].reactions, false)
+        T.equal(row[guard].blocked, false)
+        T.equal(row[second].muted, nil)
+    end
 end)

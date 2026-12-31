@@ -147,6 +147,10 @@ calls: clip SECRET did not start
 armed: bank perimeter, officer ignore=true reports=false
 armed: bank suspect report suppression requested
 armed: bank guard targeting officer, clear=true count=1
+armed: bank guard no longer targets officer
+armed: bank witnesses first_shot true
+armed: bank witnesses ending unread
+armed: bank witnesses SECRET unread
 """, encoding="utf-8")
         stats = doctor.summary(self.src)["metrics"]
         self.assertNotIn("SECRET", json.dumps(stats))
@@ -168,7 +172,8 @@ armed: bank guard targeting officer, clear=true count=1
         self.assertEqual(clips["field_small"], {"playing": 1, "max_start_s": 0.72, "retry_worked": 1,
                          "lift_requested": 1, "left_in_place": 1, "worst_closest_cm": 41, "interrupted": 1})
         self.assertEqual(stats["incidents"], {"bank_perimeters": 1, "officer_report_request_refused": 1,
-                         "suspect_report_requests": 1, "guard_redirect_samples": 1})
+                         "suspect_report_requests": 1, "guard_redirect_samples": 1, "guard_clears_observed": 1,
+                         "witness_probe_first_shot_true": 1, "witness_probe_ending_unread": 1})
 
     def test_stdio(self):
         init = request(1, "initialize", protocolVersion="2025-11-25", capabilities={}, clientInfo={"name": "t", "version": "1"})

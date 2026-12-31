@@ -386,6 +386,10 @@ def count_line(stats, prefix, body):
             stats["incidents"]["suspect_report_requests"] += 1
         elif body.startswith("bank guard targeting officer,"):
             stats["incidents"]["guard_redirect_samples"] += 1
+        elif body == "bank guard no longer targets officer":
+            stats["incidents"]["guard_clears_observed"] += 1
+        elif match := re.fullmatch(r"bank witnesses (first_shot|ending) (true|false|unread)", body):
+            stats["incidents"]["witness_probe_" + match[1] + "_" + match[2]] += 1
         elif body == "seen firing":
             stats["incidents"]["observed_shots"] += 1
         elif body.startswith("could not verify removal"):

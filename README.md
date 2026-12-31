@@ -92,7 +92,7 @@ Use **Radio → Select backup unit** to choose a number. **Hold here** keeps an 
 
 **Field actions.** The radio leaves your hand while you inspect a call or pick up evidence. Move close to check a bag or wallet. The repeated eye motion has a separate variant for a driver showing signs. If a walk-and-turn or one-leg test is blocked or interrupted, move to a clear spot and try again. A partial balance test adds no grounds. When you deliberately disable animations, the manual results still work.
 
-**Silent Alarm at the Bank.** The Test menu can stage the call. LFR asks the game to suppress duplicate witness reports about the responding officer and the identified suspect on scene, whoever fires first. It intervenes when identified bank security targets the officer. Guards engaging the suspect keep their orders. The temporary changes end when the scene clears, you leave or you take the prisoner into custody. The bank's own scripts can still intervene. The first shot is the key check in play.
+**Silent Alarm at the Bank.** The Test menu can stage the call. LFR asks the game to suppress duplicate witness reports about the responding officer and the identified suspect on scene, whoever fires first. It intervenes when identified bank security targets the officer. Guards engaging the suspect keep their orders. If a shot ends the encounter, existing guards and the officer stay covered for at most another 3.5 seconds from the shot. Cancelling, leaving, going off duty or taking the prisoner into custody ends the protection immediately. The bank's own scripts can still intervene. The first shot is the key check in play.
 
 ### Services
 

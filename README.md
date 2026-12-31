@@ -58,6 +58,12 @@ The target is game build 1.0.2.1. The automated simulations use VISE 0.9.0. VISE
 
 LFR menu, page *Test*, on duty: start any playable call a few steps ahead of you, let the next driver you pull over drive off, or put an injured person, a dead person, an empty car or a burning car close by for the services. *Mark this moment in the log* writes a line with `test: MARK` when something looks wrong. Test calls and arrests go on your record like any other. `Stage.shown` in `scripts/lib/lfr/test/stage.luau` turns the page off; it must be `false` in a release. Not tried in the game yet.
 
+## Police prompts while aiming
+
+In **Settings**, switch on **Police prompts while aiming** for a test. On foot and on duty, hold the game's focus or aim control on a civilian within 3 m. Select **Ask name**, **Check welfare** or **Give directions**. If they introduce themselves you can ask for ID. Release focus to end a voluntary conversation. The original pedestrian menu is still available. At a traffic stop, focus on that driver for the current window action.
+
+This uses VISE's native prompt groups. Their exact placement beside the game's own interaction choices, key conflicts and behavior on controllers need in-game testing. Turn the setting off to go back to the ordinary prompts. It defaults to off.
+
 ## Traffic stop
 
 1. On duty and at the wheel, follow within 150 feet and press **Alt+R**. A blue marker identifies the car. Leave room for the driver to change lanes. LFR checks the right curb, the approach and the length of the vehicle. A driver already stopped for your siren can stay there if the spot still checks out. At a junction or an obstruction the driver may have to continue to another spot. If the same moving vehicle blocks two approaches, the driver can briefly slow to let it pull ahead. A stopped queue or a pedestrian still blocks the maneuver.

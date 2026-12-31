@@ -81,6 +81,7 @@
     "scripts/lib/lfr/career/data.luau",
     "scripts/lib/lfr/career/office.luau",
     "scripts/lib/lfr/community/packs.luau",
+    "scripts/lib/lfr/contacts/focus.luau",
     "scripts/lib/lfr/contacts/street.luau",
     "scripts/lib/lfr/core/device.luau",
     "scripts/lib/lfr/core/events.luau",

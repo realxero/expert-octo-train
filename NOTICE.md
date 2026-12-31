@@ -74,6 +74,8 @@ Added with the services (tow truck, ambulance, fire engine, coroner, helicopter,
 
 - the models, their versions and parts (`data/service_units.luau`), the winch and the place on the flatbed, how medics revive and heal, how a fire is put out, how a body is carried and laid into the van (`services/work.luau`), how the helicopter follows and when it sees somebody (`services/air.luau`), how a place on the road ahead is looked for (`services/route.luau`), how people who lie on the ground are found (`services/lying.luau`) and that the script bursts the tires where they cross the strip (`services/roadwork.luau`) follow Florinida FR 1.0.0 by ItsMK1 and contributors (GPL-3.0), rewritten in Luau; the simpler steps, the numbers not named there and all else are new
 
+The target read, lock-on controls and UI group lifecycle used in `contacts/focus.luau` follow the [VISE target read](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/ambient-speech-1.0.2.1.md), [UI kit controls](https://github.com/letilav0/VISE/blob/v1.2.2/scripts/lib/ui_kit_game.luau) and [prompt reference](https://github.com/letilav0/VISE/blob/v1.2.2/docs/ui/prompts.md) by letilav0 and contributors (MIT, see above).
+
 The car, motorcycle, bicycle and seat-count queries in `services/towable.luau` follow the [VISE vehicle reference for 1.0.2.1](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-shards/vehicles-customization-1.0.2.1.md) by letilav0 and contributors (MIT, see above).
 
 Added with the backup:

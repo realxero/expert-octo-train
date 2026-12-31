@@ -1,6 +1,6 @@
 --!strict
--- The arrest the game's own officers play: both of you move together while the cuffs go on. Whenever anything is not as the
--- game needs it, this is over at once and the arrest goes on without the animation.
+-- The officer and prisoner play the game's paired arrest. An unavailable
+-- clip can use a close manual cuff. Losing contact returns to the prompt.
 --
 --   ready -> loads -> placed -> plays -> over
 --
@@ -77,6 +77,7 @@ end
 export type Pair = {
     ped: string,
     me: string?, -- once it has begun
+    officer_model: string?, prisoner_model: string?, missed: boolean,
     step: string,
     time: number, -- in this step
     look: number,
@@ -84,14 +85,14 @@ export type Pair = {
     held: boolean, -- the clips are asked for
     start: Clips.Start,
     intent: Intent,
-    cancelled: boolean, -- they moved away before contact
+    cancelled: boolean, -- offer CUFF again after a break in contact
     apart: { string }, -- how far apart the two are while it plays, for the log
 }
 
 -- Asks for the clips, so that they are there when the cuffs go on.
 function Cuffing.new(ped: string): Pair
     local p: Pair = { ped = ped, me = nil, step = "ready", time = 0, look = 0, placed = 0, held = false, apart = {},
-        start = Clips.start(), intent = Cuffing.intent(), cancelled = false }
+        start = Clips.start(), intent = Cuffing.intent(), cancelled = false, missed = false }
     if Settings.get("arrest_animation") then
         local ok, there = Native.call("STREAMING::DOES_ANIM_DICT_EXIST", "u32->b", Clips.DICT)
         p.held = ok and there == true and Native.call("STREAMING::REQUEST_ANIM_DICT", "u32->", Clips.DICT)
@@ -103,12 +104,32 @@ local function go(p: Pair, step: string)
     p.step, p.time, p.look = step, 0, LOOK_S
 end
 
+local function matches(ped: string, expected: string?): boolean
+    if expected == nil or not Native.exists(ped) then return false end
+    local model = Native.model(ped)
+    if model == nil and Native.exists(ped) then model = Native.model(ped) end
+    return model == expected
+end
+
+-- The officer must be able to reach the same, standing person even if
+-- the optional paired animation isn't installed. Reject stacked floors.
+function Cuffing.reachable(me: string, ped: string, limit: number): boolean
+    local x, y, z = Native.position(me)
+    local a, b, c = Native.position(ped)
+    if x == nil or y == nil or z == nil or a == nil or b == nil or c == nil
+        or not (math.abs(z-c) <= HEIGHT_M and (x-a)^2 + (y-b)^2 <= limit^2) then return false end
+    local read, down = Native.call("PED::IS_PED_RAGDOLL", "h->b", me)
+    if read and down == true then return false end
+    local seen, fallen = Native.call("PED::IS_PED_RAGDOLL", "h->b", ped)
+    return not (seen and fallen == true)
+end
+
 -- From any step, and more than once. Only our own clips are ended, nothing else the two are doing.
 function Cuffing.stop(p: Pair)
     local me = p.me
     if p.step == "plays" and me ~= nil then
-        Clips.stop(me, Clips.OFFICER, BLEND_S)
-        Clips.stop(p.ped, Clips.PRISONER, BLEND_S)
+        if matches(me, p.officer_model) then Clips.stop(me, Clips.OFFICER, BLEND_S) end
+        if matches(p.ped, p.prisoner_model) then Clips.stop(p.ped, Clips.PRISONER, BLEND_S) end
     end
     p.step = "over"
     if p.held then
@@ -134,6 +155,11 @@ end
 -- False when there is no animation to play.
 function Cuffing.start(p: Pair, me: string): boolean
     if p.step ~= "ready" or not p.held or not Settings.get("arrest_animation") then
+        Cuffing.stop(p)
+        return false
+    end
+    p.officer_model, p.prisoner_model = Native.model(me), Native.model(p.ped)
+    if p.officer_model == nil or p.prisoner_model == nil then
         Cuffing.stop(p)
         return false
     end
@@ -293,12 +319,13 @@ function Cuffing.tick(p: Pair, now: string, dt: number): boolean
         return true
     end
     p.time += dt
-    if me ~= now or Native.vehicle(me) ~= nil or Native.vehicle(p.ped) ~= nil then
-        p.cancelled = me ~= now or p.step ~= "plays"
+    if me ~= now or not matches(me, p.officer_model) or not matches(p.ped, p.prisoner_model)
+        or Native.vehicle(me) ~= nil or Native.vehicle(p.ped) ~= nil or not Cuffing.reachable(me, p.ped, 2.35) then
+        p.cancelled = true
         return over(p, "not possible here")
     end
     if Cuffing.leaving(p.intent, dt) then
-        p.cancelled = not p.start.ready
+        p.cancelled = true
         return over(p, "cut short by walking")
     end
     Cuffing.hold_controls()
@@ -313,9 +340,6 @@ function Cuffing.tick(p: Pair, now: string, dt: number): boolean
             end
             go(p, "placed")
         elseif not loaded and p.time >= LOAD_S then
-            local x, y = Native.position(me)
-            local u, v = Native.position(p.ped)
-            p.cancelled = x == nil or y == nil or u == nil or v == nil or (x - u)^2 + (y - v)^2 > 2.35^2
             return over(p, "did not load")
         end
     elseif p.step == "placed" then -- from the next tick on: a turn made as the clip starts did not stick
@@ -342,6 +366,7 @@ function Cuffing.tick(p: Pair, now: string, dt: number): boolean
                 p.time = 0
                 return false
             elseif result ~= "ready" then
+                p.cancelled = p.start.alone > 0
                 return over(p, result)
             elseif p.start.elapsed > 0 then
                 Log.info(string.format("arrest: cuffing started %.2f s late", p.start.elapsed))
@@ -358,8 +383,14 @@ function Cuffing.tick(p: Pair, now: string, dt: number): boolean
             end
             local mine, theirs = Clips.plays(me, Clips.OFFICER), Clips.plays(p.ped, Clips.PRISONER)
             if not mine or not theirs then
+                if not p.missed then
+                    p.missed, p.look = true, p.time + 0.10
+                    return false
+                end
+                p.cancelled = true
                 return over(p, string.format("broke off after %.1f s, you: %s, they: %s", p.time, tostring(mine), tostring(theirs)))
             end
+            p.missed = false
         end
     end
     return false

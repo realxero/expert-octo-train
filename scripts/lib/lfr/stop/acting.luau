@@ -65,7 +65,9 @@ type Scene = {
     name: string,
     steps: { Scenes.Step },
     me: string,
+    me_model: string,
     driver: string,
+    driver_model: string,
     car: string,
     car_model: string,
     outside: boolean, -- the driver stands next to the car
@@ -84,11 +86,14 @@ type Scene = {
     measured: boolean,
     told: number, -- when the log heard last where the driver walks
     live: boolean, -- both requested parts have actually begun
+    started: boolean, -- any confirmed playback, including a replaced first scene
     visited: boolean, -- at least one door or the trunk has been searched
     began: number, -- your clip, in the time of this step
     short: boolean, -- it ended early and that was logged
-    open: number?, -- the door that is open
-    swings: boolean, -- it was told to, and nobody looked yet
+    open: number?, -- the door we were asked to move
+    opened: boolean, -- confirmed open in this step, even after the clip shuts it
+    forced: boolean,
+    read_door: number,
     mine: Scenes.Clip?, -- what plays now
     theirs: Scenes.Clip?,
     contents: { string }?,
@@ -111,19 +116,25 @@ local function go(s: Scene, step: string)
     s.step, s.time, s.look = step, 0, LOOK_S
 end
 
+-- A stop can end because the game reassigned a handle. Even teardown
+-- must check each participant separately before changing its tasks.
+local function same(h: string, model: string): boolean
+    return Native.exists(h) and Native.model(h) == model
+end
+
 local function quiet(s: Scene)
     if s.exhibits ~= nil then
         Exhibits.stop(s.exhibits)
         s.exhibits = nil
     end
-    if s.mine ~= nil then
+    if s.mine ~= nil and same(s.me, s.me_model) then
         Clips.stop(s.me, s.mine.dict, s.mine.clip)
     end
-    if s.theirs ~= nil then
+    if s.theirs ~= nil and same(s.driver, s.driver_model) then
         Clips.stop(s.driver, s.theirs.dict, s.theirs.clip)
     end
     s.mine, s.theirs, s.runs = nil, nil, {}
-    if s.open ~= nil and Native.exists(s.car) then
+    if s.open ~= nil and same(s.car, s.car_model) then
         Native.call("VEHICLE::SET_VEHICLE_DOOR_SHUT", "h,i32,b->", s.car, s.open, false)
     end
     s.open = nil
@@ -136,7 +147,7 @@ function Acting.stop()
     if s == nil then
         return
     end
-    if s.step == "walks" and Native.exists(s.me) then
+    if s.step == "walks" and same(s.me, s.me_model) and not Native.is_dead(s.me) and Native.vehicle(s.me) == nil then
         Native.call("TASK::CLEAR_PED_TASKS", "h,b->", s.me, true)
     end
     quiet(s)
@@ -146,7 +157,7 @@ function Acting.stop()
     for dict in s.dicts do
         Clips.drop(dict)
     end
-    if s.outside and Native.exists(s.driver) and not Native.is_dead(s.driver) then
+    if s.outside and same(s.driver, s.driver_model) and not Native.is_dead(s.driver) and Native.vehicle(s.driver) == nil then
         Native.call("TASK::TASK_STAND_STILL", "h,i32->", s.driver, -1) -- the animation took the place of that order
     end
 end
@@ -157,7 +168,7 @@ local function over(s: Scene, why: string, completed: boolean?)
     if s.steps[1].hands then
         Hands.down()
     end
-    if s.name == "prisoner" then
+    if s.name == "prisoner" and same(s.driver, s.driver_model) and not Native.is_dead(s.driver) then
         Native.call("TASK::_CUFF_PED", "h->", s.driver) -- in the game on 2026-12-27 their arms hung in front afterwards
     end
     s.done(completed == true)
@@ -215,7 +226,7 @@ end
 -- A missing dictionary may still need the older manual interaction.
 -- A played but interrupted search or test never uses this fallback.
 local function unavailable(s: Scene, why: string)
-    local manual = s.at == 1 and s.name ~= "walk_turn" and s.name ~= "one_leg"
+    local manual = not s.started and s.at == 1 and s.name ~= "walk_turn" and s.name ~= "one_leg"
         and (s.step == "loads" or (s.step == "plays" and not s.live and (s.name == "eye" or s.name == "eye_signs" or s.name == "breath")))
     over(s, why .. (if manual then ", manual fallback" else ""), manual)
 end
@@ -237,7 +248,7 @@ local function fail(s: Scene, why: string, again: boolean?)
         InHand.stop(s.thing)
         s.thing = nil
     end
-    s.ours, s.steps, s.at, s.swings, s.slide = false, Scenes[s.name], 1, false, nil
+    s.ours, s.steps, s.at, s.slide = false, Scenes[s.name], 1, nil
     go(s, "loads")
     if ask_all(s) then
         hands_first(s)
@@ -251,14 +262,23 @@ function Acting.start(name: string, me: string, driver: string, car: string, car
     Acting.stop()
     local steps = Scenes[name]
     local animate = Settings.get("check_animation")
-    if steps == nil or not animate or Native.vehicle(me) ~= nil then
+    if steps == nil or not animate then
         done(not animate) -- an intentional menu-only test is complete
         return
     end
-    local s: Scene = { name = name, steps = steps, me = me, driver = driver, car = car, car_model = car_model, outside = outside,
+    local officer = if Native.exists(me) then Native.model(me) else nil
+    local partner = if Native.exists(driver) then Native.model(driver) else nil
+    if officer == nil or partner == nil or Native.is_dead(me) or Native.is_dead(driver) or Native.vehicle(me) ~= nil
+        or (outside and Native.vehicle(driver) ~= nil) or (name ~= "prisoner" and not same(car, car_model)) then
+        done(false)
+        return
+    end
+    local s: Scene = { name = name, steps = steps, me = me, me_model = officer, driver = driver, driver_model = partner,
+        car = car, car_model = car_model, outside = outside,
         done = done, at = 1, step = "loads", time = 0, look = 0, dicts = {}, spot = nil, via = nil, theirs_at = nil, door = nil,
-        been = {}, slide = nil, measured = false, told = 0, live = false, visited = false, began = 0, short = false, open = nil, mine = nil, theirs = nil,
-        thing = nil, arm = nil, released = false, swings = false, ours = false, righted = false, moved = nil, runs = {}, tries = 0 }
+        been = {}, slide = nil, measured = false, told = 0, live = false, started = false, visited = false, began = 0, short = false,
+        open = nil, opened = false, forced = false, read_door = 0, mine = nil, theirs = nil,
+        thing = nil, arm = nil, released = false, ours = false, righted = false, moved = nil, runs = {}, tries = 0 }
     if Settings.get("search_props") then s.contents = contents end
     now = s
     local own = Scenes["own_" .. name]
@@ -491,6 +511,7 @@ local function begin_step(s: Scene)
     local step = s.steps[s.at]
     quiet(s)
     s.spot, s.via, s.theirs_at, s.door, s.been, s.slide, s.tries = nil, nil, nil, nil, {}, nil, 0
+    s.opened, s.forced, s.read_door = false, false, 0
     if step.walk == "driver" then
         s.spot, s.theirs_at = places(s, step)
         if balance(s) and s.spot == nil then
@@ -637,7 +658,7 @@ local function stand(s: Scene)
         if step.swing ~= nil then
             s.open = door -- in the clip, see swing
         elseif door ~= nil and Native.call("VEHICLE::SET_VEHICLE_DOOR_OPEN", "h,i32,b,b->", s.car, door, false, false) then
-            s.open, s.swings = door, true
+            s.open = door
         end
     end
     if step.prop ~= nil and s.thing == nil then
@@ -646,12 +667,21 @@ local function stand(s: Scene)
     go(s, "stands")
 end
 
--- In the game on 2026-12-27 a door told to swing open stayed shut. Then it is opened at once.
-local function check_door(s: Scene, door: number)
-    s.swings = false
+-- An accepted opening task can leave the door shut. Give it the normal
+-- swing, then make at most one immediate request. Only a later angle
+-- can confirm access. The front-door clip closes it before the step ends.
+local function check_door(s: Scene, times: { number }?, clock: number)
+    local door = s.open
+    if door == nil or s.opened or clock < s.read_door then return end
+    if times ~= nil and (clock < times[1] or clock >= times[3]) then return end
+    s.read_door = clock + 0.12
     local ok, ratio = Native.call("VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO", "h,i32->f32", s.car, door)
-    if ok and type(ratio) == "number" and ratio < SHUT_RATIO then
-        Log.info("stop: scene " .. s.name .. ", the door stayed shut, opened at once")
+    if not ok or type(ratio) ~= "number" then return end
+    if ratio >= SHUT_RATIO then
+        s.opened = true
+    elseif not s.forced and clock >= (if times ~= nil then times[2] else SWING_S) then
+        s.forced = true
+        Log.info("stop: scene " .. s.name .. ", door stayed shut, requesting immediate open")
         Native.call("VEHICLE::SET_VEHICLE_DOOR_OPEN", "h,i32,b,b->", s.car, door, false, true)
     end
 end
@@ -796,14 +826,11 @@ local function swing(s: Scene, times: { number }, t: number)
         Native.call("VEHICLE::SET_VEHICLE_DOOR_SHUT", "h,i32,b->", s.car, door, false)
     elseif t < times[2] or t >= times[3] then
         Native.call("VEHICLE::SET_VEHICLE_DOOR_CONTROL", "h,i32,i32,f32->", s.car, door, 1, part(times[1], times[2]) - part(times[3], times[4]))
-        s.swings = true
-    elseif s.swings then
-        check_door(s, door)
     end
 end
 
 local function next_step(s: Scene)
-    if s.step == "plays" and s.live and s.open ~= nil then s.visited = true end
+    if s.step == "plays" and s.live and s.opened then s.visited = true end
     s.at += 1
     if s.steps[s.at] == nil then
         if s.name == "vehicle" and not s.visited then
@@ -831,7 +858,9 @@ function Acting.tick(me: string, dt: number)
         return
     end
     s.time += dt
-    if s.me ~= me or Native.vehicle(me) ~= nil or (balance(s) and Native.vehicle(s.driver) ~= nil) then
+    if s.me ~= me or not same(s.me, s.me_model) or not same(s.driver, s.driver_model)
+        or Native.is_dead(me) or Native.is_dead(s.driver) or Native.vehicle(me) ~= nil
+        or (s.outside and Native.vehicle(s.driver) ~= nil) or (s.name ~= "prisoner" and not same(s.car, s.car_model)) then
         over(s, "not possible here")
         return
     elseif you_walk(s) then
@@ -864,7 +893,7 @@ function Acting.tick(me: string, dt: number)
         if s.time > 0.25 then
             Log.info(string.format("stop: scene %s playing after %.2f s", s.name, s.time))
         end
-        s.time, s.live = math.min(dt, 0.1), true
+        s.time, s.live, s.started = math.min(dt, 0.1), true, true
     end
     -- Check both actors through the last half second, allowing the
     -- natural blend out. Distance logging must not suppress this poll.
@@ -889,13 +918,12 @@ function Acting.tick(me: string, dt: number)
             end
         end
     end
-    if s.step == "plays" and step.swing ~= nil then
-        swing(s, step.swing, clock)
-    elseif s.swings and s.open ~= nil and s.step == "plays" and s.time >= SWING_S then
-        check_door(s, s.open)
-    end
-    if s.exhibits ~= nil and s.step == "plays" then
-        Exhibits.tick(s.exhibits, dt, clock / step.seconds)
+    if s.step == "plays" then
+        if step.swing ~= nil then swing(s, step.swing, clock) end
+        check_door(s, step.swing, clock)
+        if s.opened and s.exhibits ~= nil then
+            Exhibits.tick(s.exhibits, dt, clock / step.seconds)
+        end
     end
     local thing = s.thing
     if step.upright ~= nil and thing ~= nil and not s.righted and s.step == "plays" and clock >= step.upright then

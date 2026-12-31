@@ -90,6 +90,7 @@ Native.call = function(name, _, ...)
     elseif name == "ENTITY::SET_ENTITY_HEADING" then if not anim.stiff then o.hx, o.hy = -math.sin(a[2]), math.cos(a[2]) end
     elseif name == "ENTITY::SET_ENTITY_COORDS_NO_OFFSET" then o.x, o.y, o.z = a[2] + anim.push, a[3], a[4]
     elseif name == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" then
+        if o.ignore_clip == buffer.readu32(a[2], 0x0C) then return true end
         if buffer.readu32(a[2], 0x38) == 49 then -- on the arms alone
             o.arms = buffer.readu32(a[2], 0x0C)
         else
@@ -99,9 +100,10 @@ Native.call = function(name, _, ...)
             o.clip = buffer.readu32(a[2], 0x0C)
         end
     elseif name == "TASK::STOP_ANIM_TASK" then if o.clip == a[3] then o.clip = nil end; if o.arms == a[3] then o.arms = nil end
-    elseif name == "VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO" then return true, if o.door == a[2] then 1 else 0
+    elseif name == "VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO" then return true, if o.door == a[2] then (o.ratio or 1) else 0
     elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then return true, o.clip == a[3] or o.arms == a[3]
     elseif name == "WEAPON::IS_PED_ARMED" then return true, anim.gun == true
+    elseif name == "PED::IS_PED_RAGDOLL" and o and o.fallen_during_arrest then return true, true
     elseif name == "PAD::GET_CONTROL_NORMAL" then return true, anim.stick or 0
     elseif name == "PED::IS_PED_MALE" then return true, not o.woman
     elseif name == "STREAMING::HAS_MODEL_LOADED" then return true, anim.models == true
@@ -158,7 +160,7 @@ Native.call = function(name, _, ...)
         if a[2] == 8 then return true, o.x + o.back_seat[1], o.y + o.back_seat[2], 0 end
         local x, y, z = Native.position(a[1]); return true, x + o.bones, y - 0.3, z + 0.5
     elseif name == "VEHICLE::_DOES_VEHICLE_HAVE_DOOR" then return true, not o.doorless and a[2] ~= o.lacks
-    elseif name == "VEHICLE::SET_VEHICLE_DOOR_OPEN" then if a[4] or not o.stiff then o.door = a[2] end
+    elseif name == "VEHICLE::SET_VEHICLE_DOOR_OPEN" then if not o.jammed and (a[4] or not o.stiff) then o.door = a[2] end
     elseif name == "VEHICLE::SET_VEHICLE_DOOR_CONTROL" then
         if not o.stiff then o.door = if a[4] > 0 then a[2] else nil; o.widest = math.max(o.widest or 0, a[4]) end
     elseif name == "VEHICLE::SET_VEHICLE_DOOR_SHUT" then if o.door == a[2] then o.door = nil end
@@ -1365,17 +1367,13 @@ T.test("cuffing: both play their part from the right places, then the cuffs are 
     get_behind_wheel(); run(2); T.equal(told[#told], "arrest.aboard"); key(); key(); run(1); free()
 end)
 
-T.test("cuffing: whatever the game does not do, the cuffs are on all the same", function()
+T.test("cuffing: the manual fallback still works for unavailable clips at arm's length", function()
     local cases = {
         { 0, function() anim.loaded = false end, 2.5 },
         { 0, function() anim.stiff = true; things[DRIVER].hx, things[DRIVER].hy = 0, -1 end, 2 },
         { 0, function() anim.push = 0.4 end, 2 },
-        { 0, function() things[ME].z = 3 end, 1.2 },
         { 0, function() refuse["MISC::GET_HEADING_FROM_VECTOR_2D"] = true end, 1.2 },
         { 0, function() refuse["TASK::PLAY_ENTITY_SCRIPTED_ANIM"] = true end, 1.4 },
-        { 1.4, function() refuse["ENTITY::IS_ENTITY_PLAYING_ANIM"] = true end, 1 },
-        { 2, function() things[DRIVER].clip = nil end, 0.8 },
-        { 3, function() things[ME].seat = MINE end, 0.2 },
     }
     for _, case in cases do
         T.wait(0)
@@ -1383,6 +1381,66 @@ T.test("cuffing: whatever the game does not do, the cuffs are on all the same", 
         run(case[3]); plain(); key(); key(); run(20); free()
     end
     anim.there = false; cuffed(); plain(); key(); key(); run(20)
+end)
+
+T.test("cuffing: losing contact interrupts the action and a new attempt can finish", function()
+    for _, why in { "clip", "read", "car", "walk", "distance", "height", "fall" } do
+        T.wait(0)
+        pressed()
+        run(1.4)
+        local me, them = things[ME], things[DRIVER]
+        local x = me.x
+        T.equal(me.clip, OFFICER_CLIP)
+        T.equal(them.clip, PRISONER_CLIP)
+        if why == "clip" then them.clip = nil
+        elseif why == "read" then refuse["ENTITY::IS_ENTITY_PLAYING_ANIM"] = true
+        elseif why == "car" then me.seat = MINE
+        elseif why == "walk" then anim.stick = 0.9
+        elseif why == "distance" then me.x += 4
+        elseif why == "height" then me.z = 3
+        else them.fallen_during_arrest = true end
+        run(1.2)
+        T.truthy(not them.cuffs, why)
+        T.equal(me.clip, nil)
+        T.equal(them.clip, nil)
+        T.equal(count("TASK::_CUFF_PED"), 0)
+        me.x, me.z, me.seat, anim.stick = x, nil, nil, 0
+        refuse["ENTITY::IS_ENTITY_PLAYING_ANIM"], them.fallen_during_arrest = nil, false
+        step_up()
+        T.truthy(prompt and not prompt.gone)
+        prompt.press()
+        run(4.5)
+        plain()
+        T.equal(count("TASK::_CUFF_PED"), 1)
+        key(); key(); run(20); free()
+    end
+    anim.there = false
+end)
+
+T.test("cuffing: one missing playback sample does not abort a healthy pair", function()
+    pressed()
+    run(1.3)
+    refuse["ENTITY::IS_ENTITY_PLAYING_ANIM"] = true
+    run(0.1)
+    refuse["ENTITY::IS_ENTITY_PLAYING_ANIM"] = nil
+    run(3)
+    plain()
+    key(); key(); run(20); free()
+    anim.there = false
+end)
+
+T.test("cuffing: a stale press cannot apply cuffs through a floor even in manual mode", function()
+    Settings.set("arrest_animation", false)
+    pressed(function() things[ME].z = 3 end)
+    run(0.5)
+    T.truthy(not things[DRIVER].cuffs)
+    T.equal(count("TASK::_CUFF_PED"), 0)
+    things[ME].z = nil
+    step_up(); prompt.press(); run(0.3)
+    plain()
+    key(); key(); run(20); free()
+    Settings.set("arrest_animation", true)
+    anim.there = false
 end)
 
 T.test("cuffing: about in place is good enough, as the game left them on 2026-12-27", function()
@@ -1836,6 +1894,39 @@ T.test("own clips: you open the front door on your side, search, shut it, and go
     end
 end)
 
+T.test("own clips: a partially opened door counts after the closing gesture even when there is no trunk", function()
+    with_bodies(0, function(body)
+        out_there("possession_vehicle")
+        local car = things[CAR]
+        car.lacks, car.ratio = 5, 0.25
+        things[ME].x = car.x - 1.6
+        pick("Ask to search the car"); tap("Search the car"); body.go(3)
+        plays(ME, "own_front_you"); T.equal(car.door, 0)
+        T.equal(table.find(told, "check.list"), nil)
+        body.go(15)
+        T.truthy(table.find(told, "check.list")); T.equal(car.door, nil)
+        T.equal(count("VEHICLE::SET_VEHICLE_DOOR_OPEN", CAR), 0)
+        calm(); let_go()
+    end)
+end)
+
+T.test("own clips: a failed replacement scene cannot turn an interrupted search into a manual find", function()
+    with_bodies(0, function(body)
+        out_there("possession_vehicle")
+        things[ME].x = things[CAR].x - 1.6
+        pick("Ask to search the car"); tap("Search the car"); body.go(2.4)
+        plays(ME, "own_front_you")
+        things[ME].clip = nil
+        anim.lacks = 0xF52FB58A -- the older reach
+        body.go(1.5)
+        anim.lacks = 0
+        T.equal(body.has("the older one instead"), 1)
+        T.equal(table.find(told, "check.list"), nil)
+        T.equal(told[#told], "check.interrupted"); T.truthy(row("Search the car").enabled)
+        calm(); let_go()
+    end)
+end)
+
 T.test("own clips: your controls are off while you act, a resting stick does not end it, a pushed one does", function()
     with_bodies(0, function(body)
         out_there("sober"); tap("Breath test"); body.go(3); local before = count("PAD::DISABLE_CONTROL_ACTION"); body.go(1)
@@ -1973,6 +2064,25 @@ T.test("acting: for a search they turn away with the hands up and you are right 
     game_has(false)
 end)
 
+T.test("acting: a hands-down task that is ignored or refused still ends the hands-up loop", function()
+    for _, ignored in { true, false } do
+        game_has(true); out_there("sober")
+        pick("Ask to search the driver"); tap("Search the driver"); run(4)
+        T.equal(things[DRIVER].clip, HANDS_LOOP)
+        if ignored then
+            things[DRIVER].ignore_clip = HANDS_OUT
+        else
+            refuse["TASK::PLAY_ENTITY_SCRIPTED_ANIM"] = true
+        end
+        anim.stick = 0.8; run(0.1); anim.stick = 0
+        T.equal(things[DRIVER].clip, nil)
+        table.clear(refuse); run(4)
+        T.equal(told[#told], "check.interrupted"); T.truthy(row("Search the driver").enabled)
+        calm(); let_go()
+    end
+    game_has(false)
+end)
+
 T.test("acting: a packet really goes from the car to the hand, before the finding", function()
     game_has(true); out_there("possession_vehicle")
     things[ME].bones = 1
@@ -2094,9 +2204,38 @@ T.test("balance: a refusal is an answer without a clip or a retry", function()
     T.equal(count("TASK::PLAY_ENTITY_SCRIPTED_ANIM"), before); calm(); let_go(); game_has(false)
 end)
 
+T.test("acting: a jammed door or missing angle cannot show evidence or authorize an arrest", function()
+    for _, jammed in { true, false } do
+        game_has(true); out_there("possession_vehicle")
+        things[CAR].jammed = jammed
+        refuse["VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO"] = not jammed
+        pick("Ask to search the car"); tap("Search the car"); run(12)
+        T.equal(count("VISE::_CREATE_OBJECT"), 0)
+        T.equal(table.find(told, "check.list"), nil); T.equal(table.find(told, "talk.can_arrest"), nil)
+        T.equal(told[#told], "check.interrupted"); T.truthy(row("Search the car").enabled); calm()
+        if jammed then T.equal(count("VEHICLE::SET_VEHICLE_DOOR_OPEN", CAR), 4) end -- each door gets one immediate retry
+        table.clear(refuse); things[CAR].jammed = false
+        tap("Search the car"); run(12); T.truthy(table.find(told, "check.list"))
+        calm(); let_go()
+    end
+    game_has(false)
+end)
+
+T.test("acting: a delayed door reading defers the packet until the door is confirmed", function()
+    game_has(true); out_there("possession_vehicle")
+    things[CAR].lacks = 5
+    refuse["VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO"] = true
+    pick("Ask to search the car"); tap("Search the car"); run(1.5)
+    T.truthy(things[CAR].door ~= nil); T.equal(things[THING], nil)
+    refuse["VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO"] = nil
+    run(0.8); T.truthy(things[THING]); run(4)
+    T.truthy(table.find(told, "check.list")); calm(); let_go(); game_has(false)
+end)
+
 T.test("acting: a car door that does not swing open is opened at once", function()
     game_has(true); out_there("possession_vehicle"); things[CAR].stiff = true; pick("Ask to search the car")
     tap("Search the car"); run(0.8); T.equal(things[CAR].door, nil); run(1); T.equal(things[CAR].door, 1); run(8); calm()
+    T.truthy(table.find(told, "check.list"))
     pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
 end)
 
@@ -2133,6 +2272,69 @@ T.test("acting: whatever the game does not do, the result comes all the same", f
         T.wait(0); game_has(true); out_there("sober"); case(); tap("Breath test"); run(24)
         T.truthy(row("Breath test: 0.000"), "case " .. i); calm(); T.equal(told[#told], "check.breath.told")
         Settings.set("check_animation", true); table.clear(refuse); let_go()
+    end
+    game_has(false)
+end)
+
+T.test("acting: a replacement car keeps its door, and the original driver is released from the stand order", function()
+    game_has(true); out_there("possession_vehicle")
+    pick("Ask to search the car"); tap("Search the car"); run(1.6)
+    T.truthy(things[CAR].door ~= nil); T.equal(things[THING].on, CAR)
+    local before = #calls
+    things[CAR].model, things[CAR].door = "0xCA", nil
+    run(0.6)
+    local freed, kept = false, true
+    for i = before + 1, #calls do
+        local c = calls[i]
+        T.truthy(c[1] ~= "VEHICLE::SET_VEHICLE_DOOR_SHUT" or c[2] ~= CAR)
+        if c[1] == "TASK::CLEAR_PED_TASKS" and c[2] == DRIVER then freed = true end
+        if c[1] == "PED::SET_PED_KEEP_TASK" and c[2] == DRIVER then kept = c[3] end
+    end
+    T.truthy(freed); T.equal(kept, false); T.equal(things[DRIVER].blocked, false)
+    T.equal(table.find(told, "check.list"), nil); calm(); game_has(false)
+end)
+
+T.test("acting: a replacement driver inherits neither a clip stop nor an indefinite stand order", function()
+    for _, search in { true, false } do
+        game_has(true); out_there("sober")
+        if search then
+            pick("Ask to search the driver"); tap("Search the driver"); run(4)
+            T.equal(things[DRIVER].clip, HANDS_LOOP)
+        else
+            tap("Breath test"); run(3); T.equal(things[DRIVER].clip, DRIVER_ACTS)
+        end
+        local before = #calls
+        things[DRIVER].model, things[DRIVER].clip = "0xDB", nil
+        run(0.6)
+        for i = before + 1, #calls do
+            local c = calls[i]
+            if c[2] == DRIVER then
+                T.truthy(c[1] ~= "TASK::STOP_ANIM_TASK" and c[1] ~= "TASK::TASK_STAND_STILL", c[1])
+                T.truthy(c[1] ~= "TASK::CLEAR_PED_TASKS" and c[1] ~= "PED::SET_PED_KEEP_TASK", c[1])
+            end
+        end
+        T.equal(table.find(told, "check.breath.told"), nil); calm()
+    end
+    game_has(false)
+end)
+
+T.test("acting: replacing the officer during approach or playback releases controls without redirecting tasks", function()
+    for _, walking in { true, false } do
+        game_has(true); out_there("sober")
+        local action = if walking then "Walk and turn" else "Breath test"
+        tap(action); run(if walking then 0.1 else 3)
+        T.truthy(State.now.stop.acting)
+        if not walking then T.equal(things[ME].clip, OFFICER_ACTS) end
+        local before = #calls
+        things[ME].model, things[ME].clip = "0xAF", nil
+        run(0.7)
+        for i = before + 1, #calls do
+            local c = calls[i]
+            T.truthy(c[1] ~= "PAD::DISABLE_CONTROL_ACTION")
+            if c[2] == ME then T.truthy(c[1] ~= "TASK::STOP_ANIM_TASK" and c[1] ~= "TASK::CLEAR_PED_TASKS", c[1]) end
+        end
+        T.equal(told[#told], "check.interrupted"); T.truthy(row(action).enabled)
+        calm(); let_go()
     end
     game_has(false)
 end)

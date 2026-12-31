@@ -242,9 +242,7 @@ local function cuff(c: Custody, me: string)
         return
     end
     -- The prompt is refreshed five times a second. Recheck at the press.
-    local x, y = Native.position(me)
-    local u, v = Native.position(c.taken.driver)
-    if x == nil or y == nil or u == nil or v == nil or (x - u)^2 + (y - v)^2 > CUFF_M^2 then return end
+    if not Cuffing.reachable(me, c.taken.driver, CUFF_M) then return end
     if c.moment ~= nil then
         c.moment("cuffing")
     end
@@ -678,7 +676,7 @@ function Custody.tick(c: Custody, me: string, far: number, dt: number): string?
             put_out(ped)
         end
     elseif c.step == "stands" then
-        if c.time >= STAND_S and far <= CUFF_M and Native.vehicle(me) == nil then
+        if c.time >= STAND_S and far <= CUFF_M and Native.vehicle(me) == nil and Cuffing.reachable(me, ped, CUFF_M) then
             Prompt.offer(c.prompt, ped, t("arrest.cuff"), dt, function() cuff(c, me) end)
         else
             Prompt.drop(c.prompt)

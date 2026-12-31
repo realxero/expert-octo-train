@@ -46,9 +46,13 @@ end
 
 -- The stop is over. at_once: no more ticks will come.
 function Outside.release(taken: Driving.Taken, at_once: boolean?)
-    if Driving.lost(taken) ~= "out" then
-        Driving.release(taken, at_once) -- still at the wheel, dead or gone
-    elseif not at_once and Driving.near_car(taken, BACK_M) then
+    local why = Driving.lost(taken)
+    -- Losing the car does not release a driver we ordered to stand indefinitely.
+    -- Check the person separately before clearing that order or sending them back.
+    if (why ~= "out" and why ~= "gone") or not Driving.driver_here(taken)
+        or Native.is_dead(taken.driver) or Native.vehicle(taken.driver) ~= nil then
+        Driving.release(taken, at_once)
+    elseif why == "out" and not at_once and Driving.near_car(taken, BACK_M) then
         Driving.walk_back(taken)
     else
         Driving.window(taken, false)

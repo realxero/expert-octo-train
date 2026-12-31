@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>LFR · Animation review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d151e;color:#e7edf1;font:15px system-ui,sans-serif}
+main{max-width:1180px;margin:auto;padding:clamp(12px,3vw,38px)}
+header,.tools,footer,nav,.seek,.inspect{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:22px}h1{font-size:clamp(21px,3vw,31px);font-weight:580;letter-spacing:-.035em;margin:6px 0}
+small{font-size:11px;font-weight:650;letter-spacing:.15em;color:#95adc0;text-transform:uppercase}
+strong{color:#86d5ff}button,select{font:inherit;background:#1b2b3a;color:inherit;border:1px solid #395164;border-radius:8px;padding:8px 12px;cursor:pointer}
+button:hover,button[aria-pressed=true]{border-color:#9bcde6;background:#233c51}select{max-width:100%}
+#play{background:#9ee0ff;border-color:#9ee0ff;color:#0b1b29;font-weight:700;min-width:76px}
+.deck{border:1px solid #2e4254;border-radius:16px;overflow:hidden;background:#121f2c}
+.tools{justify-content:space-between;padding:12px 18px;font-size:13px}nav{gap:5px}nav button{padding:6px 11px}
+canvas{display:block;width:100%;height:clamp(320px,54vh,600px);touch-action:none;cursor:grab;background:#101c28}
+canvas:active{cursor:grabbing}input{accent-color:#9ee0ff;cursor:pointer}
+.seek{padding:16px 18px}.seek input{flex:1;min-width:115px}output,#frame,#stats{font:13px ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums}
+.inspect{padding:0 18px 16px;color:#b3c6d5;font-size:13px}#marks{display:flex;gap:6px;flex-wrap:wrap}#stats{margin-left:auto}
+footer{margin:16px 0;color:#afc1ce;line-height:1.5;font-size:13px}#label{color:#ffc67d}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#79c9ff}
+.dot.other{background:#e9a753}.dot.props{background:#72dbc1}
+:focus-visible{outline:2px solid #ffc67d;outline-offset:4px}
+@media(max-width:650px){#frame{display:none}.seek,.tools,.inspect{gap:9px;padding:11px}.inspect{padding-top:0}#stats{margin:0}input[type=range]{order:-1;flex-basis:100%}header{margin-bottom:12px}}
+</style>
+</head>
+<body>
+<main>
+<header><div><small><strong>LFR</strong> &nbsp; / &nbsp; Offline tools</small><h1>Animation review</h1></div>
+<select id="scene" aria-label="Animation to review"></select></header>
+<section class="deck" aria-label="Scene controls">
+<div class="tools">
+<nav aria-label="Camera angle"><button id="reset">Orbit</button><button id="side">Side</button><button id="front">Front</button><button id="top">Top</button></nav>
+<label><input id="trails" type="checkbox"> Hand paths</label>
+<label><input id="props" type="checkbox" checked> Reference props</label>
+<label>Zoom <input type="range" min="65" max="200" value="100" id="zoom"></label>
+</div>
+<canvas id="stage" width="960" height="525" aria-label="Projected joint positions of original LFR actors"></canvas>
+<div class="seek">
+<button id="play">Play</button><button id="back" aria-label="Previous frame">−1</button><button id="next" aria-label="Next frame">+1</button>
+<input id="position" type="range" step="1" min="0" aria-label="Animation frame">
+<output for="position" id="stamp"></output>
+<select id="speed" aria-label="Playback rate"><option value=".25">0.25×</option><option value=".5">0.5×</option><option selected value="1">1×</option></select>
+</div>
+<div class="inspect"><span id="frame"></span><span>Jump to</span><div id="marks"></div><span id="stats"></span></div>
+</section>
+<footer><span><i class="dot"></i> Officer</span><span id="partner"><i class="dot other"></i> <span id="label">Driver</span></span>
+<span><i class="dot props"></i> Reference item</span><span>Drag to orbit. Space plays or pauses. Arrow keys step through frames.</span></footer>
+<footer>Simulated at 30 fps from LFR’s authored joint tracks. The car, tools and cuffed person are placement references. The game can blend poses and position actors differently.</footer>
+</main>
+<script id="data" type="application/json">__LFR_DATA__</script>
+<script>
+"use strict";
+const el=id=>document.getElementById(id), data=JSON.parse(el("data").textContent);
+const canvas=el("stage"), ctx=canvas.getContext("2d"), range=el("position"), choices=el("scene");
+const add=(a,b,k=1)=>a.map((x,i)=>x+b[i]*k), cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+let clip,frames,second,angle,elev,center,active=false,cursor=0,then=0,drag=null;
+function draw(){
+    const width=canvas.clientWidth,height=canvas.clientHeight,ratio=Math.min(2,window.devicePixelRatio||1);
+    if(!width||!height)return;
+    if(canvas.width!==Math.round(width*ratio)||canvas.height!==Math.round(height*ratio)){
+        canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
+    }
+    ctx.setTransform(ratio,0,0,ratio,0,0);
+    const bg=ctx.createLinearGradient(0,0,0,height);
+    bg.addColorStop(0,"#1a3041");bg.addColorStop(1,"#09141e");
+    ctx.fillStyle=bg;ctx.fillRect(0,0,width,height);
+    const last=frames.length-1,k=Math.min(last,Math.max(0,Math.round(cursor)));
+    range.value=k;
+    el("stamp").textContent=(k/30).toFixed(2)+" / "+(last/30).toFixed(2)+" s";
+    el("frame").textContent="Frame "+(k+1)+" of "+frames.length;
+    const c=Math.cos(angle),s=Math.sin(angle),v=Math.cos(elev),u=Math.sin(elev);
+    const scale=Math.min(height/2480,width/3000)*Number(el("zoom").value)/100;
+    const project=([x,y,z])=>{
+        x-=center[0];y-=center[1];z-=center[2];
+        const d=y*c+x*s;
+        return [width*0.5+(x*c-y*s)*scale,height*0.48-(z*v+d*u)*scale,d*v-z*u];
+    };
+    const queue=[];
+    function line(a,b,color,w,outline=false,depth=0){
+        const p=project(a),q=project(b);
+        queue.push([(p[2]+q[2])*.5+depth,()=>{
+            ctx.lineCap="round";ctx.lineJoin="round";ctx.beginPath();
+            ctx.moveTo(p[0],p[1]);ctx.lineTo(q[0],q[1]);
+            const size=Math.max(0.75,w*scale);
+            if(outline){ctx.strokeStyle="#0e1925";ctx.lineWidth=size+2;ctx.stroke()}
+            ctx.strokeStyle=color;ctx.lineWidth=size;ctx.stroke();
+        }]);
+    }
+    for(let i=-12;i<=12;i++){
+        const col=i%4===0?"#4d667b66":"#485d703b",x=center[0],y=center[1];
+        line([x-3300,y+i*250,-1000],[x+3300,y+i*250,-1000],col,6,false,12000);
+        line([x+i*250,y-3300,-1000],[x+i*250,y+3300,-1000],col,6,false,12000);
+    }
+    function actor(p,blue){
+        const fabric=blue?"#5298cf":"#d28a47",light=blue?"#93d9ff":"#ffd28d";
+        const dark=blue?"#315879":"#9a653b";
+        for(let foot of [12,15]){
+            const q=p[foot];line([q[0],q[1]-64,-997],[q[0],q[1]+80,-997],"#060d15a8",152,false,8000);
+        }
+        for(let [i,j,w,hue] of [[0,1,277,fabric],[1,2,279,fabric],[4,7,159,fabric],[10,13,175,dark],[2,3,118,light],
+            [4,5,118,fabric],[7,8,118,fabric],[5,6,91,light],[8,9,91,light],[10,11,149,dark],[13,14,149,dark],
+            [11,12,108,fabric],[14,15,108,fabric],[12,19,95,dark],[15,20,95,dark],[6,17,79,light],[9,18,79,light]]){
+            if(p[i]&&p[j])line(p[i],p[j],hue,w,true);
+        }
+        line(p[3],add(p[3],[0,0,44]),light,191,true,-36);
+        if(p[16])line(p[3],p[16],dark,37,false,-25);
+        for(let i of [6,9])line(p[i],p[i],blue?"#c0edff":"#ffde9f",70,true,-58);
+    }
+    if(el("trails").checked){
+        for(let i=Math.max(1,k-45);i<=k;i++){
+            for(let j of [6,9])line(frames[i-1][j],frames[i][j],j===6?"#c4b2ff":"#8debe6",14,false,-90);
+        }
+    }
+    if(el("props").checked){
+        for(const box of clip.boxes){
+            const [at,size,forward,up]=box.frames[Math.min(k,box.frames.length-1)];
+            const y=forward.map(n=>n/1000),z=up.map(n=>n/1000),x=cross(y,z);
+            if(box.shape==="rod"){
+                line(add(at,z,-size[2]*.5),add(at,z,size[2]*.5),box.color==="steel"?"#72dbc1":"#374b60",size[0],true);
+                continue;
+            }
+            const points=[];
+            for(let i=0;i<8;i++){
+                let a=at;
+                for(let m=0;m<3;m++)a=add(a,[x,y,z][m],size[m]*((i>>m&1)-0.5));
+                points.push(a);
+            }
+            const bright=box.frames.length>1||box.color==="bag";
+            for(let i=0;i<8;i++)for(let m of [1,2,4])if(!(i&m)){
+                line(points[i],points[i+m],bright?"#7adac4ce":box.color==="seat"?"#96b7cbaf":"#8198a969",bright?14:9);
+            }
+        }
+        if(clip.tools[k]){
+            const [p,q]=clip.tools[k];
+            line(add(p,add(p,q,-1),0.55),q,"#76f4c8",clip.id==="breath"?47:19,true,-40);
+        }
+    }
+    actor(frames[k],true);
+    if(second)actor(second[k],false);
+    queue.sort((a,b)=>b[0]-a[0]);
+    for(const [,paint] of queue)paint();
+    ctx.fillStyle="#b0c6d5";ctx.font="12px system-ui";
+    ctx.fillText("25 cm",18,height-18);ctx.fillRect(18,height-39,250*scale,2);
+}
+function play(on){
+    active=on;el("play").textContent=on?"Pause":"Play";
+    if(on&&cursor>=frames.length-1)cursor=0;
+    then=performance.now();
+}
+function seek(i){
+    play(false);cursor=Math.min(frames.length-1,Math.max(0,Math.round(i)));draw();
+}
+function advance(t){
+    if(active){
+        cursor+=Math.min(120,t-then)*0.03*Number(el("speed").value);
+        if(cursor>=frames.length-1)seek(frames.length-1);else draw();
+    }
+    then=t;requestAnimationFrame(advance);
+}
+function view(yaw,pitch){angle=yaw;elev=pitch;draw()}
+function choose(){
+    clip=data.scenes[choices.selectedIndex];frames=data.tracks[clip.me];second=data.tracks[clip.other];
+    const door=clip.id.startsWith("front"),right=clip.id==="front_right";
+    center=door?[right?925:-925,200,-65]:clip.id==="trunk"?[0,-2440,-60]:[0,second?Math.round((frames[0][0][1]+second[0][0][1])/2):0,-75];
+    range.max=frames.length-1;
+    el("partner").hidden=!second;el("label").textContent=clip.id==="frisk"?"Cuffed reference":"Driver";
+    el("stats").textContent="Peak joint step "+data.peak[clip.me]+" mm";
+    el("marks").replaceChildren();
+    for(let t of clip.samples){
+        const b=document.createElement("button");b.textContent=t.toFixed(1)+" s";b.onclick=()=>seek(t*30);el("marks").appendChild(b);
+    }
+    el("zoom").value=100;angle=door?(right?-0.78:0.78):1.17;elev=door?0.45:0.22;
+    seek(clip.samples[1]*30);
+}
+for(const s of data.scenes)choices.add(new Option(s.label,s.id));
+choices.selectedIndex=0;choices.onchange=choose;
+el("play").onclick=()=>play(!active);el("back").onclick=()=>seek(cursor-1);el("next").onclick=()=>seek(cursor+1);
+range.oninput=()=>seek(Number(range.value));
+for(const id of ["props","trails","zoom"])el(id).oninput=draw;
+el("reset").onclick=()=>view(1.17,0.22);el("front").onclick=()=>view(Math.PI,0.05);
+el("side").onclick=()=>view(Math.PI/2,0.04);el("top").onclick=()=>view(0,Math.PI/2);
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,angle,elev]};
+canvas.onpointermove=e=>{if(drag)view(drag[2]+(e.clientX-drag[0])/170,Math.min(Math.PI/2,Math.max(-.1,drag[3]+(e.clientY-drag[1])/190)))};
+canvas.onpointerup=canvas.onlostpointercapture=()=>{drag=null};
+window.addEventListener("keydown",e=>{
+    if(e.altKey||e.metaKey||e.ctrlKey||e.target.matches("select,input,button"))return;
+    if(e.key===" ")play(!active);
+    else if(e.key==="ArrowLeft"||e.key==="ArrowRight")seek(cursor+(e.key==="ArrowLeft"?-1:1));else return;
+    e.preventDefault();
+});
+window.addEventListener("resize",draw);
+choose();requestAnimationFrame(advance);
+</script>
+</body>
+</html>

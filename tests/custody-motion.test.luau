@@ -10,6 +10,7 @@ local Driving = require("lfr/stop/driving")
 local CarDoor = require("lfr/stop/car_door")
 local Cuffing = require("lfr/stop/cuffing")
 local Custody = require("lfr/stop/custody")
+local Acting = require("lfr/stop/acting")
 local Places = require("lfr/duty/places")
 local Pickup = require("lfr/services/pickup")
 
@@ -55,6 +56,7 @@ Pickup.advance = function() return world.pickup end
 
 Native.call = function(name, sig, ...)
     note(name)
+    if world.refuse == name then return false end
     local a = { ... }
     local b = bodies[a[1]]
     if name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, b.fx, b.fy, 0
@@ -69,11 +71,14 @@ Native.call = function(name, sig, ...)
     elseif name == "ENTITY::SET_ENTITY_HEADING" then
         if not b.stiff then b.fx, b.fy = -math.sin(a[2]), math.cos(a[2]) end
     elseif name == "MISC::GET_HEADING_FROM_VECTOR_2D" then return true, math.atan2(-a[1], a[2])
-    elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, world.busy == true
+    elseif name == "MISC::GET_MODEL_DIMENSIONS" then
+        buffer.writef32(a[2], 4, -2.4); buffer.writef32(a[3], 0, 0.95)
+    elseif name == "MISC::IS_POSITION_OCCUPIED" then
+        return true, world.busy == true or (world.traffic == true and math.abs(a[2]) > 2.5)
     elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD" or name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY" then return true, not world.wall
     elseif name == "PAD::GET_CONTROL_NORMAL" then return true, world.stick
     elseif name == "WEAPON::IS_PED_ARMED" then return true, world.armed == true
-    elseif name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, true
+    elseif name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, not world.missing
     elseif name == "STREAMING::HAS_ANIM_DICT_LOADED" then return true, world.loaded
     elseif name == "STREAMING::REQUEST_ANIM_DICT" then
         if world.refused == a[1] then return false end
@@ -88,6 +93,10 @@ Native.call = function(name, sig, ...)
     elseif name == "TASK::CLEAR_PED_TASKS" then
         T.equal(sig, "h,b->"); T.equal(#a, 2)
     elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then
+        if b.delay ~= nil and b.delay > 0 then
+            b.delay -= 1
+            return true, false
+        end
         return true, world.ready and not b.delayed and (b.clip == a[3] or b.arm == a[3])
     elseif name == "VEHICLE::_DOES_VEHICLE_HAVE_DOOR" then return true, true
     elseif name == "VEHICLE::IS_VEHICLE_SEAT_FREE" then return true, world.occupant == nil
@@ -353,4 +362,88 @@ T.test("a refused walk falls back right away without reaching for a distant pris
     T.equal(bodies[ME].arm, nil)
     T.equal(count("ENTITY::SET_ENTITY_COORDS_NO_OFFSET"), 0)
     CarDoor.stop(d)
+end)
+
+-- The balance scenes share the same two actors, car and walking tasks.
+-- Keep their movement checks here, and exercise the evidence and menu
+-- through the complete traffic stop in stop.test.luau.
+local function roadside()
+    reset()
+    Settings.set("check_animation", true)
+    bodies[ME].x, bodies[ME].y = -1, 0 -- between driver and door
+    bodies[PED].x, bodies[PED].y = -2, 0
+end
+
+local function start_test(name)
+    world.finished = nil
+    Acting.start(name, ME, PED, CAR, "unit", true, function(completed)
+        T.equal(world.finished, nil)
+        world.finished = completed
+    end)
+end
+
+local function tick_test(steps)
+    run(steps, function(dt) Acting.tick(ME, dt) end)
+end
+
+local function test_ended(completed)
+    T.equal(world.finished, completed)
+    T.equal(Acting.is_on(), false)
+    T.equal(bodies[ME].clip, nil); T.equal(bodies[PED].clip, nil)
+    T.equal(world.held, 0)
+end
+
+T.test("balance: both ways blocked, a new obstruction and a refused sight check leave the test open", function()
+    for _, mode in { "both", "late", "wall", "unknown" } do
+        roadside()
+        if mode == "both" then world.traffic = true
+        elseif mode == "wall" then world.wall = true
+        elseif mode == "unknown" then world.refuse = "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD" end
+        start_test("walk_turn"); tick_test(2)
+        if mode == "late" then world.busy = true end
+        tick_test(30); test_ended(false)
+        T.equal(count("TASK::PLAY_ENTITY_SCRIPTED_ANIM"), 0)
+        world.busy, world.traffic, world.wall, world.refuse = nil, nil, nil, nil
+        start_test("walk_turn"); tick_test(30)
+        T.truthy(bodies[PED].clip); T.truthy(bodies[ME].clip)
+        tick_test(280); test_ended(true)
+    end
+end)
+
+T.test("balance: one leg needs both people to arrive, turn and play", function()
+    for _, mode in { "stuck", "turn", "missing", "silent", "walk" } do
+        roadside()
+        if mode == "stuck" then world.walk_refused = ME
+        elseif mode == "turn" then bodies[PED].stiff = true
+        elseif mode == "missing" then world.missing = true
+        elseif mode == "silent" then bodies[PED].delayed = true end
+        start_test("one_leg"); tick_test(40)
+        if mode == "walk" then
+            T.truthy(bodies[ME].clip); world.stick = 1; tick_test(10)
+        elseif mode ~= "silent" then
+            T.equal(count("TASK::PLAY_ENTITY_SCRIPTED_ANIM"), 0)
+        end
+        test_ended(false)
+    end
+end)
+
+T.test("balance: stand beside the car and count from the second actor's first frame", function()
+    roadside()
+    local me, them = bodies[ME], bodies[PED]
+    them.delay = 5
+    start_test("one_leg"); tick_test(30)
+    T.equal(them.delay, 0); T.truthy(them.clip)
+    T.truthy(me.x < -1.5 and them.x < -1.5)
+    T.near(math.abs(me.y - them.y), 1.8, 0.01); T.near(me.fy * them.fy, -1, 0.01)
+    tick_test(207); T.equal(world.finished, nil); T.truthy(Acting.is_on())
+    tick_test(20); test_ended(true)
+end)
+
+T.test("balance: losing either participant before the last movement prevents a result", function()
+    for _, who in { ME, PED } do
+        roadside()
+        start_test("one_leg"); tick_test(220)
+        T.truthy(bodies[who].clip); bodies[who].clip = nil
+        tick_test(30); test_ended(false)
+    end
 end)

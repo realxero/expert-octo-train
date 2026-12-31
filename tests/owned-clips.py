@@ -83,6 +83,8 @@ def verify(vise, work):
           f"peak single-frame turn {degrees:.2f} degrees, root translation {movement*100:.2f} cm")
     assert not mismatches, "Rebuild LFR assets together: " + ", ".join(mismatches)
     assert worst <= 2.1, "Authored hand positions changed by more than the rounding allowance"
+    page = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else work / "review.html"
+    print(run("clip-review.py", stream, work, page), end="")
 
 
 if __name__ == "__main__":

@@ -2047,27 +2047,6 @@ T.test("acting: the walking test goes the way that is free", function()
     game_has(false)
 end)
 
-T.test("balance: both ways blocked, a new obstruction and a refused sight check leave the test open", function()
-    for _, mode in { "both", "late", "wall" } do
-        game_has(true); out_there("sober")
-        local before = count("TASK::PLAY_ENTITY_SCRIPTED_ANIM")
-        if mode == "both" then
-            anim.crowd = function(_, y) return math.abs(y - things[CAR].y) > 2.5 end
-        elseif mode == "wall" then
-            refuse["ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD"] = true
-        end
-        tap("Walk and turn"); run(0.2)
-        if mode == "late" then anim.crowd = function() return true end end
-        run(3); calm()
-        T.equal(count("TASK::PLAY_ENTITY_SCRIPTED_ANIM"), before)
-        T.equal(told[#told], "check.interrupted"); T.truthy(row("Walk and turn").enabled)
-        anim.crowd = nil; table.clear(refuse)
-        tap("Walk and turn"); run(3); T.equal(things[DRIVER].clip, DRIVER_ACTS)
-        run(28); calm(); grey("Walk and turn: nothing unusual"); let_go()
-    end
-    game_has(false)
-end)
-
 T.test("balance: an interrupted walk cannot give cause to search or arrest, a completed retry can", function()
     game_has(true); out_there("alcohol_over_limit", { signs = true, fails = true })
     Settings.set("check_animation", false); pick("Eye test"); Settings.set("check_animation", true)
@@ -2080,45 +2059,6 @@ T.test("balance: an interrupted walk cannot give cause to search or arrest, a co
     T.truthy(row("Search the car: you have a reason").enabled); T.equal(told[#told], "talk.can_arrest")
     pick("Back"); T.truthy(row("Arrest the driver").enabled); pick("Let the driver go"); run(6); clean()
     game_has(false)
-end)
-
-T.test("balance: one leg needs both people to arrive, turn and play", function()
-    for _, mode in { "stuck", "turn", "missing", "silent", "walk" } do
-        game_has(true); out_there("sober")
-        if mode == "stuck" then things[ME].clumsy = true
-        elseif mode == "turn" then anim.stiff = true
-        elseif mode == "missing" then anim.there = false
-        elseif mode == "silent" then refuse["ENTITY::IS_ENTITY_PLAYING_ANIM"] = true end
-        local before = count("TASK::PLAY_ENTITY_SCRIPTED_ANIM")
-        tap("one leg"); run(4)
-        if mode == "walk" then
-            T.equal(things[ME].clip, OFFICER_ACTS); anim.stick = 1; run(1); anim.stick = 0
-        elseif mode ~= "silent" then
-            T.equal(count("TASK::PLAY_ENTITY_SCRIPTED_ANIM"), before)
-        end
-        calm(); T.equal(told[#told], "check.interrupted"); T.truthy(row("Stand on one leg").enabled)
-        things[ME].clumsy, anim.stiff = nil, false; table.clear(refuse); let_go()
-    end
-    game_has(false)
-end)
-
-T.test("balance: stand beside the car and count from the second actor's first frame", function()
-    game_has(true); out_there("sober")
-    local real, delayed = Native.call, 5
-    Native.call = function(name, sig, ...)
-        if name == "ENTITY::IS_ENTITY_PLAYING_ANIM" and (...) == DRIVER and delayed > 0 then
-            delayed -= 1
-            return true, false
-        end
-        return real(name, sig, ...)
-    end
-    tap("one leg"); run(3); Native.call = real
-    local me, them, car = things[ME], things[DRIVER], things[CAR]
-    T.equal(delayed, 0); T.equal(them.clip, DRIVER_ACTS)
-    T.truthy(me.x < car.x - 1.5 and them.x < car.x - 1.5)
-    T.near(math.abs(me.y - them.y), 1.8, 0.01); T.near(me.hy * them.hy, -1, 0.01)
-    run(20.7); T.equal(list, nil); T.truthy(State.now.stop.acting)
-    run(2); calm(); grey("Stand on one leg: nothing unusual"); let_go(); game_has(false)
 end)
 
 T.test("balance: a refusal is an answer without a clip or a retry", function()

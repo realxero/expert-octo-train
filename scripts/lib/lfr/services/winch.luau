@@ -142,7 +142,8 @@ function Winch.show(path: Path, truck: string, car: string, pose: Pose)
         if from >= to then return end
         local first = if from == path.foot then base else height(path, from) + path.low
         local last = height(path, to) + path.low
-        for _, x in (if path.track > 0 then { -path.track, path.track } else { 0 }) do
+        local tracks: { number } = if path.track > 0 then { -path.track, path.track } else { 0 }
+        for _, x in tracks do
             line(project(world(truck, x, from, first)), project(world(truck, x, to, last)), true)
         end
     end

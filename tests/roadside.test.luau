@@ -610,6 +610,31 @@ T.test("an eight metre opening is used at low speed, never by a car that ignored
     end
 end)
 
+T.test("slowing to look for a short gap still allows a long approach across a wide road", function()
+    world(6, {})
+    local t = Driving.take(CAR, DRIVER)
+    T.equal(run(t, 9), nil)
+    T.truthy(t.slow and not car.goal)
+    street.side = 11
+    T.equal(run(t, 15), "parked")
+    T.truthy(car.ahead >= 11 / 0.30 and car.ordered == 4)
+    T.near(car.x, 11, 0.5)
+end)
+
+T.test("the final pass finds a ten metre opening missed by both earlier probe distances", function()
+    world(4, { directed = function(x, y)
+        return if math.abs(y - car.y - 10) < 0.1 then x + 2.5 else x - 3, y, 0
+    end })
+    local t = Driving.take(CAR, DRIVER)
+    t.seek.rolls = 38
+    T.equal(run(t, 1.9), nil)
+    T.equal(count(GO), 0)
+    T.equal(run(t, 8), "parked")
+    T.truthy(t.final ~= nil and car.v == 0 and car.brake)
+    T.near(car.ahead, 10, 0.01)
+    T.near(car.x, 2.5, 0.35)
+end)
+
 -- A curb long enough to brake along but too short to issue a new diagonal.
 local function short_verge()
     return { ground = level, heading = level, middle = -2, road = function(x) return x > -6 and x < 1.65 end,
@@ -695,6 +720,19 @@ T.test("no last-pass brake in a lane, at a signal, on blind ground or beside an 
         if hazard ~= "refused" then T.equal(count(HALT), 0, hazard) end
         T.wait(0)
     end
+end)
+
+T.test("an acknowledged brake without a measured stop never counts as parked", function()
+    world(4, {})
+    local t = Driving.take(CAR, DRIVER)
+    street, t.seek.rolls, car.top = short_verge(), 39.9, 4
+    T.equal(run(t, 0.2), nil)
+    T.truthy(t.halted and car.halt)
+    car.halt = nil -- the engine accepted the brake but let the car roll on
+    T.equal(run(t, 2.2), nil)
+    T.truthy(t.retries > 0 and car.v > 1 and not car.brake)
+    Driving.release(t, true)
+    T.truthy(car.top == 12 and not car.halt and car.engine)
 end)
 
 T.test("a new obstruction during a curb brake withdraws it and keeps the stop live", function()

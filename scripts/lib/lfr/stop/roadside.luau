@@ -19,6 +19,7 @@ export type Spot = {
 
 -- For speed control only. A moving car still invalidates the entire path.
 export type Lead = { car: string, x: number, y: number }
+export type Sweep = "short" | "wide" | "between"
 
 local STEP_M, LAST_M = 8, 55
 local CLEAR_M = 8 -- so much further on there is no crossing either
@@ -351,7 +352,7 @@ end
 -- Close markers are useful for a driver already near the curb. Preserve
 -- the broad lane-change approach and the stricter shared siren rule.
 -- The optional third result identifies the car blocking the approach directly ahead.
-function Roadside.look(car: string, x: number, y: number, z: number, fx: number, fy: number, nearest: number, straight: boolean?, slow: boolean?): (Spot?, string, Lead?)
+function Roadside.look(car: string, x: number, y: number, z: number, fx: number, fy: number, nearest: number, straight: boolean?, sweep: Sweep?): (Spot?, string, Lead?)
     if Roadside.crossing(x, y, z) then return nil, "in a crossing", nil end
     local start_fx, start_fy = fx, fy
     local far, rx, ry = road(x, y, z, fx, fy)
@@ -368,10 +369,15 @@ function Roadside.look(car: string, x: number, y: number, z: number, fx: number,
     local reason, fallback = "no side marker", ""
     local size = dimensions(car)
     local list = traffic(car, size)
-    local step = if slow then 4 else STEP_M
-    local last = if slow then 28 else LAST_M
-    for ahead = step, last + 1, step do
-        px, py = px + fx * step, py + fy * step
+    -- Limit each scan to seven road probes, including the junction check
+    -- beyond the last bay. Alternate near gaps with the full lane change.
+    local slow = sweep ~= nil
+    local step = if not slow or sweep == "wide" then STEP_M else 4
+    local first = if sweep == "between" then 6 else step
+    local last = if step == STEP_M then LAST_M else first + step * 6
+    for ahead = first, last + 1, step do
+        local stride = if ahead == first then first else step
+        px, py = px + fx * stride, py + fy * stride
         far, rx, ry = road(px, py, pz, fx, fy)
         local mx: number?, my: number? = nil, nil
         if far ~= nil and rx * fx + ry * fy >= SAME_WAY then

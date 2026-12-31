@@ -22,6 +22,8 @@ local RETRIES = 7
 local SLOW_AFTER_S, SLOW_AFTER_TRIES = 8, 3
 local SLOW_MPS, SHORT_M = 4, 8
 local FINAL_S, EXTRA_TRIES = 16, 3
+local SLOW_SWEEPS: { Roadside.Sweep } = { "short", "wide" }
+local FINAL_SWEEPS: { Roadside.Sweep } = { "between", "wide", "short" }
 local NEAREST_M, FURTHEST_M = 12, 48 -- furthest full 8 m step in the local road search
 local BRAKE = 4 -- m/s squared, the same comfortable braking used by stop/yield
 local ARRIVED_M = 4.0
@@ -50,7 +52,7 @@ type Pull = {
 -- fx, fy: where it pointed at the last look. why: what was in the way then.
 type Seek = {
     look: number, rolls: number, red: number, fx: number, fy: number, why: string, report: number,
-    lead: Roadside.Lead?, tried_gap: boolean, easing: number,
+    lead: Roadside.Lead?, tried_gap: boolean, easing: number, sweep: number,
 }
 
 -- How far the driver steered since they were told to wait, for the log.
@@ -316,7 +318,15 @@ local function steer(t: Taken, speed: number?): (boolean, string)
         k.fx, k.fy = fx, fy
     end
     if short and brake_alongside(t, x, y, z, fx, fy, speed) then return true, "" end
-    local spot, why, lead = Roadside.look(t.car, x, y, z, fx, fy, nearest, straight, short)
+    local sweep: Roadside.Sweep? = nil
+    if short and k ~= nil then
+        -- Keep the long approach for a wide road. The final pass starts
+        -- midway between the previous probes so a small opening can be found.
+        local pattern = if t.final ~= nil then FINAL_SWEEPS else SLOW_SWEEPS
+        sweep = pattern[k.sweep % #pattern + 1]
+        k.sweep += 1
+    end
+    local spot, why, lead = Roadside.look(t.car, x, y, z, fx, fy, nearest, straight, sweep)
     if spot == nil then
         if k ~= nil then k.lead = lead end
         return false, why
@@ -339,7 +349,7 @@ end
 -- Nowhere to stand here: it drives on slowly, and stops where it can.
 local function seek(t: Taken, why: string)
     t.pull, t.seek = nil, { look = LOOK_S, rolls = 0, red = 0, fx = 0, fy = 0, why = why, report = 2,
-        lead = nil, tried_gap = false, easing = 0 }
+        lead = nil, tried_gap = false, easing = 0, sweep = 0 }
     if t.retries >= SLOW_AFTER_TRIES then t.slow = true end
     t.steered = wander(t, pace(t))
     Log.info(string.format("stop: no place here (%s), it drives on first: %s", why, tostring(t.steered)))
@@ -431,7 +441,7 @@ local function seeking(t: Taken, k: Seek, dt: number): boolean
     end
     if k.rolls >= ROLLS_ON_S and t.final == nil then
         final_pass(t, k.why)
-        k.look = 0
+        k.look, k.sweep = 0, 0
     end
     if k.easing > 0 then
         k.easing -= dt

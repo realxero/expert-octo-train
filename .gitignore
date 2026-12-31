@@ -8,3 +8,7 @@ scripts/.data/
 scripts/lfr/sirens/*.wav
 scripts/lfr/voices/made/
 scripts/vise_exports/
+plugins/lfr_voice/model/
+plugins-source/lfr_voice/model/
+**/reference/*.consent.txt
+**/reference/*.wav

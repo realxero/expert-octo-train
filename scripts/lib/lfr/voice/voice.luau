@@ -41,7 +41,8 @@ Voice.random = math.random -- and here
 
 -- over: nobody says it any more, or never will. spoken: somebody was heard saying it.
 export type Spoken = { over: boolean, spoken: boolean }
-type Piece = { file: string, seconds: number }
+type Span = { from: number, to: number }
+type Piece = { file: string, seconds: number, spans: { Span }? }
 type Line = { ambient: Ambient.Reply?, fallback: string?, id: string, role: string, ped: string?, pieces: { Piece }, count: number?, at: number, late: number, asked: number, made: number?, token: Spoken }
 
 local waiting: { Line } = {}
@@ -154,7 +155,7 @@ local function say(part: string, reply: string?): Spoken?
         Faces.prepare()
     end
     count += 1
-    local id = session .. "-" .. count
+    local id = (if role == "person" then "face-" else "") .. session .. "-" .. count
     local token: Spoken = { over = false, spoken = false }
     local request = string.format("say %s %s %d %s", id, voice.id, voice.pace, text)
     table.insert(waiting, { id = id, role = role, ped = ped, pieces = {}, count = nil, at = 1, late = 0,
@@ -229,6 +230,33 @@ function Voice.sample()
     sample = if e.voices ~= nil then e.voices[1] else nil
 end
 
+-- The optional last field contains speech ranges in milliseconds. Reject the
+-- entire list on malformed timing and keep the usual whole-piece animation.
+local function decode(marks: string?, ms: number): { Span }?
+    if marks == nil or marks == "" or #marks > 110 then return nil end
+    local spans: { Span } = {}
+    local last = -1
+    for _, pair in string.split(marks, ",") do
+        local a, b = string.match(pair, "^(%d+)%-(%d+)$")
+        local x, y = tonumber(a), tonumber(b)
+        if #spans >= 7 or x == nil or y == nil or x < last or y <= x or y > ms then return nil end
+        table.insert(spans, { from = x / 1000, to = y / 1000 })
+        last = y
+    end
+    return spans
+end
+
+local function voiced(piece: Piece, remaining: number): number
+    local spans = piece.spans
+    if spans == nil then return remaining end
+    local at = piece.seconds - remaining
+    for _, span in spans do
+        if at < span.from then return 0 end
+        if at < span.to then return span.to - at end
+    end
+    return 0
+end
+
 local function answered(word: any)
     if not wanted or given_up or type(word) ~= "string" then
         return
@@ -247,10 +275,11 @@ local function answered(word: any)
     local id, rest = string.match(word, "^(%S+) (.+)$")
     for i, line in waiting do
         if line.id == id then
-            local n, of, file, ms = string.match(rest :: string, "^(%d+) (%d+) (%x+%.wav) (%d+)$")
+            local n, of, file, ms, marks = string.match(rest :: string, "^(%d+) (%d+) (%x+%.wav) (%d+) ?([%d,%-]*)$")
             if tonumber(n) == #line.pieces + 1 then
                 line.count, line.late, line.made = tonumber(of), 0, line.made or clock
-                table.insert(line.pieces, { file = FOLDER .. file :: string, seconds = tonumber(ms) :: number / 1000 })
+                local duration = tonumber(ms) :: number
+                table.insert(line.pieces, { file = FOLDER .. file :: string, seconds = duration / 1000, spans = decode(marks, duration) })
             else
                 Log.info("voice: " .. line.role .. " cut short, the helper made " .. #line.pieces .. " of its pieces")
                 if i == 1 then
@@ -341,7 +370,7 @@ local function speak(dt: number)
         if Voice.audio.playing(playing) and left > -LOST_S and x ~= nil then
             Voice.audio.move(playing, x, y, z)
             if line.role == "person" and line.ped ~= nil then
-                Faces.talk(line.ped, left, dt)
+                Faces.talk(line.ped, voiced(line.pieces[line.at], left), dt)
             end
             return
         end

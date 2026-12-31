@@ -11,6 +11,7 @@
 #include "sherpa_tts.h"
 #include "sound.hpp"
 #include "words.hpp"
+#include "reference.hpp"
 
 #include <condition_variable>
 #include <deque>
@@ -114,8 +115,30 @@ public:
         dispatch_ = lib_.create(&dispatch);
         if (people_ == nullptr || dispatch_ == nullptr)
             return "a voice model does not load";
+        if (has_pocket(".")) {
+            bool enabled = false;
+            for (int i = 0; i < 10; ++i) {
+                profiles_[i] = local_reference("reference", i);
+                enabled = enabled || !profiles_[i].samples.empty();
+            }
+            if (enabled) {
+                // Additional CPU model, separate from both the radio and the officer.
+                SherpaOnnxOfflineTtsConfig config{};
+                config.model.provider = "cpu";
+                config.model.num_threads = THREADS;
+                config.model.pocket = {POCKET[0], POCKET[1], POCKET[2], POCKET[3], POCKET[4], POCKET[5], POCKET[6], 8};
+                pocket_ = lib_.create(&config);
+            }
+        }
         clean();
         return nullptr;
+    }
+
+    ~Studio()
+    {
+        if (pocket_) lib_.destroy(pocket_);
+        if (dispatch_) lib_.destroy(dispatch_);
+        if (people_) lib_.destroy(people_);
     }
 
     void say(const Ask &ask)
@@ -127,14 +150,35 @@ public:
             return tell(ask.id + " failed");
         for (size_t i = 0; i < parts.size(); ++i) {
             const bool first = i == 0, last = i + 1 == parts.size();
-            const std::string name = file_name(std::string(MAKE) + "|" + ask.voice + "|" + std::to_string(ask.pace) + "|" +
-                                               (radio && first ? "<" : "") + (radio && last ? ">" : "") + "|" + parts[i]);
-            uint32_t ms = known(name);
-            if (ms == 0)
-                ms = make(name, parts[i], radio, number, static_cast<float>(ask.pace) / 100, first, last);
+            const auto key = std::string(MAKE) + "|" + ask.voice + "|" + std::to_string(ask.pace) + "|" +
+                             (radio && first ? "<" : "") + (radio && last ? ">" : "") + "|" + parts[i];
+            const float pace = static_cast<float>(ask.pace) / 100;
+            const auto &profile = profiles_[number];
+            std::string name;
+            uint32_t ms = 0;
+            if (!radio && pocket_ != nullptr && !profile.samples.empty()) {
+                name = file_name(profile.key + key);
+                ms = known(name);
+                if (ms == 0)
+                    ms = make(name, parts[i], false, number, pace, first, last, &profile);
+            }
+            if (ms == 0) {
+                // Never save a fallback under a reference-voice key or reuse a previous profile.
+                name = file_name(key);
+                ms = known(name);
+                if (ms == 0)
+                    ms = make(name, parts[i], radio, number, pace, first, last, nullptr);
+            }
             if (ms == 0)
                 return tell(ask.id + " failed");
-            tell(ask.id + " " + std::to_string(i + 1) + " " + std::to_string(parts.size()) + " " + name + " " + std::to_string(ms));
+            std::string result = ask.id + " " + std::to_string(i + 1) + " " + std::to_string(parts.size()) + " " + name + " " + std::to_string(ms);
+            // Older scripts use hex ids and keep the original five fields.
+            if (!radio && ask.id.starts_with("face-")) {
+                const auto spans = speech_marks(read_small(out_ / name, 4 * 1024 * 1024));
+                if (!spans.empty() && result.size() + 1 + spans.size() <= 200)
+                    result += " " + spans;
+            }
+            tell(result);
         }
     }
 
@@ -153,7 +197,8 @@ private:
         return ms;
     }
 
-    uint32_t make(const std::string &name, const std::string &text, bool radio, int number, float pace, bool first, bool last)
+    uint32_t make(const std::string &name, const std::string &text, bool radio, int number, float pace, bool first, bool last,
+                  const Reference *profile)
     {
         SherpaOnnxGenerationConfig how{};
         how.sid = number;
@@ -171,17 +216,30 @@ private:
             how.phoneme_codepoints = sounds.data();
             how.phoneme_codepoints_lens = &count;
             how.phoneme_codepoints_num_sentences = 1;
+        } else if (profile != nullptr) {
+            how.sid = 0;
+            how.speed = 1;
+            how.reference_audio = profile->samples.data();
+            how.reference_audio_len = static_cast<int32_t>(profile->samples.size());
+            how.reference_sample_rate = REFERENCE_RATE;
+            how.num_steps = 2;
+            how.extra = "{\"max_reference_audio_len\":10.0,\"seed\":42}";
         } else {
             how.num_steps = STEPS;
             how.extra = "{\"lang\": \"en\"}";
         }
-        const SherpaOnnxGeneratedAudio *made = lib_.generate(radio ? dispatch_ : people_, radio ? "" : text.c_str(), &how, nullptr, nullptr);
+        const SherpaOnnxGeneratedAudio *made = lib_.generate(radio ? dispatch_ : (profile ? pocket_ : people_),
+                                                                radio ? "" : text.c_str(), &how, nullptr, nullptr);
         if (made == nullptr)
             return 0;
-        Sound a(made->samples, made->samples + std::max(made->n, 0));
+        if (!made->samples || made->n <= 0 || made->n > 48000 * 120 || made->sample_rate > 96000) {
+            lib_.destroy_audio(made);
+            return 0;
+        }
+        Sound a(made->samples, made->samples + made->n);
         const int rate = made->sample_rate;
         lib_.destroy_audio(made);
-        if (rate < 8000 || !trim(a, rate))
+        if (rate < 8000 || !std::all_of(a.begin(), a.end(), [](float x) { return std::isfinite(x); }) || !trim(a, rate))
             return 0;
         if (radio)
             lfr::radio(a, rate, first, last);
@@ -231,7 +289,8 @@ private:
     fs::path out_;
     Library lib_;
     Words words_;
-    const SherpaOnnxOfflineTts *people_ = nullptr, *dispatch_ = nullptr;
+    std::array<Reference, 10> profiles_;
+    const SherpaOnnxOfflineTts *people_ = nullptr, *dispatch_ = nullptr, *pocket_ = nullptr;
     uint64_t written_ = 0;
 };
 

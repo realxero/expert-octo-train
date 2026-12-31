@@ -1,6 +1,6 @@
 --!strict
 -- Who speaks in which voice. s0 to s9 are the voices of Supertonic 3 (0 to 4 women, 5 to 9 men), k0 (woman) and k1 (man) two
--- of Kokoro, which the helper turns into radio. All synthetic: never add one that copies a real person or an actor of the game.
+-- of Kokoro, which the helper turns into radio. Stock voices are synthetic. Optional authorized civilian references live only on the user's PC.
 -- pace: how fast, in percent.
 export type Voice = { id: string, pace: number }
 

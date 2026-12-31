@@ -52,7 +52,14 @@ Native.in_seat = function(h, seat)
 end
 Native.driver = function(h) return Native.in_seat(h, -1) end
 Native.position = at
-Native.place = function(h, x, y, z) local o = things[h]; o.x, o.y, o.z = x, y, z end
+Native.place = function(h, x, y, z)
+    local o = things[h]
+    if world.track_move and o.model == Units.fire.model and o.goal ~= nil then
+        world.move_from, world.move_to = math.sqrt(o.x ^ 2 + o.y ^ 2), math.sqrt(x ^ 2 + y ^ 2)
+        if world.refuse_move then return end
+    end
+    o.x, o.y, o.z = x, y, z
+end
 Native.freeze = function(h, on) things[h].frozen = on end
 Native.let_go = function(h) if things[h] ~= nil then things[h].ours = false end end
 local function near(kind)
@@ -142,7 +149,7 @@ Native.call = function(name, _, ...)
     elseif name == "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then
         buffer.writef32(a[4], 0, if world.bridge and math.abs(a[1]) > 10 then -20 else 4)
         return true, true
-    elseif name == "CAMERA::IS_SPHERE_VISIBLE" then return true, false
+    elseif name == "CAMERA::IS_SPHERE_VISIBLE" then return true, world.visible == true
     elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, false
     elseif name == "ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY" then return true, true
     elseif name == "ENTITY::SET_ENTITY_HEADING" then o.h = a[2]
@@ -449,6 +456,30 @@ T.test("services: a truck that does not get on is put on another road closer by"
     T.equal(count(Units.fire.model), 1)
     run_until(over, 90)
     clean()
+end)
+
+T.test("services: recover a wrong turn without dropping a truck into view", function()
+    for _, mode in { "hidden", "visible", "refused" } do
+        fresh()
+        world.fire = true
+        ask("fire")
+        run_until(function()
+            local _, truck = of(Units.fire.model)
+            return truck ~= nil and truck.goal ~= nil
+        end, 20)
+        local _, truck = of(Units.fire.model)
+        world.track_move, world.visible, world.refuse_move = true, mode == "visible", mode == "refused"
+        truck.goal = { x = 0, y = -900, v = 18 }
+        run_until(stage("fire", "services.stage.there"), 45)
+        if mode == "visible" then
+            T.equal(world.move_from, nil)
+        else
+            T.truthy(world.move_to ~= nil and world.move_to < world.move_from)
+        end
+        T.equal(world.made[Units.fire.model], 1)
+        run_until(over, 90)
+        clean()
+    end
 end)
 
 T.test("services: with no road in the usual reach a start further away is looked for", function()

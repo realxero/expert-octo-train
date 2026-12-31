@@ -346,6 +346,20 @@ T.test("bailing out: they leave the car, run, and are caught on foot by you or b
     end
 end)
 
+T.test("bailing out: returning to the wheel resumes the vehicle pursuit", function()
+    plan("flee", 1, { bail = true }); world(); key(); run(6)
+    things[CAR].wreck = true; run(5)
+    T.equal(State.now.stop.chase, "foot")
+    things[CAR].wreck = false
+    sit(DRIVER, CAR, -1)
+    things[CAR].v = 28
+    run(1)
+    T.equal(State.now.stop.chase, "vehicle")
+    key(); key(); run(8)
+    T.equal(over, "called_off")
+    clean()
+end)
+
 T.test("parked: they drive off although they were told to wait, and are still running long after five seconds", function()
     plan("flee", 2); parked(); T.truthy(things[DRIVER].waits)
     near(DRIVER); run(5); T.equal(State.now.stop.chase, "vehicle")

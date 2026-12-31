@@ -6,6 +6,7 @@ local Pursuit = {}
 
 export type Frame = {
     distance: number, driver_speed: number, officer_speed: number, visible: boolean,
+    driver_confirmed: boolean?, -- positive seat readback, required to resume driving after a foot pursuit
     damage: number, in_vehicle: boolean, -- at the wheel of the driver's own vehicle, not a passenger
     caught: boolean?, surrendered: boolean?, flight_observed: boolean?, obstruction_observed: boolean?,
     lawful_order: boolean?, aware: boolean?, vehicle_eluding_context: boolean?, lawful_duty: boolean?, identity_confirmed: boolean?,
@@ -33,7 +34,7 @@ type Clock = () -> number
 
 local TERMINAL: { [string]: boolean } = {ended=true, vehicle_lost=true, foot_lost=true, foot_caught=true}
 local CLOSE_REASONS: { [string]: boolean } = {called_off=true, off_duty=true, death=true, reload=true, ownership_lost=true, stop_complete=true}
-local FRAME_FLAGS = {"caught", "surrendered", "flight_observed", "obstruction_observed", "lawful_order",
+local FRAME_FLAGS = {"driver_confirmed", "caught", "surrendered", "flight_observed", "obstruction_observed", "lawful_order",
     "aware", "vehicle_eluding_context", "lawful_duty", "identity_confirmed"}
 
 local function finite(v: any, hi: number): boolean
@@ -316,6 +317,14 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
             lose(frame, now, "lost"); return case.status(), nil
         end
 
+        if isFoot() and frame.in_vehicle and frame.driver_confirmed == true then
+            -- Keep the original chase clock and findings. A seat change must
+            -- not inherit a foot surrender deadline or a previous stall.
+            stationarySince = nil
+            incidentMode = "vehicle"
+            enter("vehicle_fleeing", "drive_off", now)
+            return case.status(), nil
+        end
         if isVehicle() and not frame.in_vehicle then
             -- Host confirmed the actual exit. A bail request alone is not an exit,
             -- and a driver stepping out during surrender does not restart a chase.

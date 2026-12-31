@@ -231,7 +231,7 @@ local function sense(c: Chase, me: string, dt: number): Pursuit.Frame?
     local visible, observed = sees(me, body, far)
     c.seen = visible
     local state = c.case.status()
-    local on_foot = string.sub(state.state, 1, 5) == "foot_"
+    local on_foot = not driving and string.sub(state.state, 1, 5) == "foot_"
     c.afoot = if on_foot then c.afoot + dt else 0
     c.held = if c.afoot >= AWAY_S and Native.vehicle(ped) == nil and grabbed(c, me, far) then c.held + dt else 0
     local moves = observed and v > RUNS_MPS
@@ -239,8 +239,9 @@ local function sense(c: Chase, me: string, dt: number): Pursuit.Frame?
     return {
         distance = far, driver_speed = v, officer_speed = speed(Native.vehicle(me) or me), visible = c.seen,
         damage = if driving then damage(car) else 0, in_vehicle = driving or Native.vehicle(ped) == car, -- the game may not name the driver for a moment
+        driver_confirmed = driving,
         caught = c.held > HELD_S,
-        surrendered = c.seen and state.action == "surrender" and c.action == "surrender" and c.since >= GIVES_UP_S and v < STILL_MPS,
+        surrendered = not (driving and string.sub(state.state, 1, 5) == "foot_") and c.seen and state.action == "surrender" and c.action == "surrender" and c.since >= GIVES_UP_S and v < STILL_MPS,
         flight_observed = driving and moves,
         obstruction_observed = if on_foot then moves and c.afoot >= SHOUT_S
             else observed and far <= STRUGGLE_M and state.resistance ~= nil and state.resistance ~= "refusing_exit",

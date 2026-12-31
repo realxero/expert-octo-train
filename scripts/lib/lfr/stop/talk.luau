@@ -114,7 +114,8 @@ local function say(c: Case, stage: string, about: string?)
         table.insert(parts, t("talk.driver", { line = driver }))
     end
     if #parts > 0 then
-        Events.emit("speech", { title = title(c), body = table.concat(parts, "\n") })
+        Events.emit("speech", { title = title(c), body = table.concat(parts, "\n"),
+            reply = if driver ~= nil then Lines.reply(stage) else nil })
     end
 end
 

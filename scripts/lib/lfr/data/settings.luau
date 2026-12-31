@@ -18,6 +18,7 @@ local list: { Types.Setting } = {
     { id = "career", default = true },
     { id = "portraits", default = false },
     { id = "voices", default = true },
+    { id = "native_replies", default = false },
     { id = "arrest_animation", default = true },
     { id = "search_props", default = true },
     { id = "check_animation", default = true },

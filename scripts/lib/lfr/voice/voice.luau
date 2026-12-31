@@ -11,6 +11,7 @@ local Log = require("lfr/core/log")
 local Settings = require("lfr/core/settings")
 local Store = require("lfr/core/store")
 local Text = require("lfr/core/text")
+local Ambient = require("lfr/voice/ambient")
 local Cast = require("lfr/data/voices")
 local Ears = require("lfr/world/ears")
 local Faces = require("lfr/world/faces")
@@ -41,7 +42,7 @@ Voice.random = math.random -- and here
 -- over: nobody says it any more, or never will. spoken: somebody was heard saying it.
 export type Spoken = { over: boolean, spoken: boolean }
 type Piece = { file: string, seconds: number }
-type Line = { id: string, role: string, ped: string?, pieces: { Piece }, count: number?, at: number, late: number, asked: number, made: number?, token: Spoken }
+type Line = { ambient: Ambient.Reply?, fallback: string?, id: string, role: string, ped: string?, pieces: { Piece }, count: number?, at: number, late: number, asked: number, made: number?, token: Spoken }
 
 local waiting: { Line } = {}
 local playing: number? = nil
@@ -132,26 +133,33 @@ local function voice_for(role: string, ped: string?): Cast.Voice?
     return if role == "officer" then Cast.officer[sex_of(ped)][1] else voice_of(ped)
 end
 
-local function say(part: string): Spoken?
+local function say(part: string, reply: string?): Spoken?
     local role, text, ped = speaker(part)
     if text == "" then
         return nil
     end
+    local ambient: Ambient.Reply? = nil
+    if role == "person" and reply ~= nil and ped ~= nil and Settings.get("native_replies") then
+        ambient = Ambient.offer(ped, reply)
+    end
+    local synth = ready and fails < MAX_FAILS
+    if not synth and ambient == nil then return nil end
     local full = #waiting >= MAX_WAITING
     local voice = if full then nil else voice_for(role, ped)
     if voice == nil then
         Log.info("voice: " .. role .. " only read, " .. (if full then "too many lines wait" else "nobody there to say it"))
         return nil
     end
-    if role == "person" then
+    if role == "person" and ambient == nil then
         Faces.prepare()
     end
     count += 1
     local id = session .. "-" .. count
     local token: Spoken = { over = false, spoken = false }
+    local request = string.format("say %s %s %d %s", id, voice.id, voice.pace, text)
     table.insert(waiting, { id = id, role = role, ped = ped, pieces = {}, count = nil, at = 1, late = 0,
-        asked = clock, made = nil, token = token })
-    vise.events.emit(ASK, string.format("say %s %s %d %s", id, voice.id, voice.pace, text))
+        asked = clock, made = nil, token = token, ambient = ambient, fallback = if ambient then request else nil })
+    if ambient == nil then vise.events.emit(ASK, request) end
     return token
 end
 
@@ -304,15 +312,17 @@ function Voice.start()
     vise.events.on(ANSWER, answered)
     -- before ui/panel, which reads who is still speaking
     Events.on("speech", function(e: any)
-        if not ready or volume == 0 or fails >= MAX_FAILS or not Settings.get("voices") then
+        if volume == 0 or not Settings.get("voices") then return end
+        if (not ready or fails >= MAX_FAILS) and (type(e.reply) ~= "string" or not Settings.get("native_replies")) then
             return
         end
         if sample ~= nil and not sample.over then
             hush() -- an incoming line takes priority over the sample
         end
         e.voices = {}
-        for i, part in string.split(e.body, "\n") do
-            e.voices[i] = say(part)
+        local parts = string.split(e.body, "\n")
+        for i, part in parts do
+            e.voices[i] = say(part, if i == #parts and type(e.reply) == "string" then e.reply else nil)
         end
     end)
 end
@@ -345,6 +355,22 @@ local function speak(dt: number)
     end
     if x == nil or (line.count ~= nil and line.at > line.count :: number) then
         drop_line()
+        return
+    end
+    local reply = line.ambient
+    if reply ~= nil then
+        if left > 0 then return end
+        local result = if reply.asked or Settings.get("native_replies") then Ambient.tick(reply, dt) else "fallback"
+        line.token.spoken = reply.heard
+        if result == "wait" then return end
+        if result == "done" or not ready or fails >= MAX_FAILS or line.fallback == nil then
+            drop_line()
+            left = GAP_S
+            return
+        end
+        Faces.prepare()
+        vise.events.emit(ASK, line.fallback)
+        line.ambient, line.fallback = nil, nil
         return
     end
     local piece = line.pieces[line.at]

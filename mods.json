@@ -194,6 +194,7 @@
     "scripts/lib/lfr/ui/panel_input.luau",
     "scripts/lib/lfr/ui/panel_rows.luau",
     "scripts/lib/lfr/version.luau",
+    "scripts/lib/lfr/voice/ambient.luau",
     "scripts/lib/lfr/voice/voice.luau",
     "scripts/lib/lfr/world/car_parts.luau",
     "scripts/lib/lfr/world/clips.luau",

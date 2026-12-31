@@ -145,3 +145,5 @@ SOFTWARE.
 The seat and trunk prop references in `stop/exhibits.luau` were checked by name against [vi-data](https://github.com/ragetools/vi-data) by ragetools. The object placement uses the original hand attachment helper credited above. No model files are included.
 
 The K-9 service is original LFR logic. Breed identifiers use the VISE / Kerosene trainer catalog under the MIT notices above. The sniff, sit and bark identifiers were checked in ragetools' [vi-data](https://github.com/ragetools/vi-data). The marker style follows the existing Leonida Dispatch convention. No third-party K-9 plugin code, holster code or animal assets are included.
+
+The script request layout, context IDs and readback used in `voice/ambient.luau` follow the [ambient speech notes for build 1.0.2.1](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/ambient-speech-1.0.2.1.md) in VISE by letilav0 and contributors (MIT, see the license above). No speech banks or original performances are distributed.

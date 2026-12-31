@@ -44,4 +44,27 @@ function Lines.pick(speaker: string, stage: string, wish: Wish, random: () -> nu
     return (string.gsub(line.text, "{offense}", offense))
 end
 
+-- Only these short courtesies can be answered by the game's ambient speech.
+-- Questions, observations, consent, orders and case details must stay verbatim.
+local natural: { [string]: string } = {
+    ["friendly.approach.any.01"] = "hello",
+    ["reserved.approach.any.01"] = "hello",
+    ["reserved.approach.any.02"] = "hello",
+    ["friendly.warning.any.01"] = "thanks",
+    ["friendly.warning.any.02"] = "thanks",
+    ["reserved.warning.any.02"] = "thanks",
+    ["by_the_book.warning.any.02"] = "thanks",
+    ["confused.warning.any.03"] = "thanks",
+    ["friendly.release.any.01"] = "thanks",
+    ["reserved.release.any.01"] = "bye",
+    ["reserved.release.any.03"] = "bye",
+}
+
+function Lines.reply(stage: string): string?
+    local id = last["driver." .. stage]
+    if id == nil then return nil end
+    local suffix = string.match(id, "^lfr%.dialogue%.driver%.(.+)$")
+    return if suffix then natural[suffix] else nil
+end
+
 return Lines

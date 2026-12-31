@@ -2,6 +2,7 @@
 -- A voluntary conversation with an ordinary passer-by. We never claim a person, stop them from walking,
 -- create a record, or infer anything about their identity or conduct from a refusal.
 local Types = require("lfr/core/types")
+local Settings = require("lfr/core/settings")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Text = require("lfr/core/text")
@@ -99,8 +100,8 @@ local function nearest(me: string): Guest?
     return found
 end
 
-local function say(question: string, response: string)
-    Events.emit("speech", { title = t("street.person"), body = t("talk.you", { line = question }) .. "\n" .. response })
+local function say(question: string, response: string, reply: string?)
+    Events.emit("speech", { title = t("street.person"), reply = reply, body = t("talk.you", { line = question }) .. "\n" .. response })
 end
 
 local function respond(g: Guest, choice: number)
@@ -125,7 +126,7 @@ local function respond(g: Guest, choice: number)
         local way = WAYS[math.floor(angle / (math.pi / 4) + 0.5) % 8 + 1]
         local line = if m < 81 then t("street.station.near", { agency = agency.name })
             else t("street.station", { agency = agency.name, way = t(way), miles = string.format("%.1f", m / 1609) })
-        say(line, t("street.thanks"))
+        say(line, t("street.thanks"), "thanks")
     elseif choice == 4 and g.introduced then
         local who = Known.of(g.ped, g.model, nil).person
         if Street.random() < 0.3 then
@@ -205,13 +206,15 @@ function Street.tick(dt: number)
         if Street.random() < 0.2 then
             say(t("street.greet"), t("street.decline"))
             finish(false)
+        elseif Settings.get("voices") and Settings.get("native_replies") then
+            Events.emit("speech", { title = t("street.person"), body = t("street.hello"), reply = "hello" })
         end
         return
     end
     if g == nil then return end
     g.left -= dt
     local choice = g.choice
-    if choice == 5 or g.left <= 0 or me == nil or me ~= g.me or not now.duty.on or not now.player.visible or now.call.stage ~= nil
+    if g.left <= 0 or me == nil or me ~= g.me or not now.duty.on or not now.player.visible or now.call.stage ~= nil
         or now.custody.on or now.stop.driver ~= nil or now.call.with ~= g.ped then
         finish(false)
         return
@@ -226,7 +229,12 @@ function Street.tick(dt: number)
         finish(false)
         return
     end
-    if choice ~= nil then
+    if choice == 5 then
+        if Settings.get("voices") and Settings.get("native_replies") then
+            Events.emit("speech", { title = t("street.person"), body = t("street.goodbye"), reply = "bye" })
+        end
+        finish(false)
+    elseif choice ~= nil then
         g.choice = nil
         respond(g, choice)
     elseif not g.open and g.wait <= 0 then

@@ -298,7 +298,7 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
     end
     if e.state == "offered" then
         local call = e.definition
-        if call == nil or call.id ~= e.callout_id 
+        if call == nil or call.id ~= e.callout_id
             or (Incidents[call.id] == nil and (scenes[call.id] == nil or scenes[call.id].id ~= call.id)) then
             on_event(d, d.cancel(e.token, "scene_unavailable"))
             return

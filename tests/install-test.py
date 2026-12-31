@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import struct
+import zlib
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -68,6 +70,34 @@ class LocalUpdate(unittest.TestCase):
 
     def state(self):
         return {f.relative_to(self.root).as_posix(): f.read_bytes() for f in self.root.rglob("*") if f.is_file()}
+
+    def test_map_symbols_are_packaged_and_limited_to_owned_paths(self):
+        symbols = ["ems", "tow", "fire", "coroner", "helicopter", "roadblock", "spike_strip", "k9", "transport"]
+        symbols.extend(f"unit_{i}" for i in range(1, 7))
+        files = json.loads((ROOT / "mods.json").read_text(encoding="utf-8"))["files"]
+        hashes = set()
+        for symbol in symbols:
+            name = f"scripts/lfr/icons/{symbol}.png"
+            self.assertTrue(self.m.owned(name))
+            self.assertIn(name, files)
+            raw = (ROOT / name).read_bytes()
+            hashes.add(sha256(raw).digest())
+            self.assertEqual(raw[:8], bytes.fromhex("89504e470d0a1a0a"))
+            self.assertEqual(struct.unpack_from(">IIBB", raw, 16), (128, 128, 8, 3))
+            pos, chunks = 8, {}
+            while pos < len(raw):
+                size, kind = struct.unpack_from(">I4s", raw, pos)
+                end = pos + size + 8
+                self.assertEqual(zlib.crc32(raw[pos+4:end]), struct.unpack_from(">I", raw, end)[0])
+                chunks[kind] = raw[pos+8:end]
+                pos = end + 4
+            image = zlib.decompress(chunks[b"IDAT"])
+            self.assertEqual(len(image), 128 * 129)
+            self.assertEqual(chunks[b"tRNS"][image[1]], 0)
+            self.assertEqual(chunks[b"tRNS"][image[64*129+65]], 255)
+        self.assertEqual(len(hashes), len(symbols))
+        for bad in ("unit_7", "unit_16", "my_icon", "unit_1/extra"):
+            self.assertFalse(self.m.owned(f"scripts/lfr/icons/{bad}.png"))
 
     def test_read_only_then_update_and_restore(self):
         self.assertEqual(self.m.COMMIT, SHA)

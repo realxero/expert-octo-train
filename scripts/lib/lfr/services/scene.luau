@@ -14,7 +14,7 @@ export type Place = {id: string, distance: number, travel_time: number, width: n
     gap: boolean, crew_clear: boolean, police_eta: number}
 export type Chase = {id: string, vehicle_id: string, vehicle_type: string, speed: number, heading: number,
     time: number, danger: number, traffic: number, people_nearby: boolean, hostage: boolean,
-    child: boolean, police_near: boolean, places: {Place}}
+    child: boolean, police_near: boolean, places: {Place}, rolling: boolean?}
 export type Input = {id: string, target_id: string?, search_id: string?, unit: string?, area: string?, plate: string?,
     on_duty: boolean, alive: boolean, far: boolean, on_foot: boolean, road: boolean, water: boolean,
     serious: boolean, backup_units: number, backup_stage: string?, vehicles: {Vehicle},
@@ -99,7 +99,7 @@ function Scene.valid(s: any, max: number): boolean
     end
     local c = s.chase
     if c ~= nil then
-        if not row(c) or not Scene.id(c.vehicle_id) or not Scene.id(c.vehicle_type)
+        if not row(c) or (c.rolling ~= nil and type(c.rolling) ~= "boolean") or not Scene.id(c.vehicle_id) or not Scene.id(c.vehicle_type)
             or not Scene.number(c.speed, 0, 150) or not Scene.number(c.heading, -360, 360)
             or not Scene.number(c.time, 0, 86400) or not Scene.integer(c.danger, 0, 3)
             or not Scene.integer(c.traffic, 0, 3) or not flags(c, {"people_nearby", "hostage", "child", "police_near"})

@@ -1,6 +1,7 @@
 --!strict
 -- Our own pictures on the map. The pictures are in scripts/lfr/icons.
 local Log = require("lfr/core/log")
+local Native = require("lfr/world/native")
 local GameUI = require("game_ui")
 
 local Icons = {}
@@ -62,6 +63,16 @@ function Icons.remove(id: number?)
     if id ~= nil then
         pcall(GameUI.remove_blip, id)
     end
+end
+
+-- Move an existing marker without deleting and redrawing it every update.
+-- If the map rejected a stale id, retry with the same picture on the next update.
+function Icons.follow(id: number?, icon: string, size: number, x: number, y: number, z: number, name: string): number?
+    if id == nil then return Icons.add(icon, size, x, y, z, name) end
+    local ok, moved = Native.call("MAP::SET_BLIP_COORDS", "i32,v3->b", id, x, y, z)
+    if ok and moved ~= false then return id end
+    Icons.remove(id)
+    return nil
 end
 
 return Icons

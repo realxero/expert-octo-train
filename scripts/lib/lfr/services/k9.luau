@@ -15,7 +15,7 @@ local Walking = require("lfr/world/walking")
 local Ground = require("lfr/calls/ground")
 local Driving = require("lfr/stop/driving")
 local Checks = require("lfr/stop/checks")
-local GameUI = require("game_ui")
+local Icons = require("lfr/world/icons")
 
 local K9 = { name = "k9", start = nil :: any, tick = nil :: any, stop = nil :: any }
 local MODELS = {
@@ -86,7 +86,8 @@ local function forget(w: Work)
 end
 
 local function unmark(w: Work)
-    if w.marker ~= nil then GameUI.remove_blip(w.marker); w.marker = nil end
+    Icons.remove(w.marker)
+    w.marker = nil
 end
 
 local function close(w: Work)
@@ -105,6 +106,7 @@ end
 -- spot briefly so the late arrival cannot be adopted by another unit or abandoned.
 local function recall(w: Work, why: string?)
     if w.phase == "late" or w.phase == "return" then return end
+    unmark(w)
     if why ~= nil then tell(why) end
     if w.phase == "find" then
         set(w, "late")
@@ -260,13 +262,6 @@ local function track(w: Work, dog: string, dt: number)
     local driver = w.job.taken.driver
     local x, y, z = Native.position(dog)
     if x == nil or y == nil or z == nil then recall(w, "k9.failed") return end
-    w.mark -= dt
-    if w.mark <= 0 then
-        unmark(w)
-        w.marker = GameUI.blip({ coords = { x = x, y = y, z = z }, style = 0x85C4987B,
-            color = 0x333FC632, text = Text.t("k9.title") })
-        w.mark = 1.5
-    end
     local range = dist(driver, x, y, z)
     if range > 65 then
         recall(w, "k9.failed")
@@ -381,12 +376,20 @@ function K9.tick(dt: number)
         if dog == nil or not owned(w, dog) or Native.is_dead(dog) then
             close(w)
             tell("k9.failed")
-        elseif w.mode == "track" then
-            track(w, dog, dt)
-        elseif w.clock > 65 then
-            recall(w, "k9.failed")
         else
-            sweep(w, dog, dt)
+            w.mark -= dt
+            if w.mark <= 0 then
+                local x, y, z = Native.position(dog)
+                if x ~= nil and y ~= nil and z ~= nil then
+                    w.marker = Icons.follow(w.marker, "k9", 1, x, y, z, Text.t("k9.title"))
+                else
+                    unmark(w)
+                end
+                w.mark = 0.5
+            end
+            if w.mode == "track" then track(w, dog, dt)
+            elseif w.clock > 65 then recall(w, "k9.failed")
+            else sweep(w, dog, dt) end
         end
     end
 end

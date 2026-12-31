@@ -144,7 +144,7 @@ function Lying.report(peds: { string })
         local _, dead = Native.call("ENTITY::IS_ENTITY_DEAD", "h->b", ped)
         local _, down = Native.call("PED::IS_PED_FATALLY_INJURED", "h->b", ped)
         local _, now = Native.call("ENTITY::GET_ENTITY_HEALTH", "h->i32", ped)
-        local _, most = Native.call("ENTITY::GET_ENTITY_MAX_HEALTH", "h,b->i32", ped, false)
+        local _, most = Native.call("ENTITY::GET_ENTITY_MAX_HEALTH", "h->i32", ped)
         Log.info(string.format("services: found %s at %.0f, %.0f, dead %s, dying %s, down %s, health %s of %s", tostring(Native.model(ped)), x or 0, y or 0,
             tostring(dead), tostring(Native.is_dead(ped)), tostring(down), tostring(now), tostring(most)))
     end

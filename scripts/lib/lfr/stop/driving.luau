@@ -449,7 +449,9 @@ function Driving.pull_over(t: Taken, dt: number): string?
         Native.call("TASK::SET_DRIVE_TASK_CRUISE_SPEED", "h,f32->", t.driver,
             math.clamp(math.sqrt(6 * math.max(0, left - 1)), 1.5, PULL_MPS))
     end
-    if not on_the_way(t, p, x, y, v, dt) then
+    -- A driver delayed by traffic may already be past the approach timer.
+    -- Let a measured stop finish the brief standstill check before retrying.
+    if p.stopped == 0 and not on_the_way(t, p, x, y, v, dt) then
         return reconsider(t, "no progress to the shoulder")
     end
     return nil

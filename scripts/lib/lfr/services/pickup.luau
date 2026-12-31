@@ -9,6 +9,7 @@ local Text = require("lfr/core/text")
 local Officers = require("lfr/data/backup_officers")
 local Garage = require("lfr/duty/garage")
 local Places = require("lfr/duty/places")
+local Icons = require("lfr/world/icons")
 local Native = require("lfr/world/native")
 local Walking = require("lfr/world/walking")
 local Driving = require("lfr/stop/driving")
@@ -21,6 +22,7 @@ local Motion = require("lfr/services/motion")
 local Pickup = { name = "pickup" }
 local t, shared = Text.t, State.now
 type Job = {
+    marker: number?, mark: number,
     source: Driving.Taken, ride: Ride.Ride, stage: string, time: number, age: number, again: number,
     escort: string?, model: string?, seat: number, door: number?, pressed: boolean, ready: number,
     motion: Motion.Group, prompt: Prompt.Prompt, released: boolean, leaving: boolean,
@@ -78,6 +80,8 @@ end
 local function finish(j: Job)
     if j.released then return end
     j.released = true
+    Icons.remove(j.marker)
+    j.marker = nil
     Prompt.drop(j.prompt)
     Motion.stop(j.motion)
     shut(j)
@@ -157,7 +161,7 @@ local function begin(taken: Driving.Taken, me: string): Job?
     local second = pool[math.random(#pool)]
     local ride = Ride.patrol(choice, { pool[math.random(#pool)], second }, aim)
     local j: Job = { source = taken, ride = ride, stage = "request", time = 0, age = 0, again = 0,
-        seat = 1, pressed = false, ready = 0, motion = {}, prompt = Prompt.new(), released = false, leaving = false }
+        mark = 0, seat = 1, pressed = false, ready = 0, motion = {}, prompt = Prompt.new(), released = false, leaving = false }
     Native.call("TASK::TASK_STAND_STILL", "h,i32->", taken.driver, -1)
     Log.info(string.format("services: requested transport at %.2fs", shared.clock))
     tell("pickup.requested")
@@ -384,7 +388,24 @@ function Pickup.tick(dt: number)
         end_request(j, nil)
         return
     end
-    if not j.leaving then return end
+    if not j.leaving then
+        j.mark -= dt
+        if j.mark <= 0 then
+            j.mark = 0.5
+            local car = j.ride.taken
+            if car ~= nil and same_car(car) then
+                local x, y, z = Native.position(car.car)
+                if x ~= nil and y ~= nil and z ~= nil then
+                    j.marker = Icons.follow(j.marker, "transport", 1, x, y, z, t("pickup.title"))
+                    return
+                end
+            end
+            Icons.remove(j.marker)
+            j.marker = nil
+        end
+        return
+    end
+    if j.marker ~= nil then Icons.remove(j.marker); j.marker = nil end
     j.time += dt
     j.again -= dt
     if j.again > 0 then return end

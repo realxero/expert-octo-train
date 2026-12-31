@@ -44,7 +44,7 @@ local count = 0
 local in_way = 0
 local stop_car: string? = nil
 local fire: { id: string, at: Point, car: string?, seen: number }? = nil
-local chase: { id: string, since: number, car: string }? = nil
+local chase: { id: string, since: number, car: string, driver: string }? = nil
 
 -- The stop can be cleared as soon as its driver dies. Retain only the
 -- most recent driver for a short time, never in storage or across shifts.
@@ -107,7 +107,7 @@ function Scan.forget()
     table.clear(emergency)
     table.clear(Scan.held)
     table.clear(Scan.called)
-    fire, chase = nil, nil
+    fire, chase, in_way = nil, nil, 0
 end
 
 local function far_from(me: Point, entity: string): number
@@ -313,17 +313,19 @@ local function flight(me: string): Scene.Chase?
     local stop = State.now.stop
     local who = stop.driver
     if stop.chase == nil or who == nil or not Native.exists(who) then
-        chase = nil
+        chase, in_way = nil, 0
         return nil
     end
     local car = Native.vehicle(who)
     local c = chase
-    if c == nil then
+    if c == nil or c.driver ~= who then
         count += 1
-        c = { id = "chase-" .. count, since = State.now.clock, car = car or who }
-        chase = c
+        c = { id = "chase-" .. count, since = State.now.clock, car = car or who, driver = who }
+        chase, in_way = c, 0
     end
     assert(c ~= nil)
+    local driving = stop.chase == "vehicle" and car ~= nil and Native.exists(car) and Native.driver(car) == who
+    if driving and car ~= nil then c.car = car end
     local body = car or who
     local x, y, z = Native.position(body)
     local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", body)
@@ -347,18 +349,19 @@ local function flight(me: string): Scene.Chase?
     local model = Native.model(body)
     local ok_c, is_car = Native.call("VEHICLE::IS_THIS_MODEL_A_CAR", "u64->b", model)
     local places: { Scene.Place } = {}
-    local pace = if stop.chase == "vehicle" then speed(body) else 0
-    local site = if stop.chase == "vehicle" and pace < math.huge then Roadwork.place() else nil
+    local pace = if driving then speed(body) else 0
+    local rolling = driving and pace < math.huge
+    local site = if rolling then Roadwork.place(me, body, pace, x, y, z, fx, fy) else nil
     if site ~= nil then
-        -- one name for "the place ahead": it goes along with the one who runs until something is put there. What makes a place
-        -- unfit is measured in services/route, which gives none then. The strip only takes the tires of the one who runs, so
-        -- it is no danger to police cars.
-        places = { { id = "ahead", distance = site.lead, travel_time = 0, width = site.width, lanes = Route.lanes(site), bridge = false,
+        -- A candidate lasts one decision tick. After placement the same
+        -- crossing stays locked and its distance is recalculated each scan.
+        local distance = math.sqrt((site.x - x)^2 + (site.y - y)^2)
+        places = { { id = "ahead", distance = math.min(site.lead, distance), travel_time = 0, width = site.width, lanes = Route.lanes(site), bridge = false,
             tunnel = false, junction = false, curve = false, near_people = false, gap = true, crew_clear = true, police_eta = 600 } }
     end
     return {
         id = c.id, vehicle_id = name(c.car), vehicle_type = if ok_c and is_car == true then "car" else "other",
-        speed = if stop.chase == "vehicle" then math.clamp(pace, 0.1, 150) else 0, heading = math.atan2(-fx, fy), time = State.now.clock - c.since,
+        rolling = rolling, speed = if rolling then math.clamp(pace, 0.1, 150) else 0, heading = math.atan2(-fx, fy), time = State.now.clock - c.since,
         danger = 1, traffic = if traffic >= 12 then 3 elseif traffic >= 6 then 2 elseif traffic >= 2 then 1 else 0, people_nearby = in_way >= IN_WAY_LOOKS,
         hostage = false, child = false, police_near = false, places = places,
     }
@@ -381,7 +384,7 @@ function Scan.look(me: string, scene: string, far: boolean, ours: { [string]: bo
     local road = Roads.closest(x, y, z)
     local ok, wet = Native.call("ENTITY::IS_ENTITY_IN_WATER", "h->b", me)
     local agency = Agencies.get(shared.duty.agency)
-    local units = math.clamp(shared.backup.units, 0, 2)
+    local units = math.clamp(shared.backup.units, 0, Scene.MAX_PATROL)
     return {
         id = scene, target_id = nil, search_id = if running == nil then "around" else nil,
         unit = Assignment.unit(agency), area = nil, plate = nil,

@@ -38,7 +38,7 @@ def owned(name):
     return (name == LOADER or name in PLUGINS or name in DOCS or
             re.fullmatch(r"scripts/lib/lfr/(?:[a-z0-9_]+/)*[a-z0-9_]+\.luau", name) or
             re.fullmatch(r"mods/stream/addon/lfr_own_[a-z0-9_]+\.zcd", name) or
-            re.fullmatch(r"scripts/lfr/(?:icons/(?:car|sheriff|police)\.png|(?:sirens|voices)/README\.md)", name))
+            re.fullmatch(r"scripts/lfr/(?:icons/(?:car|sheriff|police|coroner|ems|fire|helicopter|k9|roadblock|spike_strip|tow|transport|unit_[1-6])\.png|(?:sirens|voices)/README\.md)", name))
 
 
 def payload(path):

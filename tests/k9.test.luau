@@ -36,7 +36,9 @@ Clips.play = function(h) T.equal(h, dog); sniff += 1; return true end
 Clips.plays = function() return true end
 Clips.stop = function() end
 Clips.drop = function() end
-GameUI.blip = function() mark = true; return 7 end
+local image
+GameUI.map = { sprite = function(_, opts) image = opts.image; return 4 end, style = function() return 8 end }
+GameUI.blip = function(opts) mark = opts.style == 8; return 7 end
 GameUI.remove_blip = function() mark = false end
 Walking.to = function() return true end
 Walking.to_side = function(h, c, right, ahead)
@@ -130,7 +132,7 @@ T.test("K-9: waits during the car chase and tracks on foot only until the driver
     now.stop.chase = "vehicle"; world[me].seat = car; Events.emit("stop.stage", "chase")
     send(); run(60); T.equal(made, 0); T.truthy(said["k9.waiting"])
     now.stop.chase, world[driver].seat, world[me].seat = "foot", nil, nil
-    run(12); T.truthy(said["k9.found"]); T.truthy(mark); T.equal(k.indicated, nil)
+    run(12); T.equal(image, "lfr/icons/k9.png"); T.truthy(said["k9.found"]); T.truthy(mark); T.equal(k.indicated, nil)
     now.stop.chase, world[driver].seat = "vehicle", car
     run(35); T.equal(K9.busy(), false); T.equal(mark, false); T.equal(recalls, 1)
 end)

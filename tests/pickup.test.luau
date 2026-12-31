@@ -50,6 +50,10 @@ Native.call = function(name, _, ...)
     elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then return true, true end
     return true, nil
 end
+local image
+GameUI.map = { sprite = function(_, opts) image = opts.image; return 4 end, style = function() return 8 end }
+GameUI.blip = function(opts) w.marker = opts.style; return 89 end
+GameUI.remove_blip = function() w.marker = nil end
 GameUI.prompt_on = function(h, label, _, press)
     local p = { ped = h, label = label, press = press, gone = false }
     p.exists = function() return not p.gone end
@@ -112,6 +116,8 @@ local function handover()
     beat(4)
     T.truthy(w.told["pickup.driving"] and w.told["pickup.arrived"])
     T.truthy(w.animation)
+    T.equal(image, "lfr/icons/transport.png")
+    T.equal(w.marker, 8)
     T.truthy(prompt and not prompt.gone)
     T.equal(prompt.label, Text.t("pickup.confirm"))
     T.equal(prompt.ped, escort)
@@ -123,6 +129,7 @@ local function retained()
     T.equal(c.charges, { "lfr.offense.vehicle_theft" })
     T.equal(Pickup.active(), false)
     T.equal(w.drops, 1)
+    T.equal(w.marker, nil)
     T.equal(Native.vehicle(ped), nil)
     Custody.release(c)
     T.equal(now.custody.on, false)
@@ -140,6 +147,7 @@ T.test("pickup: wait for a seated escort, rear passenger and movement, then rele
     w.progress, w[car].x = true, 18
     beat(1)
     T.truthy(w.booked and c.transferred)
+    T.equal(w.marker, nil)
     T.equal(now.custody.on, false)
     T.truthy(not w.uncuffed)
     T.equal(Pickup.active(), false)

@@ -50,6 +50,7 @@ local STAGE: { [string]: string } = {
     leaving = "services.stage.leaving",
 }
 local MARKER: { [string]: string } = {
+    roadblock = "services.roadblock", spike_strip = "services.spike_strip",
     tow = "services.tow", ems = "services.ems", fire = "services.fire", coroner = "services.coroner", helicopter = "services.helicopter",
 }
 
@@ -318,6 +319,12 @@ local function act(a: Services.Action)
     elseif a.kind == "result" or a.kind == "state" then
         if a.result == "queued_capacity" then
             Events.emit("notice", { topic = "services", id = "services.queued", slow = true })
+        elseif a.result == "searching_road" then
+            Events.emit("notice", { topic = "services", id = "services.scouting", slow = true })
+        elseif a.result == "road_timeout" then
+            Events.emit("notice", { topic = "services", id = "services.no.place", slow = true })
+        elseif a.result == "road_ready" then
+            Events.emit("notice", { topic = "services", id = "services.in_place", slow = true })
         elseif a.result == "work_failed" then
             Events.emit("notice", { topic = "services", id = "services.incomplete", slow = true })
         end
@@ -436,7 +443,7 @@ local send: (service: string, choice: Choice?) -> boolean
 
 -- True when somebody is on the way, or waits until they can come, or it is still looked for whom.
 function Host.request(service: any): boolean
-    if off or type(service) ~= "string" or (MARKER[service] == nil and service ~= "roadblock" and service ~= "spike_strip") then
+    if off or type(service) ~= "string" or MARKER[service] == nil then
         return false
     elseif not State.now.duty.on then
         tell("car.off_duty")
@@ -540,6 +547,8 @@ function Host.stage(service: string): string?
     if table.find(waiting_for, service) ~= nil then return "services.searching" end
     for _, v in engine.list() do
         if v.service == service then
+            if not v.queued and (service == "roadblock" or service == "spike_strip")
+                and (v.stage == "requested" or v.stage == "en_route") then return "services.stage.scouting" end
             return if v.queued then "services.stage.waiting" else STAGE[v.stage]
         end
     end
@@ -630,8 +639,11 @@ local function put_markers(dt: number)
             car = Air.car(s.air)
         end
         local x, y, z = nil :: number?, nil :: number?, nil :: number?
+        local road = s.road
         if car ~= nil then
             x, y, z = Native.position(car)
+        elseif road ~= nil and road.step == "ready" and road.site ~= nil then
+            x, y, z = road.site.x, road.site.y, road.site.z
         end
         local me = State.now.player.ped
         if me ~= nil and car ~= nil and x ~= nil and y ~= nil and z ~= nil and in_view[s.service] == false then
@@ -646,10 +658,8 @@ local function put_markers(dt: number)
         end
         if x == nil or y == nil or z == nil then
             unmark(s)
-        elseif s.marker == nil then
-            s.marker = Icons.add("car", ICON_SIZE, x, y, z, t(MARKER[s.service]))
         else
-            Native.call("MAP::SET_BLIP_COORDS", "i32,v3->b", s.marker, x, y, z)
+            s.marker = Icons.follow(s.marker, s.service, ICON_SIZE, x, y, z, t(MARKER[s.service]))
         end
     end
 end
@@ -691,11 +701,6 @@ function Host.tick(dt: number)
     end
     local me = State.now.player.ped
     if State.now.duty.on then Scan.remember(State.now.stop.driver) else Scan.reset_driver() end
-    if State.now.stop.chase == "vehicle" and me ~= nil and State.now.duty.on then
-        Roadwork.seek(me, dt)
-    else
-        Roadwork.forget()
-    end
     Roadwork.clean(me, dt)
     if #choices > 0 and (State.now.clock >= until_time or not State.now.duty.on or me == nil or not Native.exists(me) or Native.is_dead(me)) then
         forget_choices()

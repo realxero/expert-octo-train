@@ -155,6 +155,7 @@ Native.call = function(name, _, ...)
         buffer.writef32(a[5], 0, a[1] + 3); buffer.writef32(a[5], 4, a[2]); buffer.writef32(a[5], 8, a[3])
         return true, true
     elseif name == "PATH::GET_VEHICLE_NODE_PROPERTIES" then
+        if world.crossing then buffer.writeu32(a[5], 0, 0x80); return true, true end
         if world.freeway == nil then return true, false end
         buffer.writeu32(a[5], 0, if math.abs(a[1] - world.freeway) < 10 then 0x40 else 0)
         return true, true
@@ -173,12 +174,15 @@ Native.call = function(name, _, ...)
         end
         return true, 2
     elseif name == "ENTITY::IS_ENTITY_A_PED" then return true, o ~= nil and o.kind == 2
-    elseif name == "PATH::IS_POINT_ON_ROAD" then return true, math.abs(a[1]) <= 7
+    elseif name == "PATH::IS_POINT_ON_ROAD" then return true, math.abs(a[1]) <= (world.road_half or 7)
     elseif name == "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then
+        if world.streams and a[2] > things[world.streams].y + 66 then return true, false end
         buffer.writef32(a[4], 0, if world.bridge and math.abs(a[1]) > 10 then -20 else 4)
         return true, true
     elseif name == "CAMERA::IS_SPHERE_VISIBLE" then return true, world.visible == true
-    elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, false
+    elseif name == "MISC::IS_POSITION_OCCUPIED" then
+        if world.unknown_traffic then return false end
+        return true, world.traffic == true
     elseif name == "ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY" then return true, true
     elseif name == "ENTITY::SET_ENTITY_HEADING" then o.h = a[2]
     elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then
@@ -246,7 +250,8 @@ Native.call = function(name, _, ...)
     end
     return true, nil
 end
-GameUI.map = { sprite = function() return 1 end, style = function() return 1 end }
+local loaded_icons = {}
+GameUI.map = { sprite = function(_, opts) loaded_icons[opts.image] = true; return 1 end, style = function() return 1 end }
 GameUI.blip = function() table.insert(blips, true) return #blips end
 GameUI.remove_blip = function(id) blips[id] = false return true end
 Events.on("notice", function(e) table.insert(told, e.id) end)
@@ -757,6 +762,8 @@ T.test("services: the strip bursts the tires of the one who runs, once, and is c
     local _, strip = of(STRIP)
     T.equal(strip.hidden, false)
     T.truthy(strip.y - things[car].y > 100)
+    run(0.55)
+    T.truthy(loaded_icons["lfr/icons/spike_strip.png"])
     run_until(function() return things[car].flat ~= nil end, 20)
     T.equal(things[car].flat, 2)
     T.equal(things[MINE].flat, nil)
@@ -776,6 +783,8 @@ T.test("services: the roadblock leaves a gap, and none is put on a bridge or wit
     for _, o in things do before += if o.kind == 1 then 1 else 0 end
     T.equal(before, 2)
     run_until(stage("roadblock", "services.stage.ready"), 40)
+    run(0.55)
+    T.truthy(loaded_icons["lfr/icons/roadblock.png"])
     local across = {}
     for h, o in things do if o.kind == 1 and h ~= MINE and h ~= car then table.insert(across, o.x); T.equal(o.hidden, false) end end
     T.equal(#across, 2)
@@ -788,7 +797,86 @@ T.test("services: the roadblock leaves a gap, and none is put on a bridge or wit
     runs()
     run(1)
     ask("roadblock")
-    T.truthy(was("services.no.place"))
+    run(4)
+    T.truthy(was("services.scouting"))
+    T.equal(was("services.in_place"), false)
+    T.equal(Host.stage("roadblock"), "services.stage.scouting")
+    Events.emit("services.dismiss")
+    run_until(over, 5)
+    clean()
+end)
+
+T.test("a strip requested at a crossing waits through traffic then deploys on a loaded street", function()
+    fresh()
+    local car = runs()
+    world.streams, world.crossing, world.road_half = car, true, 3
+    ask("spike_strip") -- no previous chase tick and no pre-selected site
+    run(2)
+    T.equal(Host.stage("spike_strip"), "services.stage.scouting")
+    world.crossing, world.traffic = false, true
+    run(3)
+    T.equal(was("services.in_place"), false)
+    world.traffic, world.unknown_traffic = false, true
+    run(3)
+    T.equal(was("services.in_place"), false)
+    world.unknown_traffic = false
+    run_until(stage("spike_strip", "services.stage.ready"), 10)
+    T.truthy(was("services.in_place"))
+    T.equal(count(STRIP), 3)
+    for _, o in things do
+        if o.model == STRIP then
+            T.truthy(math.abs(o.x) + 1.5 <= world.road_half)
+            T.truthy(o.y > things[car].y + 20 and o.y < things[car].y + 66)
+        end
+    end
+    run_until(function() return table.find(blips, true) ~= nil end, 1)
+    world.crossing = true -- the next search point must not invalidate already placed gear
+    run_until(function() return things[car].flat ~= nil end, 10)
+    run_until(over, 15)
+    run(2)
+    T.equal(count(STRIP), 0)
+    clean()
+end)
+
+T.test("a six metre street gets one marked car at a shallow angle and a full lane left open", function()
+    fresh()
+    local car = runs()
+    world.streams, world.road_half = car, 3
+    ask("roadblock")
+    run_until(stage("roadblock", "services.stage.ready"), 20)
+    local stood = 0
+    for h, o in things do
+        if o.kind == 1 and h ~= MINE and h ~= car then
+            local half = math.abs(math.cos(o.h)) + 2.3 * math.abs(math.sin(o.h))
+            T.truthy(o.hidden == false and math.abs(o.x) + half <= 3.001)
+            T.truthy(3 + math.abs(o.x) - half >= 3.2)
+            stood += 1
+        end
+    end
+    T.equal(stood, 1)
+    run_until(function() return table.find(blips, true) ~= nil end, 1)
+    now.stop.chase = "foot"
+    run_until(over, 5)
+    run(2)
+    clean()
+end)
+
+T.test("a strip cannot hit a new driver vehicle when they switch between scene scans", function()
+    fresh()
+    local car, driver = runs()
+    ask("spike_strip")
+    run_until(stage("spike_strip", "services.stage.ready"), 10)
+    local _, strip = of(STRIP)
+    things[car].y = strip.y - 3
+    run(0.05)
+    local next_car = add(1, 0, strip.y + 1, { speed = 15 })
+    things[driver].car = next_car
+    run(0.15)
+    T.equal(things[next_car].flat, nil)
+    T.equal(things[car].flat, nil)
+    run_until(over, 5)
+    run(2)
+    clean()
 end)
 
 T.test("service motion: two separated firefighters each return their own nozzle", function()

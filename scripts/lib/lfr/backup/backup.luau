@@ -295,10 +295,8 @@ local function put_markers(dt: number)
         end
         if x == nil or y == nil or z == nil then
             unmark(s)
-        elseif s.marker == nil then
-            s.marker = Icons.add("car", ICON_SIZE, x, y, z, t("backup.marker", { agency = s.unit.agency.short, slot = s.unit.place + 1 }))
         else
-            Native.call("MAP::SET_BLIP_COORDS", "i32,v3->b", s.marker, x, y, z)
+            s.marker = Icons.follow(s.marker, "unit_" .. tostring(s.unit.place + 1), ICON_SIZE, x, y, z, t("backup.marker", { agency = s.unit.agency.short, slot = s.unit.place + 1 }))
         end
     end
 end

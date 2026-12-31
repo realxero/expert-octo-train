@@ -65,23 +65,31 @@ T.test("radio: buttons send a single order to the unit displayed in that slot", 
     local first = { token = 12, agency = "VCPD", stage = "on_scene", ready = true, held = false }
     local second = { token = 16, agency = "MCSO", stage = "en_route", ready = false, held = false }
     local old = Backup.view
-    Backup.view = function(i) return if i == 1 then first else second end
+    Backup.view = function(i) return if i == 1 then first elseif i == 2 then second else nil end
+    local before = now.backup.units
+    now.backup.units = 2
     local values = Rows.values(pages.radio_page, facts)
-    T.truthy(values["unit.1.hold.enabled"])
-    T.equal(values["unit.1.regroup.enabled"], false)
-    T.equal(values["unit.2.hold.enabled"], false)
-    T.truthy(values["unit.2.dismiss.enabled"])
+    T.truthy(values["unit.hold.enabled"])
+    T.equal(values["unit.regroup.enabled"], false)
+    Rows.act("unit.hold")
+    Rows.act("unit.hold")
+    T.equal(orders, { { token = 12, order = "hold" } })
+    Rows.values(pages.radio_page, facts)
     first.token = 20
-    Rows.act("unit.1.hold")
-    Rows.act("unit.1.hold")
-    Rows.act("unit.2.hold")
-    Rows.act("unit.2.dismiss")
+    Rows.act("unit.hold") -- changed since display, ignore the old order
+    Rows.act("backup_slot", 2)
+    values = Rows.values(pages.radio_page, facts)
+    T.equal(values["unit.hold.enabled"], false)
+    T.truthy(values["unit.dismiss.enabled"])
+    Rows.act("unit.hold")
+    Rows.act("unit.dismiss")
     T.equal(orders, { { token = 12, order = "hold" }, { token = 16, order = "dismiss" } })
     first.held = true
-    T.truthy(Rows.values(pages.radio_page, facts)["unit.1.regroup.enabled"])
-    Rows.act("unit.1.regroup")
+    Rows.act("backup_slot", 1)
+    T.truthy(Rows.values(pages.radio_page, facts)["unit.regroup.enabled"])
+    Rows.act("unit.regroup")
     T.equal(orders[3], { token = 20, order = "regroup" })
-    Backup.view = old
+    now.backup.units, Backup.view = before, old
 end)
 
 T.test("contacts: the menu offers a conversation only on foot during free patrol", function()

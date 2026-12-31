@@ -12,13 +12,19 @@ local Roadside = require("lfr/stop/roadside")
 local Driving = {}
 
 local OBEY_TRAFFIC = 786603 -- the driving style
-local MISS_M = 1.15 -- lateral error allowed at the curb
+-- VISE v1.2.2, ped-flags-anims-tasks-1.0.2.1.md, driving flags. The
+-- game's ordinary traffic mask stops for cars, pedestrians and lights,
+-- allows changing lanes, and leaves shortcuts off.
+local TRAFFIC = 0x00104083
+local MISS_M = 1.0 -- maximum lateral error at the curb
+local PROBE_S, SETTLE_S = 0.25, 0.35
+local RETRIES = 7
 local NEAREST_M, FURTHEST_M = 12, 45 -- so far ahead a place is looked for, at least
 local ARRIVED_M = 4.0
 local PULL_MPS, ON_MPS = 8.0, 12.0
 local DRIVE_S = 8
 local LOOK_S = 0.5
-local ROLLS_ON_S, RED_S = 30, 60 -- so long it may drive on to find a place, and wait at a red light on the way
+local ROLLS_ON_S, RED_S = 40, 60 -- so long it may drive on to find a place, and wait at a red light on the way
 local LATE_S, NEAR_M = 25, 6 -- who is not there in time gets so long while they come closer, or stand in traffic further off than this
 local STRAIGHT = 0.995 -- cosine, from one look to the next
 local STILL_MPS = 1.0
@@ -29,10 +35,14 @@ local WATCH_S = 4 -- so long the log looks at the steering after that
 local ROLL_S, ROLL_TRIES, ROLLING_MPS = 2.5, 4, 2.0
 
 -- x, y: where it was when it got the order. spot: where it is to stand.
-type Pull = { x: number, y: number, fx: number, fy: number, spot: Roadside.Spot, limit: number, far: number, since: number, probe: number }
+type Pull = {
+    x: number, y: number, fx: number, fy: number, spot: Roadside.Spot,
+    limit: number, far: number, since: number, probe: number,
+    tolerance: number, stopped: number, missing: number,
+}
 -- It drives on until there is a place. rolls, red: for how long already.
 -- fx, fy: where it pointed at the last look. why: what was in the way then.
-type Seek = { look: number, rolls: number, red: number, fx: number, fy: number, why: string }
+type Seek = { look: number, rolls: number, red: number, fx: number, fy: number, why: string, report: number }
 
 -- How far the driver steered since they were told to wait, for the log.
 type Wheel = { time: number, low: number, high: number }
@@ -215,13 +225,23 @@ end
 -- Sends the driver to that point.
 function Driving.go(t: Taken, x: number, y: number, z: number, mps: number): boolean
     wake(t)
+    local p = t.pull
+    if t.who == "stop" and p ~= nil then
+        -- The old 2.5 m stopping radius let the task finish in the lane.
+        -- Start the diagonal early enough to reach the bay at a shallow angle.
+        local shift = Driving.right_of(x, y, p.x, p.y, p.fx, p.fy)
+        local straight = math.clamp(shift / 0.28, 14, math.max(14, p.far + 2))
+        return (Native.call("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->", t.driver, t.car, x, y, z,
+            mps, 0, 0, TRAFFIC, 1.0, straight))
+    end
     return (Native.call("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->", t.driver, t.car, x, y, z,
         mps, 1, 0, OBEY_TRAFFIC, 2.5, 12.0))
 end
 
 local function wander(t: Taken, mps: number): boolean
     wake(t)
-    return (Native.call("TASK::TASK_VEHICLE_DRIVE_WANDER", "h,h,f32,u32,b->", t.driver, t.car, mps, OBEY_TRAFFIC, false))
+    local style = if t.seek ~= nil and t.who == "stop" then TRAFFIC else OBEY_TRAFFIC
+    return (Native.call("TASK::TASK_VEHICLE_DRIVE_WANDER", "h,h,f32,u32,b->", t.driver, t.car, mps, style, false))
 end
 
 -- Looks for a place at the side of the road and sends the driver there. False when there is none yet, and why.
@@ -241,11 +261,14 @@ local function steer(t: Taken, nearest: number): (boolean, string)
         return false, why
     end
     local far = math.sqrt((spot.x - x) ^ 2 + (spot.y - y) ^ 2)
-    t.pull = { x = x, y = y, fx = fx, fy = fy, spot = spot, limit = math.max(DRIVE_S, far / PULL_MPS * 1.5 + 3), far = far, since = 0, probe = 0.35 }
+    local right = Driving.right_of(spot.x, spot.y, x, y, fx, fy)
+    local tolerance = math.clamp(right * 0.4, 0.4, MISS_M)
+    t.pull = { x = x, y = y, fx = fx, fy = fy, spot = spot, limit = math.max(DRIVE_S, far / PULL_MPS * 1.5 + 3),
+        far = far, since = 0, probe = PROBE_S, stopped = 0, missing = 0, tolerance = tolerance }
     t.seek, t.timer, t.braked = nil, 0, false
     t.steered = Driving.go(t, spot.x, spot.y, spot.z, PULL_MPS)
-    Log.info(string.format("stop: a place %.0f m ahead and %.1f m to the right on the shoulder: %s", far,
-        Driving.right_of(spot.x, spot.y, x, y, fx, fy), tostring(t.steered)))
+    Log.info(string.format("stop: bay %s, %.1f m ahead, %.1f m right, attempt %d at %.1f s, task %s",
+        why, spot.ahead, right, t.retries + 1, t.total, tostring(t.steered)))
     return true, ""
 end
 
@@ -255,7 +278,7 @@ end
 
 -- Nowhere to stand here: it drives on slowly, and stops where it can.
 local function seek(t: Taken, why: string)
-    t.pull, t.seek = nil, { look = LOOK_S, rolls = 0, red = 0, fx = 0, fy = 0, why = why }
+    t.pull, t.seek = nil, { look = LOOK_S, rolls = 0, red = 0, fx = 0, fy = 0, why = why, report = 2 }
     t.steered = wander(t, PULL_MPS)
     Log.info(string.format("stop: no place here (%s), it drives on first: %s", why, tostring(t.steered)))
 end
@@ -317,14 +340,15 @@ local function seeking(t: Taken, k: Seek, dt: number): boolean
         k.rolls += dt
     end
     k.look -= dt
+    k.report -= dt
     if k.look <= 0 then
         k.look = LOOK_S
         local there, why = steer(t, nearest_for(t))
         if there then
             return false
-        elseif why ~= k.why then
-            k.why = why
-            Log.info("stop: still no place: " .. why)
+        elseif k.report <= 0 and why ~= k.why then
+            k.why, k.report = why, 2
+            Log.info(string.format("stop: still seeking after %.1f s, %s", t.total, why))
         end
     end
     return k.red >= RED_S or k.rolls >= ROLLS_ON_S
@@ -350,8 +374,8 @@ end
 -- Replace an unsafe target with ordinary low-speed traffic AI before looking again.
 local function reconsider(t: Taken, why: string): string?
     t.retries += 1
-    if t.retries > 3 then
-        Log.info("stop: no safe approach after three retries, releasing the car")
+    if t.retries > RETRIES then
+        Log.info(string.format("stop: releasing after %d retries in %.1f s, %s", RETRIES, t.total, why))
         return "failed"
     end
     clear_halt(t)
@@ -367,31 +391,46 @@ function Driving.pull_over(t: Taken, dt: number): string?
     local k, p = t.seek, t.pull
     if k ~= nil then
         if seeking(t, k, dt) then
-            Log.info("stop: no shoulder in time, releasing the car in traffic")
+            Log.info(string.format("stop: no shoulder in %.1f s, last reason %s", t.total, k.why))
             return "failed"
         end
         return nil
     end
     local x, y, z = Native.position(t.car)
     if p == nil or x == nil or y == nil or z == nil then return "failed" end
-    local v = Driving.speed(t.car)
+    local v = Driving.measured(t.car)
+    if v == nil then
+        p.missing += dt
+        p.stopped = 0
+        if p.missing >= 1 then return reconsider(t, "speed unknown") end
+        return nil
+    end
+    p.missing = 0
     local s = p.spot
     local left = (s.x - x) * s.fx + (s.y - y) * s.fy
     local sideways = math.abs(Driving.right_of(s.x, s.y, x, y, s.fx, s.fy))
-    local still = v < STILL_MPS and t.timer > 2.5 and math.abs(left) <= ARRIVED_M
+    local near = math.abs(left) <= ARRIVED_M
+    p.stopped = if near and v < 0.5 then p.stopped + dt else 0
     p.probe -= dt
-    if p.probe <= 0 or still then
-        p.probe = 0.35
+    local coasting = not t.braked and left <= 0.55 and left >= -1 and sideways <= math.min(0.55, p.tolerance)
+        and v > STILL_MPS and v <= 4.5 and math.abs(z - s.z) <= 2
+    if p.probe <= 0 or p.stopped >= SETTLE_S or coasting then
+        p.probe = PROBE_S
         local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", t.car)
-        if not ok or type(fx) ~= "number" or type(fy) ~= "number" or fx * s.fx + fy * s.fy < 0.86
-            or left < -ARRIVED_M or (sideways > MISS_M and sideways > left * 0.48) then
+        if not ok or type(fx) ~= "number" or type(fy) ~= "number" then
+            return reconsider(t, "heading unknown")
+        end
+        local alignment = fx * s.fx + fy * s.fy
+        if not (alignment >= 0.88) or left < -ARRIVED_M or (sideways > p.tolerance and sideways > left * 0.45) then
             return reconsider(t, string.format("missed approach, %.1f ahead and %.1f across", left, sideways))
         end
-        if not Roadside.clear(t.car, x, y, z, s) then
-            return reconsider(t, "someone or something is in the way")
+        local blocked = Roadside.recheck(t.car, x, y, z, s)
+        if blocked ~= nil then return reconsider(t, blocked) end
+        if near and (in_crossing(t) or Roadside.at_red(t.car)) then
+            return reconsider(t, "at a junction")
         end
-        if still then
-            if sideways > MISS_M or in_crossing(t) or Roadside.at_red(t.car) or fx * s.fx + fy * s.fy < 0.94 then
+        if p.stopped >= SETTLE_S then
+            if sideways > p.tolerance or alignment < 0.96 or math.abs(z - s.z) > 2 then
                 return reconsider(t, "not parallel at the shoulder")
             end
             Log.info(string.format("stop: parked after %.1f s, %.1f m off, %d retries", t.total, sideways, t.retries))
@@ -399,8 +438,16 @@ function Driving.pull_over(t: Taken, dt: number): string?
             t.seek, t.timer = nil, 0
             return "parked"
         end
+        -- Usually the task slows itself. If the car is rolling past the
+        -- goal already parallel to the curb, help it stop there. Confirm
+        -- the measured stop on subsequent ticks before locking the car.
+        if coasting and alignment >= 0.98 then
+            t.braked = true
+            halt(t, math.clamp(v * 0.5, 1, 2))
+            Log.info(string.format("stop: shoulder coast %.1f m/s, brake %s", v, tostring(t.halted == true)))
+        end
         Native.call("TASK::SET_DRIVE_TASK_CRUISE_SPEED", "h,f32->", t.driver,
-            math.clamp(math.sqrt(6 * math.max(0, left - 1)), 2.0, PULL_MPS))
+            math.clamp(math.sqrt(6 * math.max(0, left - 1)), 1.5, PULL_MPS))
     end
     if not on_the_way(t, p, x, y, v, dt) then
         return reconsider(t, "no progress to the shoulder")

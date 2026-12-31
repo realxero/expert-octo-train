@@ -21,10 +21,17 @@ Native.exists = function() return true end
 Native.is_dead = function() return false end
 Native.model = function(h) return if h == CAR then "0xE" else "0xD" end
 Native.driver = function() return DRIVER end
-local others = {}
+local others, people = {}, {}
+Nearby.people = function()
+    local l = { DRIVER }
+    for h in people do table.insert(l, h) end
+    return l
+end
+Native.vehicle = function(h) return if h == DRIVER then CAR else nil end
 Nearby.vehicles = function() local l = { CAR } for h in others do table.insert(l, h) end return l end
 Native.position = function(h)
     if others[h] then return others[h][1], others[h][2], 0 end
+    if people[h] then return people[h][1], people[h][2], 0 end
     return car.x, car.y, 0
 end
 Native.let_go = function() end
@@ -43,23 +50,42 @@ Native.call = function(name, _, ...)
         if street.heading == nil then return true, false end
         buffer.writef32(a[4], 0, street.middle or a[1]); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[5], 0, street.heading(a[1], a[2]))
         return true, true
+    elseif name == "PATH::_GET_POSITION_BY_SIDE_OF_ROAD_USING_HEADING" then
+        if not street.directed then return true, false end
+        local x, y, degrees = street.directed(a[1], a[2], a[4])
+        buffer.writef32(a[5], 0, x); buffer.writef32(a[5], 4, y); buffer.writef32(a[6], 0, degrees)
+        return true, true
+    elseif name == "MISC::GET_MODEL_DIMENSIONS" then
+        if street.truck then
+            buffer.writef32(a[2], 0, -1.35); buffer.writef32(a[3], 0, 1.35)
+            buffer.writef32(a[2], 4, -4.4); buffer.writef32(a[3], 4, 4.4)
+        end
+    elseif name == "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then
+        if not street.ground then return true, false end
+        buffer.writef32(a[4], 0, street.ground(a[1], a[2]))
+        return true, true
     elseif name == "PATH::GET_POSITION_BY_SIDE_OF_ROAD" then
         if street.side == nil then return true, false end
         buffer.writef32(a[5], 0, street.side); buffer.writef32(a[5], 4, a[2])
         return true, true
     elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, street.block and street.block(a[1], a[2]) or false
     elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD" then return true, street.wall == nil or a[2] < street.wall
-    elseif name == "PATH::IS_POINT_ON_ROAD" then return true, not street.sidewalk
-    elseif name == GO then car.goal, car.halt = { x = a[3], y = a[4] }, nil
+    elseif name == "PATH::IS_POINT_ON_ROAD" then
+        if street.road then return true, street.road(a[1], a[2]) end
+        return true, not street.sidewalk
+    elseif name == GO then
+        car.goal, car.halt = { x = a[3], y = a[4] }, nil
+        car.flags, car.radius, car.straight = a[9], a[10], a[11]
     elseif name == WANDER then car.goal, car.top = nil, a[3]
     elseif name == HALT then car.halt = true
+    elseif name == "VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT" then car.halt = nil
     elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then car.brake = a[2]
     elseif name == "VEHICLE::SET_VEHICLE_ENGINE_ON" then car.engine = a[2] end
     return true, nil
 end
 
 local function world(v, s)
-    table.clear(calls); table.clear(refuse); table.clear(others)
+    table.clear(calls); table.clear(refuse); table.clear(others); table.clear(people)
     street = s
     car = { x = 0, y = 15, fx = 0, fy = 1, v = v, top = v, engine = true }
 end
@@ -224,4 +250,154 @@ T.test("a driver who cranks right loses the target before reaching the wall", fu
     local t = Driving.take(CAR, DRIVER)
     car.fx, car.fy = 0.8, 0.6
     run(t, 0.5); T.equal(count(WANDER), 1); T.equal(car.brake, false)
+end)
+
+local function level() return 0 end
+local function kerb(x) return x >= -6 and x < 4.5 end
+
+T.test("the road gives the other curb, but the heading-aware query returns this one", function()
+    world(6, { side = -5, directed = function(x, y, radians)
+        T.near(radians, 0, 0.001)
+        return x + 3, y, 0
+    end })
+    local t = Driving.take(CAR, DRIVER)
+    T.equal(run(t, 9), "parked")
+    T.near(car.x, 3, 0.4)
+    world(5, { side = -4, directed = function(x, y, radians)
+        T.near(radians, -math.pi / 2, 0.001)
+        return x, y - 3.75, 270
+    end })
+    car.fx, car.fy = 1, 0
+    T.equal(run(Driving.take(CAR, DRIVER), 9), "parked")
+    T.near(car.y, 15 - 3.75, 0.4)
+end)
+
+T.test("missing, wrong-side and sidewalk answers recover at the measured right road edge", function()
+    for _, side in { false, -4, 6.5 } do
+        world(6, { side = side or nil, ground = level, road = kerb, heading = level, middle = -2 })
+        if not side then refuse["PATH::_GET_POSITION_BY_SIDE_OF_ROAD_USING_HEADING"] = true end
+        local t = Driving.take(CAR, DRIVER)
+        T.truthy(car.goal)
+        T.near(car.goal.x, 3.3, 0.25)
+        T.equal(run(t, 10), "parked")
+        T.near(car.x, 3.3, 0.5)
+        T.wait(0)
+    end
+end)
+
+T.test("a curb answer at the pavement boundary leaves room for the whole car", function()
+    world(6, { side = 4.5, road = kerb, ground = level })
+    local t = Driving.take(CAR, DRIVER)
+    T.truthy(car.goal.x <= 3.5)
+    T.equal(run(t, 10), "parked")
+    T.truthy(car.x > 2.8)
+end)
+
+T.test("a missing edge, a drop, a driveway and a wall are not substitute shoulders", function()
+    for _, candidate in {
+        { road = kerb },
+        { road = function() return true end, ground = level },
+        { road = kerb, ground = function(x) return if x >= 2.7 then 1 else 0 end },
+        { road = function(x, y) return x < (if math.abs((y - 15) % 8 - 4) < 3 then 2 else 5) end, ground = level },
+        { road = kerb, ground = level, wall = 3.8 },
+    } do
+        world(5, candidate)
+        Driving.take(CAR, DRIVER)
+        T.equal(count(GO), 0)
+        T.wait(0)
+    end
+end)
+
+T.test("a car already at the verified curb can continue straight and stop, never in the middle", function()
+    world(4, { road = kerb, ground = level, heading = level, middle = -1 })
+    car.x = 3.1
+    T.equal(run(Driving.take(CAR, DRIVER), 12), "parked")
+    T.near(car.x, 3.3, 0.4)
+    world(5, { side = 1.7 })
+    local t = Driving.take(CAR, DRIVER)
+    car.x, car.y, car.v = 0.6, car.goal.y, 0
+    T.equal(Driving.pull_over(t, 3), nil)
+    T.equal(car.brake, false)
+end)
+
+T.test("traffic mode can change lanes and a wide crossing does not wait for the last few metres", function()
+    world(9, { side = 9 })
+    Driving.take(CAR, DRIVER)
+    T.truthy(car.goal and car.goal.y - car.y >= 30)
+    T.equal(bit32.band(car.flags, 0x100083), 0x100083)
+    T.equal(bit32.band(car.flags, 0x80000), 0)
+    T.truthy(car.radius <= 1.15 and car.straight >= 30)
+end)
+
+T.test("a pedestrian just outside the car or in the approach matters even when occupancy misses them", function()
+    world(5, { side = 3 })
+    people[T.handle(7)] = { 1.2, 22 }
+    local t = Driving.take(CAR, DRIVER)
+    T.equal(count(GO), 0)
+    table.clear(people)
+    T.equal(run(t, 1), nil)
+    T.equal(count(GO), 1)
+    people[T.handle(7)] = { car.goal.x, car.goal.y }
+    T.equal(run(t, 0.5), nil)
+    T.equal(count(WANDER), 2)
+    table.clear(people)
+    T.equal(run(t, 12), "parked")
+end)
+
+T.test("a new approach rechecks the free path without trying to see through its own bonnet", function()
+    world(5, { side = 3.5, block = function(x, y) return (x - car.x)^2 + (y - car.y)^2 < 2.8^2 end })
+    local t = Driving.take(CAR, DRIVER)
+    T.equal(run(t, 10), "parked")
+    T.equal(count(GO), 1)
+end)
+
+T.test("several moving obstructions do not spend the entire stop in a few seconds", function()
+    world(5, { side = 3 })
+    local t = Driving.take(CAR, DRIVER)
+    for _ = 1, 4 do
+        T.truthy(t.pull)
+        street.block = function() return true end
+        T.equal(Driving.pull_over(t, 0.5), nil)
+        street.block = nil
+        T.equal(Driving.pull_over(t, 0.6), nil)
+        car.y += 3
+        T.wait(0)
+    end
+    T.equal(run(t, 12), "parked")
+end)
+
+T.test("a driver coasting past a clear bay is braked there, read back and released cleanly", function()
+    world(5, { side = 3.5 })
+    local t = Driving.take(CAR, DRIVER)
+    car.x, car.y, car.v = car.goal.x, car.goal.y, 2.2
+    T.equal(Driving.pull_over(t, 0.4), nil)
+    T.equal(count(HALT), 1)
+    T.equal(car.brake, nil)
+    T.equal(run(t, 6), "parked")
+    Driving.release(t, true)
+    T.equal(car.halt, nil)
+    T.equal(car.brake, false)
+end)
+
+T.test("a missing speed reading can never turn a moving car into a parked one", function()
+    world(5, { side = 3.5 })
+    local t = Driving.take(CAR, DRIVER)
+    car.x, car.y, car.v = car.goal.x, car.goal.y, 5
+    refuse["ENTITY::GET_ENTITY_SPEED"] = true
+    T.truthy(Driving.pull_over(t, 3) ~= "parked")
+    T.truthy(not car.brake)
+    T.equal(count(HALT), 0)
+end)
+
+T.test("a wide truck needs room for its mirrors and both ends of the body", function()
+    world(5, { truck = true, side = 4.4, road = kerb, ground = level })
+    local t = Driving.take(CAR, DRIVER)
+    T.truthy(car.goal.x <= 3)
+    T.equal(run(t, 10), "parked")
+    world(5, { truck = true, side = 3.1, wall = 4.4 })
+    Driving.take(CAR, DRIVER)
+    T.equal(count(GO), 0)
+    world(5, { truck = true, side = 3, block = function(x, y) return x > 2.9 and y > 34 and y < 36 end })
+    Driving.take(CAR, DRIVER)
+    T.truthy(car.goal.y > 39)
 end)

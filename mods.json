@@ -165,6 +165,7 @@
     "scripts/lib/lfr/stop/walk_in.luau",
     "scripts/lib/lfr/stop/window.luau",
     "scripts/lib/lfr/stop/yield.luau",
+    "scripts/lib/lfr/test/stage.luau",
     "scripts/lib/lfr/text/en.luau",
     "scripts/lib/lfr/ui/f4_menu.luau",
     "scripts/lib/lfr/ui/kit/hud.luau",

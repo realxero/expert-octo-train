@@ -241,6 +241,13 @@ T.test("odds: raised, somebody runs who would not have, and only that draw chang
     Chase.odds = 1
 end)
 
+T.test("test page: the next driver runs from the lights, the one after that does as you say", function()
+    Chase.sure = true
+    world(); Chase.random = function() return 0.5 end
+    key(); run(20); T.equal(State.now.stop.chase, "vehicle"); T.equal(Chase.sure, false); key(); key(); run(1)
+    world(); key(); run(20); T.equal(State.now.stop.chase, nil); key(); key(); run(1)
+end)
+
 T.test("lights: they drive off, slow down in the end, and it ends in the arrest with fleeing as a charge", function()
     plan("flee", 1); world(); key(); run(6)
     T.truthy(has("chase.car")); T.equal(stages[#stages], "chase"); T.equal(State.now.stop.chase, "vehicle")

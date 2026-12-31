@@ -16,7 +16,9 @@ local Garage = require("lfr/duty/garage")
 local Career = require("lfr/career/office")
 local CareerData = require("lfr/career/data")
 local Siren = require("lfr/duty/siren")
+local Chase = require("lfr/stop/chase")
 local Lookup = require("lfr/stop/lookup")
+local Stage = require("lfr/test/stage")
 local Voice = require("lfr/voice/voice")
 local Menu = require("lfr/ui/kit/menu")
 local KitPages = require("lfr/ui/kit/pages")
@@ -333,6 +335,45 @@ local function fill_career(page: Menu.Page, pages: Menu.Pages)
     end
 end
 
+-- Test builds only, see test/stage.
+local function fill_test(page: Menu.Page)
+    local titles: { string } = {}
+    for _, call in Stage.calls do
+        table.insert(titles, call.title)
+    end
+    row(page, "test_which", "choice", t("test.which"), t("test.which.help"), {
+        value = function() return Stage.chosen end,
+        act = function(i: any)
+            if type(i) == "number" and Stage.calls[i] ~= nil then Stage.chosen = i end
+        end,
+    })
+    page.rows[#page.rows].options = titles
+    row(page, "test_call", "button", t("test.call"), t("test.call.help"), {
+        enabled = function(facts: Facts)
+            return State.now.duty.on and facts.stage == nil and State.now.call.stage == nil and not State.now.custody.on
+        end,
+        act = emit("test.call"), closes = true,
+    })
+    row(page, "test_chase", "switch", t("test.chase"), t("test.chase.help"), {
+        value = function() return Chase.sure end,
+        enabled = function(facts: Facts) return State.now.duty.on and facts.stage == nil and Settings.get("runners") end,
+        act = function(on: any) Chase.sure = on == true end,
+    })
+    local function thing(kind: string, label: string, help: string)
+        row(page, "test_" .. kind, "button", label, help, {
+            enabled = on_duty, act = function() Events.emit("test.make", kind) end, closes = true,
+        })
+    end
+    thing("hurt", t("test.hurt"), t("test.hurt.help"))
+    thing("dead", t("test.dead"), t("test.dead.help"))
+    thing("car", t("test.car"), t("test.car.help"))
+    thing("fire", t("test.fire"), t("test.fire.help"))
+    row(page, "test_mark", "button", t("test.mark"), t("test.mark.help"), { act = emit("test.mark"), closes = true })
+    row(page, "test_clear", "button", t("test.clear"), t("test.clear.help"), {
+        enabled = function() return Stage.busy() end, act = emit("test.clear"), closes = true,
+    })
+end
+
 -- reset_hud: puts the parts of the HUD back where they were at first.
 function Rows.pages(reset_hud: () -> ()): Menu.Pages
     table.clear(actions)
@@ -387,6 +428,9 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
         end,
         act = emit("contact.request"), closes = true,
     })
+    if Stage.shown then
+        fill_test(add("test_page", t("panel.test"), t("panel.test.help")))
+    end
     -- the pages for the parts of the HUD come with the kit
     for id, page in KitPages.make() do
         if id == "hud" or string.sub(id, 1, 4) == "hud." then

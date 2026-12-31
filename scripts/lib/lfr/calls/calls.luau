@@ -50,6 +50,7 @@ local LEFT_M, LEFT_S = 200, 8 -- you drove off again
 local SHOT_M = 60 -- closer than this the people hear your shots
 local SURE_S = 6 -- to press the key a second time, which gives the call up
 local MILE_M = 1609
+local TEST_M = 35 -- a test call is so far ahead of you
 local COLOR, WAYPOINT = 0x333FC632, 0x85C4987B -- as the marker of the traffic stop
 local ROUTE_SLOT, ROUTE_COLOR = 2, 0x0490DEB3 -- VISE's notes on routes: slot 0 is the player's own, the colour is a mission's
 local NOBODY = string.rep("\0", 16)
@@ -80,6 +81,7 @@ local stage: string? = nil -- of a traffic stop
 local reach: { [string]: { Spots.Place } } = {} -- by kind, the closest first
 local look = 0.0
 local last: string? = nil -- the callout before
+local forced: Spots.Place? = nil -- for a test: the next call is here
 local AUTO = "lfr.dispatch_available"
 local first_shift: ("new" | "pending")? = nil
 
@@ -286,11 +288,14 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
             return
         end
         local list = reach[call.location_type]
-        if list == nil or #list == 0 then
+        local place = forced
+        if place == nil and list ~= nil and #list > 0 then
+            place = list[math.random(math.min(CLOSEST, #list))]
+        end
+        if place == nil then
             on_event(d, d.cancel(e.token, "scene_unavailable"))
             return
         end
-        local place = list[math.random(math.min(CLOSEST, #list))]
         local n: Now = { token = e.token, call = call, place = place, case = nil, group = nil, things = nil, staged = false, marker = nil, route = false, shots = false, fits = nil,
             prompt = Prompt.new(), check = 0, away = 0, sure = 0 }
         now, last = n, call.id
@@ -456,6 +461,38 @@ local function on_request()
     on_event(d, d.startById(list[math.random(#list)], context()))
 end
 
+-- From the page Test: this very call, a few steps ahead of you.
+local function on_test(id: any)
+    local d, me = dispatch, player.ped
+    if d == nil or not duty.on then
+        tell("car.off_duty")
+        return
+    elseif now ~= nil or me == nil or not available() or d.status() ~= "ready" then
+        tell("call.busy")
+        return
+    end
+    local kind: string? = nil
+    for _, c in ready do
+        if c.id == id then
+            kind = c.location_type
+        end
+    end
+    local x, y = Native.position(me)
+    local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", Native.vehicle(me) or me)
+    if kind == nil or x == nil or y == nil or not ok or type(fx) ~= "number" or type(fy) ~= "number" then
+        tell("call.no_place")
+        return
+    end
+    forced = { kind = kind, name = t("test.here"), x = x + fx * TEST_M, y = y + fy * TEST_M }
+    local e, why = d.startById(id, { on_duty = true, available = true, location_types = { [kind] = true } })
+    on_event(d, e)
+    forced = nil
+    if e == nil then
+        Log.info("calls: test call not started: " .. tostring(why))
+        tell("call.busy")
+    end
+end
+
 local function talk_to(n: Now, me: string, dt: number)
     local g, case = n.group, n.case
     if g == nil or case == nil then
@@ -606,6 +643,7 @@ function Calls.start()
     Events.on("key.accept", on_accept)
     Events.on("key.decline", on_decline)
     Events.on("call.request", on_request)
+    Events.on("call.test", on_test)
     Events.on("call.availability", check_in)
     Events.on("stop.stage", function(name: any)
         stage = name

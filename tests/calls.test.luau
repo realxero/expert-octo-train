@@ -881,3 +881,39 @@ T.test("calls: CAD keeps the offer details and only the people still to be heard
     T.equal(call.token, nil); T.equal(call.place, nil)
     T.equal(call.line, nil); T.equal(call.deadline, nil)
 end)
+
+T.test("calls: a test call is the one asked for, close by, and the next one is an ordinary call again", function()
+    T.wait(0)
+    local place = offer("drive_through")
+    Events.emit("key.decline"); run(0.1); T.wait(0)
+    local id = wanted.gas_station
+    T.truthy(id)
+    table.clear(told); table.clear(Places) -- there is no such place around here
+    run(1.1)
+    local call_native = Native.call
+    Native.call = function(name, ...)
+        if name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, 0, 1, 0 end
+        return call_native(name, ...)
+    end
+    world.car = nil
+    Events.emit("call.test", id)
+    T.equal(now.call.stage, "offered"); T.equal(now.call.title, title(id))
+    Events.emit("call.test", id); T.truthy(was("call.busy"))
+    local x, y = world.me.x, world.me.y
+    Events.emit("key.accept"); run(6)
+    local _, one = anybody()
+    T.truthy(one)
+    local far = math.sqrt((one.x - x) ^ 2 + (one.y - y) ^ 2)
+    T.truthy(far >= 9 and far <= 50)
+    world.me = { x = one.x + 10, y = one.y, z = 4 }; run(0.5)
+    T.equal(now.call.stage, "on_scene")
+    Events.emit("key.decline"); Events.emit("key.decline"); run(0.5); clean()
+    Native.call = call_native
+    now.duty.on = false; table.clear(told)
+    Events.emit("call.test", id); T.equal(now.call.stage, nil); T.truthy(was("car.off_duty"))
+    now.duty.on = true; run(0.5)
+    table.insert(Places, place); run(1.1); T.wait(0)
+    Events.emit("call.request")
+    T.equal(now.call.place, place.name)
+    Events.emit("key.decline"); run(0.1); clean()
+end)

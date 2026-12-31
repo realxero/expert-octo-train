@@ -105,7 +105,9 @@ local function guide_arm(j: Job, escort: string, ped: string)
             return
         end
     end
-    j.holding = Cuffing.hold(escort)
+    -- Readback can lag the first request. A refused retry must not
+    -- discard our obligation to stop that indefinite arm overlay.
+    if Cuffing.hold(escort) then j.holding = true end
 end
 
 local function shut(j: Job)

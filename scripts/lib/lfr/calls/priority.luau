@@ -329,7 +329,8 @@ function Priority.tick(j: Job, me: string, dt: number): string?
             Bank.stop(j.bank)
             j.bank = nil
         else
-            Bank.tick(j.bank, me, j.x, j.y, if cast then cast.list[1].ped else nil, if cast then cast.list[2].ped else nil, dt)
+            Bank.tick(j.bank, me, j.x, j.y, if cast then cast.list[1].ped else nil, if cast then cast.list[2].ped else nil,
+                dt, if cast then cast.list[1].model else nil)
         end
     end
     if j.custody ~= nil then return transport(j, j.custody, me, dt) end

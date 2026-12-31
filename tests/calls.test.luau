@@ -1084,6 +1084,9 @@ local function priority_world()
             T.equal(ped, ME)
             world.bank = a[2]
             return true
+        elseif name == "LAW::_SUPPRESS_WITNESS_REPORTS_FOR_PED" then
+            world.suppressed[ped] = a[2]
+            return true
         elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, 0, 1, 0
         elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY" then return true, not world.wall
         elseif name == "WEAPON::HAS_PED_GOT_WEAPON" then return true, arsenal[ped] == a[2]
@@ -1136,6 +1139,7 @@ local function launch(key, flag)
     world.wall, world.shooting, world.stuck, world.road, world.dead = false, false, false, false, false
     world.car, world.room, world.stand, world.absent, world.taken = nil, nil, nil, nil, nil
     world.never, world.collision, world.no_things, world.ground = false, true, false, 3
+    world.suppressed = {}
     world.hand, world.late, world.busy, world.walks, world.held, world.clips = 0.8, nil, 0, 0, 0, 0
     world.slope, world.refuse, world.harmless, world.conflicting = false, flag == "refuse", flag == "box", flag == "conflict"
     world.me = { x = 2, y = 1, z = 4 }
@@ -1291,6 +1295,9 @@ end)
 T.test("priority: withdrawn choices and a lost subject cannot open another case", function()
     launch("bank_robbery")
     T.equal(world.bank, true)
+    T.equal(world.suppressed[ME], true)
+    T.equal(world.suppressed[active.g.list[1].ped], true)
+    T.equal(world.suppressed[active.g.list[2].ped], nil)
     press_id("incident.orders")
     local late = list.opts.on_select
     world.wall = true
@@ -1302,6 +1309,7 @@ T.test("priority: withdrawn choices and a lost subject cannot open another case"
     world.people[active.g.list[1].ped].model = "reused"
     beat(0.25)
     T.equal(world.bank, false)
+    T.equal(world.suppressed[ME], false)
     T.truthy(was("incident.lost"))
     T.equal(#closed, 0)
     T.equal(now.call.priority, false)

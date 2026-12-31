@@ -6,16 +6,16 @@ local Nearby = require("lfr/world/nearby")
 local Bank = require("lfr/armed/bank")
 local me, guard, other, witness, subject, shopper, second = T.handle(1), T.handle(2), T.handle(3), T.handle(4), T.handle(5), T.handle(6), T.handle(7)
 local model = "0x7A0560E1931C1ECE"
-local row, reports, refusal
+local row, reports, refusal, ambient
 local function reset()
     row = {
-        [me] = { group = 1 }, [second] = { group = 8 },
+        [me] = { group = 1, model = "patrol" }, [second] = { group = 8, model = "second" },
         [guard] = { model = model, group = 2 },
         [other] = { model = "0x19C1DCF503E4D576", group = 3, blocked = true },
         [witness] = { model = model, group = 4 }, [subject] = { model = model, group = 5 },
         [shopper] = { model = "civilian", group = 6 },
     }
-    reports, refusal = {}, false
+    reports, refusal, ambient = {}, false, {}
     return Bank.new()
 end
 Nearby.people = function() return { me, guard, other, witness, subject, shopper } end
@@ -30,6 +30,12 @@ Native.call = function(name, sig, h, b)
         T.equal(sig, "h,b->")
         if refusal then return false end
         table.insert(reports, { h, b })
+    elseif name == "LAW::_SUPPRESS_WITNESS_REPORTS_FOR_PED" then
+        T.equal(sig, "h,b->")
+        T.truthy(h == me or h == second or h == subject)
+        if refusal then return false end
+        table.insert(ambient, { h, b })
+        p.muted = b
     elseif name == "PED::GET_PED_RELATIONSHIP_GROUP_HASH" then return true, p.group
     elseif name == "PED::SET_PED_RELATIONSHIP_GROUP_HASH" then p.group = b
     elseif name == "PED::_GET_BLOCKING_OF_NON_TEMPORARY_EVENTS" then return true, p.blocked == true
@@ -42,7 +48,7 @@ Native.call = function(name, sig, h, b)
     return true
 end
 local function update(s, actor)
-    Bank.tick(s, actor or me, 0, 0, subject, witness, 0.3)
+    Bank.tick(s, actor or me, 0, 0, subject, witness, 0.3, model)
 end
 
 T.test("bank: ready before shooting, a guard attacking the robber keeps their task", function()
@@ -113,4 +119,43 @@ T.test("bank: refused report flag, late guard, another floor and interrupted com
     T.equal(row[guard].clears, 1)
     Bank.stop(s)
     T.equal(#reports, 0)
+end)
+
+T.test("bank: duplicate reports are scoped to the responding officer and the verified suspect", function()
+    local s = reset()
+    update(s)
+    T.equal(#ambient, 2)
+    T.equal(row[me].muted, true); T.equal(row[subject].muted, true)
+    T.equal(row[witness].muted, nil); T.equal(row[shopper].muted, nil)
+    T.equal(row[guard].muted, nil); T.equal(row[other].muted, nil)
+    row[subject].x = 46
+    update(s)
+    T.equal(row[subject].muted, false); T.equal(row[me].muted, true)
+    row[subject].x = 15
+    update(s)
+    T.equal(row[subject].muted, true)
+    row[me].dead = true
+    update(s)
+    T.equal(row[me].muted, false); T.equal(row[subject].muted, false)
+    T.equal(row[guard].group, 2)
+    local count = #ambient
+    Bank.stop(s)
+    T.equal(#ambient, count)
+end)
+
+T.test("bank: neither a reused handle nor a refused request can take ownership of a report flag", function()
+    local s = reset()
+    refusal = true
+    update(s)
+    refusal = false
+    Bank.stop(s)
+    T.equal(#ambient, 0)
+    update(s)
+    row[subject] = { model = "new actor", group = 47 }
+    update(s)
+    row[me] = { model = "new body", group = 40 }
+    Bank.stop(s)
+    T.equal(row[subject].muted, nil); T.equal(row[me].muted, nil)
+    T.equal(#ambient, 2)
+    T.equal(#reports, 1)
 end)

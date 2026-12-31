@@ -90,7 +90,7 @@ Police cars, ambulances and fire trucks are never picked. Most drivers stop, see
 
 Use **Radio → Select backup unit** to choose a number. **Hold here** keeps an officer on foot at their post. **Regroup** brings them back into the response. **Send selected unit away** releases that unit. **Send backup away** dismisses the whole group, including pending requests. New occupants of a vacant slot get fresh orders. Officers who are free to follow join a pursuit with different following distances. They can leave their cars to cover the last stretch on foot.
 
-**Silent Alarm at the Bank.** The Test menu can stage the call. On arrival LFR asks the game to ignore reports against the responding officer and watches identified bank security for targeting the officer. The temporary changes end when the scene clears, you leave or you take the prisoner into custody. The bank's own scripts can still intervene. The first shot is the key check in play.
+**Silent Alarm at the Bank.** The Test menu can stage the call. LFR asks the game to suppress duplicate witness reports about the responding officer and the identified suspect on scene, whoever fires first. It intervenes when identified bank security targets the officer. Guards engaging the suspect keep their orders. The temporary changes end when the scene clears, you leave or you take the prisoner into custody. The bank's own scripts can still intervene. The first shot is the key check in play.
 
 ### Services
 

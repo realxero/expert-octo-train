@@ -70,6 +70,7 @@ Native.call = function(name, _, ...)
         if buffer.readu32(a[2], 12) == vise.joaat("stand_arrest_v1_att") then
             T.equal(h, escort)
             T.equal(buffer.readu32(a[2], 0x1C), 0x72BC0F25)
+            if w.refuse_arm then w.arm_retry = true return false end
             w.arm = true
         end
     elseif name == "TASK::STOP_ANIM_TASK" and a[3] == vise.joaat("stand_arrest_v1_att") then
@@ -78,7 +79,10 @@ Native.call = function(name, _, ...)
         w.arm = false
     elseif name == "STREAMING::DOES_ANIM_DICT_EXIST" or name == "STREAMING::HAS_ANIM_DICT_LOADED" then return true, true
     elseif name == "TASK::UNCUFF_PED" then w.uncuffed = true
-    elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then return true, true end
+    elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then
+        if a[3] == vise.joaat("stand_arrest_v1_att") and w.refuse_arm then return true, false end
+        return true, true
+    end
     return true, nil
 end
 local image
@@ -328,5 +332,21 @@ T.test("pickup: the escort's vehicle and the passenger seat must agree before de
     beat(2)
     T.truthy(w.drive)
     beat(14)
+    retained()
+end)
+
+T.test("pickup: a refused retry still releases the escort's first arm request", function()
+    start()
+    w.geometry, w.stalled = true, true
+    handover()
+    w[escort].x, w[escort].y = -0.62, -0.18
+    beat(1.5)
+    T.truthy(w.arm)
+    w.refuse_arm = true
+    beat(1.5)
+    T.truthy(w.arm_retry)
+    Events.emit("services.dismiss")
+    beat(0.5)
+    T.equal(w.arm, false)
     retained()
 end)

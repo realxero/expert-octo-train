@@ -849,6 +849,7 @@ local lines: { [string]: string } = {
     ["check.refused"] = "refused",
     ["check.signs"] = "signs found",
     ["check.no_signs"] = "nothing unusual",
+    ["check.interrupted"] = "{what} interrupted. Find a clear spot and try again.",
     ["check.told"] = "{what}: {state}.",
     ["check.breath.told"] = "{what}: {state}. The limit is 0.080.",
     ["check.list"] = "You find: {items}.",

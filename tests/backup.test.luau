@@ -18,6 +18,7 @@ local Roads = require("lfr/backup/roads")
 local Backup = require("lfr/backup/backup")
 
 local ME, MINE = T.handle(1), T.handle(2)
+local EMPTY = string.rep("\0", 16)
 local now = State.now
 local STEP = 0.05
 local world, things, blips, told, spoken, stages, orders
@@ -101,7 +102,26 @@ Native.call = function(name, _, ...)
             end
         end
         return true, false
-    elseif name == "PED::SET_PED_INTO_VEHICLE" then if not world.no_seat then o.car = a[2] end
+    elseif name == "VEHICLE::GET_PED_IN_VEHICLE_SEAT" then
+        T.equal(a[2], -1)
+        if world.seat_fault == "driver" then return false end
+        if world.seat_fault == "malformed" then return true, nil end
+        return true, Native.driver(a[1]) or EMPTY
+    elseif name == "PED::GET_VEHICLE_PED_IS_USING" then
+        if world.seat_fault == "vehicle" then return false end
+        return true, Native.vehicle(a[1]) or EMPTY
+    elseif name == "VEHICLE::IS_VEHICLE_SEAT_FREE" then
+        T.equal(a[2], -1)
+        if world.seat_fault == "free" then return false end
+        if world.seat_fault == "reserved" then return true, false end
+        return true, Native.driver(a[1]) == nil
+    elseif name == "PED::SET_PED_INTO_VEHICLE" then
+        if world.watch == a[2] then
+            world.forced_in = (world.forced_in or 0) + 1
+            if world.warp == "refused" then return false end
+            if world.warp == "ignored" then return true, nil end
+        end
+        if not world.no_seat then o.car, o.entering = a[2], nil end
     elseif name == "PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING" then -- one long road to the north, at x = 0
         if world.no_road then return true, false end
         buffer.writef32(a[4], 0, 0); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[4], 8, 4)
@@ -130,16 +150,23 @@ Native.call = function(name, _, ...)
     elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then things[a[2]].goal = nil; things[a[2]].speed = 12; o.wanders = true
     elseif name == "TASK::TASK_LEAVE_ANY_VEHICLE" then
         if not world.refuses_out then local c = things[o.car]; o.x, o.y, o.z, o.car = c.x + 2, c.y, c.z, nil end
-    elseif name == "PED::_WARP_PED_OUT_OF_VEHICLE" then local c = things[o.car]; o.x, o.y, o.z, o.car = c.x + 2, c.y, c.z, nil
+    elseif name == "PED::_WARP_PED_OUT_OF_VEHICLE" then
+        world.forced_out = (world.forced_out or 0) + 1
+        if world.warp == "refused" then return false end
+        if world.warp == "ignored" then return true, nil end
+        local c = things[o.car]
+        o.x, o.y, o.z, o.car = c.x + 2, c.y, c.z, nil
     elseif name == "TASK::TASK_STAND_STILL" then
         if world.refuse_hold then return false end
         if not world.ignore_hold then o.to, o.holding = nil, true end
     elseif name == "TASK::CLEAR_PED_TASKS" then
         if world.refuse_clear then return false end
-        o.to, o.holding = nil, false
+        o.to, o.holding, o.entering = nil, false, nil
     elseif name == "TASK::TASK_GO_TO_ENTITY" then o.to, o.stops = a[2], a[4]
     elseif name == "TASK::TASK_TURN_PED_TO_FACE_ENTITY" then o.faces = a[2]
-    elseif name == "TASK::TASK_ENTER_VEHICLE" then o.car, o.to = a[2], nil
+    elseif name == "TASK::TASK_ENTER_VEHICLE" then
+        world.entries = (world.entries or 0) + 1
+        if world.stall_entry then o.entering = a[2] else o.car, o.to = a[2], nil end
     elseif name == "VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS" then o.muted = a[2]
     elseif name == "VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS" then o.lights = a[2]
     elseif name == "VEHICLE::IS_VEHICLE_SIREN_ON" then return true, o.lights == true
@@ -405,6 +432,23 @@ T.test("backup: an officer who does not get out is put out", function()
     run_until(stage("on_scene"), 90)
 end)
 
+T.test("backup: refused and silently ignored exits free their slot after one fallback", function()
+    for _, mode in { "refused", "ignored" } do
+        fresh()
+        world.refuses_out, world.warp = true, mode
+        Backup.request()
+        run_until(stage("en_route"), 20)
+        local car, cop = units("car")[1], units("ped")[1]
+        run_until(function() return was("backup.blocked") end, 60)
+        T.equal(world.forced_out, 1)
+        T.equal(table.find(stages, "on_scene"), nil)
+        T.equal(cop.o.car, car.h)
+        T.equal(car.o.lights, false)
+        T.equal(car.o.brake, false)
+        clean()
+    end
+end)
+
 T.test("backup: the officer dies, or the car is gone", function()
     for _, what in { "dead", "car" } do
         for _, at in { "en_route", "on_scene" } do
@@ -494,6 +538,94 @@ T.test("chase: an officer who stands there gets back in for it, with the siren o
     T.truthy(cop.car); T.equal(cop.chases, RUNNER); T.equal(car.muted, false); T.equal(car.brake, false)
     T.equal(#now.backup.officers, 0); T.equal(now.backup.stage, "en_route")
     over(); run_until(stage("on_scene"), 60)
+end)
+
+T.test("chase: forced re-entry needs readback, and a failed attempt frees the slot", function()
+    for _, mode in { "ignored", "refused", "works" } do
+        arrived()
+        local car, cop = units("car")[1], units("ped")[1]
+        world.watch, world.stall_entry, world.warp = car.h, true, mode
+        runs("vehicle")
+        run_until(function() return world.forced_in ~= nil end, 15)
+        T.equal(cop.o.chases, nil)
+        T.truthy(world.entries > 0 and world.entries <= 3)
+        run(3)
+        T.equal(world.forced_in, 1)
+        if mode == "works" then
+            T.equal(cop.o.car, car.h)
+            T.equal(cop.o.chases, RUNNER)
+            T.equal(was("backup.blocked"), false)
+            Backup.dismiss()
+            run(5)
+        else
+            T.truthy(was("backup.blocked"))
+            T.equal(cop.o.car, nil)
+            T.equal(cop.o.entering, nil)
+            T.equal(world.chases, nil)
+            T.equal(car.o.lights, false)
+            T.equal(car.o.brake, false)
+        end
+        clean()
+    end
+end)
+
+T.test("chase: a missing handle or failed seat check is never evidence of a free seat", function()
+    for _, reason in { "driver", "vehicle", "malformed", "free", "reserved" } do
+        arrived()
+        world.watch, world.seat_fault = units("car")[1].h, reason
+        runs("vehicle")
+        run(16)
+        T.equal(world.entries, nil)
+        T.equal(world.forced_in, nil)
+        T.truthy(was("backup.blocked"))
+        clean()
+    end
+end)
+
+T.test("chase: a transient seat failure recovers, a different car is never taken", function()
+    arrived()
+    local car, cop = units("car")[1], units("ped")[1]
+    world.watch, world.seat_fault = car.h, "driver"
+    runs("vehicle")
+    run(1)
+    T.equal(world.entries, nil)
+    world.seat_fault = nil
+    run(2)
+    T.equal(cop.o.chases, RUNNER)
+    T.equal(world.forced_in, nil)
+    arrived()
+    car, cop = units("car")[1], units("ped")[1]
+    world.watch, cop.o.car = car.h, MINE
+    runs("vehicle")
+    run(2)
+    T.equal(cop.o.car, MINE)
+    T.equal(world.entries, nil)
+    T.equal(world.forced_in, nil)
+    T.equal(world.forced_out, nil)
+    clean()
+end)
+
+T.test("backup: a driver taking the wheel cancels pending boarding during pursuit and dismissal", function()
+    for _, chase in { true, false } do
+        arrived()
+        local car, cop = units("car")[1], units("ped")[1]
+        cop.o.x, cop.o.y = car.o.x + 1, car.o.y
+        world.watch, world.stall_entry = car.h, true
+        if chase then runs("vehicle") else Backup.dismiss() end
+        run_until(function() return cop.o.entering == car.h end, 2)
+        local stranger = { kind = "other", model = "0xFF", car = car.h }
+        things[T.handle(66)] = stranger
+        run(20)
+        T.equal(world.entries, 1)
+        T.equal(world.forced_in, nil)
+        T.equal(cop.o.entering, nil)
+        T.equal(cop.o.car, nil)
+        T.equal(stranger.car, car.h)
+        T.equal(stranger.wanders, nil)
+        T.equal(stranger.holding, nil)
+        T.equal(stranger.ours, nil)
+        clean()
+    end
 end)
 
 T.test("chase: on foot the officer runs after them, and stands by you again after it", function()

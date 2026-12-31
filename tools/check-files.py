@@ -11,18 +11,27 @@ errors = []
 scripts = sorted(pathlib.Path("scripts").rglob("*.luau"))
 english = pathlib.Path("scripts/lib/lfr/text/en.luau")
 
+catalogs = {english, english.with_name("en_calls.luau")}
+
 # every t("id") exists, and every line is used by something
-lines = re.findall(r'(?m)^\s*\["([^"]+)"\]\s*=', english.read_text(encoding="utf-8"))
+lines = re.findall(r'(?m)^\s*\["([^"]+)"\]\s*=', "\n".join(p.read_text(encoding="utf-8") for p in sorted(catalogs)))
 errors += [f"{english}: {i} is there twice" for i in sorted({i for i in lines if lines.count(i) > 1})]
-code = "\n".join(p.read_text(encoding="utf-8") for p in scripts if p != english)
+code = "\n".join(p.read_text(encoding="utf-8") for p in scripts if p not in catalogs)
 errors += [f'text id "{i}" has no line in {english}'
            for i in sorted(set(re.findall(r'\bt\("([^"]+)"\s*[,)]', code)) - set(lines))]
 for data, prefix, parts in (("keys", "key.", ("",)), ("settings", "setting.", ("", ".help"))):
     source = pathlib.Path(f"scripts/lib/lfr/data/{data}.luau").read_text(encoding="utf-8")
     for i in re.findall(r'\{ id = "(\w+)"', source):
         errors += [f"data/{data}: {i} has no line {prefix}{i}{p}" for p in parts if prefix + i + p not in lines]
+# The action index and true outcome choose individual lines at runtime.
+work = pathlib.Path("scripts/lib/lfr/data/fieldwork.luau").read_text(encoding="utf-8")
+dynamic = {"field.gator_queue.other"}
+for key, actions in re.findall(r'key = "(field\.\w+)".*?actions = \{(.*?)\} \},', work, re.S):
+    dynamic.update(key + "." + part for part in ("goal", "a", "b", "close"))
+    dynamic.update(f"{key}.{i + 1}" for i in range(actions.count("op = ")))
+errors += [f'{english}: missing dynamic text "{i}"' for i in sorted(dynamic - set(lines))]
 errors += [f'{english}: nothing uses "{i}"' for i in lines
-           if f'"{i}"' not in code and not i.startswith(("key.", "setting."))]
+           if i not in dynamic and f'"{i}"' not in code and not i.startswith(("key.", "setting."))]
 
 # room under VISE's limit of 262144 bytes per script
 for p in scripts:

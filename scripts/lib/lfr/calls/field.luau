@@ -84,25 +84,13 @@ function Field.intact(j: Job): boolean
     return animal == nil or not Native.is_dead(animal)
 end
 
-local function restore(j: Job)
-    local h, origin = j.held, j.origin
-    local action = j.plan.actions[j.at]
-    if h ~= nil and origin ~= nil and action ~= nil and target(j, action.which) == h then
-        Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", h, true, false)
-        Native.place(h, origin.x, origin.y, origin.z)
-        Native.call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", h, true, true, false)
-    end
-    j.held = nil
-end
-
 local function stand(ped: string)
     Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, -1)
 end
 
 local function pause(j: Job)
-    restore(j)
     Performance.stop(j.gesture)
-    j.gesture = nil
+    j.held, j.gesture = nil, nil
     local me = j.officer
     if me ~= nil and State.now.player.ped == me then Faces.look_away(me) end
     j.officer = nil
@@ -340,7 +328,10 @@ function Field.tick(j: Job, p: Prompt.Prompt, me: string, allowed: boolean, dt: 
     if h == nil then return "failed" end
     local pos, goal = point(me), point(h)
     if j.phase == "acting" and j.held ~= nil then goal = j.origin end
-    if not allowed or Native.vehicle(me) ~= nil or pos == nil or goal == nil
+    local read, down = Native.call("PED::IS_PED_RAGDOLL", "h->b", me)
+    local gesture = j.gesture
+    if not allowed or Native.vehicle(me) ~= nil or pos == nil or goal == nil or (read and down == true)
+        or (gesture ~= nil and gesture.interrupted)
         or (j.officer ~= nil and me ~= j.officer) then
         Prompt.drop(p)
         if j.phase == "acting" then pause(j) end

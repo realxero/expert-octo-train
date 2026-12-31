@@ -635,6 +635,13 @@ local function remove(m: Made, me: string?)
                 end
             end
         end
+        if not m.vehicle then
+            local ok, parent = Native.call("ENTITY::GET_ENTITY_ATTACHED_TO", "h->h", m.entity)
+            if ok and type(parent) == "string" and vise.native.handle_valid(parent) then
+                Native.let_go(m.entity)
+                return
+            end
+        end
         Native.delete(m.entity)
     end
 end

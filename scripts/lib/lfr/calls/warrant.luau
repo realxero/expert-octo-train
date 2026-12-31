@@ -64,12 +64,6 @@ end
 local function put_back(w: Check)
     Performance.stop(w.cue)
     w.cue = nil
-    local a = w.home
-    if w.lifted and a ~= nil and exists(w) then
-        Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", w.wallet, true, false)
-        Native.place(w.wallet, a.x, a.y, a.z)
-        Native.call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", w.wallet, true, true, false)
-    end
     w.lifted, w.home = false, nil
 end
 
@@ -142,6 +136,12 @@ function Warrant.tick(w: Check, me: string, dt: number): string?
             return nil
         end
         Performance.tick(w.cue, dt)
+        local cue = w.cue
+        if cue ~= nil and (cue.interrupted or cue.ped ~= me) then
+            put_back(w)
+            change(w, "wallet")
+            return nil
+        end
         if not w.lifted then w.lifted = Performance.lift(w.cue, me, w.wallet) end
         if w.time > 2.35 then
             put_back(w)

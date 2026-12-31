@@ -65,12 +65,15 @@ Native.call = function(name, _, ...)
         return true, true
     elseif name == "STREAMING::DOES_ANIM_DICT_EXIST" or name == "STREAMING::HAS_ANIM_DICT_LOADED" then return true, true
     elseif name == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" then world.clips += 1
-    elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then return true, true
+    elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then return true, not (a[1] == ME and world.drop_gesture)
+    elseif name == "PED::IS_PED_RAGDOLL" then return true, a[1] == ME and world.fell == true
     elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, 4
     elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" and a[1] == ME then
         return true, world.me.x - (world.hand or 1.2), world.me.y, world.ground
     elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then o.held = a[2]; world.held += 1
     elseif name == "ENTITY::DETACH_ENTITY" then o.held = nil
+    elseif name == "ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY" then return true, o.held == a[2]
+    elseif name == "ENTITY::GET_ENTITY_ATTACHED_TO" then return true, o.held
     elseif name == "PED::IS_PED_SHOOTING" then return true, world.shooting == true
     elseif name == "TASK::TASK_FLEE_PED" then o.runs = a[2]
     elseif name == "PATH::IS_POINT_ON_ROAD" then return true, world.road
@@ -190,6 +193,7 @@ end
 local function title(id) for _, c in Callouts do if c.id == id then return c.title end end return nil end
 local function offer(kind, id)
     world.hand, world.stuck, world.walks, world.clips, world.held = nil, false, 0, 0, 0
+    world.fell, world.drop_gesture = false, false
     table.clear(told); table.clear(spoken); table.clear(world.people); table.clear(world.things); prompt = nil
     world.room, world.stand, world.slope, world.tilt, world.taken, world.shooting = nil, nil, false, false, nil, false
     world.wall, world.no_things, world.physics, world.absent, world.collision = false, false, true, nil, true
@@ -1035,6 +1039,31 @@ T.test("calls: wildlife needs distance, a real retreat and a live animal even be
     clean()
 end)
 
+T.test("calls: a fall during a bag inspection restores the bag and the prompt", function()
+    T.wait(0)
+    arrive(offer("beach_parking", "lfr.callout.beach_bag"))
+    world.car = nil
+    run(1)
+    local p = prompt
+    world.me = { x = p.x + 1.2, y = p.y, z = 4 }
+    p.press()
+    run(0.65)
+    T.truthy(world.held >= 1)
+    world.fell = true
+    run(2.5)
+    T.equal(now.call.acting, nil)
+    for _, o in world.things do T.equal(o.held, nil) end
+    world.fell = false
+    run(0.4)
+    T.equal(prompt.text, p.text)
+    fieldwork()
+    T.equal(now.call.pending.field, nil)
+    now.duty.on = false
+    Events.emit("duty.changed", { on = false })
+    clean()
+    now.duty.on = true
+end)
+
 T.test("calls: a missed hand contact leaves both beach bags on the ground", function()
     T.wait(0)
     arrive(offer("beach_parking", "lfr.callout.beach_bag"))
@@ -1140,6 +1169,7 @@ local function launch(key, flag)
     world.car, world.room, world.stand, world.absent, world.taken = nil, nil, nil, nil, nil
     world.never, world.collision, world.no_things, world.ground = false, true, false, 3
     world.suppressed = {}
+    world.fell, world.drop_gesture = false, false
     world.hand, world.late, world.busy, world.walks, world.held, world.clips = 0.8, nil, 0, 0, 0, 0
     world.slope, world.refuse, world.harmless, world.conflicting = false, flag == "refuse", flag == "box", flag == "conflict"
     world.me = { x = 2, y = 1, z = 4 }
@@ -1252,6 +1282,32 @@ for _, key in { "store_robbery", "bank_robbery", "atm_robbery", "knife_threat", 
         clean()
     end)
 end
+
+T.test("priority: a dropped pickup leaves the store bag available for a fresh check", function()
+    launch("store_robbery")
+    local _, w = comply()
+    near_actor(w)
+    press_id("incident.ask.store_robbery")
+    local item = active.set.made[1].entity
+    near_actor(item)
+    press_id("incident.item.store_robbery")
+    beat(0.4)
+    T.equal(get(item).held, ME)
+    world.drop_gesture = true
+    beat(2.4)
+    T.equal(get(item).held, nil)
+    T.equal(active.file.checked, false)
+    T.equal(active.file.phase, "find")
+    T.equal(now.call.acting, nil)
+    world.drop_gesture = false
+    press_id("incident.item.store_robbery")
+    beat(2.6)
+    T.truthy(active.file.checked)
+    Events.emit("key.decline")
+    Events.emit("key.decline")
+    beat()
+    clean()
+end)
 
 T.test("priority: a disputed ATM report does not turn a found wallet into robbery", function()
     launch("atm_robbery", "conflict")

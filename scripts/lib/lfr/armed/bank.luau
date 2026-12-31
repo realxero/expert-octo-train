@@ -40,7 +40,8 @@ end
 -- A refused existence query also reads as false. Confirm before dropping
 -- ownership so the officer's group cannot become the next scan's baseline.
 local function present(ped: string): boolean
-    return Native.exists(ped) or Native.exists(ped)
+    if Native.exists(ped) then return true end
+    return Native.exists(ped)
 end
 
 -- Teardown has no later tick. A single empty model read need not strand

@@ -66,12 +66,6 @@ end
 function Casework.stop(f: File)
     Performance.stop(f.cue)
     f.cue = nil
-    local home, h = f.origin, item(f)
-    if f.lifted and home ~= nil and h ~= nil then
-        Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", h, true, false)
-        Native.place(h, home.x, home.y, home.z)
-        Native.call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", h, true, true, false)
-    end
     f.lifted, f.origin = false, nil
 end
 
@@ -105,6 +99,12 @@ local function examine(f: File, me: string, dt: number): string?
         return nil
     end
     Performance.tick(f.cue, dt)
+    local cue = f.cue
+    if cue ~= nil and (cue.interrupted or cue.ped ~= me) then
+        Casework.stop(f)
+        change(f, "find")
+        return nil
+    end
     -- Leave the alarmed bank case and possible pyrotechnics on the ground.
     if not f.lifted and (f.key == "store_robbery" or f.key == "atm_robbery") then
         f.lifted = Performance.lift(f.cue, me, h)

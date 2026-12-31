@@ -15,7 +15,7 @@ end
 
 Settings.get = function(key) T.equal(key, "call_animation"); return w.on end
 Native.exists = function(h) return h == actor or h == prop end
-Native.model = function(h) return if h == actor then w.model else "prop" end
+Native.model = function(h) return if h == actor then w.model else w.item_model or "prop" end
 Native.position = function(h) return 2, 3, 0 end
 Native.is_dead = function(h) return w.dead == true end
 Native.vehicle = function() return w.car end
@@ -41,7 +41,12 @@ Native.call = function(name, _, h, a, ...)
     elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then
         T.equal(h, prop); T.equal(a, actor)
         w.attempts += 1
+        if not w.ignored and not w.refused then w.owner = actor end
         return not w.refused
+    elseif name == "ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY" then return true, w.owner == a
+    elseif name == "ENTITY::GET_ENTITY_ATTACHED_TO" then return true, w.owner
+    elseif name == "ENTITY::DETACH_ENTITY" then w.detached = true; w.owner = nil
+    elseif name == "ENTITY::SET_ENTITY_COORDS_NO_OFFSET" then w.returned = true
     end
     return true
 end
@@ -84,6 +89,7 @@ T.test("calls: one retry for an unseen stationary cue, never restart interrupted
     run(c, 14)
     T.equal(c.loaded, false)
     T.equal(w.plays, 2)
+    T.equal(c.interrupted, true)
     T.equal(w.drops, 1)
     Performance.stop(c)
     T.equal(w.drops, 1)
@@ -160,4 +166,53 @@ T.test("calls: a missed bone or lost playback leaves the prop alone, refusal res
     T.equal(Performance.lift(c, actor, prop), false)
     T.equal(w.attempts, 1)
     Performance.stop(c)
+end)
+
+T.test("calls: pickup distinguishes a delayed transfer from an ignored attachment", function()
+    for _, delay in { true, false } do
+        reset()
+        w.ignored = true
+        local c = Performance.start(actor, "bag", 2.4)
+        run(c, 4)
+        T.equal(Performance.lift(c, actor, prop), false)
+        T.equal(c.lifted, false)
+        run(c, 2)
+        if delay then w.owner = actor end
+        T.equal(Performance.lift(c, actor, prop), delay)
+        T.equal(c.lifted, delay)
+        run(c, 2)
+        T.equal(Performance.lift(c, actor, prop), false)
+        T.equal(w.attempts, 1)
+        if not delay then T.truthy(w.collision and w.returned) end
+        Performance.stop(c)
+        T.truthy(w.collision and w.detached and w.returned)
+        T.equal(w.owner, nil)
+    end
+end)
+
+T.test("calls: a borrowed or replaced prop stays with its new owner through interruption", function()
+    for _, reason in { "parent", "model" } do
+        reset()
+        local c = Performance.start(actor, "small", 2.4)
+        run(c, 4)
+        T.truthy(Performance.lift(c, actor, prop))
+        if reason == "parent" then w.owner = other else w.item_model = "replacement" end
+        Performance.stop(c)
+        T.equal(w.detached, nil)
+        T.equal(w.returned, nil)
+    end
+end)
+
+T.test("calls: a dropped gesture restores the item and marks the action interrupted", function()
+    reset()
+    local c = Performance.start(actor, "duffle", 2.4)
+    run(c, 4)
+    T.truthy(Performance.lift(c, actor, prop))
+    w.showing = false
+    run(c, 11)
+    T.equal(c.interrupted, true)
+    T.equal(w.owner, nil)
+    T.truthy(w.collision)
+    T.equal(w.plays, 1)
+    T.equal(w.drops, 1)
 end)

@@ -28,7 +28,7 @@ Native.model = function(h) return if h == RADIO then (g.radio_model or MODEL) el
 Native.delete = function(h) T.equal(h, RADIO); g.radio = false; g.deleted += 1 end
 Native.call = function(name, _, ...)
     local a = { ... }
-    if name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, g.there
+    if name == "STREAMING::DOES_ANIM_DICT_EXIST" then return not g.query_refused, g.there
     elseif name == "STREAMING::REQUEST_ANIM_DICT" then g.asked += 1
     elseif name == "STREAMING::REMOVE_ANIM_DICT" then g.freed += 1
     elseif name == "STREAMING::HAS_ANIM_DICT_LOADED" or name == "STREAMING::HAS_MODEL_LOADED" then return true, g.loaded
@@ -171,13 +171,6 @@ T.test("handheld: a changed prop handle is not deleted, and the radio setting ta
     Settings.set("radio_animation", true)
 end)
 
-T.test("handheld: no clips, no radio, or clips that do not load: nothing happens and nothing stays", function()
-    fresh() g.loaded = false mine() run(3) clean(); T.equal(g.played, {})
-    fresh() g.makes = false mine() run(3) clean(); T.equal(g.played, {})
-    fresh() g.there = false mine() run(1) T.equal(g.asked, 0) -- the last one: it is not asked for again
-    g.there = true mine() T.equal(g.asked, 0)
-end)
-
 T.test("handheld: an accepted but missing holster clip cannot leave the radio loop playing", function()
     fresh()
     g.ignored = OUTRO
@@ -186,4 +179,22 @@ T.test("handheld: an accepted but missing holster clip cannot leave the radio lo
     T.equal(g.played, { INTRO, BASE, OUTRO })
     T.equal(g.deleted, 1)
     clean()
+end)
+
+T.test("handheld: one refused dictionary query does not disable the next radio call", function()
+    fresh()
+    g.query_refused = true
+    mine(); run(1)
+    T.equal(g.asked, 0)
+    g.query_refused = false
+    mine(); run(9)
+    T.equal(g.played, { INTRO, BASE, OUTRO })
+    clean()
+end)
+
+T.test("handheld: no clips, no radio, or clips that do not load: nothing happens and nothing stays", function()
+    fresh() g.loaded = false mine() run(3) clean(); T.equal(g.played, {})
+    fresh() g.makes = false mine() run(3) clean(); T.equal(g.played, {})
+    fresh() g.there = false mine() run(1) T.equal(g.asked, 0) -- the last one: it is not asked for again
+    g.there = true mine() T.equal(g.asked, 0)
 end)

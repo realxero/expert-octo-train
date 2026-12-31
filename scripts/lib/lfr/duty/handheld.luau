@@ -160,7 +160,8 @@ local function take_out()
         return
     end
     local ok, there = Native.call("STREAMING::DOES_ANIM_DICT_EXIST", "u32->b", DICT)
-    if not ok or there ~= true then
+    if not ok or type(there) ~= "boolean" then return end
+    if not there then
         off = true
         Log.info("radio: the clips are not in this version of the game")
         return

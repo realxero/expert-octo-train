@@ -111,7 +111,8 @@ local function inspect(v: Visit, me: string, h: string, dt: number)
         end
         return
     end
-    if not close then
+    local cue = v.look
+    if not close or (cue ~= nil and (cue.interrupted or cue.ped ~= me)) then
         next_step(v, "find")
         return
     end

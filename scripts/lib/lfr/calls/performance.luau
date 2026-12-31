@@ -27,10 +27,15 @@ local paths: { [string]: string } = {
     kneel = "ambient@scenarios@kneel@inspect@ground@",
 }
 
+type Pickup = {
+    h: string, model: string, x: number, y: number, z: number, deadline: number,
+}
+
 export type Cue = {
     role: string, ped: string, model: string, dict: number, name: number, duration: number?,
     time: number, sent: number?, checked: boolean, loaded: boolean,
     poll: number, retry: boolean, missed: boolean, hand: number, closest: number?, lifted: boolean,
+    interrupted: boolean, item: Pickup?,
 }
 
 local officer: Cue? = nil
@@ -56,16 +61,47 @@ function Performance.start(ped: string, role: string, duration: number?): Cue?
         elseif role == "small" or role == "bag" then "rf_base" else "base"
     local c: Cue = { role = role, ped = ped, model = model, dict = dict, name = vise.joaat(name), duration = duration,
         time = 0, sent = nil, checked = false, loaded = true,
-        poll = 0, retry = false, missed = false, hand = 0, lifted = false }
+        poll = 0, retry = false, missed = false, hand = 0, lifted = false, interrupted = false }
     if State.now.player.ped == ped then
         officer, State.now.call.acting = c, ped
     end
     return c
 end
 
+-- A rejected request leaves the staged object in place. An accepted one
+-- may be delayed. Keep responsibility for it until we see whose hand has
+-- it or return it to its original position. Never move a replacement.
+local function same(item: Pickup): boolean
+    return Native.exists(item.h) and Native.model(item.h) == item.model
+end
+
+local function put_back(c: Cue)
+    local item = c.item
+    c.item = nil
+    if item == nil or not same(item) then return end
+    local h = item.h
+    local ok, parent = Native.call("ENTITY::GET_ENTITY_ATTACHED_TO", "h->h", h)
+    if ok and type(parent) == "string" and vise.native.handle_valid(parent) and parent ~= c.ped then return end
+    Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", h, true, false)
+    Native.place(h, item.x, item.y, item.z)
+    Native.call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", h, true, true, false)
+end
+
+local function confirm(c: Cue, item: Pickup): boolean
+    if not same(item) then return false end
+    local ok, held = Native.call("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "h,h->b", item.h, c.ped)
+    if ok and held == true then
+        c.lifted = true
+        return true
+    end
+    if c.time >= item.deadline then put_back(c) end
+    return false
+end
+
 function Performance.stop(c: Cue?)
     if c == nil or not c.loaded then return end
     c.loaded = false
+    put_back(c)
     if officer == c then officer, State.now.call.acting = nil, nil end
     if c.sent ~= nil and Native.exists(c.ped) and Native.model(c.ped) == c.model then
         Clips.stop(c.ped, c.dict, c.name)
@@ -81,8 +117,13 @@ end
 function Performance.tick(c: Cue?, dt: number)
     if c == nil or not c.loaded then return end
     c.time += dt
-    if not Settings.get("call_animation") or not Native.exists(c.ped) or Native.is_dead(c.ped)
-        or Native.model(c.ped) ~= c.model or Native.vehicle(c.ped) ~= nil then
+    if not Settings.get("call_animation") then
+        Performance.stop(c)
+        return
+    end
+    if not Native.exists(c.ped) or Native.is_dead(c.ped) or Native.model(c.ped) ~= c.model
+        or Native.vehicle(c.ped) ~= nil or (officer == c and State.now.player.ped ~= c.ped) then
+        c.interrupted = true
         Performance.stop(c)
         return
     end
@@ -95,6 +136,7 @@ function Performance.tick(c: Cue?, dt: number)
     if elapsed < c.poll then return end
     local fell, down = Native.call("PED::IS_PED_RAGDOLL", "h->b", c.ped)
     if fell and down == true then
+        c.interrupted = true
         Performance.stop(c)
         return
     end
@@ -130,26 +172,37 @@ function Performance.tick(c: Cue?, dt: number)
             return
         end
     end
-    Log.info("calls: clip " .. c.role .. (if c.checked then " interrupted" else " did not start"))
+    -- A supported gesture that stopped early is different from an
+    -- unavailable clip. Leave some room for the natural blend out.
+    c.interrupted = c.checked and (duration == nil or elapsed < duration - 0.45)
+    Log.info("calls: clip " .. c.role .. (if c.interrupted then " interrupted" elseif c.checked then " finished" else " did not start"))
     Performance.stop(c)
 end
 
 -- Called only after the scene owner has rechecked the exact prop and actor.
 -- Sample until contact, leaving evidence in place if the rig never reaches it.
 function Performance.lift(c: Cue?, ped: string, h: string): boolean
-    if c == nil or not c.loaded or not c.checked or c.ped ~= ped or c.lifted or c.time < c.hand then return false end
+    if c == nil or not c.loaded or not c.checked or c.ped ~= ped or c.lifted then return false end
+    local pending = c.item
+    if pending ~= nil then return pending.h == h and confirm(c, pending) end
+    if c.time < c.hand then return false end
     local radius = reach[c.role]
     local duration = c.duration
     if radius == nil or duration == nil or duration - c.time < 0.35 then return false end
     c.hand = c.time + 0.05
     if not Clips.plays(ped, c.dict, c.name) then return false end
+    local model = Native.model(h)
+    local x, y, z = Native.position(h)
+    if model == nil or x == nil or y == nil or z == nil or not (math.abs(x) + math.abs(y) + math.abs(z) < 1e6) then return false end
     local held, gap = InHand.show(ped, h, radius)
     if gap ~= nil then
         c.closest = math.min(c.closest or math.huge, gap)
         if gap <= radius then c.hand = math.huge end -- do not fight a refused attachment
     end
-    c.lifted = held
-    return held
+    if not held then return false end
+    local item: Pickup = { h = h, model = model, x = x, y = y, z = z, deadline = c.time + 0.35 }
+    c.item = item
+    return confirm(c, item)
 end
 
 return Performance

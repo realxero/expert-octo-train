@@ -104,7 +104,8 @@ Native.call = function(name, _, ...)
         for i, v in { -w, -l, -0.6 } do buffer.writef32(a[2], (i - 1) * 4, v) end
         for i, v in { w, l, 1 } do buffer.writef32(a[3], (i - 1) * 4, v) end
     elseif name == "VEHICLE::IS_THIS_MODEL_A_CAR" then return true, true
-    elseif name == "PED::SET_PED_INTO_VEHICLE" then o.car, o.seat = a[2], a[3]
+    elseif name == "PED::SET_PED_INTO_VEHICLE" then
+        if not (world.refuse_patient and a[1] == world.refuse_patient) then o.car, o.seat = a[2], a[3] end
     elseif name == "PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING" then
         if world.freeway ~= nil and math.abs(a[1] - world.freeway) < 40 and a[3] == 4 then -- it runs next to the road, the other way
             buffer.writef32(a[4], 0, world.freeway); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[4], 8, 4)
@@ -378,7 +379,7 @@ T.test("services: the coroner only comes for somebody the game says is dead", fu
     fresh()
     local _, ped = add(2, 5, 8, { dying = true })
     ask("coroner")
-    run(0.5)
+    run(1.1)
     T.truthy(was("services.no.only_hurt"))
     ped.dead = true
     ask("coroner")
@@ -394,7 +395,7 @@ T.test("services: firefighters put a fire out, and the medics wait for them", fu
     world.fire = true
     local _, ped = add(2, 5, 8, { down = true, health = 5 })
     ask("ems")
-    run(0.5)
+    run(1.1)
     T.equal(Host.stage("ems"), "services.stage.waiting")
     ask("fire")
     run_until(function() return not world.fire end, 90)
@@ -471,7 +472,7 @@ T.test("services: who lies on the ground is found, though the game's list leaves
         local _, ped = add(2, 1, 1, more)
         ped.fallen = true
         ask(service)
-        run(0.5)
+        run(1.1)
         T.equal(Host.stage(service), "services.stage.coming")
         run_until(over, 150)
         T.truthy(if service == "ems" then ped.health == 100 else ped.on ~= nil)
@@ -481,9 +482,63 @@ T.test("services: who lies on the ground is found, though the game's list leaves
     local _, ped = add(2, 1, 1, { dying = true, dead = true, health = 0 })
     ped.fallen = true
     ask("ems")
-    run(0.5)
+    run(1.1)
     T.truthy(was("services.no.only_dead"))
     T.equal(Host.busy(), false)
+end)
+
+T.test("services: a hidden casualty across the street beats a farther visible patient", function()
+    fresh()
+    local _, near = add(2, -24, 8, { fallen = true, health = 25, down = true })
+    local _, far = add(2, 32, 4, { health = 25, down = true })
+    ask("ems")
+    T.truthy(Host.busy())
+    T.equal(Host.stage("ems"), "services.searching")
+    ask("ems")
+    T.truthy(was("services.checking"))
+    run_until(over, 150)
+    T.equal(near.health, 100)
+    T.equal(far.health, 25)
+    T.equal(#world.sweeps, 96)
+    clean()
+end)
+
+T.test("services: coroner finds an unlisted passenger outside tow range and ignores a moving car", function()
+    fresh()
+    local parked = add(1, 22, 5)
+    local moving = add(1, 5, 3, { speed = 9 })
+    local _, passenger = add(2, 0, 0, { fallen = true, car = parked, seat = 1, dead = true })
+    local _, other = add(2, 0, 0, { fallen = true, car = moving, dead = true })
+    ask("coroner")
+    run_until(over, 150)
+    T.truthy(passenger.on ~= nil)
+    T.equal(other.on, nil)
+    clean()
+end)
+
+T.test("services: a refused ambulance seat cannot count as a completed transport", function()
+    fresh()
+    local h, patient = add(2, 5, 8, { down = true, health = 5 })
+    world.hopeless, world.refuse_patient = true, h
+    ask("ems")
+    run_until(over, 150)
+    T.equal(patient.car, nil)
+    T.truthy(was("services.incomplete"))
+    clean()
+end)
+
+T.test("services: dismissing a pending sweep cancels both requests", function()
+    fresh()
+    add(2, 4, 2, { health = 5, fallen = true })
+    ask("ems")
+    ask("coroner")
+    run(0.1)
+    Host.dismiss()
+    T.truthy(was("services.cancel_search"))
+    run(3)
+    T.equal(Host.busy(), false)
+    T.equal(count(Units.ems.model), 0)
+    clean()
 end)
 
 T.test("services: a unit starts on the road that leads to you, not on a freeway next to it", function()

@@ -281,6 +281,7 @@ local function act(a: Services.Action)
     if a.kind == "say" then
         local text = a.text
         if text ~= nil then
+            Log.info(string.format("services: %s %s %.2fs %s: %s", a.request_id, a.service, State.now.clock, tostring(a.speaker), text))
             table.insert(said, if a.speaker == "officer" then t("talk.you", { line = text })
                 elseif a.speaker == "crew" then t("call.crew", { line = text })
                 else t("call.dispatch", { line = text }))
@@ -288,6 +289,9 @@ local function act(a: Services.Action)
     elseif a.kind == "spawn" then
         spawn(a)
     elseif a.kind == "result" or a.kind == "state" then
+        if a.result == "work_failed" then
+            Events.emit("notice", { topic = "services", id = "services.incomplete", slow = true })
+        end
         Log.info(string.format("services: %s: %s", a.service, tostring(a.result)))
     elseif s == nil then
         return -- it is gone already
@@ -361,6 +365,12 @@ function Host.request(service: any): boolean
         return false
     end
     local me = State.now.player.ped
+    local existing = Host.stage(service)
+    if existing ~= nil then
+        tell(if existing == "services.stage.leaving" then "services.leaving" elseif existing == "services.searching" then "services.checking" else "services.already")
+        return true
+    end
+    Log.info(string.format("services: requested %s at %.2fs", service, State.now.clock))
     if (service == "ems" or service == "coroner") and me ~= nil and Native.exists(me) then
         if #waiting_for == 0 then
             Lying.start(me)
@@ -378,25 +388,25 @@ function send(service: string): boolean
     if now == nil then
         return false
     end
-    local had = Host.stage(service)
     local id, why, actions = engine.request(service, now)
     perform(actions)
     if id == nil then
         Log.info(string.format("services: %s refused: %s", service, tostring(why)))
         tell(if why == "no_eligible_target" and NOTHING[service] ~= nil then nobody(service, now) else REFUSED[why or ""] or "services.no.now")
         return false
-    elseif had ~= nil then
-        tell("services.already")
+    else
+        Log.info(string.format("services: %s %s %s, %d people, %d vehicles, %d fires", id, service, tostring(Host.stage(service)), #now.people, #now.vehicles, #now.fires))
     end
     return true
 end
 
 function Host.dismiss()
+    local searching = #waiting_for > 0
     table.clear(waiting_for)
     Lying.stop()
     local list = engine.list()
     if #list == 0 then
-        tell("services.none")
+        tell(if searching then "services.cancel_search" else "services.none")
         return
     end
     for _, v in list do
@@ -407,6 +417,7 @@ end
 
 -- What the menu shows about it. nil: nobody was asked for.
 function Host.stage(service: string): string?
+    if table.find(waiting_for, service) ~= nil then return "services.searching" end
     for _, v in engine.list() do
         if v.service == service then
             return if v.queued then "services.stage.waiting" else STAGE[v.stage]
@@ -416,7 +427,7 @@ function Host.stage(service: string): string?
 end
 
 function Host.busy(): boolean
-    return #engine.list() > 0
+    return #waiting_for > 0 or #engine.list() > 0
 end
 
 local function drop_all()
@@ -509,7 +520,11 @@ function Host.tick(dt: number)
         Roadwork.forget()
     end
     Roadwork.clean(me, dt)
-    if me ~= nil and #waiting_for > 0 and State.now.duty.on and Native.exists(me) and Lying.tick(me) then
+    if #waiting_for > 0 and (me == nil or not State.now.duty.on or not Native.exists(me) or Native.is_dead(me)) then
+        drop_all()
+        return
+    end
+    if me ~= nil and #waiting_for > 0 and Lying.tick(me) then
         local list = table.clone(waiting_for)
         table.clear(waiting_for)
         for _, service in list do

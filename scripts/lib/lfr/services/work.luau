@@ -274,7 +274,7 @@ end
 local function ems(w: Work, dt: number): string?
     local r = w.ride
     local patient, medic = w.target, r.crew[2] or r.crew[1]
-    if patient == nil or not Native.exists(patient) then
+    if patient == nil or not Native.exists(patient) or Work.dead(patient) then
         return "target_gone"
     end
     if w.step == "out" then
@@ -314,7 +314,15 @@ local function ems(w: Work, dt: number): string?
         if w.round >= ROUNDS then
             Ride.take(r, patient)
             Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", patient, (r.taken :: Driving.Taken).car, 1)
+            go(w, "boarding")
+        end
+    elseif w.step == "boarding" then
+        local car = (r.taken :: Driving.Taken).car
+        if Native.vehicle(patient) == car and Native.in_seat(car, 1) == patient then
             return "hospital"
+        elseif w.time >= 3 then
+            Log.info("services: ems: patient did not board after 3s")
+            return "crew_lost"
         end
     end
     return nil
@@ -324,7 +332,7 @@ local function coroner(w: Work, dt: number): string?
     local r = w.ride
     local t = r.taken :: Driving.Taken
     local body, worker = w.target, r.crew[1]
-    if body == nil or not Native.exists(body) then
+    if body == nil or not Native.exists(body) or not Work.dead(body) then
         return "target_gone"
     end
     if w.step == "out" then
@@ -332,7 +340,7 @@ local function coroner(w: Work, dt: number): string?
             go(w, "walk")
         end
     elseif w.step == "walk" then
-        local there, never = walk_to(w, worker, body, 1.2, dt, WALK)
+        local there, never = walk_to(w, worker, body, if Native.vehicle(body) ~= nil then 1.8 else 1.2, dt, WALK)
         if there then
             face(worker, body)
             go(w, "examine")
@@ -341,6 +349,11 @@ local function coroner(w: Work, dt: number): string?
             return "crew_lost"
         end
     elseif w.step == "examine" and w.time >= EXAMINE_S then
+        local car = Native.vehicle(body)
+        if car ~= nil and (not Native.exists(car) or Driving.speed(car) >= 1) then
+            Log.info("services: coroner: vehicle moved during examination")
+            return "target_gone"
+        end
         Ride.take(r, body)
         if not attach(body, worker, { x = 0, y = 0.45, z = 0.32 }, 0, true) then
             Log.info("services: coroner: cannot carry the body")

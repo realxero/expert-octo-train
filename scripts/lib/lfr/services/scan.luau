@@ -205,7 +205,10 @@ local function people(me: string, at: Point, ours: { [string]: boolean }, vehicl
         end
     end
     local around = Nearby.people(me)
-    table.move(Lying.known(), 1, #Lying.known(), #around + 1, around)
+    local known = Lying.known()
+    table.move(known, 1, #known, #around + 1, around)
+    local driver = State.now.stop.driver
+    if driver ~= nil and Native.exists(driver) then table.insert(around, driver) end
     for _, ped in around do
         local far = far_from(at, ped)
         if far <= PEOPLE_M and ped ~= me and not ours[ped] then

@@ -226,12 +226,17 @@ function Services.new(clock: () -> number, random: () -> number): Engine
     local function depart(out: {Action}, r: Request, outcome: string, why: string?)
         if r.stage == "leaving" then return end
         if not r.made then retire(out, r, outcome, why); return end
+        local onSite = r.stage == "working" or r.stage == "on_scene"
         clearRoad(out, r)
         r.outcome, r.reason = outcome, why
         stage(r, "leaving")
         if r.service == "police" then release(out, r)
         else emit(out, r, "leave") end
-        announce(out, r, outcome)
+        if onSite and outcome == "failed" then
+            emit(out, r, "result").result = "work_failed"
+        else
+            announce(out, r, outcome)
+        end
     end
     local function clearAll(out: {Action}, why: string)
         while #requests > 0 do retire(out, requests[1], "cancelled", why) end

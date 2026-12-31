@@ -1009,3 +1009,123 @@ T.test("armed: a thousand independent seeded scenes never hang, overrun shooting
         for _, v in Data.calls[call].versions do T.truthy(combinations[call .. "." .. v.id]) end
     end
 end)
+
+T.test("armed: documented store example goes from dispatch to a confirmed arrest", function()
+    T.wait(0)
+    local seconds = 0
+    local engine = Armed.new(function() return seconds end, function() return 0.05 end)
+    local case, reason = engine.begin("lfr.armed.store_robbery", {
+        place = "gas_station", capacity = 2, backup = 1, car = false,
+        hostage_unlocked = false, version = "counter",
+    })
+    assert(case, reason)
+    local cast = case.cast()
+    local suspect = cast[1].id
+    local frame: Armed.Frame = {
+        arrived = false, backup = 1, officer_down = false, people = {},
+        player = {alive = true, on_duty = true, left = false, gun_drawn = false,
+            shooting = false, cover = true, arrival_speed = 4, siren = false},
+    }
+    local cleaned = 0
+    local function step(t: number)
+        seconds = t
+        local actions, errorReason = case.tick(frame)
+        assert(not errorReason, errorReason)
+        for _, a in actions do
+            local id = a.person_id
+            if a.kind == "release" or a.kind == "remove" then
+                cleaned += 1
+            elseif id then
+                -- The stand-in host succeeds. A real host waits for confirmation.
+                if a.kind == "drop_weapon" then
+                    frame.people[id].weapon_visible = false
+                    frame.people[id].dropped_weapon = true
+                end
+                case.report(id, a.token, "done")
+            end
+        end
+    end
+    step(0)
+    step(7)
+    frame.arrived = true
+    for _, actor in cast do
+        frame.people[actor.id] = {
+            exists = true, alive = true, down = false, cuffed = false, in_car = false,
+            shooting = false, distance = 8, visible = true, sees_player = true,
+            weapon_visible = actor.id == suspect, took_property = actor.id == suspect,
+        }
+    end
+    step(8)
+    assert(table.find(case.choices(suspect), "order_drop_weapon"))
+    assert(case.choose(suspect, "order_drop_weapon"))
+    step(9)
+    step(11)
+    step(15)
+    assert(case.status(suspect) == "surrendered")
+    frame.people[suspect].cuffed = true
+    step(16)
+    local result = assert(case.result())
+    assert(result.outcome == "cuffed" and cleaned == 2)
+    assert(#case.close() == 0)
+end)
+
+T.test("armed: no attack without a confirmed aim or after a contrary reading", function()
+    for _, how in {"silent", "negative", "stray"} do
+        local r = start(SHOTS, version(SHOTS, "dispute"), 0.999)
+        step(r, 0)
+        step(r, limits.decision_s)
+        local _, cue = r.case.status(r.first)
+        local aim = assert(find(step(r, cue - r.now), "aim", r.first))
+        local row = r.frame.people[r.first]
+        if how ~= "silent" then T.truthy(reply(r, aim, "done")) end
+        if how == "negative" then row.aiming = false end
+        if how == "stray" then row.shooting = true end
+        local batch = step(r, limits.aim_s)
+        T.equal(find(batch, "shoot"), nil)
+        if how == "stray" then
+            local stop = assert(find(batch, "stop_shooting"))
+            T.truthy(reply(r, stop, "done"))
+            T.equal(find(step(r, 0), "stop_shooting"), nil)
+        end
+        drain(r)
+    end
+end)
+
+T.test("armed: a missing or down partner prevents a hold and invalidates queued negotiation", function()
+    for _, onArrival in {true, false} do
+        for _, field in {"down", "exists"} do
+            local r = start(HOSTAGE, "standoff", 0.999)
+            local partner = r.cast[2].id
+            if not onArrival then
+                local initial = step(r, 0)
+                assert(find(initial, "hold_hostage") and not find(initial, "stand", partner))
+                acknowledge(r, initial)
+                T.truthy(r.case.choose(r.first, "offer_deal"))
+            end
+            r.frame.people[partner][field] = field == "down"
+            local out = step(r, 0.1)
+            T.equal(find(out, "hold_hostage"), nil)
+            for _, a in out do assert(a.speaker ~= "officer") end
+            T.equal(r.case.choose(r.first, "offer_deal"), false)
+            drain(r)
+        end
+    end
+end)
+
+T.test("armed: terminal reports precede despawn and a downed person passes to medical care", function()
+    for _, how in {"dead", "cuffed", "down"} do
+        local r = start(KNIFE, "alone", 0.25)
+        local first = assert(find(step(r, 0), "stand", r.first))
+        local row = r.frame.people[r.first]
+        if how == "down" then
+            row.down = true
+            step(r, 0.1)
+        else
+            T.truthy(reply(r, first, how))
+            row.exists = false
+        end
+        local out = step(r, limits.down_s + 0.1)
+        T.truthy(find(out, "release", r.first))
+        T.equal(outcome(finish(r), r.first).status, if how == "down" then "unresolved" else how)
+    end
+end)

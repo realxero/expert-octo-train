@@ -285,29 +285,25 @@ local function make(scene: Intent.Scene, clock: Types.Clock, started: number, to
         local move = p.nextMove
         if move == "give_up" then
             enter(p, "complying", L.report_s)
-            release(p)
             if p.plan.weapon ~= "none" and not p.dropped then emit(p, "drop_weapon") end
             emit(p, "hands_up")
             speak(p, "giving_up")
         elseif move == "run" or move == "relapse" then
-            local car = scene.mode == "car" and move ~= "relapse" and not r.in_car
+            local car = r.in_car or (scene.mode == "car" and move ~= "relapse")
             enter(p, if car then "car" else "running", L.run_s)
-            release(p)
-            emit(p, if car then "run_to_car" else "run").direction = p.plan.direction
+            -- A seated person already has a vehicle task owned by the host.
+            if not r.in_car then emit(p, if car then "run_to_car" else "run").direction = p.plan.direction end
             speak(p, "running")
         elseif move == "hide" then
             enter(p, "hiding", L.hide_s)
-            release(p)
             emit(p, "hide")
         else
             local who = target(r, f)
             if who == nil or p.dropped then
                 cover(p)
-                release(p)
             elseif move == "threaten" or p.plan.weapon == "knife" then
                 -- No scripted strike or injury. The host can report an independently observed attack.
                 enter(p, "threatening", L.decision_s)
-                release(p)
                 p.target = who
                 emit(p, "threaten").target_id = who
                 speak(p, "threatening")
@@ -315,7 +311,6 @@ local function make(scene: Intent.Scene, clock: Types.Clock, started: number, to
                 signal(p, "give_up")
             else
                 enter(p, "aiming", L.aim_s)
-                release(p)
                 p.target = who
                 local a = emit(p, "aim")
                 a.target_id, a.duration = who, L.aim_s
@@ -334,6 +329,10 @@ local function make(scene: Intent.Scene, clock: Types.Clock, started: number, to
         return total
     end
 
+    local function unexpectedFire(p: Person, r: Types.Reading): boolean
+        return r.shooting and p.state ~= "shooting"
+    end
+
     local function advance(p: Person, r: Types.Reading, f: Frame)
         local state, due = p.state, now >= p.deadline
         local failed = p.failure
@@ -342,7 +341,7 @@ local function make(scene: Intent.Scene, clock: Types.Clock, started: number, to
             if due then resolve(p, "unresolved") end
             return
         end
-        if r.shooting and state ~= "shooting" then
+        if unexpectedFire(p, r) then
             if not p.silenced then
                 if p.holding or state == "releasing" then
                     resolve(p, "unresolved")
@@ -421,7 +420,7 @@ local function make(scene: Intent.Scene, clock: Types.Clock, started: number, to
             local spent = p.bursts >= L.max_bursts or p.fire >= L.max_fire_s
             signal(p, if spent or p.dropped then "give_up" else "attack")
         elseif state == "complying" then
-            if failed then
+            if failed or r.attacking then
                 resolve(p, "unresolved")
             elseif due then
                 enter(p, "surrendered", L.comply_s)
@@ -477,6 +476,7 @@ local function make(scene: Intent.Scene, clock: Types.Clock, started: number, to
             end
         end
         if p.status ~= nil or p.state == "down" then return false end
+        if p.state == "releasing" and r.holding_hostage then freed = false end
         Record.update(p.page, at, r)
         if not r.shooting and p.state ~= "shooting" then p.silenced = false end
         local hasWeapon = not p.dropped and p.plan.weapon ~= "none"

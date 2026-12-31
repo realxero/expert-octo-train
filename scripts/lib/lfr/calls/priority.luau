@@ -23,6 +23,7 @@ local Motion = require("lfr/armed/motion")
 local Casework = require("lfr/armed/casework")
 
 local Inquiry = require("lfr/calls/inquiry")
+local Warrant = require("lfr/calls/warrant")
 
 local Priority = {}
 local shared = State.now
@@ -31,6 +32,7 @@ export type Job = {
     phase: string, time: number, age: number, away: number, harmless: boolean, conflicting: boolean,
     g: People.Group?, set: Things.Set?, who: Types.Person?, kit: Kit.Item?, foot: Foot.Scene?, run: Drive.Run?,
     custody: Custody.Custody?, file: Casework.File?, visit: Inquiry.Visit?, proof: { string },
+    warrant: Warrant.Check?, match: Warrant.Source?,
     tagged: boolean, closed: boolean, hand: string?,
 }
 
@@ -42,10 +44,13 @@ end
 
 function Priority.new(call: Content.Callout, x: number, y: number): Job?
     local def = Incidents[call.id]
-    if def == nil or #call.outcomes ~= (if def.inquiry then 3 else 2) or not Person.offense(def.offense) then return nil end
+    if def == nil or #call.outcomes ~= (if def.inquiry or def.warrant then 3 else 2) then return nil end
+    if not def.warrant and not Person.offense(def.offense) then return nil end
     local updates = call.outcomes[2].record_updates
-    if #updates ~= 1 or updates[1].person_id ~= call.people_involved[1].id or updates[1].disposition ~= "arrest"
-        or #updates[1].offense_ids ~= 1 or updates[1].offense_ids[1] ~= def.offense then return nil end
+    if #updates ~= 1 or updates[1].person_id ~= call.people_involved[1].id or updates[1].disposition ~= "arrest" then return nil end
+    if def.warrant then
+        if #updates[1].offense_ids ~= 0 then return nil end
+    elseif #updates[1].offense_ids ~= 1 or updates[1].offense_ids[1] ~= def.offense then return nil end
     local harmless = if def.inquiry then math.random() < 0.45 else def.key == "shots_fired" and math.random() < 0.2
     local mixed = def.key == "knife_threat" or def.key == "atm_robbery" or def.key == "shots_fired"
     return { call = call, def = def, x = x, y = y, c = Cues.new(call.title), age = 0, time = 0, away = 0, phase = "approach",
@@ -95,7 +100,14 @@ function Priority.stop(j: Job, immediate: boolean?)
     untag(j)
     Cues.close(j.c)
     if j.foot ~= nil then Foot.stop(j.foot) j.foot = nil end
-    if j.visit ~= nil then Inquiry.stop(j.visit) j.visit = nil end
+    if j.warrant ~= nil then
+        Warrant.stop(j.warrant)
+        j.warrant = nil
+    end
+    if j.visit ~= nil then
+        Inquiry.stop(j.visit)
+        j.visit = nil
+    end
     if j.file ~= nil then Casework.stop(j.file) j.file = nil end
     if j.hand ~= nil or j.kit ~= nil then Hands.drop() end
     leave_car(j)
@@ -117,7 +129,13 @@ local function stage(j: Job, me: string, dt: number): string?
     local range = math.sqrt((pos.x - j.x)^2 + (pos.y - j.y)^2)
     if j.g == nil then
         if range > 50 then return nil end
-        j.g = People.new(j.x, j.y, { "subject", "witness" }, math.random)
+        local cast = People.new(j.x, j.y, { "subject", "witness" }, math.random)
+        if j.def.warrant then
+            local source = Warrant.source()
+            j.match = source
+            if source ~= nil then Warrant.assign(cast, source) end
+        end
+        j.g = cast
         change(j, "cast")
     end
     local g = j.g
@@ -133,6 +151,7 @@ local function stage(j: Job, me: string, dt: number): string?
     if j.phase == "cast" then
         local who = Person.make(math.random, g.list[1].model)
         who.personality = j.call.people_involved[1].personality_id
+        if j.match ~= nil then who = Person.again(j.match.who, nil, nil, math.random) end
         j.who = who
         local outcome = if j.harmless then 1 else 2
         j.set = Things.new(j.call.id, j.call.outcomes[outcome].id, g)
@@ -147,7 +166,12 @@ local function stage(j: Job, me: string, dt: number): string?
         if m == nil or not Native.exists(m.entity) or Native.model(m.entity) ~= m.model then return "failed" end
     end
     if Motion.distance(ped, me) > 30 then return nil end
-    if j.def.inquiry then
+    if j.def.warrant then
+        if j.who == nil or set == nil then return "failed" end
+        local m = set.made[1]
+        j.warrant = Warrant.new(j.c, j.who, j.match, g, m.entity, m.model)
+        change(j, "evidence")
+    elseif j.def.inquiry then
         if set == nil then return "failed" end
         if j.def.key == "missing_sedan" then shared.call.vehicle = set.made[1].entity end
         j.visit = Inquiry.new(j.def.key, j.c, ped, w, set, j.harmless)
@@ -209,7 +233,13 @@ local function examine(j: Job, me: string, dt: number): string?
     if g == nil or who == nil then return "failed" end
     local proof: { string }
     local ped: string
-    if v ~= nil then
+    local check = j.warrant
+    if check ~= nil then
+        local result = Warrant.tick(check, me, dt)
+        if result ~= "arrest" then return result end
+        if not Warrant.confirmed(check) then return "failed" end
+        proof, ped = { "record" }, check.ped
+    elseif v ~= nil then
         local result = Inquiry.tick(v, me, dt)
         if result ~= "arrest" then return result end
         proof, ped = Inquiry.proof(v), v.ped
@@ -239,7 +269,8 @@ local function examine(j: Job, me: string, dt: number): string?
     Lookup.hold(who)
     shared.stop.driver = taken.driver
     j.tagged = true
-    j.custody = Custody.begin(taken, who.name, { j.def.offense }, nil, nil)
+    local charges: { string } = if j.def.warrant then {} else { j.def.offense }
+    j.custody = Custody.begin(taken, who.name, charges, nil, nil)
     Events.emit("stop.stage", "arrest")
     change(j, "custody")
     return nil
@@ -247,6 +278,7 @@ end
 
 local function transport(j: Job, c: Custody.Custody, me: string, dt: number): string?
     if Custody.lost(c) then return "lost" end
+    if j.warrant ~= nil and not Warrant.confirmed(j.warrant) then return "revoked" end
     local range = Motion.distance(me, c.taken.driver)
     j.away = if range > 90 then j.away + dt else 0
     if j.away > 15 and not Custody.moving(c) then return "lost" end
@@ -326,6 +358,8 @@ end
 
 -- Follow objectives without revealing a fleeing actor behind a wall.
 function Priority.target(j: Job, me: string): string?
+    if j.custody ~= nil then return nil end
+    if j.warrant ~= nil then return Warrant.target(j.warrant) end
     if j.visit ~= nil then return Inquiry.target(j.visit) end
     local f, g = j.file, j.g
     if g == nil then return nil end

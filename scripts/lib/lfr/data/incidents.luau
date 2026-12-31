@@ -1,7 +1,8 @@
 --!strict
 -- Authored priority cases with a dedicated host, separate from the two-statement scenes.
-export type Definition = { key: string, prop: boolean, offense: string, inquiry: boolean? }
+export type Definition = { key: string, prop: boolean, offense: string, inquiry: boolean?, warrant: boolean? }
 local incidents: { [string]: Definition } = {
+    ["lfr.callout.warrant_check"] = { key = "warrant_check", warrant = true, prop = true, offense = "" }, -- service of an existing warrant adds no new offense
     ["lfr.callout.missing_sedan"] = { key = "missing_sedan", inquiry = true, prop = true, offense = "lfr.offense.vehicle_theft" },
     ["lfr.callout.store_alarm"] = { key = "store_alarm", inquiry = true, prop = true, offense = "lfr.offense.burglary" },
     ["lfr.callout.boat_ramp"] = { key = "boat_ramp", inquiry = true, prop = true, offense = "lfr.offense.battery" },

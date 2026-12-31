@@ -9,6 +9,9 @@ export type Thing = { kind: "animal" | "object" | "crash", models: { string }, b
 local BAG = "0x54D3A6BA1BF1A5F2" -- vise-validate: model-hash; prop_am_beach_bag_01a
 
 local things: { [string]: { Thing } } = {
+    ["lfr.callout.warrant_check"] = {
+        { kind = "object", models = { "0xBAAA505D66034FD3" }, beside = "witness", m = 1.2 }, -- vise-validate: model-hash; prop_am_wallet_mens_01a
+    },
     ["lfr.callout.missing_sedan"] = {
         { kind = "crash", parked = true, models = {
             "0x3E06C57806FDECD2", "0xF859BABFBA9680C7", "0x334A71C4C0F2E29E", -- vise-validate: model-hash; Asterope, Intruder, Primo

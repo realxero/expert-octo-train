@@ -38,6 +38,7 @@ local Field = require("lfr/calls/field")
 local Plans = require("lfr/data/fieldwork")
 local Things = require("lfr/calls/things")
 local Priority = require("lfr/calls/priority")
+local Warrant = require("lfr/calls/warrant")
 local Incidents = require("lfr/data/incidents")
 local GameUI = require("game_ui")
 
@@ -111,7 +112,10 @@ for _, c in Callouts do
 end
 
 local function allowed(id: string): boolean
-    return Packs.allows(id) and (Incidents[id] == nil or forced ~= nil or Settings.get("priority_calls"))
+    if not Packs.allows(id) then return false end
+    local def = Incidents[id]
+    if def == nil or forced ~= nil then return true end
+    return Settings.get("priority_calls") and (not def.warrant or Warrant.source() ~= nil)
 end
 
 local function tell(id: string, values: { [string]: any }?, slow: boolean?)
@@ -576,14 +580,29 @@ end
 local function finish_priority(d: typeof(assert(dispatch)), n: Now, job: Priority.Job, result: string)
     local booked = result == "booked"
     local outcome = n.call.outcomes[if booked then 2 elseif result == "referred" then 3 else 1]
-    local c, who = job.custody, job.who
+    local c, who, check = job.custody, job.who, job.warrant
     if outcome == nil or who == nil or (booked and (c == nil or not c.cuffed or #job.proof == 0
-        or #c.charges ~= 1 or c.charges[1] ~= job.def.offense)) then
+        or (if check ~= nil then #c.charges ~= 0 else #c.charges ~= 1 or c.charges[1] ~= job.def.offense))) then
         n.ending = "incident.no_record"
         cancel("record_refused")
         return
     end
-    if booked or #outcome.record_updates > 0 then
+    if check ~= nil then
+        local current = CaseFile.current()
+        local bound = current ~= nil and d.bindPerson(n.token, "subject", current.person)
+        local plan = if bound then d.planResolution(n.token, outcome.id) else nil
+        local expected = if booked then "arrest" else "contact"
+        local valid = current ~= nil and plan ~= nil and #plan == 1 and plan[1].disposition == expected
+            and plan[1].person_id == current.person and #plan[1].offense_ids == 0
+        local stop = if valid then Warrant.finish(check, booked) else nil
+        if stop == nil then
+            n.ending = "incident.no_record"
+            cancel("record_refused")
+            return
+        end
+        n.stop = stop
+        if booked then Events.emit("stop.booked", { stop = stop, warrant = true, charges = {}, improper = false }) end
+    elseif booked or #outcome.record_updates > 0 then
         local contact = CaseFile.open_contact(who)
         local recorded = false
         if contact ~= nil then
@@ -615,6 +634,7 @@ local function finish_priority(d: typeof(assert(dispatch)), n: Now, job: Priorit
     end
     on_event(d, complete, nil)
     tell(if transferred then "pickup.received" elseif result == "referred" then "inquiry.follow"
+        elseif booked and check ~= nil then "wcheck.served"
         elseif booked then "incident.booked" else "incident.cleared", nil, true)
     say_dispatch(t("call.code4"))
 end
@@ -629,7 +649,7 @@ local function run_priority(d: typeof(assert(dispatch)), n: Now, job: Priority.J
         finish_priority(d, n, job, result)
         return
     elseif result ~= nil then
-        n.ending = if result == "medical" then "incident.medical" elseif result == "lost" then "incident.lost"
+        n.ending = if result == "revoked" then "wcheck.invalid" elseif result == "medical" then "incident.medical" elseif result == "lost" then "incident.lost"
             elseif result == "timeout" then "incident.timeout" else "incident.unavailable"
         cancel(if result == "failed" then "scene_unavailable" else "entity_lost")
         return

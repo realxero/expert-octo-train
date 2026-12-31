@@ -58,6 +58,7 @@
     "scripts/lib/lfr/calls/performance.luau",
     "scripts/lib/lfr/calls/priority.luau",
     "scripts/lib/lfr/calls/things.luau",
+    "scripts/lib/lfr/calls/warrant.luau",
     "scripts/lib/lfr/career/career.luau",
     "scripts/lib/lfr/career/codec.luau",
     "scripts/lib/lfr/career/data.luau",

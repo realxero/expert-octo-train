@@ -217,6 +217,22 @@ local lines: { [string]: string } = {
     ["inquiry.tackle"] = "The box is on the ground. Get both accounts before deciding whether anyone was pushed.",
     ["inquiry.follow"] = "Case referred for follow-up. No charge filed.",
     ["incident.order.refer"] = "Refer for follow-up without an arrest",
+    ["incident.start.warrant_check"] = "The clerk found a wallet at a pump. Verify who owns it before acting on the name.",
+    ["incident.ask.warrant_check"] = "Ask the clerk about the wallet",
+    ["incident.witness.warrant_check"] = "That customer came back looking for this. The name on the card sounded like someone the police asked about.",
+    ["wcheck.inspect"] = "Check the dropped wallet for identification",
+    ["wcheck.show"] = "Ask the customer to identify the wallet",
+    ["wcheck.owner"] = "It's mine. There's a folded fuel receipt behind the ID. You can check my name.",
+    ["wcheck.confirm"] = "Compare the photo and radio the ID",
+    ["wcheck.wait"] = "Wait for dispatch to verify the identity and warrant.",
+    ["wcheck.match"] = "Dispatch confirmed an active warrant for this ID. Check the return with the person.",
+    ["wcheck.clear"] = "The ID did not confirm an applicable warrant. Return the wallet.",
+    ["wcheck.invalid"] = "The warrant changed. This check no longer supports an arrest.",
+    ["wcheck.decision"] = "Act on the confirmed return",
+    ["wcheck.release"] = "Return the wallet and explain the result",
+    ["wcheck.thanks"] = "I thought I'd lost everything. Thanks for checking.",
+    ["wcheck.served"] = "Warrant served at booking. No additional charges.",
+    ["incident.order.serve"] = "Take into custody on the confirmed warrant",
 }
 
 return lines

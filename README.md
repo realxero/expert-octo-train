@@ -46,6 +46,10 @@ You need game build 1.0.2.1 and VISE 0.9.0 or newer.
 | Show or hide the HUD | Alt+U | LFR menu |
 | The same rows in VISE's menu, as a backup | F4 → Extensions & Custom Menus → LFR 1 to 4 | the same menu |
 
+## Test page (test builds only)
+
+LFR menu, page *Test*, on duty: start any playable call a few steps ahead of you, let the next driver you pull over drive off, or put an injured person, a dead person, an empty car or a burning car close by for the services. *Mark this moment in the log* writes a line with `test: MARK` when something looks wrong. Test calls and arrests go on your record like any other. `Stage.shown` in `scripts/lib/lfr/test/stage.luau` turns the page off; it must be `false` in a release. Not tried in the game yet.
+
 ## Traffic stop
 
 1. On duty and at the wheel, get right behind a car, closer than 150 feet, and press Alt+R. A blue marker shows which car it is. It drives to the right and stops. In a crossing, in a turn, at a red light or where the side of the road is taken it first drives on to the next place at the side of the road (new, not tried in the game yet).

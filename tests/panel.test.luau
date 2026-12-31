@@ -156,7 +156,7 @@ end)
 T.test("panel: the button that opened it does not move the marker, and works no key when it closes", function()
     fresh()
     T.pad_hold("RB") run(0.1) T.pad_hold("DPAD_DOWN") run(1)
-    local at_first = menu_is_open() and sees("1 / 11") -- ten rows plus Close menu
+    local at_first = menu_is_open() and sees("1 / 12") -- eleven rows plus Close menu
     open() -- closed by key, while the pad button is still down
     local held = Panel.has_buttons()
     T.pad_release("DPAD_DOWN") T.pad_release("RB") run(0.5)
@@ -437,7 +437,7 @@ T.test("panel: talking to a pedestrian closes the menu and only starts on foot",
     fresh()
     open()
     for _ = 1, 9 do key("DOWN") end
-    T.truthy(sees(Text.t("panel.contact")) and sees("10 / 11"))
+    T.truthy(sees(Text.t("panel.contact")) and sees("10 / 12"))
     key("RETURN")
     T.equal(got, {})
     T.truthy(menu_is_open())

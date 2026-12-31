@@ -122,6 +122,28 @@ local list: { Place } = {
     { kind = "clothing_store", name = "the Nifty Threads", x = -2682.7, y = -6111.7 },
     { kind = "clothing_store", name = "Au Courant", x = -1204.2, y = -1749.7 },
     { kind = "clothing_store", name = "the Gabriel Wexler store", x = 1846.0, y = 599.7 },
+    -- Access streets and marina approaches. Heights are determined at the scene.
+    { kind = "residential_street", name = "the Bayside apartments", x = -466.6, y = 1231.9 },
+    { kind = "residential_street", name = "the Parlor apartments", x = -1339.7, y = 702.4 },
+    { kind = "residential_street", name = "the Ivy apartments", x = -595.5, y = 1092.2 },
+    { kind = "residential_street", name = "the Pegassi garage", x = -2.9, y = -1002.5 },
+    { kind = "residential_street", name = "the private residence", x = -773.9, y = 1138.6 },
+    { kind = "boat_ramp", name = "Brian's Marina", x = -2519.2, y = -5888.1 },
+    { kind = "boat_ramp", name = "O'Malley Marina", x = -2390.4, y = 3957.0 },
+    { kind = "boat_ramp", name = "the marina building", x = -4946.1, y = -3182.2 },
+    { kind = "boat_ramp", name = "Royal Bay Marina", x = -4582.9, y = -3290.2 },
+
+    { kind = "retail_store", name = "the MID in Ocean Beach", x = 1626.8, y = 224.5 },
+    { kind = "retail_store", name = "the MID in Washington Beach", x = 1779.7, y = 1349.3 },
+    { kind = "retail_store", name = "the Rogue Rag", x = -6859.1, y = 297.4 },
+    { kind = "retail_store", name = "the Flip Flop House", x = -2426.8, y = -5885.6 },
+    { kind = "retail_store", name = "Aline's Thrift Store", x = -1018.6, y = 1429.4 },
+    { kind = "retail_store", name = "the Hamlet Thrift", x = -2612.8, y = -3591.5 },
+    { kind = "retail_store", name = "the Hamlet Traders", x = -2573.5, y = -3050.8 },
+    { kind = "retail_store", name = "the Nifty Threads", x = -2682.7, y = -6111.7 },
+    { kind = "retail_store", name = "Au Courant", x = -1204.2, y = -1749.7 },
+    { kind = "retail_store", name = "the Gabriel Wexler store", x = 1846.0, y = 599.7 },
+
     -- Bank exteriors and ATM landmarks from VISE's POI index, build 1.0.2.1.
     { kind = "bank", name = "Druthers State Bank", x = -1393.4, y = 2803.1 },
     { kind = "bank", name = "Fleeca in Downtown", x = -722.7, y = -179.6 },

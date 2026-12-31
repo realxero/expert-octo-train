@@ -523,7 +523,7 @@ function Rows.context(pages: Menu.Pages, facts: Facts)
         if string.sub(r.id, 1, 8) == "instant." then actions[r.id] = nil end
     end
     table.clear(root.rows)
-    local driver, offered, licence = now.stop.driver, now.call.title, Lookup.holds()
+    local driver, offered, licence = now.stop.driver, now.call.token, Lookup.holds()
     local function quick(page: Menu.Page, id: string, valid: () -> boolean)
         if #root.rows >= 2 or not valid() then return end
         local original = actions[id]
@@ -542,7 +542,7 @@ function Rows.context(pages: Menu.Pages, facts: Facts)
         end
     end
     local radio, services = pages.radio_page, pages.services_page
-    local function offer(): boolean return now.call.stage == "offered" and now.call.title == offered end
+    local function offer(): boolean return now.call.stage == "offered" and now.call.token == offered end
     local function chasing(): boolean return now.stop.chase ~= nil and driver ~= nil and driver == now.stop.driver end
     if now.duty.on then
         if chasing() then

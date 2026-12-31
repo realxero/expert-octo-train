@@ -215,6 +215,19 @@
               "conviction": false
             }
           ]
+        },
+        {
+          "id": "lfr.callout.missing_sedan.outcome.03",
+          "description": "Follow-up requested. No arrest made at the scene.",
+          "record_updates": [
+            {
+              "person_id": "driver",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Referred for further investigation. No charge.",
+              "conviction": false
+            }
+          ]
         }
       ]
     },
@@ -430,6 +443,19 @@
               "conviction": false
             }
           ]
+        },
+        {
+          "id": "lfr.callout.store_alarm.outcome.03",
+          "description": "Follow-up requested. No arrest made at the scene.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Referred for further investigation. No charge.",
+              "conviction": false
+            }
+          ]
         }
       ]
     },
@@ -477,6 +503,19 @@
                 "lfr.offense.battery"
               ],
               "note": "Battery arrest and alleged charge.",
+              "conviction": false
+            }
+          ]
+        },
+        {
+          "id": "lfr.callout.boat_ramp.outcome.03",
+          "description": "Follow-up requested. No arrest made at the scene.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Referred for further investigation. No charge.",
               "conviction": false
             }
           ]

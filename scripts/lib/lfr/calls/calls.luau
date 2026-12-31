@@ -257,6 +257,7 @@ local function clean_up(immediate: boolean?)
     local n = now
     now = nil -- first, so that nothing below can end it twice
     shared.stage, shared.title, shared.with, shared.priority = nil, nil, nil, false
+    shared.vehicle = nil
     shared.token, shared.place, shared.line, shared.deadline = nil, nil, nil, nil
     table.clear(shared.pending)
     Interview.close()
@@ -572,24 +573,27 @@ local function talk_to(n: Now, me: string, dt: number)
     end)
 end
 
-local function finish_priority(d: typeof(assert(dispatch)), n: Now, job: Priority.Job, booked: boolean)
-    local id = n.call.outcomes[if booked then 2 else 1].id
-    if booked then
-        local who, c = job.who, job.custody
-        if who == nil or c == nil or not c.cuffed or #job.proof == 0 or #c.charges ~= 1
-            or c.charges[1] ~= job.def.offense then
-            n.ending = "incident.no_record"
-            cancel("record_refused")
-            return
-        end
+local function finish_priority(d: typeof(assert(dispatch)), n: Now, job: Priority.Job, result: string)
+    local booked = result == "booked"
+    local outcome = n.call.outcomes[if booked then 2 elseif result == "referred" then 3 else 1]
+    local c, who = job.custody, job.who
+    if outcome == nil or who == nil or (booked and (c == nil or not c.cuffed or #job.proof == 0
+        or #c.charges ~= 1 or c.charges[1] ~= job.def.offense)) then
+        n.ending = "incident.no_record"
+        cancel("record_refused")
+        return
+    end
+    if booked or #outcome.record_updates > 0 then
         local contact = CaseFile.open_contact(who)
         local recorded = false
         if contact ~= nil then
-            local bound = d.bindPerson(n.token, "subject", contact.person)
-            local plan = if bound then d.planResolution(n.token, id) else nil
-            local ok = plan ~= nil and #plan == 1 and plan[1].disposition == "arrest"
-                and plan[1].person_id == contact.person and plan[1].offense_ids[1] == job.def.offense
-            recorded = CaseFile.close_contact(contact, {}, ok, c.charges, { [job.def.offense] = job.proof }) and ok
+            local bound = d.bindPerson(n.token, n.call.people_involved[1].id, contact.person)
+            local plan = if bound then d.planResolution(n.token, outcome.id) else nil
+            local ok = plan ~= nil and #plan == 1 and plan[1].person_id == contact.person
+                and (if booked then plan[1].disposition == "arrest" and #plan[1].offense_ids == 1 and plan[1].offense_ids[1] == job.def.offense
+                    else plan[1].disposition == "contact" and #plan[1].offense_ids == 0)
+            local charges = if booked and c ~= nil then c.charges else nil
+            recorded = CaseFile.close_contact(contact, {}, ok, charges, { [job.def.offense] = job.proof }) and ok
         end
         if not recorded or contact == nil then
             n.ending = "incident.no_record"
@@ -597,12 +601,20 @@ local function finish_priority(d: typeof(assert(dispatch)), n: Now, job: Priorit
             return
         end
         n.stop = contact.stop
-        Events.emit("stop.booked", { stop = contact.stop, warrant = false, charges = c.charges, improper = false })
+        if booked and c ~= nil then
+            Events.emit("stop.booked", { stop = contact.stop, warrant = false, charges = c.charges, improper = false })
+        end
     end
     n.fits = true
-    local transferred = booked and job.custody ~= nil and job.custody.transferred
-    on_event(d, d.resolve(n.token, id))
-    tell(if transferred then "pickup.received"
+    local transferred = booked and c ~= nil and c.transferred
+    local complete = d.resolve(n.token, outcome.id)
+    if complete == nil then
+        n.ending = "incident.no_record"
+        cancel("record_refused")
+        return
+    end
+    on_event(d, complete, nil)
+    tell(if transferred then "pickup.received" elseif result == "referred" then "inquiry.follow"
         elseif booked then "incident.booked" else "incident.cleared", nil, true)
     say_dispatch(t("call.code4"))
 end
@@ -613,8 +625,8 @@ local function run_priority(d: typeof(assert(dispatch)), n: Now, job: Priority.J
     if now ~= n then return end
     if result == "arrived" then
         on_event(d, d.advance(n.token, "on_scene"))
-    elseif result == "booked" or result == "cleared" then
-        finish_priority(d, n, job, result == "booked")
+    elseif result == "booked" or result == "cleared" or result == "referred" then
+        finish_priority(d, n, job, result)
         return
     elseif result ~= nil then
         n.ending = if result == "medical" then "incident.medical" elseif result == "lost" then "incident.lost"

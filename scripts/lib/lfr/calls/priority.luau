@@ -22,13 +22,15 @@ local Kit = require("lfr/armed/kit")
 local Motion = require("lfr/armed/motion")
 local Casework = require("lfr/armed/casework")
 
+local Inquiry = require("lfr/calls/inquiry")
+
 local Priority = {}
 local shared = State.now
 export type Job = {
     call: Content.Callout, def: Incidents.Definition, x: number, y: number, c: Cues.Control,
     phase: string, time: number, age: number, away: number, harmless: boolean, conflicting: boolean,
     g: People.Group?, set: Things.Set?, who: Types.Person?, kit: Kit.Item?, foot: Foot.Scene?, run: Drive.Run?,
-    custody: Custody.Custody?, file: Casework.File?, proof: { string },
+    custody: Custody.Custody?, file: Casework.File?, visit: Inquiry.Visit?, proof: { string },
     tagged: boolean, closed: boolean, hand: string?,
 }
 
@@ -40,11 +42,11 @@ end
 
 function Priority.new(call: Content.Callout, x: number, y: number): Job?
     local def = Incidents[call.id]
-    if def == nil or #call.outcomes ~= 2 or not Person.offense(def.offense) then return nil end
+    if def == nil or #call.outcomes ~= (if def.inquiry then 3 else 2) or not Person.offense(def.offense) then return nil end
     local updates = call.outcomes[2].record_updates
-    if #updates ~= 1 or updates[1].person_id ~= "subject" or updates[1].disposition ~= "arrest"
+    if #updates ~= 1 or updates[1].person_id ~= call.people_involved[1].id or updates[1].disposition ~= "arrest"
         or #updates[1].offense_ids ~= 1 or updates[1].offense_ids[1] ~= def.offense then return nil end
-    local harmless = def.key == "shots_fired" and math.random() < 0.2
+    local harmless = if def.inquiry then math.random() < 0.45 else def.key == "shots_fired" and math.random() < 0.2
     local mixed = def.key == "knife_threat" or def.key == "atm_robbery" or def.key == "shots_fired"
     return { call = call, def = def, x = x, y = y, c = Cues.new(call.title), age = 0, time = 0, away = 0, phase = "approach",
         harmless = harmless, conflicting = mixed and not harmless and math.random() < 0.2, proof = {},
@@ -69,6 +71,7 @@ local function tag(j: Job, t: Driving.Taken, mode: string)
 end
 
 local function release_set(j: Job)
+    shared.call.vehicle = nil
     if j.set ~= nil then Things.release(j.set) j.set = nil end
 end
 
@@ -92,6 +95,7 @@ function Priority.stop(j: Job, immediate: boolean?)
     untag(j)
     Cues.close(j.c)
     if j.foot ~= nil then Foot.stop(j.foot) j.foot = nil end
+    if j.visit ~= nil then Inquiry.stop(j.visit) j.visit = nil end
     if j.file ~= nil then Casework.stop(j.file) j.file = nil end
     if j.hand ~= nil or j.kit ~= nil then Hands.drop() end
     leave_car(j)
@@ -143,7 +147,12 @@ local function stage(j: Job, me: string, dt: number): string?
         if m == nil or not Native.exists(m.entity) or Native.model(m.entity) ~= m.model then return "failed" end
     end
     if Motion.distance(ped, me) > 30 then return nil end
-    if j.harmless then
+    if j.def.inquiry then
+        if set == nil then return "failed" end
+        if j.def.key == "missing_sedan" then shared.call.vehicle = set.made[1].entity end
+        j.visit = Inquiry.new(j.def.key, j.c, ped, w, set, j.harmless)
+        change(j, "evidence")
+    elseif j.harmless then
         j.file = Casework.new(j.def.key, j.c, ped, w, j.set, true)
         change(j, "evidence")
     else
@@ -196,15 +205,29 @@ local function secure(j: Job, k: Kit.Item, w: string?)
 end
 
 local function examine(j: Job, me: string, dt: number): string?
-    local f, g, who = j.file, j.g, j.who
-    if f == nil or g == nil or who == nil then return "failed" end
-    local result = Casework.tick(f, me, dt)
-    if result ~= "arrest" then return result end
-    local proof, taken = Casework.proof(f), Driving.on_foot(f.ped)
-    if #proof == 0 or taken == nil or not (j.kit and j.kit.gone) or shared.custody.on then return "failed" end
+    local f, v, g, who = j.file, j.visit, j.g, j.who
+    if g == nil or who == nil then return "failed" end
+    local proof: { string }
+    local ped: string
+    if v ~= nil then
+        local result = Inquiry.tick(v, me, dt)
+        if result ~= "arrest" then return result end
+        proof, ped = Inquiry.proof(v), v.ped
+        Inquiry.stop(v)
+        j.visit = nil
+    elseif f ~= nil then
+        local result = Casework.tick(f, me, dt)
+        if result ~= "arrest" then return result end
+        if not (j.kit and j.kit.gone) then return "failed" end
+        proof, ped = Casework.proof(f), f.ped
+        Casework.stop(f)
+        j.file = nil
+    else
+        return "failed"
+    end
+    local taken = Driving.on_foot(ped)
+    if #proof == 0 or taken == nil or shared.custody.on then return "failed" end
     j.proof = proof
-    Casework.stop(f)
-    j.file = nil
     Cues.close(j.c)
     Hands.drop()
     j.hand = nil
@@ -303,6 +326,7 @@ end
 
 -- Follow objectives without revealing a fleeing actor behind a wall.
 function Priority.target(j: Job, me: string): string?
+    if j.visit ~= nil then return Inquiry.target(j.visit) end
     local f, g = j.file, j.g
     if g == nil then return nil end
     if f ~= nil then

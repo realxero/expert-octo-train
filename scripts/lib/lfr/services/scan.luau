@@ -156,7 +156,7 @@ local function cars(me: string, at: Point, ours: { [string]: boolean }): { Scene
         end
         listed[car] = true
         local n = if held then 0 else occupants(car)
-        local evidence = not held and car == stop_car and not shared.custody.on
+        local evidence = not held and ((car == stop_car and not shared.custody.on) or car == shared.call.vehicle)
         table.insert(rows, { cost = far + (if n > 0 or evidence then 1000 else 0), row = {
             id = name(car), player = car == mine or car == shared.kit.car or car == shared.custody.car, police = not held and is_emergency(car),
             occupants = n, evidence = evidence, released = false, unsafe = Work.burns(car),

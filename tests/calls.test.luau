@@ -1300,3 +1300,115 @@ T.test("priority: call-off during active orders clears tasks, inventory and cont
     T.equal(#closed, 0)
     clean()
 end)
+
+local Plates = require("lfr/stop/plates")
+local plate_for, reply
+local function investigate(key, harmless, unreadable)
+    plate_for, reply = nil, if unreadable then nil else "374 LFR"
+    Plates.ask = function(h) plate_for = h end
+    Plates.again = function() end
+    Plates.of = function(h) return if h == plate_for then reply else nil end
+    launch(key, if harmless then "box" else nil)
+    T.truthy(active.visit)
+    local a, b, item = active.visit.ped, active.visit.other, active.set.made[1].entity
+    T.equal(next(arsenal), nil)
+    if key == "boat_ramp" then
+        near_actor(a)
+        press_id("inquiry.separate")
+        beat(0.5)
+        T.truthy(world.walks > 0 and active.visit.separate)
+        near_actor(b)
+        press_id("incident.ask.boat_ramp")
+        near_actor(item)
+        press_id("inquiry.check_tackle")
+        beat(2.6)
+    elseif key == "store_alarm" then
+        near_actor(a)
+        press_id("incident.interview.store_alarm")
+        near_actor(item)
+        press_id("inquiry.check_tool")
+        beat(2.6)
+        T.truthy(was(if harmless then "inquiry.bucket" else "inquiry.prybar"))
+    else
+        T.equal(now.call.vehicle, item)
+        near_actor(item)
+        press_id("inquiry.check_plate")
+        beat(2.6)
+        T.truthy(was(if unreadable then "inquiry.unreadable" else "inquiry.plate"))
+    end
+    if key ~= "boat_ramp" then
+        near_actor(b)
+        press_id("incident.ask." .. key)
+    end
+    near_actor(a)
+    if key ~= "store_alarm" then press_id("incident.interview." .. key) end
+    T.equal(active.visit.phase, "review")
+    T.truthy(active.visit.checked)
+    press_id("incident.review")
+    T.equal(#bookings, 0)
+    T.equal(#closed, 0)
+    return a
+end
+
+for _, key in { "missing_sedan", "store_alarm", "boat_ramp" } do
+    T.test("investigation: " .. key .. " requires corroboration and custody before charging", function()
+        local a = investigate(key, false)
+        T.equal(list.rows[1].text, Text.t("incident.order.arrest"))
+        pick(1)
+        beat(2.1)
+        T.equal(now.custody.on, true)
+        T.equal(active.custody.taken.driver, a)
+        T.equal(now.call.vehicle, nil)
+        press_id("arrest.cuff")
+        beat(0.6)
+        T.equal(#closed, 0)
+        press_id("arrest.book")
+        beat(1.4)
+        T.equal(#bookings, 1)
+        T.equal(#closed, 1)
+        T.equal(closed[1].proof[active.def.offense], { "witness", "admission" })
+        T.equal(closed[1].charges, { active.def.offense })
+        T.equal(over.result, "resolved")
+        clean()
+    end)
+    T.test("investigation: " .. key .. " can clear an innocent subject, including the actual report slot", function()
+        investigate(key, true)
+        T.equal(#list.rows, 1)
+        T.equal(list.rows[1].text, Text.t("incident.order.release"))
+        pick(1)
+        beat(1)
+        T.truthy(was("incident.cleared"))
+        T.equal(#bookings, 0)
+        T.equal(#closed, 0)
+        T.equal(over.result, "resolved")
+        T.equal(now.call.vehicle, nil)
+        local contact = CaseFile.book().recent(1)[1].history[1]
+        T.equal(contact.outcome.charges, {})
+        T.equal(contact.status, "completed")
+        clean()
+    end)
+end
+
+T.test("investigation: no plate return leaves theft unverified even with an admission", function()
+    investigate("missing_sedan", false, true)
+    T.equal(#list.rows, 1)
+    T.equal(list.rows[1].text, Text.t("incident.order.refer"))
+    pick(1)
+    beat(1)
+    T.truthy(was("inquiry.follow"))
+    T.equal(over.result, "resolved")
+    T.equal(#closed, 0)
+    clean()
+end)
+
+T.test("investigation: moving nobody at a ramp cannot advance to taking statements", function()
+    launch("boat_ramp")
+    world.stuck = true
+    near_actor(active.visit.ped)
+    press_id("inquiry.separate")
+    beat(3)
+    T.equal(now.call.stage, nil)
+    T.equal(#closed, 0)
+    T.equal(#bookings, 0)
+    clean()
+end)

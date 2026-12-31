@@ -46,7 +46,7 @@ local GONE_M, OLD_EVERY_S = 80, 1
 
 type Spot = { x: number, y: number, z: number, heading: number }
 type Job = { model: string, spot: Spot, ground: number, low: number, front: number, back: number }
-type Made = { model: string, entity: string }
+type Made = { model: string, entity: string, vehicle: boolean? }
 export type Set = {
     group: People.Group,
     list: { List.Thing },
@@ -427,7 +427,7 @@ local function find(s: Set, me: string, thing: List.Thing)
     local j = s.jobs[s.job]
     local h = found(s, me, thing.kind)
     if h ~= nil then
-        table.insert(s.made, { model = j.model, entity = h })
+        table.insert(s.made, { model = j.model, entity = h, vehicle = thing.kind == "crash" })
         settle(s, h, thing.kind)
         forget(j.model)
         if thing.kind == "crash" then
@@ -621,6 +621,14 @@ local function remove(m: Made, me: string?)
     elseif me ~= nil and Native.vehicle(me) == m.entity then
         Native.let_go(m.entity) -- you drive it
     else
+        if m.vehicle then
+            for seat = -1, 3 do
+                if Native.in_seat(m.entity, seat) ~= nil then
+                    Native.let_go(m.entity)
+                    return
+                end
+            end
+        end
         Native.delete(m.entity)
     end
 end
@@ -642,7 +650,7 @@ function Things.tick_old(me: string?, dt: number)
             local j = s.jobs[s.job]
             local h = found(s, me, s.list[s.at].kind)
             if h ~= nil then
-                table.insert(s.made, { model = j.model, entity = h })
+                table.insert(s.made, { model = j.model, entity = h, vehicle = s.list[s.at].kind == "crash" })
                 settle(s, h, s.list[s.at].kind)
                 show(s)
             end

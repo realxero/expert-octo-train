@@ -35,6 +35,8 @@ for key in cases:
     dynamic.add("incident.start." + key)
 for key in (cases - {"drive_by"}) | {"fireworks"}:
     dynamic.update({"incident.ask." + key, "incident.witness." + key})
+for key in re.findall(r'key = "(\w+)", inquiry = true', incidents):
+    dynamic.update("incident." + part + "." + key for part in ("clear", "interview", "admit", "explain"))
 for key in ("store_robbery", "bank_robbery", "atm_robbery", "fireworks"):
     dynamic.update({"incident.item." + key, "incident.found." + key})
 for key in ("knife_threat", "atm_robbery", "shots_fired"):

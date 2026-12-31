@@ -272,7 +272,7 @@ local lines: { [string]: string } = {
     ["pickup.received"] = "The transport team took custody for booking. Case recorded.",
 
     ["setting.priority_calls"] = "Priority incidents",
-    ["setting.priority_calls.help"] = "Experimental armed incidents, robberies and vehicle attacks while on patrol. The Test page can stage one even when this is off.",
+    ["setting.priority_calls.help"] = "Add experimental investigations, robberies and armed calls to patrol. The Test page can stage one while this is off.",
     ["setting.callouts"] = "Calls from dispatch",
     ["setting.callouts.help"] = "On duty dispatch offers you calls while you are free",
     ["setting.portraits"] = "Local ID photos",

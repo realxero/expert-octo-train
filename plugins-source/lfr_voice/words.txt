@@ -235,9 +235,11 @@ bomb	bˈɑm
 both	bˈOθ
 break	bɹˈAk
 breaking	bɹˈAkɪŋ
+brian's	bɹˈIənz
 bringing	bɹˈɪŋɪŋ
 brothers	bɹˈʌðəɹz
 bucket	bˈʌkət
+building	bˈɪldɪŋ
 buttons	bˈʌtnz
 by	bI
 cabrera	kəbɹˈɛɹə
@@ -417,6 +419,7 @@ from	fɹʌm
 fuel	fjˈuᵊl
 further	fˈɜɹðəɹ
 gabriel	ɡˈAbɹiəl
+garage	ɡəɹˈɑʒ
 garrity	ɡˈɛɹəTi
 gas	ɡˈæs
 gasoline	ɡˈæsəlin
@@ -548,6 +551,7 @@ mall	mˈɔl
 mangoes	mˈæŋɡOz
 mannequin	mˈænəkən
 marbles	mˈɑɹbəlz
+marina	məɹˈinə
 mariposa	mˌɛɹɪpˈOsə
 maritime	mˈɛɹətˌIm
 mark	mˈɑɹk
@@ -598,6 +602,7 @@ not	nˌɑt
 nothing	nˈʌθɪŋ
 notify	nˈOTəfˌI
 now	nˈW
+o'malley	Omˈæli
 ocala	Okˈɑlə
 ocean	ˈOʃən
 of	ʌv
@@ -693,6 +698,7 @@ reports	ɹəpˈɔɹts
 request	ɹəkwˈɛst
 requests	ɹəkwˈɛsts
 rescue	ɹˈɛskju
+residence	ɹˈɛzɪdəns
 residences	ɹˈɛzədᵊnsᵻz
 responding	ɹᵻspˈɑndɪŋ
 response	ɹəspˈɑns
@@ -713,6 +719,7 @@ room	ɹˈum
 round	ɹˈWnd
 route	ɹˈut
 rowan	ɹˈWən
+royal	ɹˈYəl
 run	ɹˈʌn
 running	ɹˈʌnɪŋ
 rutledge	ɹˈʌtləʤ

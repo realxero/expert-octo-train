@@ -25,6 +25,7 @@ local ARRIVED_M = 4.0
 local PULL_MPS, ON_MPS = 8.0, 12.0
 local DRIVE_S = 8
 local LOOK_S = 0.5
+local GAP_S, GAP_MIN_MPS = 3, 4.5 -- one brief reduction per search, only in moving traffic
 local ROLLS_ON_S, RED_S = 40, 60 -- so long it may drive on to find a place, and wait at a red light on the way
 local LATE_S, NEAR_M = 25, 6 -- who is not there in time gets so long while they come closer, or stand in traffic further off than this
 local STRAIGHT = 0.995 -- cosine, from one look to the next
@@ -43,7 +44,10 @@ type Pull = {
 }
 -- It drives on until there is a place. rolls, red: for how long already.
 -- fx, fy: where it pointed at the last look. why: what was in the way then.
-type Seek = { look: number, rolls: number, red: number, fx: number, fy: number, why: string, report: number }
+type Seek = {
+    look: number, rolls: number, red: number, fx: number, fy: number, why: string, report: number,
+    lead: Roadside.Lead?, tried_gap: boolean, easing: number,
+}
 
 -- How far the driver steered since they were told to wait, for the log.
 type Wheel = { time: number, low: number, high: number }
@@ -283,8 +287,9 @@ local function steer(t: Taken, speed: number?): (boolean, string)
     if k ~= nil then
         k.fx, k.fy = fx, fy
     end
-    local spot, why = Roadside.look(t.car, x, y, z, fx, fy, nearest, straight)
+    local spot, why, lead = Roadside.look(t.car, x, y, z, fx, fy, nearest, straight)
     if spot == nil then
+        if k ~= nil then k.lead = lead end
         return false, why
     end
     local right = Driving.right_of(spot.x, spot.y, x, y, fx, fy)
@@ -298,7 +303,8 @@ end
 
 -- Nowhere to stand here: it drives on slowly, and stops where it can.
 local function seek(t: Taken, why: string)
-    t.pull, t.seek = nil, { look = LOOK_S, rolls = 0, red = 0, fx = 0, fy = 0, why = why, report = 2 }
+    t.pull, t.seek = nil, { look = LOOK_S, rolls = 0, red = 0, fx = 0, fy = 0, why = why, report = 2,
+        lead = nil, tried_gap = false, easing = 0 }
     t.steered = wander(t, PULL_MPS)
     Log.info(string.format("stop: no place here (%s), it drives on first: %s", why, tostring(t.steered)))
 end
@@ -352,6 +358,25 @@ local function in_crossing(t: Taken): boolean
     return x ~= nil and y ~= nil and z ~= nil and Roadside.crossing(x, y, z)
 end
 
+-- A driver keeping pace with the car ahead can have every diagonal blocked
+-- for the whole street. Let the leader pull ahead. It must have actually
+-- advanced between two blocked searches, not just have a speed reading.
+-- Never order either car to stop or presume the next path will be clear.
+local function open_gap(t: Taken, k: Seek, previous: Roadside.Lead?, speed: number?)
+    local lead = k.lead
+    if k.tried_gap or previous == nil or lead == nil or previous.car ~= lead.car
+        or speed == nil or speed < GAP_MIN_MPS or speed > PULL_MPS + 1 then return end
+    local advance = (lead.x - previous.x) * k.fx + (lead.y - previous.y) * k.fy
+    if not (advance >= 1.5 and advance <= 12) or not Native.exists(lead.car) then return end
+    local pace = Driving.measured(lead.car)
+    if pace == nil or pace < GAP_MIN_MPS then return end
+    local lower = math.clamp(math.min(speed, pace) - 3, 3, 5)
+    k.tried_gap = true
+    local ok = Native.call("TASK::SET_DRIVE_TASK_CRUISE_SPEED", "h,f32->", t.driver, lower)
+    if ok then k.easing = GAP_S end
+    Log.info(string.format("stop: opening a gap at %.1f m/s behind %.1f, cruise %.1f: %s", speed, pace, lower, tostring(ok)))
+end
+
 -- It drives on, and a place is looked for on the way. True on timeout. A traffic queue is never a parking place.
 local function seeking(t: Taken, k: Seek, dt: number): boolean
     local red = Roadside.at_red(t.car)
@@ -360,14 +385,24 @@ local function seeking(t: Taken, k: Seek, dt: number): boolean
     else
         k.rolls += dt
     end
+    if k.easing > 0 then
+        k.easing -= dt
+        if k.easing <= 0 and not Native.call("TASK::SET_DRIVE_TASK_CRUISE_SPEED", "h,f32->", t.driver, PULL_MPS) then
+            t.steered = wander(t, PULL_MPS)
+            if not t.steered then return true end
+        end
+    end
     k.look -= dt
     k.report -= dt
     if k.look <= 0 then
         k.look = LOOK_S
-        local there, why = steer(t, Driving.measured(t.car))
-        if there then
-            return false
-        elseif k.report <= 0 and why ~= k.why then
+        local previous = k.lead
+        k.lead = nil
+        local speed = Driving.measured(t.car)
+        local there, why = steer(t, speed)
+        if there then return false end -- the new task sets its own ordinary approach speed
+        if red then k.lead = nil else open_gap(t, k, previous, speed) end
+        if k.report <= 0 and why ~= k.why then
             k.why, k.report = why, 2
             Log.info(string.format("stop: still seeking after %.1f s, %s", t.total, why))
         end

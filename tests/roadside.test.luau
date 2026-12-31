@@ -7,6 +7,7 @@ local Driving = require("lfr/stop/driving")
 local Roadside = require("lfr/stop/roadside")
 
 local CAR, DRIVER = T.handle(3), T.handle(4)
+local LEAD, CRUISE = T.handle(12), "TASK::SET_DRIVE_TASK_CRUISE_SPEED"
 local car, street, calls, refuse = {}, {}, {}, {}
 -- street. crossing: its y. red: the y of the line. heading: of the road at x, y. side: its x. None: the game does not know
 
@@ -40,7 +41,10 @@ Native.call = function(name, _, ...)
     table.insert(calls, name)
     if refuse[name] then return false end
     if name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, car.fx, car.fy, 0
-    elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, car.v
+    elseif name == "ENTITY::GET_ENTITY_SPEED" then
+        local other = others[a[1]]
+        if other then return not other.unknown, other.v or 0 end
+        return true, car.v
     elseif name == "VEHICLE::IS_VEHICLE_STOPPED_AT_TRAFFIC_LIGHTS" then
         return true, street.red ~= nil and car.y <= street.red and car.y >= street.red - 3
     elseif name == "PATH::GET_VEHICLE_NODE_PROPERTIES" then
@@ -75,7 +79,13 @@ Native.call = function(name, _, ...)
         return true, not street.sidewalk
     elseif name == GO then
         car.goal, car.halt = { x = a[3], y = a[4] }, nil
+        car.ordered, car.at_speed, car.ahead = a[6], car.v, a[4] - car.y
+        if others[LEAD] then car.gap = others[LEAD][2] - car.y end
         car.flags, car.radius, car.straight = a[9], a[10], a[11]
+    elseif name == CRUISE and not car.goal then
+        T.equal(a[1], DRIVER)
+        table.insert(car.cruises, a[2])
+        if not street.ignore then car.top = a[2] end
     elseif name == WANDER then car.goal, car.top = nil, a[3]
     elseif name == HALT then car.halt = true
     elseif name == "VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT" then car.halt = nil
@@ -87,13 +97,16 @@ end
 local function world(v, s)
     table.clear(calls); table.clear(refuse); table.clear(others); table.clear(people)
     street = s
-    car = { x = 0, y = 15, fx = 0, fy = 1, v = v, top = v, engine = true }
+    car = { x = 0, y = 15, fx = 0, fy = 1, v = v, top = v, engine = true, cruises = {} }
 end
 local function drive(dt)
+    for _, o in others do
+        if o.v then o[2] += o.v * dt end
+    end
     if car.brake or car.halt or not car.engine then
         car.v = math.max(0, car.v - 8 * dt)
         car.y += car.v * dt
-    elseif street.red and car.y <= street.red and car.y >= street.red - 1 then
+    elseif street.held or (street.red and car.y <= street.red and car.y >= street.red - 1) then
         car.v = 0
     elseif car.goal then
         local dx, dy = car.goal.x - car.x, car.goal.y - car.y
@@ -102,7 +115,7 @@ local function drive(dt)
         if car.stuck then car.v = 0 end
         if d > 0.01 then car.x += dx / d * car.v * dt; car.y += dy / d * car.v * dt end
     else
-        car.v = car.top
+        car.v = if street.gradual then math.max(car.top, car.v - 4 * dt) else car.top
         car.x += car.fx * car.v * dt; car.y += car.fy * car.v * dt
     end
 end
@@ -453,6 +466,96 @@ T.test("the driver keeps to traffic until speed telemetry returns", function()
     refuse["ENTITY::GET_ENTITY_SPEED"] = nil
     T.equal(run(t, 12), "parked")
     T.equal(count(GO), 1)
+end)
+
+T.test("an equal-speed car ten metres ahead opens a real gap before the pull-over", function()
+    world(8, { side = 3.5, gradual = true })
+    others[LEAD] = { 0, 25, v = 8 }
+    local t = Driving.take(CAR, DRIVER)
+    T.equal(run(t, 0.8), nil)
+    T.equal(count(GO), 0); T.equal(count(CRUISE), 0)
+    T.equal(run(t, 10), "parked")
+    T.equal(#car.cruises, 1); T.equal(car.cruises[1], 5)
+    T.truthy(car.gap * 3.5 / math.sqrt(3.5^2 + car.ahead^2) >= 2.25 and car.at_speed < 8)
+    T.truthy(car.ahead >= car.at_speed + car.at_speed^2 / 8 - 0.005)
+    T.equal(car.ordered, 8); T.equal(count(GO), 1); T.equal(count(HALT), 0)
+    T.near(car.x, 3.5, 0.5)
+end)
+
+T.test("a pedestrian in the new gap vetoes the turn while normal cruise is restored", function()
+    world(8, { side = 3.5 })
+    others[LEAD] = { 0, 25, v = 8 }
+    local t = Driving.take(CAR, DRIVER)
+    T.equal(run(t, 1.3), nil)
+    T.equal(car.cruises[1], 5)
+    people[T.handle(7)] = { 1.2, car.y + 7 }
+    street.held = true -- the traffic AI yields to the person
+    T.equal(run(t, 4), nil)
+    T.equal(#car.cruises, 2); T.equal(car.cruises[2], 8)
+    T.equal(count(GO), 0); T.equal(count(HALT), 0); T.truthy(not car.brake)
+    street.held = false
+    table.clear(people)
+    T.equal(run(t, 12), "parked")
+end)
+
+T.test("a stopped queue is not a moving leader and cannot be used as a shoulder", function()
+    world(0, { side = 3.5, held = true })
+    others[LEAD] = { 0, 25, v = 0 }
+    local t = Driving.take(CAR, DRIVER)
+    T.equal(run(t, 6), nil)
+    T.equal(count(GO), 0); T.equal(count(CRUISE), 0); T.equal(count(HALT), 0)
+    T.equal(car.y, 15); T.truthy(not car.brake)
+    street.held, others[LEAD].v = false, 8
+    T.equal(run(t, 12), "parked")
+    T.equal(car.cruises[1], 5)
+end)
+
+T.test("ignored or refused cruise changes never count as an open gap", function()
+    for _, mode in { "ignore", "refuse", "unknown" } do
+        world(8, { side = 3.5, ignore = mode == "ignore" })
+        others[LEAD] = { 0, 25, v = 8, unknown = mode == "unknown" }
+        refuse[CRUISE] = mode == "refuse"
+        local t = Driving.take(CAR, DRIVER)
+        T.equal(run(t, 7), nil)
+        T.equal(count(GO), 0); T.equal(count(HALT), 0); T.equal(car.top, 8)
+        T.equal(count(CRUISE), if mode == "ignore" then 2 elseif mode == "refuse" then 1 else 0)
+        table.clear(others)
+        T.equal(run(t, 12), "parked")
+        T.wait(0)
+    end
+end)
+
+T.test("restoring cruise can fall back to traffic AI and releasing the stop clears the reduction", function()
+    for _, cancel in { true, false } do
+        world(8, { side = 3.5 })
+        others[LEAD] = { 0, 25, v = 8 }
+        local t = Driving.take(CAR, DRIVER)
+        T.equal(run(t, 1.3), nil); T.equal(car.top, 5)
+        if cancel then
+            Driving.release(t, true)
+            T.equal(car.top, 12)
+        else
+            street.held, refuse[CRUISE] = true, true
+            others[LEAD].v = 0
+            T.equal(run(t, 4), nil); T.equal(car.top, 8)
+        end
+        T.equal(count(WANDER), 2); T.equal(count(GO), 0); T.equal(count(HALT), 0)
+        T.wait(0)
+    end
+end)
+
+T.test("speed after a gap request must be read before selecting a braking distance", function()
+    world(8, { side = 3.5 })
+    others[LEAD] = { 0, 25, v = 8 }
+    local t = Driving.take(CAR, DRIVER)
+    T.equal(run(t, 1.3), nil); T.equal(car.cruises[1], 5)
+    table.clear(others)
+    refuse["ENTITY::GET_ENTITY_SPEED"] = true
+    T.equal(Driving.pull_over(t, 0.6), nil); T.equal(count(GO), 0)
+    refuse["ENTITY::GET_ENTITY_SPEED"] = nil
+    car.v = 15
+    T.equal(Driving.pull_over(t, 0.6), nil)
+    T.equal(count(GO), 1); T.truthy(car.ahead >= 15 + 15^2 / 8)
 end)
 
 T.test("a rounded distance still fits but a marker several metres short needs another probe", function()

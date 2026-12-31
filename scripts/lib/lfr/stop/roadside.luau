@@ -17,6 +17,9 @@ export type Spot = {
     ahead: number,
 }
 
+-- For speed control only. A moving car still invalidates the entire path.
+export type Lead = { car: string, x: number, y: number }
+
 local STEP_M, LAST_M = 8, 55
 local CLEAR_M = 8 -- so much further on there is no crossing either
 local CROSSING = 0x80
@@ -148,22 +151,22 @@ end
 -- The occupancy native may miss a person or include the driver when the car
 -- is already in the bay. Check known traffic separately, including anyone
 -- who has just walked into the approach. Leave the next lane available.
-type Object = { x: number, y: number, z: number, width: number, length: number }
+type Object = { x: number, y: number, z: number, width: number, length: number, car: string? }
 local function traffic(car: string, size: Size): { Object }
     local list: { Object } = {}
     local driver = Native.driver(car)
     if driver == nil then return list end
-    local function add(entity: string, width: number, length: number)
+    local function add(entity: string, width: number, length: number, vehicle: boolean)
         local x, y, z = Native.position(entity)
         if x ~= nil and y ~= nil and z ~= nil then
-            table.insert(list, { x = x, y = y, z = z, width = width, length = length })
+            table.insert(list, { x = x, y = y, z = z, width = width, length = length, car = if vehicle then entity else nil })
         end
     end
     for _, other in Nearby.vehicles(driver) do
-        if other ~= car then add(other, size.inset + 1.15, size.half + 2.4) end
+        if other ~= car then add(other, size.inset + 1.15, size.half + 2.4, true) end
     end
     for _, person in Nearby.people(driver) do
-        if person ~= driver and Native.vehicle(person) == nil then add(person, size.inset + 0.5, size.half + 0.7) end
+        if person ~= driver and Native.vehicle(person) == nil then add(person, size.inset + 0.5, size.half + 0.7, false) end
     end
     return list
 end
@@ -174,17 +177,17 @@ local function overlaps(c: Object, x: number, y: number, z: number, fx: number, 
         and math.abs(dx * fy - dy * fx) < c.width
 end
 
-local function blocked(list: { Object }, x: number, y: number, z: number, s: Spot, length: number): boolean
+local function blocked(list: { Object }, x: number, y: number, z: number, s: Spot, length: number): Object?
     for _, c in list do
         -- A car can already be part of the way through its bay. Check the
         -- entire bay before ignoring traffic behind it on the approach.
-        if overlaps(c, s.x, s.y, s.z, s.fx, s.fy) then return true end
+        if overlaps(c, s.x, s.y, s.z, s.fx, s.fy) then return c end
         if length < 1 or (c.x - x) * s.fx + (c.y - y) * s.fy < 0 then continue end
         local t = ((c.x - x) * (s.x - x) + (c.y - y) * (s.y - y)) / (length * length)
         if t > 0 and t < 1 and math.abs(c.z - z - t * (s.z - z)) < LEVEL_M
-            and (c.x - x - t * (s.x - x))^2 + (c.y - y - t * (s.y - y))^2 < c.width^2 then return true end
+            and (c.x - x - t * (s.x - x))^2 + (c.y - y - t * (s.y - y))^2 < c.width^2 then return c end
     end
-    return false
+    return nil
 end
 
 -- Park parallel to the road. A lateral correction needs a long approach,
@@ -205,9 +208,10 @@ end
 -- Every point is tested before issuing the task. On approach do not cast back
 -- through the car at pavement it already occupies. Keep checking the remaining
 -- path and all nearby people and cars, even as the driver comes to rest.
-local function obstacle(car: string, x: number, y: number, z: number, s: Spot, size: Size, moving: boolean, list: { Object }?): string?
+local function obstacle(car: string, x: number, y: number, z: number, s: Spot, size: Size, moving: boolean, list: { Object }?): (string?, Object?)
     local length = math.sqrt((s.x - x)^2 + (s.y - y)^2)
-    if list ~= nil and blocked(list, x, y, z, s, length) then return "traffic in path" end
+    local hit = if list ~= nil then blocked(list, x, y, z, s, length) else nil
+    if hit ~= nil then return "traffic in path", hit end
     local intervals = math.ceil(size.half / 2.5)
     for i = -intervals, intervals do
         local offset = i * size.half / intervals
@@ -215,24 +219,24 @@ local function obstacle(car: string, x: number, y: number, z: number, s: Spot, s
         if not moving then
             if pavement(ax - s.fy * size.wheel, ay + s.fx * size.wheel, s.z) ~= true
                 or (list ~= nil and pavement(ax + s.fy * size.wheel, ay - s.fx * size.wheel, s.z) ~= true) then
-                return "off pavement"
+                return "off pavement", nil
             end
         elseif (ax - x) * s.fx + (ay - y) * s.fy < size.half + 1 then
             continue
         end
         local why = occupied(car, ax, ay, s.z, size)
-        if why ~= nil then return "bay " .. why end
+        if why ~= nil then return "bay " .. why, nil end
         local ok, clear = Native.call("ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD", "h,v3,b,b->b",
             car, ax + s.fy * size.inset, ay - s.fx * size.inset, s.z + 0.8, true, false)
-        if not ok or type(clear) ~= "boolean" then return "sight unknown" end
-        if not clear then return "outer edge hidden" end
+        if not ok or type(clear) ~= "boolean" then return "sight unknown", nil end
+        if not clear then return "outer edge hidden", nil end
     end
     for d = size.half + 1.25, math.min(length - 2, LAST_M), 2.5 do
         local f = d / length
         local why = occupied(car, x + f * (s.x - x), y + f * (s.y - y), z + f * (s.z - z), size)
-        if why ~= nil then return "approach " .. why end
+        if why ~= nil then return "approach " .. why, nil end
     end
-    return nil
+    return nil, nil
 end
 
 -- Shared by cars yielding to the siren. The more extensive search and
@@ -267,23 +271,25 @@ function Roadside.recheck(car: string, x: number, y: number, z: number, s: Spot,
             if overlaps(c, x, y, z, fx, fy) then return "traffic in path" end
         end
     end
-    return obstacle(car, x, y, z, s, size, true, list)
+    return (obstacle(car, x, y, z, s, size, true, list))
 end
 
 -- The second return names the source of a good bay, or says what failed.
 -- An edge found by measurement may be alongside a car already hugging the
 -- curb. Only that case can proceed without a substantial move right.
-function Roadside.look(car: string, x: number, y: number, z: number, fx: number, fy: number, nearest: number, straight: boolean?): (Spot?, string)
-    if Roadside.crossing(x, y, z) then return nil, "in a crossing" end
+-- The optional third result identifies the car blocking the approach directly ahead.
+function Roadside.look(car: string, x: number, y: number, z: number, fx: number, fy: number, nearest: number, straight: boolean?): (Spot?, string, Lead?)
+    if Roadside.crossing(x, y, z) then return nil, "in a crossing", nil end
     local start_fx, start_fy = fx, fy
     local far, rx, ry = road(x, y, z, fx, fy)
     if far ~= nil and rx * fx + ry * fy >= SAME_WAY then
         fx, fy = rx, ry
     elseif far ~= nil and far <= TURNING_M and not straight then
-        return nil, "in a turn"
+        return nil, "in a turn", nil
     end
     local red = Roadside.at_red(car)
     local best: Spot? = nil
+    local lead: Lead? = nil
     local px, py, pz = x, y, z
     local crossing, source = false, ""
     local reason, fallback = "no side marker", ""
@@ -340,7 +346,14 @@ function Roadside.look(car: string, x: number, y: number, z: number, fx: number,
                 return nil, "crossing near bay"
             end
             local bay = { x = sx, y = sy, z = sz, fx = fx, fy = fy, ahead = along }
-            local why = obstacle(car, x, y, z, bay, size, false, list)
+            local why, hit = obstacle(car, x, y, z, bay, size, false, list)
+            if hit ~= nil and hit.car ~= nil and lead == nil then
+                local u, v = hit.x - x, hit.y - y
+                local gap = u * start_fx + v * start_fy
+                if gap >= 5 and gap <= 18 and math.abs(u * start_fy - v * start_fx) <= 1.25 and math.abs(hit.z - z) < 2 then
+                    lead = { car = hit.car, x = hit.x, y = hit.y }
+                end
+            end
             if why ~= nil then return nil, why end
             return bay, ""
         end
@@ -366,10 +379,10 @@ function Roadside.look(car: string, x: number, y: number, z: number, fx: number,
         end
         if best ~= nil and not red then break end
     end
-    if red and not crossing then return nil, "at a red light" end
-    if best ~= nil then return best, source end
-    if crossing then return nil, "before a crossing" end
-    return nil, reason .. (if fallback ~= "" then " / " .. fallback else "")
+    if red and not crossing then return nil, "at a red light", nil end
+    if best ~= nil then return best, source, nil end
+    if crossing then return nil, "before a crossing", lead end
+    return nil, reason .. (if fallback ~= "" then " / " .. fallback else ""), lead
 end
 
 return Roadside

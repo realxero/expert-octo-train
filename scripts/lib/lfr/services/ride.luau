@@ -20,9 +20,9 @@ local CHECK_S = 0.25
 local HURRY, CALM = 786468, 786603 -- driving styles: as backup/unit, and as the traffic
 local SLOW_M, SLOW_MPS, STOP_RANGE_M = 45, 8, 3
 local BRAKE_S, BRAKE_MIN_M, BRAKE_MAX_M = 1.0, 4, 20
-local CLOSER_M, STUCK_S, MAX_TRIES = 2, 10, 3
-local DETOUR_S = 15 -- allow a turn around the block before trying another approach
-local WRONG_WAY_M = 40 -- so much further away than it was: it goes somewhere else
+local CLOSER_M, STUCK_S, MAX_TRIES = 2, 8, 3
+local DETOUR_S = 10 -- allow a turn around the block before trying another approach
+local WRONG_WAY_M = 24 -- so much further away than it was: it goes somewhere else
 local CLEAR_M = 70 -- keep relocations away from the officer and outside the camera
 local WALK_M, FAR_WALK_M = 35, 80 -- it gets no closer: the crew walks this far at once, and further when nothing helps
 local STILL_MPS, HALT_MAX_S = 1, 12
@@ -98,11 +98,12 @@ local function bring_closer(r: Ride, t: Driving.Taken, me: string, s: Roads.Sear
         return false
     end
     local current = math.sqrt((x - s.x) ^ 2 + (y - s.y) ^ 2)
+    local wrong_level = math.abs(z - s.z) > 5
     for _, place in s.found do
         local spot = place.spot
         local far = (spot.x - mx) ^ 2 + (spot.y - my) ^ 2
         local left = math.sqrt((spot.x - s.x) ^ 2 + (spot.y - s.y) ^ 2)
-        if place.seen or left >= current - CLOSER_M or math.abs(spot.z - s.z) > 5 then continue end
+        if place.seen or (left >= current - CLOSER_M and not (wrong_level and left <= 115)) or math.abs(spot.z - s.z) > 5 then continue end
         local again = false
         for _, u in r.used do
             again = again or (spot.x - u.x) ^ 2 + (spot.y - u.y) ^ 2 < SAME_M ^ 2
@@ -144,6 +145,15 @@ local function drive(r: Ride, t: Driving.Taken, me: string, dt: number): string?
         return nil
     end
     local known = r.goal
+    r.task -= dt
+    if known ~= nil and r.task <= 0 then
+        r.task = 3
+        local latest = r.aim()
+        if latest ~= nil and (latest.x - known.x)^2 + (latest.y - known.y)^2 > 14^2 then
+            known, r.slow = nil, false
+            Log.info("services: " .. r.service .. " retargeting a moving scene")
+        end
+    end
     local goal = known or r.aim()
     if goal == nil then
         if r.time > STUCK_S then
@@ -164,13 +174,15 @@ local function drive(r: Ride, t: Driving.Taken, me: string, dt: number): string?
     end
     r.still = if v < STILL_MPS then r.still + dt else 0
     local level = math.abs(z - goal.z) <= 5
-    if level and (left <= math.clamp(v * BRAKE_S, BRAKE_MIN_M, BRAKE_MAX_M) or (r.stuck >= STUCK_S and left <= WALK_M)) then
+    -- If they passed the scene, stop before the next junction sends them round the block.
+    local passed = r.best <= WALK_M and left > r.best + 9
+    if level and (passed or left <= math.clamp(v * BRAKE_S, BRAKE_MIN_M, BRAKE_MAX_M) or (r.stuck >= STUCK_S and left <= WALK_M)) then
         halt(t)
         go(r, "stopping")
     elseif not r.slow and left <= SLOW_M then
         r.slow = true
         order(r, t, goal)
-    elseif r.still >= STUCK_S or r.stuck >= DETOUR_S or left > r.best + WRONG_WAY_M then
+    elseif r.still >= STUCK_S or r.stuck >= DETOUR_S or left > r.best + WRONG_WAY_M or (not level and left <= SLOW_M and r.stuck >= 3) then
         r.tries += 1
         Log.info(string.format("services: %s comes no closer than %.0f m, now %.0f m at %.1f m/s, try %d", r.service, r.best, left, v, r.tries))
         if level and left <= FAR_WALK_M and (left > r.best + WRONG_WAY_M or r.stuck >= DETOUR_S) then
@@ -188,7 +200,7 @@ local function drive(r: Ride, t: Driving.Taken, me: string, dt: number): string?
             return "blocked"
         end
         r.goal, r.slow = nil, left <= SLOW_M
-        if left > FAR_WALK_M then
+        if left > FAR_WALK_M or not level then
             r.search = Roads.search(goal.x, goal.y, goal.z, true, goal)
         end
     end
@@ -355,7 +367,13 @@ function Ride.tick(r: Ride, me: string, dt: number): string?
     if r.step == "en_route" then
         return drive(r, t, me, dt)
     elseif r.step == "stopping" then
-        if Driving.speed(t.car) < STILL_MPS or r.time >= HALT_MAX_S then
+        if Driving.speed(t.car) < STILL_MPS then
+            local x, y, z = Native.position(t.car)
+            local goal = r.goal
+            if x == nil or y == nil or z == nil or goal == nil or math.abs(z - goal.z) > 5
+                or (x - goal.x)^2 + (y - goal.y)^2 > FAR_WALK_M^2 then
+                return "blocked"
+            end
             Driving.handbrake(t.car, true)
             Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", t.car, true)
             if r.spec.siren then
@@ -363,6 +381,9 @@ function Ride.tick(r: Ride, me: string, dt: number): string?
             end
             go(r, "there")
             return "arrived"
+        elseif r.time >= HALT_MAX_S then
+            Log.info("services: " .. r.service .. " could not stop safely")
+            return "blocked"
         end
         r.task += dt
         if r.task >= 2.5 then

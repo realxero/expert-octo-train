@@ -8,6 +8,7 @@ local Nearby = require("lfr/world/nearby")
 local Parts = require("lfr/world/car_parts")
 local Units = require("lfr/data/service_units")
 local Driving = require("lfr/stop/driving")
+local Roads = require("lfr/backup/roads")
 local GameUI = require("game_ui")
 local Motion = require("lfr/services/motion")
 local Settings = require("lfr/core/settings")
@@ -137,6 +138,10 @@ Native.call = function(name, _, ...)
     elseif name == "PED::SET_PED_INTO_VEHICLE" then
         if not (world.refuse_patient and a[1] == world.refuse_patient) then o.car, o.seat = a[2], a[3] end
     elseif name == "PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING" then
+        if world.deck and math.abs(a[1]) < 6 then
+            buffer.writef32(a[4], 0, 0); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[4], 8, 13)
+            return true, true
+        end
         if world.freeway ~= nil and math.abs(a[1] - world.freeway) < 40 and a[3] == 4 then -- it runs next to the road, the other way
             buffer.writef32(a[4], 0, world.freeway); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[4], 8, 4)
             buffer.writef32(a[5], 0, world.freeway_heading)
@@ -847,4 +852,29 @@ T.test("services: sent away, off duty, dead or reloaded at any moment nothing is
             end
         end
     end
+end)
+
+T.test("services: a deck overhead cannot be the destination even when it is the first map answer", function()
+    fresh()
+    world.deck = true
+    local road = Roads.scene(2, 10, 4, nil, 1)
+    T.truthy(road); T.equal(road.z, 4)
+    local search = Roads.search(0, 0, 4, true, road)
+    while not Roads.step(search, ME) do end
+    T.truthy(#search.found > 0)
+    for _, candidate in search.found do T.equal(candidate.spot.z, 4) end
+end)
+
+T.test("services: distant facing ramps never replace a surface street in a wide search", function()
+    fresh()
+    world.freeway, world.freeway_heading = 85, math.pi / 2
+    local search = Roads.search(0, 0, 4, true, { x = 0, y = 4, z = 4 })
+    while not Roads.step(search, ME) do end
+    T.truthy(#search.found > 0)
+    for _, candidate in search.found do T.equal(candidate.spot.x, 0) end
+    T.truthy(search.found[1].spot.y < -65 and search.found[1].spot.y > -120)
+    search = Roads.search(85, 0, 4, false, { x = 85, y = 4, z = 4 })
+    while not Roads.step(search, ME) do end
+    T.truthy(#search.found > 0)
+    for _, candidate in search.found do T.equal(candidate.spot.x, 85) end
 end)

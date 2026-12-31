@@ -199,7 +199,7 @@ local function aim(s: Sent): () -> Ride.Goal?
         if at == nil then
             return nil
         end
-        return Ride.beside(at.x, at.y, at.z) or { x = at.x, y = at.y, z = at.z, heading = 0 }
+        return Ride.beside(at.x, at.y, at.z) -- do not drive directly into a crowd or a patient
     end
 end
 

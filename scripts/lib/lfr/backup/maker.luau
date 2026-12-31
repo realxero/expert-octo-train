@@ -320,9 +320,13 @@ local function land(m: Maker, me: string, car: string): Driving.Taken?
         Native.place(car, spot.x, spot.y, spot.z + 0.5)
         Native.call("ENTITY::SET_ENTITY_HEADING", "h,f32->", car, spot.heading)
         return nil -- the game moves it in the next tick
-    elseif not solid(car, spot) then
+    end
+    local ax, ay, az = Native.position(car)
+    local parked = ax ~= nil and ay ~= nil and az ~= nil and math.abs(az - spot.z) <= 4
+        and (ax - spot.x)^2 + (ay - spot.y)^2 <= 7^2
+    if not parked or not solid(car, spot) then
         if m.time > LAND_S then
-            Log.info(string.format("backup: no ground at %.0f, %.0f", spot.x, spot.y))
+            Log.info(string.format("backup: %s at %.0f, %.0f", if parked then "no ground" else "move not confirmed", spot.x, spot.y))
             m.landing += 1
             go(m, "land")
         end

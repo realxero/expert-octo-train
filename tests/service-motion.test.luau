@@ -180,6 +180,7 @@ Native.call = function(name, sig, ...)
         end
         return false
     elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then
+        if o.prop then host.prop_orders = (host.prop_orders or 0) + 1 end
         if o.prop and host.loose then return true end
         if host.tow and h == SUBJECT then
             o.carry = { x = a[4], y = a[5], z = a[6] }
@@ -681,6 +682,37 @@ T.test("repeated hose passes retain one nozzle each and leave borrowed water ass
     T.truthy(next(host.fx) ~= nil and next(host.loaded) ~= nil)
     Motion.stop(b)
     clean()
+end)
+
+T.test("a dropped nozzle can be regripped once within reach, with no water during the gap", function()
+    for _, nearby in { true, false } do
+        scene("fire")
+        local group = {}
+        Motion.start(group, LEAD, "spray", 0)
+        local function play(n)
+            for _ = 1, n do step(); Motion.tick(group, DT) end
+        end
+        play(20)
+        T.equal(host.jets, 1)
+        local prop = actors[group[1].prop.made]
+        local lead = actors[LEAD]
+        prop.on = nil
+        prop.x, prop.y, prop.z = lead.x + (if nearby then 0.18 else 2), lead.y + 0.52, lead.z
+        play(3)
+        T.equal(next(host.fx), nil)
+        T.equal(host.prop_orders, if nearby then 2 else 1)
+        play(11)
+        T.equal(host.jets, if nearby then 2 else 1)
+        if nearby then
+            T.equal(prop.on, LEAD)
+            prop.on = nil
+            play(9)
+            T.equal(host.prop_orders, 2)
+        end
+        T.equal(host.created, 1)
+        Motion.stop(group)
+        clean()
+    end
 end)
 
 T.test("a loose nozzle, a refused effect, or a missing effect handle cannot stall fire service", function()

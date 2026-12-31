@@ -255,6 +255,24 @@ local function hand_near(ped: string, h: string, left: boolean): (number?, numbe
     return bone, gap
 end
 
+-- Retry a dropped service prop only while the same hand is still next to
+-- it. No new object, no remote retrieval and no taking it from a new owner.
+-- The caller waits for attachment readback before resuming any effects.
+function InHand.regrip(t: Thing): boolean
+    local h = t.made
+    if h == nil or not t.over or live[h] ~= t or t.mount ~= nil or t.left or t.tips ~= nil
+        or not Native.exists(h) or Native.model(h) ~= t.model or not Native.exists(t.ped) or Native.is_dead(t.ped) then
+        return false
+    end
+    local read, busy = Native.call("ENTITY::IS_ENTITY_ATTACHED", "h->b", h)
+    if not read or busy ~= false then return false end
+    local bone, gap = hand_near(t.ped, h, false)
+    if bone == nil or gap == nil or gap > 0.35 then return false end
+    local g = t.grip
+    return (Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->",
+        h, t.ped, bone, g[1], g[2], g[3], g[4], g[5], g[6], false, false, false, false, 2))
+end
+
 -- Only lift an LFR scene object on contact. Its caller restores its place.
 function InHand.show(ped: string, h: string, reach: number): (boolean, number?)
     local bone, gap = hand_near(ped, h, false)

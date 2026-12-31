@@ -61,7 +61,7 @@ local refs: { [number]: number } = {}
 type Session = {
     ped: string, model: string, role: string, aim: Point?, steps: { Clip }, held: { [number]: boolean },
     index: number, age: number, ready: number, sent: number?, confirmed: boolean, again: boolean, poll: number,
-    prop: InHand.Thing?, attached: boolean, fx: number?, stream: number?, tried: boolean, missing: number?, loose: number?,
+    prop: InHand.Thing?, attached: boolean, regripped: boolean?, fx: number?, stream: number?, tried: boolean, missing: number?, loose: number?,
 }
 export type Group = { Session }
 
@@ -139,7 +139,7 @@ end
 local function stow(s: Session)
     stop_water(s)
     if s.prop ~= nil then InHand.stop(s.prop) end
-    s.prop, s.attached, s.tried = nil, false, false
+    s.prop, s.attached, s.tried, s.regripped, s.loose = nil, false, false, nil, nil
 end
 
 -- Keep equipment only while its own actor still holds it. Never emit from
@@ -164,8 +164,16 @@ local function equipment(s: Session, dt: number, check: boolean)
         if not ok or held ~= true then
             local since = s.loose or s.age
             s.loose = since
-            local patience = if prop.model == NOZZLE then 0 else 0.48
-            if (s.attached and s.age - since >= patience) or (not s.attached and s.age - since > 1.25) then
+            if prop.model == NOZZLE and (s.fx ~= nil or s.stream ~= nil) then
+                stop_water(s)
+                s.tried = false
+            end
+            if ok and held == false and s.attached and not s.regripped and InHand.regrip(prop) then
+                s.regripped, s.attached, s.loose = true, false, s.age
+                Log.info("services: " .. s.role .. " prop regrip requested")
+                return
+            end
+            if (s.attached and s.age - since >= 0.48) or (not s.attached and s.age - since > 1.25) then
                 Log.info(string.format("services: %s prop attachment lost after %.2fs, read %s", s.role, s.age - since, tostring(ok)))
                 stow(s)
             end
@@ -174,7 +182,7 @@ local function equipment(s: Session, dt: number, check: boolean)
         if not s.attached then Log.info("services: " .. s.role .. " prop attached") end
         s.attached, s.loose = true, nil
     end
-    if prop.model == NOZZLE then water(s, h) end
+    if prop.model == NOZZLE and s.loose == nil then water(s, h) end
 end
 
 -- The same two-arm filter as stop/cuffing, after Florinida FR by ItsMK1

@@ -337,7 +337,8 @@ def choreography(rows, prefix, body):
         timed = re.fullmatch(r"animation ([a-z_]+) [a-z0-9_]+ (playing|absent) after " + NUMBER
                              + r"s(?: at " + NUMBER + r"m(?:, " + NUMBER + r" degrees off)?)?", body)
         failed = re.fullmatch(r"animation (unavailable|load timeout|refused) ([a-z_]+) [a-z0-9_]+", body)
-        prop = re.fullmatch(r"([a-z_]+) (prop attached|prop missing|prop attachment lost|water effect (?:not )?confirmed)", body)
+        prop = re.fullmatch(r"([a-z_]+) (prop attached|prop missing|prop regrip requested|prop attachment lost|"
+                            r"water effect (?:not )?confirmed)(?: after " + NUMBER + "s, read (true|false))?", body)
         sniff = re.fullmatch(r"k9 checked [0-9]+ at " + NUMBER + r"m, sniff clip (true|false)", body)
         if timed and timed[1] in MOTIONS:
             count = row("crew_" + timed[1])
@@ -349,7 +350,10 @@ def choreography(rows, prefix, body):
         elif failed and failed[2] in MOTIONS:
             row("crew_" + failed[2])[failed[1].replace(" ", "_")] += 1
         elif prop and prop[1] in MOTIONS:
-            row("crew_" + prop[1])[prop[2].replace(" ", "_")] += 1
+            count = row("crew_" + prop[1])
+            count[prop[2].replace(" ", "_")] += 1
+            if prop[4] == "false":
+                count["prop_read_refused"] += 1
         elif sniff:
             row("k9")["sniff_seen" if sniff[2] == "true" else "sniff_missing"] += 1
         elif body.startswith("transport escort arm playing at "):

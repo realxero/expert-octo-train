@@ -171,6 +171,8 @@ services: animation refused hook rf_enter
 services: animation unavailable spray idle_a
 services: spray water effect confirmed
 services: spray prop attachment lost
+services: spray prop attachment lost after 0.53s, read false
+services: spray prop regrip requested
 services: k9 checked 4 at 1.2m, sniff clip true
 services: transport escort arm playing at 0.32 right 0.27 ahead
 services: animation SECRET clip playing after 0.20s
@@ -203,7 +205,8 @@ armed: bank witnesses SECRET unread
         self.assertEqual(clips["crew_stabilize"], {"playing": 1, "last_start_s": 0.47,
                          "peak_turn_degrees": 8, "absent": 1, "load_timeout": 1})
         self.assertEqual(clips["crew_hook"], {"refused": 1})
-        self.assertEqual(clips["crew_spray"], {"unavailable": 1, "water_effect_confirmed": 1, "prop_attachment_lost": 1})
+        self.assertEqual(clips["crew_spray"], {"unavailable": 1, "water_effect_confirmed": 1, "prop_attachment_lost": 2,
+                                              "prop_read_refused": 1, "prop_regrip_requested": 1})
         self.assertEqual(clips["k9"], {"sniff_seen": 1})
         self.assertEqual(clips["transport"], {"arm_playing": 1})
         self.assertEqual(clips["vehicle"], {"in_hand": 1})

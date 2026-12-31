@@ -290,6 +290,20 @@ T.test("panel: speech goes to the HUD, one line after the other, and to the tip 
     Settings.set("hud", true)
 end)
 
+T.test("panel: service captions follow the current response even without voices", function()
+    fresh()
+    local old = { current = true, expires = now.clock + 6 }
+    Events.emit("speech", { title = "Radio", body = "Dispatch: On the way.", radio = { old } })
+    run(0.3)
+    T.truthy(sees("On the way."))
+    old.current = false
+    Events.emit("speech", { title = "Radio", body = "Dispatch: On scene.", radio = { {current = true, expires = now.clock + 1} } })
+    run(0.3)
+    T.truthy(sees("On scene.") and not sees("On the way."))
+    run(1.1)
+    T.equal(sees("On scene."), false)
+end)
+
 T.test("panel: a line stays until it is said, and as long as it takes to read when nobody says it", function()
     fresh()
     local first, second = { over = false, spoken = false }, { over = false, spoken = false }

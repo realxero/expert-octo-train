@@ -4,7 +4,17 @@ LFR Doctor reads one local UTF-8 log you choose. It never connects to VISE or th
 
 ## A quick check
 
-Use a recent Python 3 interpreter. No packages are required.
+Use Python 3.9 or later. No packages are required.
+
+The **LeonidaFirstResponder** test download includes a copy of LFR Doctor 1.1 beside the installer. The game updater leaves it there. For an existing local MCP setup, point the script argument at the new copy or replace just the old helper in its dedicated location. Keep the Python executable, log argument and `--stdio` unchanged. Restart that local MCP server. A successful `lfr_patrol` call tests access to the selected log. A successful protocol handshake alone only tests startup.
+
+For a one-time check from the extracted test folder, run this in PowerShell. Use the file containing the LFR events. The launcher log may contain no patrol data.
+
+```powershell
+py -3 -I -B .\lfr-doctor.py --log "$env:LOCALAPPDATA\larp-more-better\bin\vise.log" --section services
+```
+
+From a source checkout use the following commands.
 
 ```sh
 python -I tools/lfr-doctor.py --log "<private log>"
@@ -39,8 +49,14 @@ The client can request a fresh summary of this one file with an optional integer
 | `lfr_incidents` | Offers, attendance and disposition counts, priority cases closed, missing targets and observed shots. Bank counts distinguish report suppression requests and samples of security targeting the officer. Closure can include cancellation. |
 | `lfr_chases` | Mode transitions, reported duration and moving wheel surrenders under three minutes. Check apparent foot transitions while driving against actual play. |
 | `lfr_clips` | Maximum 3D joint error, the sampled clip second, maximum absolute rotation and counts above 30 cm. Crew, field, arrest and search counters distinguish observed playback, interrupted actions, equipment failure, misses and fallback scenes. Older samples may lack an angle. |
-| `lfr_voice` | Maximum delay, maximum generation time and count of heard lines delayed at least two seconds. |
-| `lfr_backup` | Starts, missing entities and unconfirmed moves. |
+| `lfr_voice` | First audio generation time, additional delay until playback, the two-second counts for each, and superseded service updates. The additional delay can include an earlier speaker or the gap between sentences. |
+| `lfr_backup` | Starts, unconfirmed moves, missing entities, pursuit gaps, catch-up orders and returns to following distance. Rejoining measures elapsed pursuit time for that unit. |
+
+## Reading a response
+
+The request count includes a request which was refused before any vehicle existed. `refused_*` groups known reasons even on older logs. The new `scan_*` counters describe why a tow candidate was skipped. For example, `scan_seats_unreadable` means the operator could not verify every seat. The helper discards unknown reason text. Waiting for a crew, a rejected drive order, an approach stall, a crew read failure and an unfinished transfer have separate counters. One request can contribute to several of them.
+
+A transfer pair, hand contact, verified rear handoff and movement with the load are different events. `deck_confirmed` requires the towed vehicle to be attached at the measured final offset. A verified departure also needs both loads and vehicles to move. The helicopter shares a 45-second approach deadline across attempts. A late sighting or a blocked approach cannot prove the underlying reason.
 
 ## Checking a motion problem
 

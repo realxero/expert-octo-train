@@ -38,7 +38,8 @@ local function load(raw: any): { Lead }?
             if Schema.sequence(row.stop, "s") == nil then return nil end
         elseif row.stop ~= nil then return nil end
         seen[key] = true
-        table.insert(rows, { plate = row.plate, model = row.model, stage = row.stage, ready = row.ready, stop = row.stop })
+        local lead: Lead = { plate = row.plate, model = row.model, stage = row.stage, ready = row.ready == true, stop = row.stop }
+        table.insert(rows, lead)
     end
     return rows
 end

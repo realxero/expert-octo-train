@@ -6,7 +6,7 @@ local Store = require("lfr/core/store")
 local Events = require("lfr/core/events")
 local Text = require("lfr/core/text")
 local Agencies = require("lfr/data/agencies")
-local Assignment = { name = "assignment" }
+local Assignment = { name = "assignment", tick = nil :: ((number) -> ())?, stop = nil :: ((string) -> ())? }
 
 local KEY = "lfr.assignments"
 local numbers = { "12", "14", "21", "24", "31", "36", "42", "51", "72", "81" }
@@ -99,4 +99,4 @@ function Assignment.prefers(id: string?, kind: string): boolean
     return beat == 1 or kinds[kind] == beat
 end
 
-return Assignment
+return Assignment :: typeof(Assignment) & Types.Module

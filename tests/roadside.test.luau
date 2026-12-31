@@ -642,6 +642,19 @@ T.test("a verified curb can be used as soon as the slowdown takes effect", funct
     T.equal(car.v, 0)
 end)
 
+T.test("curb braking tolerates self-occupancy but requires a clear read just beyond the bumper", function()
+    for _, which in { "self", "blocked", "missing", "ped" } do
+        world(4, short_verge())
+        street.block = function(_, y)
+            return math.abs(y - car.y) < 2.8 or (which == "blocked" and math.abs(y - car.y - 3.75) < 0.1)
+        end
+        if which == "missing" then refuse["MISC::IS_POSITION_OCCUPIED"] = true end
+        if which == "ped" then people[T.handle(14)] = { 0, car.y - 1.2 } end
+        local bay = Roadside.along_edge(CAR, 0, car.y, 0, 0, 1, 4)
+        T.equal(bay ~= nil, which == "self", which)
+    end
+end)
+
 T.test("the seventh rejected approach starts a last pass that can still park", function()
     world(4, { side = 3 })
     local t = Driving.take(CAR, DRIVER)

@@ -213,7 +213,7 @@ end
 -- Every point is tested before issuing the task. On approach do not cast back
 -- through the car at pavement it already occupies. Keep checking the remaining
 -- path and all nearby people and cars, even as the driver comes to rest.
-local function obstacle(car: string, x: number, y: number, z: number, s: Spot, size: Size, moving: boolean, list: { Object }?): (string?, Object?)
+local function obstacle(car: string, x: number, y: number, z: number, s: Spot, size: Size, moving: boolean, list: { Object }?, inline: boolean?): (string?, Object?)
     local length = math.sqrt((s.x - x)^2 + (s.y - y)^2)
     local hit = if list ~= nil then blocked(list, x, y, z, s, length) else nil
     if hit ~= nil then return "traffic in path", hit end
@@ -229,8 +229,13 @@ local function obstacle(car: string, x: number, y: number, z: number, s: Spot, s
         elseif (ax - x) * s.fx + (ay - y) * s.fy < size.half + 1 then
             continue
         end
-        local why = occupied(car, ax, ay, s.z, size)
-        if why ~= nil then return "bay " .. why, nil end
+        -- The query may include the driver even while ignoring the car.
+        -- For a straight brake, the current footprint is checked against
+        -- known traffic directly. The unoccupied road ahead is still probed.
+        if not inline or (ax - x) * s.fx + (ay - y) * s.fy > size.half + 0.5 then
+            local why = occupied(car, ax, ay, s.z, size)
+            if why ~= nil then return "bay " .. why, nil end
+        end
         local ok, clear = Native.call("ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD", "h,v3,b,b->b",
             car, ax + s.fy * size.inset, ay - s.fx * size.inset, s.z + 0.8, true, false)
         if not ok or type(clear) ~= "boolean" then return "sight unknown", nil end
@@ -312,7 +317,13 @@ function Roadside.along_edge(car: string, x: number, y: number, z: number, fx: n
     local sz = Ground.at(sx, sy, base)
     if sz == nil or junction(sx + fx * CLEAR_M, sy + fy * CLEAR_M, sz) ~= false then return nil end
     local spot = { x = sx, y = sy, z = sz, fx = fx, fy = fy, ahead = distance }
-    if obstacle(car, x, y, z, spot, size, false, traffic(car, size)) ~= nil then return nil end
+    local list = traffic(car, size)
+    for _, c in list do
+        if overlaps(c, x, y, z, fx, fy) then return nil end
+    end
+    local ahead = size.half + 1.25
+    if occupied(car, x + fx * ahead, y + fy * ahead, base, size) ~= nil then return nil end
+    if obstacle(car, x, y, z, spot, size, false, list, true) ~= nil then return nil end
     return spot
 end
 

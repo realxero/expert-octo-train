@@ -548,6 +548,36 @@ T.test("stop: backing out of the list keeps the stop, and TALK comes back", func
     key(); run(4); clean()
 end)
 
+T.test("stop: the same stop reaches TALK and a clean release when a curb opens after forty seconds", function()
+    world()
+    local side = "PATH::GET_POSITION_BY_SIDE_OF_ROAD"
+    refuse[side] = true
+    key()
+    for _ = 1, 41 do
+        things[MINE].y = things[CAR].y - 15
+        run(1)
+    end
+    T.truthy(table.find(told, "stop.seeks") and things[CAR].mission and things[DRIVER].mission)
+    T.equal(table.find(told, "stop.failed"), nil)
+    T.equal(table.find(told, "stop.parked"), nil)
+    T.truthy(not things[CAR].brake)
+    refuse[side] = nil
+    for _ = 1, 10 do
+        things[MINE].y = things[CAR].y - 15
+        run(1)
+        if table.find(told, "stop.parked") then break end
+    end
+    T.equal(told, { "stop.pulling_over", "stop.seeks", "stop.parked" })
+    T.truthy(things[CAR].brake and things[CAR].v == 0 and things[CAR].x > 2)
+    walk_up()
+    T.truthy(prompt and not prompt.gone)
+    prompt.press(); run(0.2)
+    pick("Let the driver go"); run(4)
+    T.equal(#ended, 1)
+    T.truthy(things[CAR].v > 2)
+    clean()
+end)
+
 T.test("stop: a driver who ignores every approach is released without being braked in a lane", function()
     world(); things[CAR].stubborn = true
     things[MINE].fy = 1; key()

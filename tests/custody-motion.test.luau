@@ -39,6 +39,7 @@ Native.in_seat = function(car, seat) return if car == CAR and seat == 1 then wor
 Native.position = function(h) local o = bodies[h]; return o.x, o.y, o.z end
 Walking.to_side = function(h, _, x, y)
     note("walk to car")
+    if world.walk_refused == h then return false end
     bodies[h].x, bodies[h].y = x, y
     return true
 end
@@ -324,4 +325,32 @@ T.test("refusing one arrest dictionary does not release an unowned request", fun
     T.equal(world.held, 2)
     Cuffing.drop_arms(); Cuffing.drop_arms()
     T.equal(world.held, 0)
+end)
+
+T.test("the ordinary entry puts a reachable prisoner on the officer's right at either rear door", function()
+    for _, side in { -1, 1 } do
+        reset()
+        Settings.set("arrest_animation", false)
+        local x = side * 1.9
+        local d = CarDoor.begin(ME, PED, CAR, if side < 0 then 1 else 2, if side < 0 then 1 else 3, { x = x, y = -1.3 })
+        T.equal(door(d, 16), "ready")
+        local me, them = bodies[ME], bodies[PED]
+        local dx, dy = x - me.x, -1.3 - me.y
+        local right = ((them.x - me.x) * dy - (them.y - me.y) * dx) / math.sqrt(dx^2 + dy^2)
+        T.truthy(right >= 0.5 and right <= 0.9)
+        T.equal(me.arm, 0x70DE28AD)
+        CarDoor.stop(d)
+        T.equal(me.arm, nil)
+    end
+    Settings.set("arrest_animation", true)
+end)
+
+T.test("a refused walk falls back right away without reaching for a distant prisoner", function()
+    reset()
+    world.walk_refused, bodies[PED].x = PED, -5
+    local d = begin_door()
+    T.equal(door(d, 15), "ready")
+    T.equal(bodies[ME].arm, nil)
+    T.equal(count("ENTITY::SET_ENTITY_COORDS_NO_OFFSET"), 0)
+    CarDoor.stop(d)
 end)

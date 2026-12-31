@@ -225,7 +225,7 @@ local function make(w: Work, me: string)
             Native.call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", dog, true)
             Native.call("PED::SET_PED_KEEP_TASK", "h,b->", dog, true)
             if Settings.get("service_animation") then
-                local need = if w.mode == "track" then { BARK } else { SNIFF, SIT_IN, SIT, SIT_OUT }
+                local need: { number } = if w.mode == "track" then { BARK } else { SNIFF, SIT_IN, SIT, SIT_OUT }
                 for _, dict in need do
                     if Clips.ask(dict) then w.dicts[dict] = true end
                 end

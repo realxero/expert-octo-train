@@ -120,8 +120,8 @@ local function go(s: Seating, step: string)
     s.step, s.time = step, 0
 end
 
-local function walk(s: Seating, ped: string, mark: Mark)
-    Walking.to_side(ped, s.car, s.x + mark.x, s.y + mark.y, WALK, WALK_S)
+local function walk(s: Seating, ped: string, mark: Mark): boolean
+    return Walking.to_side(ped, s.car, s.x + mark.x, s.y + mark.y, WALK, WALK_S)
 end
 
 -- The mark in world space. Compare the actual direction against this
@@ -194,8 +194,10 @@ function Seating.begin(me: string, ped: string, car: string, seat: number, door:
     end
     local s: Seating = { me = me, ped = ped, car = car, model = Native.model(car), door = door, x = x, y = y, step = "walks", time = 0, at = FROM_S, look = 0,
         opened = false, head = false, sat = false, sure = false, start = Clips.start(), placed = 0 }
-    walk(s, me, MY_MARK)
-    walk(s, ped, THEIR_MARK)
+    if not walk(s, me, MY_MARK) or not walk(s, ped, THEIR_MARK) then
+        Log.info("arrest: seating, approach refused")
+        return nil
+    end
     return s
 end
 
@@ -214,7 +216,7 @@ function Seating.stop(s: Seating)
             and Native.in_seat(s.car, Seating.SEAT) ~= s.ped and off_mark(s, s.ped, THEIR_MARK) <= SNAP_M then
             put(s, s.ped, THEIR_MARK) -- halfway in a stationary car after an interrupted entry
         end
-    elseif Native.exists(s.me) and not Native.is_dead(s.me) then
+    elseif Native.exists(s.me) and not Native.is_dead(s.me) and Native.vehicle(s.me) == nil then
         Native.call("TASK::CLEAR_PED_TASKS", "h,b->", s.me, true) -- the walk
     end
 end

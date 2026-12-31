@@ -1558,7 +1558,10 @@ T.test("checks: the charges never outgrow what the records take", function()
     draws = { 0 }
     for i = 1, 7 do table.insert(case.cited, { id = "x" .. i, fine = 1 }) end
     local charges = { "lfr.offense.reckless_driving" }
-    Talk.search_prisoner(case, charges); T.equal(#charges, 1)
+    case.play = function(_, done) done(true) end
+    Talk.search_prisoner(case, charges, function() T.fail("a finished search cannot be retried") end)
+    T.equal(#charges, 1)
+    T.equal(Checks.can_search_prisoner(case.checks), false)
 end)
 
 T.test("checks: the same driver stopped again still has what they had", function()
@@ -1838,7 +1841,8 @@ T.test("own clips: your controls are off while you act, a resting stick does not
         out_there("sober"); tap("Breath test"); body.go(3); local before = count("PAD::DISABLE_CONTROL_ACTION"); body.go(1)
         T.truthy(count("PAD::DISABLE_CONTROL_ACTION") >= before + 20)
         anim.stick = 0.3; body.go(1); plays(ME, "own_breath_you"); T.equal(body.has("turned 0, cm off"), #body.logged > 0 and body.has("stop: clip"))
-        anim.stick = 0; T.pad_axis("LY", 0.9); body.go(0.2); calm(); body.go(1); T.truthy(row("Breath test: 0.000")); T.pad_axis("LY", 0); let_go()
+        anim.stick = 0; T.pad_axis("LY", 0.9); body.go(0.2); T.pad_axis("LY", 0)
+        calm(); body.go(1); T.equal(told[#told], "check.interrupted"); T.truthy(row("Breath test").enabled); let_go()
         before = count("PAD::DISABLE_CONTROL_ACTION"); body.go(1); T.equal(count("PAD::DISABLE_CONTROL_ACTION"), before)
     end)
 end)

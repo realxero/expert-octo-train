@@ -15,6 +15,7 @@ local Motion = require("lfr/services/motion")
 local Roadwork = require("lfr/services/roadwork")
 local Settings = require("lfr/core/settings")
 local Host = require("lfr/services/host")
+local Pickup = require("lfr/services/pickup")
 local Backup = require("lfr/backup/backup")
 
 local ME, MINE = T.handle(1), T.handle(2)
@@ -95,7 +96,7 @@ Native.place = function(h, x, y, z)
         if world.gear_fault == "side" then x += 0.30 end
         if world.gear_fault == "gap" then x -= 0.09 end
     end
-    if world.track_move and o.model == Units.fire.model and o.goal ~= nil then
+    if world.track_move and (o.model == Units.fire.model or o == world.transport) and o.goal ~= nil then
         world.move_from, world.move_to = math.sqrt(o.x ^ 2 + o.y ^ 2), math.sqrt(x ^ 2 + y ^ 2)
         if world.refuse_move then return end
     end
@@ -1883,6 +1884,61 @@ T.test("services: a newly occupied car comes off the winch and stays with the dr
     T.equal(person.car, handle)
     T.truthy(was("services.incomplete"))
     clean()
+end)
+
+-- Run dispatch, the real vehicle maker, route recovery, braking and the
+-- escort's walk together. A stall is not an arrival or a transfer of custody.
+T.test("transport: recover 58 metres short without moving a visible unit or losing the prisoner", function()
+    Pickup.start()
+    for _, mode in { "hidden", "visible" } do
+        fresh()
+        now.custody.on, now.stop.acting = true, false
+        world.freeway, world.freeway_heading = 144, 0
+        local ped = add(2, 3, 6)
+        local taken = assert(Driving.on_foot(ped))
+        Pickup.bind(taken)
+        T.truthy(Pickup.available())
+        Events.emit("pickup.request")
+        local start, stalled, at = now.clock, nil, nil
+        world.stands = function(o)
+            if stalled == nil and o.y >= o.goal.y - 58 then
+                stalled, at = now.clock, o.y
+                world.track_move, world.transport, world.visible = true, o, mode == "visible"
+            end
+            if o ~= world.transport or math.abs(o.y - at) >= 1 then return false end
+            return mode == "hidden" or now.clock - stalled < 12
+        end
+        local announcements = 0
+        while now.clock - start < 45 and not was("pickup.ready") do
+            run(STEP)
+            local result = Pickup.advance(taken, ME, STEP)
+            Pickup.tick(STEP)
+            T.equal(result, "wait", mode .. " " .. table.concat(told, ", "))
+            if at ~= nil and math.abs(world.transport.y - at) < 1 then
+                T.truthy(not was("pickup.arrived") and world.exits == nil)
+            end
+            if ticks % 5 == 0 then T.wait(1) end
+        end
+        for _, id in told do if id == "pickup.driving" then announcements += 1 end end
+        T.equal(announcements, 1)
+        T.truthy(stalled ~= nil and was("pickup.arrived") and was("pickup.ready"), mode .. " " .. table.concat(told, ", "))
+        T.equal(world.made[world.transport.model], 1)
+        if mode == "visible" then
+            T.equal(world.move_from, nil)
+            T.truthy(now.clock - stalled >= 12)
+        else
+            T.truthy(world.move_to ~= nil and world.move_to < world.move_from)
+        end
+        T.equal(world.exits, 1)
+        T.truthy(Native.vehicle(ped) == nil and Driving.driver_here(taken))
+        Events.emit("pickup.request")
+        T.equal(Pickup.advance(taken, ME, STEP), "resume")
+        T.truthy(not Pickup.active() and now.custody.on and was("pickup.cancelled"))
+        Pickup.bind(nil)
+        now.custody.on = false
+        clean()
+    end
+    Pickup.stop("reload")
 end)
 
 T.test("ground response: six patrol cars share a street with a working ambulance without sharing its bay", function()

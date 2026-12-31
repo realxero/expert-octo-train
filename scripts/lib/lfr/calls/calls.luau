@@ -600,8 +600,10 @@ local function finish_priority(d: typeof(assert(dispatch)), n: Now, job: Priorit
         Events.emit("stop.booked", { stop = contact.stop, warrant = false, charges = c.charges, improper = false })
     end
     n.fits = true
+    local transferred = booked and job.custody ~= nil and job.custody.transferred
     on_event(d, d.resolve(n.token, id))
-    tell(if booked then "incident.booked" else "incident.cleared", nil, true)
+    tell(if transferred then "pickup.received"
+        elseif booked then "incident.booked" else "incident.cleared", nil, true)
     say_dispatch(t("call.code4"))
 end
 

@@ -6,6 +6,7 @@
 -- What the crew does while it is "there" is up to services/work. How it drives and how it is braked is as in backup/unit, after
 -- Florinida FR by ItsMK1 (GPL-3.0). Nothing is deleted before your eyes: at the end the game takes it back in the traffic.
 local Log = require("lfr/core/log")
+local Types = require("lfr/core/types")
 local Units = require("lfr/data/service_units")
 local Maker = require("lfr/backup/maker")
 local Roads = require("lfr/backup/roads")
@@ -55,17 +56,25 @@ export type Ride = {
     from: { x: number, y: number },
 }
 
-function Ride.new(service: string, aim: () -> Goal?): Ride
-    local spec = Units[service]
+local function prepare(service: string, spec: Units.Unit, aim: () -> Goal?, patrol: Types.Choice?): Ride
     local more = table.clone(spec.crew)
     local driver = table.remove(more, 1)
-    local maker = Maker.new({ id = service, name = service, model = spec.model }, driver,
-        { more = more, plain = { preset = spec.preset, parts = spec.parts }, where = "road", scene = function(): { x: number, y: number, z: number }?
+    local maker = Maker.new(patrol or { id = service, name = service, model = spec.model }, driver,
+        { more = more, plain = if patrol ~= nil then nil else { preset = spec.preset, parts = spec.parts }, where = "road", scene = function(): { x: number, y: number, z: number }?
             local goal = aim()
             return if goal ~= nil then { x = goal.x, y = goal.y, z = goal.z } else nil
         end })
     return { service = service, spec = spec, aim = aim, step = "making", time = 0, check = 0, maker = maker, taken = nil, crew = {}, load = {},
         goal = nil, slow = false, best = math.huge, stuck = 0, still = 0, used = {}, relocated = nil, search = nil, tries = 0, task = 0, from = { x = 0, y = 0 } }
+end
+
+function Ride.new(service: string, aim: () -> Goal?): Ride
+    return prepare(service, Units[service], aim, nil)
+end
+
+-- Use the same patrol fitting, agency and officer pool as backup.
+function Ride.patrol(choice: Types.Choice, crew: { string }, aim: () -> Goal?): Ride
+    return prepare("transport", { model = choice.model, crew = crew, parts = {}, siren = false, mps = 16 }, aim, choice)
 end
 
 local function go(r: Ride, step: string)

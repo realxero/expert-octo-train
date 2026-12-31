@@ -20,7 +20,7 @@ MAX_BYTES = 16 * 1024 * 1024
 MAX_LINE = 8192
 MAX_RPC = 65536
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
-SERVICES = frozenset("tow ems coroner fire helicopter roadblock spike_strip police supervisor".split())
+SERVICES = frozenset("tow ems coroner fire helicopter roadblock spike_strip police supervisor transport".split())
 REPORTS = frozenset("spawned arrived ready gone treated hospital work_finished blocked crew_lost target_gone".split())
 CLIPS = frozenset("own_breath_you own_breath_them own_eye_you own_eye_them own_eye_drunk_them own_frisk_you "
                   "own_front_you own_front_right_you own_patdown_you own_patdown_them own_trunk_you".split())

@@ -21,6 +21,7 @@ local Driving = require("lfr/stop/driving")
 local Prompt = require("lfr/stop/prompt")
 local Cuffing = require("lfr/stop/cuffing")
 local CarDoor = require("lfr/stop/car_door")
+local Pickup = require("lfr/services/pickup")
 local WalkIn = require("lfr/stop/walk_in")
 
 local t = Text.t
@@ -74,6 +75,7 @@ export type Custody = {
     hand: CarDoor.CarDoor?, -- you are doing it, on foot
     used: string?, -- the last car you sat in at the wheel
     full: string?, -- the car they found no seat in
+    transferred: boolean?, -- seated with the pickup crew, verified moving
     walks_in: boolean?, -- booked and on their way into the station: not ours any more, see stop/walk_in
     at_station: boolean,
     prompt: Prompt.Prompt,
@@ -133,6 +135,7 @@ local function free_arms(c: Custody)
 end
 
 local function go(c: Custody, step: string)
+    Pickup.bind(if step == "follows" and c.cuffed then c.taken else nil)
     end_boarding(c)
     if step == "aboard" then
         free_arms(c)
@@ -559,6 +562,19 @@ function Custody.tick(c: Custody, me: string, far: number, dt: number): string?
             Prompt.drop(c.prompt)
         end
     elseif c.step == "follows" then
+        local handoff = Pickup.advance(c.taken, me, dt)
+        if handoff ~= nil then
+            Prompt.drop(c.prompt)
+            if handoff == "transferred" then
+                c.transferred = true
+                free_arms(c)
+                Pickup.bind(nil)
+                return "booked"
+            elseif handoff == "resume" then
+                Custody.wait(c)
+            end
+            return nil
+        end
         follow(c, me, far, dt)
         -- the door comes first: they follow you there, so SEARCH would always be in the way
         if c.step ~= "follows" or offer_door(c, me, far, dt) then
@@ -590,11 +606,12 @@ end
 -- Do they ride in a car that moves? Then this is no moment to let them go.
 function Custody.moving(c: Custody): boolean
     local car = c.car
-    return c.step == "aboard" and car ~= nil and Native.exists(car) and Driving.speed(car) >= STILL_MPS
+    return Pickup.moving(c.taken) or (c.step == "aboard" and car ~= nil and Native.exists(car) and Driving.speed(car) >= STILL_MPS)
 end
 
 -- Still in their own car: the stop can go on as if nothing had been said.
 function Custody.cancel(c: Custody)
+    Pickup.bind(nil)
     shared.on, shared.car = false, nil
     Prompt.drop(c.prompt)
     end_boarding(c)
@@ -609,7 +626,7 @@ end
 function Custody.release(c: Custody, at_once: boolean?)
     local taken, moving = c.taken, Custody.moving(c)
     Custody.cancel(c)
-    if c.walks_in then
+    if c.walks_in or c.transferred then
         if not taken.left then
             Driving.leave_car(taken) -- booked without a ride: their car is still ours
         end

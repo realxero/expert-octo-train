@@ -459,7 +459,7 @@ end
 
 local function booked(s: Current, c: Custody.Custody)
     s.case.charges, s.case.booked = c.charges, true
-    local stop, warrant = finish("arrest.booked", { name = c.name, charges = names_of(c.charges, Talk.wanted(s.case)) }, nil, true)
+    local stop, warrant = finish(if c.transferred then "pickup.complete" else "arrest.booked", { name = c.name, charges = names_of(c.charges, Talk.wanted(s.case)) }, nil, true)
     Events.emit("stop.booked", { stop = stop, warrant = warrant, charges = c.charges, improper = improper(s.case) })
 end
 

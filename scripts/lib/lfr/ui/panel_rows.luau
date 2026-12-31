@@ -3,6 +3,7 @@
 -- shows what the module that owns the thing says.
 local State = require("lfr/core/state")
 local Services = require("lfr/services/host")
+local Pickup = require("lfr/services/pickup")
 local K9 = require("lfr/services/k9")
 local Backup = require("lfr/backup/backup")
 local Assignment = require("lfr/duty/assignment")
@@ -287,12 +288,16 @@ local function fill_services(page: Menu.Page)
         enabled = function() return K9.busy() or (State.now.duty.on and State.now.stop.driver ~= nil) end,
         act = emit("k9.request"), closes = true,
     })
+    row(page, "service_pickup", "button", t("pickup.title"), t("pickup.help"), {
+        text = function() return if Pickup.active() then t("pickup.cancel") else "" end,
+        enabled = function() return Pickup.available() end, act = emit("pickup.request"), closes = true,
+    })
     if Stage.shown then
         service("roadblock", t("services.roadblock"), t("services.roadblock.help"), true)
         service("spike_strip", t("services.spike_strip"), t("services.spike_strip.help"), true)
     end
     row(page, "services_dismiss", "button", t("services.dismiss"), t("services.dismiss.help"), {
-        enabled = function() return Services.busy() end, act = emit("services.dismiss"), closes = true,
+        enabled = function() return Services.busy() or Pickup.active() end, act = emit("services.dismiss"), closes = true,
     })
     row(page, "casualties", "button", t("services.find"), t("services.find.help"), {
         enabled = on_duty, act = function() Services.search() end,

@@ -35,13 +35,21 @@ reset()
 Native.exists = function(h) return h == ME or things[h] ~= nil end
 Native.delete = function(h) things[h] = nil end
 Native.is_dead = function(h) return if h == ME then world.dead else things[h] ~= nil and things[h].dead == true end
-Native.model = function(h) return things[h] and things[h].model end
+Native.model = function(h)
+    if world.unreadable == h and world.misses > 0 then
+        world.misses -= 1
+        return nil
+    end
+    return things[h] and things[h].model
+end
 Native.vehicle = function(h) return if h == ME then world.car else things[h] and things[h].car end
 Native.driver = function(h)
+    if world.missed_seat == h then world.missed_seat = nil; return nil end
     for ped, o in things do if o.car == h then return ped end end
     return nil
 end
 Native.position = function(h)
+    if world.no_position == h then return nil, nil, nil end
     if h == ME then return world.x, world.y, world.z end
     local o = things[h]
     if o == nil then return nil, nil, nil end
@@ -713,6 +721,114 @@ T.test("backup: hold releases on distance, removal and loss without touching rep
         clean()
         T.wait(0)
     end
+end)
+
+T.test("backup: recheck one unreadable model at 38 seconds without losing a verified unit", function()
+    T.wait(0)
+    arrived()
+    local first = Backup.view(1)
+    local cop, car = units("ped")[1], units("car")[1]
+    order(first.token, "hold")
+    run(37.95)
+    for _, h in { car.h, cop.h } do
+        world.unreadable, world.misses = h, 1
+        run(0.05)
+        T.equal(world.misses, 0)
+        T.truthy(Backup.view(1).held)
+        T.equal(Backup.view(1).token, first.token)
+        T.truthy(cop.o.ours and car.o.ours and cop.o.holding)
+        T.equal(was("backup.lost"), false)
+    end
+    run(5)
+    -- With two failed reads there is no further order. The cleanup reads verify the originals.
+    world.unreadable, world.misses = cop.h, 2
+    run(1)
+    T.truthy(was("backup.lost"))
+    T.equal(cop.o.holding, false)
+    clean()
+end)
+
+T.test("backup: a missed seat read needs both an occupied car and a confirmed driver", function()
+    T.wait(0)
+    fresh()
+    Backup.request()
+    run_until(stage("en_route"), 20)
+    local car, cop = units("car")[1], units("ped")[1]
+    world.missed_seat = car.h
+    run(0.05)
+    T.equal(world.missed_seat, nil)
+    T.equal(now.backup.stage, "en_route")
+    T.equal(was("backup.lost"), false)
+    cop.o.car = nil
+    run(0.05)
+    T.truthy(was("backup.lost"))
+    clean()
+end)
+
+T.test("backup: missing positions are never proof that you drove off", function()
+    for _, hold in { false, true } do
+        T.wait(0)
+        arrived()
+        local first, cop = Backup.view(1), units("ped")[1]
+        if hold then order(first.token, "hold") end
+        world.no_position = ME
+        run(40)
+        T.equal(was("backup.left"), false)
+        T.equal(Backup.view(1).token, first.token)
+        T.equal(Backup.view(1).held, hold)
+        world.no_position = nil
+        world.car, world.y = MINE, 400
+        run(8)
+        world.no_position = cop.h
+        run(3)
+        world.no_position = nil
+        run(8)
+        T.equal(now.backup.units, 1)
+        run(3)
+        T.truthy(was("backup.left"))
+        run(60)
+        clean()
+    end
+end)
+
+T.test("backup: a chase breaks the drive-off countdown", function()
+    T.wait(0)
+    arrived()
+    world.y = 400
+    run(8)
+    runs("foot")
+    run(5)
+    over()
+    run(8)
+    T.equal(now.backup.units, 1)
+    T.equal(was("backup.left"), false)
+    run(3)
+    T.truthy(was("backup.left"))
+    run(60)
+    clean()
+end)
+
+T.test("backup: regroup after a completed call does not dismiss the officer on a stale timer", function()
+    T.wait(0)
+    arrived()
+    local token = Backup.view(1).token
+    now.call.stage = "on_scene"
+    run(1)
+    now.call.stage, world.car = nil, MINE
+    run(2)
+    order(token, "hold")
+    run(40)
+    order(token, "regroup")
+    run(5)
+    T.equal(was("backup.done"), false)
+    T.equal(Backup.view(1).token, token)
+    now.call.stage = "on_scene"
+    run(1)
+    now.call.stage = nil
+    run(4)
+    T.truthy(was("backup.done"))
+    run(60)
+    clean()
 end)
 
 T.test("backup: without a stop nobody speaks of one", function()

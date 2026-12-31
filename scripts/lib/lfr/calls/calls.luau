@@ -16,6 +16,7 @@ local Store = require("lfr/core/store")
 local Text = require("lfr/core/text")
 local Content = require("lfr/callouts/content")
 local Dispatch = require("lfr/callouts/dispatch")
+local Packs = require("lfr/community/packs")
 local Radio = require("lfr/callouts/radio")
 local Callouts = require("lfr/data/callouts")
 local Scenes = require("lfr/data/callout_scenes")
@@ -441,6 +442,7 @@ local function on_request()
     local ids: { string }, others: { string }, preferred: { string } = {}, {}, {}
     for kind in reach do
         for _, id in playable[kind] do
+            if not Packs.allows(id) then continue end
             table.insert(ids, id)
             if id ~= last then
                 table.insert(others, id)
@@ -593,7 +595,7 @@ end
 
 function Calls.start()
     local d = Dispatch.new(Store, function() return State.now.clock end, math.random,
-        { callouts = ready, radio_lines = RadioLines, offenses = Offenses, personalities = Personalities })
+        { callouts = ready, radio_lines = RadioLines, offenses = Offenses, personalities = Personalities }, Packs.allows)
     dispatch = d
     -- Existing players keep automatic offers. A new patrol stays quiet until the officer checks in.
     local ok, saved = pcall(Store.get, AUTO)

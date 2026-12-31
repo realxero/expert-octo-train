@@ -57,6 +57,10 @@ Native.driver = function(h) return Native.in_seat(h, -1) end
 Native.position = at
 Native.place = function(h, x, y, z)
     local o = things[h]
+    if o.hidden and o.kind == 1 then
+        if world.gear_fault == "side" then x += 0.30 end
+        if world.gear_fault == "gap" then x -= 0.09 end
+    end
     if world.track_move and o.model == Units.fire.model and o.goal ~= nil then
         world.move_from, world.move_to = math.sqrt(o.x ^ 2 + o.y ^ 2), math.sqrt(x ^ 2 + y ^ 2)
         if world.refuse_move then return end
@@ -132,6 +136,7 @@ Native.call = function(name, _, ...)
     elseif name == "MISC::GET_MODEL_DIMENSIONS" then
         local w, l = 1, 2.3
         if a[1] == Units.tow.model then l = 5 elseif a[1] == "0xB16" then l = 6 elseif a[1] == STRIP then w, l = 1.5, 0.3 end
+        if a[1] == STRIP and world.strip_y then w, l = l, w end
         for i, v in { -w, -l, -0.6 } do buffer.writef32(a[2], (i - 1) * 4, v) end
         for i, v in { w, l, 1 } do buffer.writef32(a[3], (i - 1) * 4, v) end
     elseif name == "VEHICLE::IS_THIS_MODEL_A_CAR" then return true, true
@@ -184,7 +189,13 @@ Native.call = function(name, _, ...)
         if world.unknown_traffic then return false end
         return true, world.traffic == true
     elseif name == "ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY" then return true, true
-    elseif name == "ENTITY::SET_ENTITY_HEADING" then o.h = a[2]
+    elseif name == "ENTITY::SET_ENTITY_HEADING" then
+        if o.hidden then
+            world.placing = true
+            if world.gear_fault == "refuse turn" then return false end
+            if world.gear_fault == "ignore turn" then return true, nil end
+        end
+        o.h = a[2]
     elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then
         if a[1] == ME then return true, 0, 1, 0 end
         return true, -math.sin(o.h), math.cos(o.h), 0
@@ -192,7 +203,13 @@ Native.call = function(name, _, ...)
         if world.no_speed and a[1] == world.no_speed then return false end
         return true, if o ~= nil then o.speed else 0
     elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.ours = true
-    elseif name == "ENTITY::SET_ENTITY_VISIBLE" then o.hidden = not a[2]
+    elseif name == "ENTITY::SET_ENTITY_VISIBLE" then
+        if o.hidden and a[2] then
+            if world.gear_fault == "refuse reveal" then return false end
+            if world.gear_fault == "stay hidden" then return true, nil end
+        end
+        o.hidden = not a[2]
+    elseif name == "ENTITY::IS_ENTITY_VISIBLE" then return true, o ~= nil and not o.hidden
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" then
         return true, a[2] - o.x, a[3] - o.y, a[4] - o.z -- all of it points north here
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then return true, a[2] + o.x, a[3] + o.y, a[4] + o.z
@@ -861,6 +878,56 @@ T.test("a six metre street gets one marked car at a shallow angle and a full lan
     now.stop.chase = "foot"
     run_until(over, 5)
     run(2)
+    clean()
+end)
+
+T.test("an unconfirmed roadblock never reports ready, even when the setter says yes", function()
+    for _, failure in { "refuse turn", "ignore turn", "side", "gap" } do
+        fresh()
+        local car = runs()
+        -- A 9 cm shift inwards leaves under 3.2 m on this street.
+        world.road_half, world.gear_fault = 3, failure
+        ask("roadblock")
+        run_until(over, 20)
+        T.truthy(world.placing)
+        T.equal(was("services.in_place"), false)
+        for h, o in things do T.truthy(o.kind ~= 1 or h == MINE or h == car) end
+        clean()
+    end
+end)
+
+T.test("a refused or ignored spike reveal cannot arm invisible sections", function()
+    for _, failure in { "refuse reveal", "stay hidden" } do
+        fresh()
+        local car = runs()
+        world.gear_fault = failure
+        ask("spike_strip")
+        run_until(over, 20)
+        T.truthy(world.placing)
+        T.equal(was("services.in_place"), false)
+        T.equal(things[car].flat, nil)
+        T.equal(count(STRIP), 0)
+        clean()
+    end
+end)
+
+T.test("a strip that turns after deployment cannot burst tires between periodic checks", function()
+    fresh()
+    local car = runs()
+    world.strip_y = true
+    ask("spike_strip")
+    run_until(stage("spike_strip", "services.stage.ready"), 10)
+    local _, strip = of(STRIP)
+    T.near(strip.h, math.pi / 2, 0.01)
+    things[car].y = strip.y - 3
+    run(0.05)
+    strip.h = 0
+    run(0.2)
+    T.truthy(things[car].y > strip.y)
+    T.equal(things[car].flat, nil)
+    run_until(over, 5)
+    run(2)
+    T.equal(count(STRIP), 0)
     clean()
 end)
 

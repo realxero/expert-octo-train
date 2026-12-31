@@ -19,7 +19,8 @@ local TRAFFIC = 0x00104083
 local MISS_M = 1.0 -- maximum lateral error at the curb
 local PROBE_S, SETTLE_S = 0.25, 0.35
 local RETRIES = 7
-local NEAREST_M, FURTHEST_M = 12, 45 -- so far ahead a place is looked for, at least
+local NEAREST_M, FURTHEST_M = 12, 48 -- furthest full 8 m step in the local road search
+local BRAKE = 4 -- m/s squared, the same comfortable braking used by stop/yield
 local ARRIVED_M = 4.0
 local PULL_MPS, ON_MPS = 8.0, 12.0
 local DRIVE_S = 8
@@ -265,14 +266,20 @@ function Driving.from_yield(t: Taken, x: number, y: number, fx: number, fy: numb
 end
 
 -- Looks for a place at the side of the road and sends the driver there. False when there is none yet, and why.
-local function steer(t: Taken, nearest: number): (boolean, string)
+local function steer(t: Taken, speed: number?): (boolean, string)
+    if speed == nil then return false, "speed unknown" end
+    -- Leave a second to react before slowing down. A fast car rolls with
+    -- ordinary traffic first instead of cranking toward a curb it will pass.
+    local room = speed + speed * speed / (2 * BRAKE)
+    local nearest = math.max(NEAREST_M, speed * 2, room)
+    if nearest > FURTHEST_M then return false, "slowing for the shoulder" end
     local x, y, z = Native.position(t.car)
     local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", t.car)
     if x == nil or y == nil or z == nil or not ok or type(fx) ~= "number" or type(fy) ~= "number" then
         return false, "not known where it is"
     end
     local k = t.seek
-    local straight = k ~= nil and Driving.speed(t.car) >= ROLLING_MPS and k.fx * fx + k.fy * fy >= STRAIGHT
+    local straight = k ~= nil and speed >= ROLLING_MPS and k.fx * fx + k.fy * fy >= STRAIGHT
     if k ~= nil then
         k.fx, k.fy = fx, fy
     end
@@ -280,6 +287,7 @@ local function steer(t: Taken, nearest: number): (boolean, string)
     if spot == nil then
         return false, why
     end
+    if spot.ahead < room then return false, "bay too close for speed" end
     local right = Driving.right_of(spot.x, spot.y, x, y, fx, fy)
     t.pull = plan(x, y, fx, fy, spot, false)
     t.seek, t.timer, t.braked = nil, 0, false
@@ -287,10 +295,6 @@ local function steer(t: Taken, nearest: number): (boolean, string)
     Log.info(string.format("stop: bay %s, %.1f m ahead, %.1f m right, attempt %d at %.1f s, task %s",
         why, spot.ahead, right, t.retries + 1, t.total, tostring(t.steered)))
     return true, ""
-end
-
-local function nearest_for(t: Taken): number
-    return math.clamp(Driving.speed(t.car) * 2, NEAREST_M, FURTHEST_M)
 end
 
 -- Nowhere to stand here: it drives on slowly, and stops where it can.
@@ -329,9 +333,10 @@ function Driving.approach(t: Taken): Taken?
     if Driving.lost(t) ~= nil then return nil end
     local car = t.car
     t.who = "stop"
-    local v = Driving.speed(car)
-    Log.info(string.format("stop: taken at %.1f m/s%s", v, if Roadside.at_red(car) then ", at a red light" else ""))
-    local there, why = steer(t, nearest_for(t))
+    local v = Driving.measured(car)
+    local speed = if v ~= nil then string.format("%.1f m/s", v) else "unknown speed"
+    Log.info("stop: taken at " .. speed .. (if Roadside.at_red(car) then ", at a red light" else ""))
+    local there, why = steer(t, v)
     if not there then
         seek(t, why)
     end
@@ -360,7 +365,7 @@ local function seeking(t: Taken, k: Seek, dt: number): boolean
     k.report -= dt
     if k.look <= 0 then
         k.look = LOOK_S
-        local there, why = steer(t, nearest_for(t))
+        local there, why = steer(t, Driving.measured(t.car))
         if there then
             return false
         elseif k.report <= 0 and why ~= k.why then
@@ -426,6 +431,9 @@ function Driving.pull_over(t: Taken, dt: number): string?
     local s = p.spot
     local left = (s.x - x) * s.fx + (s.y - y) * s.fy
     local sideways = math.abs(Driving.right_of(s.x, s.y, x, y, s.fx, s.fy))
+    if v > PULL_MPS and left + ARRIVED_M < v * v / (2 * BRAKE) then
+        return reconsider(t, string.format("too fast for bay, %.1f m/s, %.1f m left", v, left))
+    end
     local near = math.abs(left) <= ARRIVED_M
     if p.held and (not near or sideways > p.tolerance or v > STILL_MPS or (t.timer >= 1 and v >= 0.5)
         or math.abs(z - s.z) > 2) then
@@ -446,7 +454,7 @@ function Driving.pull_over(t: Taken, dt: number): string?
             or (sideways > p.tolerance and sideways > left * 0.45) then
             return reconsider(t, string.format("missed approach, %.1f ahead and %.1f across", left, sideways))
         end
-        local blocked = Roadside.recheck(t.car, x, y, z, s)
+        local blocked = Roadside.recheck(t.car, x, y, z, s, fx, fy, near)
         if blocked ~= nil then return reconsider(t, blocked) end
         if near and (in_crossing(t) or Roadside.at_red(t.car)) then
             return reconsider(t, "at a junction")

@@ -344,6 +344,32 @@ T.test("a pedestrian just outside the car or in the approach matters even when o
     T.equal(run(t, 12), "parked")
 end)
 
+T.test("a pedestrian stepping behind the centre of the car prevents a final lock", function()
+    world(5, { side = 3.5 })
+    local t = Driving.take(CAR, DRIVER)
+    car.x, car.y, car.v = car.goal.x, car.goal.y, 0
+    people[T.handle(7)] = { car.x + 0.5, car.y - 2 }
+    T.equal(Driving.pull_over(t, 0.5), nil)
+    T.equal(car.brake, false)
+    T.equal(count(WANDER), 1)
+end)
+
+T.test("a short stop checks actual rear corners while leaving room for following traffic", function()
+    world(0, { side = 3.5 })
+    local s = { x = 0, y = 18.5, z = 0, fx = 0, fy = 1, ahead = 3.5 }
+    local fx, fy = 0.2, math.sqrt(0.96)
+    -- A pedestrian 2.2 m behind and 1.35 m to the left of the turned car.
+    people[T.handle(7)] = { -2.2 * fx - 1.35 * fy, 15 - 2.2 * fy + 1.35 * fx }
+    T.equal(Roadside.recheck(CAR, 0, 15, 0, s, fx, fy, true), "traffic in path")
+    table.clear(people)
+    others[T.handle(8)] = { 0, 9 }
+    T.equal(Roadside.recheck(CAR, 0, 15, 0, s, fx, fy, true), nil)
+    table.clear(others)
+    people[T.handle(7)] = { 0, 14 }
+    s.y = 13 -- part of the intended bay is now behind the driver
+    T.equal(Roadside.recheck(CAR, 0, 15, 0, s, 0, 1, false), "traffic in path")
+end)
+
 T.test("a new approach rechecks the free path without trying to see through its own bonnet", function()
     world(5, { side = 3.5, block = function(x, y) return (x - car.x)^2 + (y - car.y)^2 < 2.8^2 end })
     local t = Driving.take(CAR, DRIVER)
@@ -400,4 +426,31 @@ T.test("a wide truck needs room for its mirrors and both ends of the body", func
     world(5, { truck = true, side = 3, block = function(x, y) return x > 2.9 and y > 34 and y < 36 end })
     Driving.take(CAR, DRIVER)
     T.truthy(car.goal.y > 39)
+end)
+
+T.test("high-speed traffic slows in its lane before a turn, with room for braking at the curb", function()
+    world(30, { side = 4 })
+    local t = Driving.take(CAR, DRIVER)
+    T.equal(count(GO), 0); T.equal(count(WANDER), 1)
+    T.equal(run(t, 12), "parked")
+    T.equal(count(HALT), 0)
+    world(15, { side = 4 })
+    Driving.take(CAR, DRIVER)
+    T.truthy(car.goal and car.goal.y - car.y >= 15 + 15^2 / 8)
+    world(6, { side = 4 })
+    t = Driving.take(CAR, DRIVER)
+    car.v = 24
+    T.equal(Driving.pull_over(t, 0.1), nil)
+    T.equal(count(WANDER), 1); T.equal(count(HALT), 0)
+end)
+
+T.test("the driver keeps to traffic until speed telemetry returns", function()
+    world(10, { side = 3.5 })
+    refuse["ENTITY::GET_ENTITY_SPEED"] = true
+    local t = Driving.take(CAR, DRIVER)
+    T.equal(run(t, 2), nil)
+    T.equal(count(GO), 0); T.equal(count(WANDER), 1)
+    refuse["ENTITY::GET_ENTITY_SPEED"] = nil
+    T.equal(run(t, 12), "parked")
+    T.equal(count(GO), 1)
 end)

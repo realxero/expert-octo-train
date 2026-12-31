@@ -10,7 +10,8 @@ local Route = {}
 
 local STEP_M, MISS_M = 22, 12
 local BEND, STRAIGHT = 0.55, 0.95 -- cosine between adjacent steps
-local LANE_M, GAP_M, EDGE_M = 2.75, 3.2, 0.15
+local LANE_M, EDGE_M = 2.75, 0.15
+Route.GAP_M = 3.2
 local BACK_M = 8
 local DROP_M, OVER_M = 4, 11
 
@@ -104,12 +105,12 @@ local function layout(s: Site, car: Block, me: string): string?
     local span = math.huge
     for _, angle in { 1, 0.75, 0.55, 0.36, 0.24, 0.13, 0.06, 0 } do
         span = car.width * math.cos(angle) + car.length * math.sin(angle)
-        if span + EDGE_M + GAP_M <= s.width then
+        if span + EDGE_M + Route.GAP_M <= s.width then
             s.angle = angle
             break
         end
     end
-    if span + EDGE_M + GAP_M > s.width then return "no escape lane" end
+    if span + EDGE_M + Route.GAP_M > s.width then return "no escape lane" end
     local length = car.width * math.sin(s.angle) + car.length * math.cos(s.angle)
     s.across = (s.width - span) / 2 - EDGE_M
     for _, a in { -length / 2, length / 2 } do
@@ -122,7 +123,7 @@ local function layout(s: Site, car: Block, me: string): string?
         end
     end
     if not clear(s, me, 0, s.z, length) then return "traffic" end
-    if 2 * (span + EDGE_M) + GAP_M > s.width then return nil end
+    if 2 * (span + EDGE_M) + Route.GAP_M > s.width then return nil end
     -- A wide boulevard may take a second car. When only the first position
     -- is clear use that car alone, preserving the measured lane.
     local bx, by = s.x + s.fx * BACK_M, s.y + s.fy * BACK_M

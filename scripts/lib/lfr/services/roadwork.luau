@@ -62,6 +62,9 @@ export type Roadwork = {
     animated: boolean,
     cover: number, -- half the width of the strip
     spacing: number,
+    turn: number, -- strip model's long axis
+    up: number, -- model origin above the road
+    block: Route.Block?,
 }
 
 -- The coordinator admits a single road request. Its equipment, target
@@ -82,7 +85,8 @@ function Roadwork.new(kind: string, choice: Types.Choice): Roadwork
     local r: Roadwork = { kind = kind, choice = choice, step = "making", time = 0, maker = nil, cars = {}, strips = {}, asked = 0, at = { x = 0, y = 0, z = 0 },
         driver = who, vehicle = car, model = if car ~= nil then Native.model(car) else nil,
         called = false, probes = 0, last_log = -10, strip_loaded = kind == "spike_strip",
-        busy = 0, retry_at = 0, verify = 0, site = nil, still = 0, closest = math.huge, animated = false, cover = 0, spacing = 0 }
+        busy = 0, retry_at = 0, verify = 0, site = nil, still = 0, closest = math.huge, animated = false,
+        cover = 0, spacing = 0, turn = 0, up = 0, block = nil }
     current = r
     return r
 end
@@ -92,9 +96,9 @@ local function go(r: Roadwork, step: string)
     r.step, r.time = step, 0
 end
 
-local function hide(thing: string, on: boolean)
+local function hide(thing: string, on: boolean): boolean
     Native.freeze(thing, true)
-    Native.call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", thing, not on)
+    return (Native.call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", thing, not on))
 end
 
 -- The two police cars, one after the other.
@@ -108,9 +112,10 @@ local function make_cars(r: Roadwork, me: string, dt: number): string?
     if m.step == "failed" then
         return "blocked"
     elseif m.step == "ready" and m.car ~= nil then
-        hide(m.car, true)
-        table.insert(r.cars, m.car)
+        local car = m.car
+        table.insert(r.cars, car)
         r.maker = nil
+        if not hide(car, true) then return "blocked" end
         if #r.cars == 2 then
             go(r, "waiting")
             return "spawned"
@@ -139,8 +144,8 @@ local function make_strips(r: Roadwork, me: string): string?
                 Native.delete(h)
                 return "blocked"
             end
-            hide(h, true)
             table.insert(r.strips, h)
+            if not hide(h, true) then return "blocked" end
             r.asked, r.time, r.retry_at, r.busy = 0, 0, 0, 0
             if #r.strips == STRIPS then
                 Native.call("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", STRIP)
@@ -223,14 +228,14 @@ function Roadwork.place(me: string, car: string, pace: number, x: number, y: num
         Log.info(string.format("services: %s check %d at %.0f m, %.1f m/s, %.1f s: %s", r.kind, r.probes, far, pace, r.time, why))
         r.last_log = r.time
     end
-    r.site = s
+    r.site, r.block = s, block
     return s
 end
 
-local function put(thing: string, s: Route.Site, along: number, across: number, up: number, heading: number)
+local function put(thing: string, s: Route.Site, along: number, across: number, up: number, heading: number): boolean
     Native.place(thing, s.x + s.fx * along + s.fy * across, s.y + s.fy * along - s.fx * across, s.z + up)
-    Native.call("ENTITY::SET_ENTITY_HEADING", "h,f32->", thing, heading % (2 * math.pi))
-    hide(thing, false)
+    return Native.call("ENTITY::SET_ENTITY_HEADING", "h,f32->", thing, heading % (2 * math.pi))
+        and hide(thing, false)
 end
 
 local function lowest(model: string): number
@@ -261,11 +266,12 @@ local function put_all(r: Roadwork, s: Route.Site): boolean
             local unused = table.remove(r.cars)
             if unused ~= nil and Native.exists(unused) and Native.model(unused) == r.choice.model then Native.delete(unused) end
         end
+        r.up = lowest(r.choice.model)
         for i, car in r.cars do
             if not Native.exists(car) or Native.model(car) ~= r.choice.model then return false end
             local sign = if i == 1 then 1 else -1
-            local up = lowest(r.choice.model) + (if i == 1 then 0 else s.back_z - s.z)
-            put(car, s, if i == 1 then 0 else s.back, s.across * sign, up, heading + s.angle * sign)
+            local up = r.up + (if i == 1 then 0 else s.back_z - s.z)
+            if not put(car, s, if i == 1 then 0 else s.back, s.across * sign, up, heading + s.angle * sign) then return false end
             Native.call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", car, true)
             if i == 1 or not r.animated then Signal.signal(car, true, false) end
         end
@@ -278,11 +284,11 @@ local function put_all(r: Roadwork, s: Route.Site): boolean
         -- The sections overlap on narrower streets instead of extending over
         -- the pavement. Only their actual measured footprint can hit tires.
         r.cover = math.min(wide * STRIPS / 2, s.width / 2)
-        r.spacing = r.cover - wide / 2
+        r.spacing, r.turn, r.up = r.cover - wide / 2, turn, up
         for i, strip in r.strips do
             if not Native.exists(strip) or Native.model(strip) ~= STRIP then return false end
             local across = (if r.animated then -1 else i - 2) * r.spacing
-            put(strip, s, 0, across, up, heading + turn)
+            if not put(strip, s, 0, across, up, heading + turn) then return false end
         end
     end
     return true
@@ -311,21 +317,49 @@ local function deploy(r: Roadwork, s: Route.Site): boolean
     return p == 1
 end
 
-local function placed(r: Roadwork, s: Route.Site): boolean
+-- A successful setter says nothing about where the game left the model.
+-- Recheck what is visible, including each car's projected footprint and
+-- the gap between their inside edges. The planner leaves just 15 cm outside.
+local function placed(r: Roadwork, s: Route.Site): (boolean, string)
     local block = r.kind == "roadblock"
     local list = if block then r.cars else r.strips
     local count = if not block then STRIPS elseif s.back > 0 then 2 else 1
+    local left, right = -s.width / 2, s.width / 2
     for i = 1, count do
         local h = list[i]
-        if h == nil or not Native.exists(h) or Native.model(h) ~= (if block then r.choice.model else STRIP) then return false end
+        if h == nil or not Native.exists(h) or Native.model(h) ~= (if block then r.choice.model else STRIP) then
+            return false, "missing model"
+        end
+        local ok, visible = Native.call("ENTITY::IS_ENTITY_VISIBLE", "h->b", h)
+        if not ok or visible ~= true then return false, "hidden" end
         local x, y, z = Native.position(h)
         local ground = if block and i == 2 then s.back_z else s.z
-        if x == nil or y == nil or z == nil or math.abs(z - ground) > 1.5 then return false end
-        local across = if block then s.across * (if i == 1 then 1 else -1) else (i - 2) * r.spacing
-        local along = if block and i == 2 then s.back else 0
-        if (x - s.x - s.fx * along - s.fy * across) ^ 2 + (y - s.y - s.fy * along + s.fx * across) ^ 2 > 0.25 then return false end
+        if x == nil or y == nil or z == nil or not (math.abs(z - ground - r.up) <= 0.15) then return false, "height" end
+        local sign = if i == 1 then 1 else -1
+        local across = (x - s.x) * s.fy - (y - s.y) * s.fx
+        local along = (x - s.x) * s.fx + (y - s.y) * s.fy
+        local side = if block then s.across * sign else (i - 2) * r.spacing
+        local ahead = if block and i == 2 then s.back else 0
+        if not (math.abs(across - side) <= (if block then 0.10 else 0.02) and math.abs(along - ahead) <= 0.10) then
+            return false, "offset"
+        end
+        local read, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", h)
+        if not read or type(fx) ~= "number" or type(fy) ~= "number" then return false, "no heading" end
+        local norm = math.sqrt(fx * fx + fy * fy)
+        if not (norm > 0.9 and norm <= 1.01) then return false, "tilted" end
+        local forward, lateral = (fx * s.fx + fy * s.fy) / norm, (fx * s.fy - fy * s.fx) / norm
+        local turn = if block then s.angle * sign else r.turn
+        if not (forward * math.cos(turn) - lateral * math.sin(turn) >= math.cos(0.02)) then return false, "heading" end
+        if block then
+            local car = r.block
+            if car == nil then return false, "unknown size" end
+            local half = (car.width * math.abs(forward) + car.length * math.abs(lateral)) / 2
+            if math.abs(across) + half > s.width / 2 then return false, "off road" end
+            if i == 1 then right = across - half else left = across + half end
+        end
     end
-    return true
+    if block and right - left < Route.GAP_M then return false, "gap narrowed" end
+    return true, ""
 end
 
 function Roadwork.set_up(r: Roadwork)
@@ -479,14 +513,19 @@ function Roadwork.tick(r: Roadwork, me: string, dt: number): string?
         local s = r.site
         if s == nil then return "crew_lost" end
         r.animated = Settings.get("service_animation")
-        if not put_all(r, s) then return "crew_lost" end
+        if not put_all(r, s) then
+            Log.info("services: " .. r.kind .. " placement refused")
+            return "crew_lost"
+        end
         go(r, "deploying")
     elseif r.step == "deploying" then
         local s = r.site
         if s ~= nil and deploy(r, s) then go(r, "checking") end
     elseif r.step == "checking" then
         local s = r.site
-        if s ~= nil and placed(r, s) then
+        if s == nil then return "crew_lost" end
+        local confirmed, why = placed(r, s)
+        if confirmed then
             local x, y = Native.position(car)
             if x == nil or y == nil then return "crew_lost" end
             local remaining = math.sqrt((x - s.x)^2 + (y - s.y)^2)
@@ -499,7 +538,7 @@ function Roadwork.tick(r: Roadwork, me: string, dt: number): string?
                 r.kind, r.probes, remaining, s.width, #r.cars))
             return "ready"
         elseif r.time >= 0.45 then
-            Log.info("services: " .. r.kind .. " placement not confirmed")
+            Log.info("services: " .. r.kind .. " placement not confirmed: " .. why)
             return "crew_lost"
         end
     elseif r.step == "ready" then
@@ -508,8 +547,9 @@ function Roadwork.tick(r: Roadwork, me: string, dt: number): string?
         r.verify -= dt
         if r.verify <= 0 then
             r.verify = 0.5
-            if not placed(r, s) then
-                Log.info("services: " .. r.kind .. " placement not confirmed after deployment")
+            local confirmed, why = placed(r, s)
+            if not confirmed then
+                Log.info("services: " .. r.kind .. " placement not confirmed after deployment: " .. why)
                 return "crew_lost"
             end
         end

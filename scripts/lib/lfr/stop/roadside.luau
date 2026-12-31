@@ -168,13 +168,18 @@ local function traffic(car: string, size: Size): { Object }
     return list
 end
 
+local function overlaps(c: Object, x: number, y: number, z: number, fx: number, fy: number): boolean
+    local dx, dy = c.x - x, c.y - y
+    return math.abs(c.z - z) < LEVEL_M and math.abs(dx * fx + dy * fy) < c.length
+        and math.abs(dx * fy - dy * fx) < c.width
+end
+
 local function blocked(list: { Object }, x: number, y: number, z: number, s: Spot, length: number): boolean
     for _, c in list do
-        local dx, dy = c.x - s.x, c.y - s.y
-        if (c.x - x) * s.fx + (c.y - y) * s.fy < 0 then continue end
-        if math.abs(c.z - s.z) < LEVEL_M and math.abs(dx * s.fx + dy * s.fy) < c.length
-            and math.abs(dx * s.fy - dy * s.fx) < c.width then return true end
-        if length < 1 then continue end
+        -- A car can already be part of the way through its bay. Check the
+        -- entire bay before ignoring traffic behind it on the approach.
+        if overlaps(c, s.x, s.y, s.z, s.fx, s.fy) then return true end
+        if length < 1 or (c.x - x) * s.fx + (c.y - y) * s.fy < 0 then continue end
         local t = ((c.x - x) * (s.x - x) + (c.y - y) * (s.y - y)) / (length * length)
         if t > 0 and t < 1 and math.abs(c.z - z - t * (s.z - z)) < LEVEL_M
             and (c.x - x - t * (s.x - x))^2 + (c.y - y - t * (s.y - y))^2 < c.width^2 then return true end
@@ -250,10 +255,19 @@ function Roadside.supported(car: string, x: number, y: number, z: number, fx: nu
     return true
 end
 
-function Roadside.recheck(car: string, x: number, y: number, z: number, s: Spot): string?
+function Roadside.recheck(car: string, x: number, y: number, z: number, s: Spot,
+    fx: number, fy: number, near: boolean): string?
     if Roadside.crossing(s.x, s.y, s.z) then return "crossing ahead" end
     local size = dimensions(car)
-    return obstacle(car, x, y, z, s, size, true, traffic(car, size))
+    local list = traffic(car, size)
+    -- A car may stop a few metres short or slightly turned. The occupancy
+    -- probe skips its own body, so check the actual rear corners here too.
+    if near then
+        for _, c in list do
+            if overlaps(c, x, y, z, fx, fy) then return "traffic in path" end
+        end
+    end
+    return obstacle(car, x, y, z, s, size, true, list)
 end
 
 -- The second return names the source of a good bay, or says what failed.

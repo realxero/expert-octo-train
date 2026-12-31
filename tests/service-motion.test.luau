@@ -8,6 +8,7 @@ local Work = require("lfr/services/work")
 local Settings = require("lfr/core/settings")
 
 local LEAD, HELP, VAN, SUBJECT = T.handle(10), T.handle(11), T.handle(12), T.handle(13)
+local PARKED, OTHER = T.handle(14), T.handle(15)
 local DT = 0.1
 local actors, host
 local frames = 0
@@ -24,7 +25,7 @@ end
 local function scene(service)
     actors = {}
     host = { time = 0, loaded = {}, playing = {}, props = {}, deleted = 0, stopped = 0,
-        fx = {}, jets = 0, stops = 0, requests = 0, drops = 0, fire = true, created = 0 }
+        fx = {}, jets = 0, stops = 0, requests = 0, drops = 0, fire = true, created = 0, exits = 0 }
     Settings.set("service_animation", true)
     entity(LEAD, "0x11", 0, -0.85)
     entity(HELP, "0x11", 0.2, -5)
@@ -36,10 +37,19 @@ local function scene(service)
     return Work.new(ride, target, { x = 0, y = 0, z = 4 }), who
 end
 
+local function passenger(service, seat)
+    local w, p = scene(service)
+    local car = entity(PARKED, "0x14", 0, 0)
+    p.dead, p.health, p.car, p.seat = service == "coroner", 15, PARKED, seat
+    host.seat = seat
+    return w, p, car
+end
+
 local function at(h)
     local o = actors[h]
     if o == nil then return nil, nil, nil end
     if o.on ~= nil then return at(o.on) end
+    if o.car ~= nil then return at(o.car) end
     return o.x, o.y, o.z
 end
 
@@ -47,7 +57,12 @@ Native.position = at
 Native.exists = function(h) return actors[h] ~= nil end
 Native.is_dead = function(h) return actors[h].dead == true end
 Native.vehicle = function(h) return actors[h].car end
-Native.in_seat = function() return nil end
+Native.in_seat = function(car, seat)
+    for h, o in actors do
+        if o.car == car and (o.seat or -1) == seat then return h end
+    end
+    return nil
+end
 Native.model = function(h) return actors[h].model end
 Native.delete = function(h)
     T.truthy(actors[h].prop)
@@ -65,9 +80,31 @@ end
 Native.call = function(name, sig, ...)
     local a = { ... }
     local h, o = a[1], actors[a[1]]
-    if name == "VEHICLE::GET_PED_IN_VEHICLE_SEAT" then return true, Native.in_seat(h, a[2]) or string.rep("\0", 16)
-    elseif name == "PED::GET_VEHICLE_PED_IS_USING" then return true, Native.vehicle(h) or string.rep("\0", 16)
-    elseif name == "VEHICLE::IS_VEHICLE_SEAT_FREE" then return true, Native.in_seat(h, a[2]) == nil
+    if name == "VEHICLE::GET_PED_IN_VEHICLE_SEAT" then
+        if h == PARKED and host.miss == "occupant" then return false end
+        if h == PARKED and a[2] == host.seat and host.ghost and host.time < host.ghost then return true, SUBJECT end
+        return true, Native.in_seat(h, a[2]) or string.rep("\0", 16)
+    elseif name == "PED::GET_VEHICLE_PED_IS_USING" then
+        if h == SUBJECT and host.miss == "vehicle" then return false end
+        return true, Native.vehicle(h) or string.rep("\0", 16)
+    elseif name == "PED::GET_SEAT_PED_IS_USING" then
+        T.equal(sig, "h->i32")
+        if host.miss == "index" then return false end
+        return true, o.seat or -1
+    elseif name == "VEHICLE::IS_VEHICLE_SEAT_FREE" then
+        if h == PARKED and (host.miss == "vacancy" or (host.delay and host.time < host.delay)) then return false end
+        return true, Native.in_seat(h, a[2]) == nil
+    elseif name == "PED::_WARP_PED_OUT_OF_VEHICLE" then
+        T.equal(sig, "h->")
+        T.equal(h, SUBJECT)
+        T.truthy(o.dead and o.car == PARKED and Native.in_seat(PARKED, host.seat) == SUBJECT)
+        host.exits += 1
+        T.equal(host.exits, 1)
+        if host.exit == "refused" then return false end
+        if host.exit == "ignored" then return true end
+        host.leave = host.time + (if host.exit == "late" then 0.5 else 0)
+        host.ghost, host.delay = host.leave + 0.3, host.leave + 0.6
+        host.where = actors[LEAD].x
     elseif name == "PED::IS_PED_MALE" then return true, o.female ~= true
     elseif name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, host.missing ~= h
     elseif name == "STREAMING::REQUEST_ANIM_DICT" then
@@ -119,9 +156,17 @@ Native.call = function(name, sig, ...)
             end
         end
         return true, nil
-    elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, 2
+    elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then
+        if h == PARKED then host.bone = a[2] end
+        return true, 2
+    elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" and h == PARKED and host.hinge then
+        return true, host.hinge.x, host.hinge.y, 4
     elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then
         if o.prop and host.loose then return true end
+        if h == SUBJECT and o.dead then
+            T.equal(o.car, nil)
+            T.truthy(host.delay == nil or host.time >= host.delay)
+        end
         if h == SUBJECT and o.dead and a[2] == VAN then
             local p, v = actors[LEAD], actors[VAN]
             T.truthy(p.y < v.y - 2.3)
@@ -198,6 +243,12 @@ local function step()
     frames += 1
     if frames % 12 == 0 then T.wait(1) end
     host.time += DT
+    if host.leave and host.time >= host.leave then
+        local p = actors[SUBJECT]
+        p.x = if host.seat == -1 or host.seat == 1 then -1.45 else 1.45
+        p.y = if host.seat < 1 then 0.3 else -0.7
+        p.car, p.seat, host.leave = nil, nil, nil
+    end
     for _, o in actors do
         if o.to == nil or o.stuck then continue end
         local dx, dy = o.to.x - o.x, o.to.y - o.y
@@ -279,6 +330,140 @@ T.test("coroner photographs and examines on the ground, carries to the rear and 
     T.equal(host.props[model("prop_am_camera_digital_01a")], 1)
     T.equal(p.on, VAN)
     clean()
+end)
+
+T.test("a seated coroner case waits for the person, seat and vacancy reads before lifting", function()
+    local w, p, car = passenger("coroner", 1)
+    actors[LEAD].x = 1.65 -- start on the wrong side
+    host.hinge, host.exit = { x = -1.05, y = -0.25 }, "late"
+    drive(w, 40, "exit")
+    T.equal(w.step, "exit")
+    T.equal(host.bone, vise.joaat("door_dside_r"))
+    T.truthy(host.where < -1 and #w.seat.route == 3)
+    T.truthy(played(LEAD, "idle_a") and played(LEAD, "idle_f"))
+    T.equal(host.exits, 1)
+    T.equal(p.car, PARKED)
+    drive(w, 0.9)
+    T.equal(p.car, nil)
+    T.equal(w.step, "exit")
+    T.equal(p.on, nil)
+    T.equal(played(LEAD, "pickup_ped1"), false)
+    T.equal(drive(w, 45), "work_finished")
+    T.truthy(played(LEAD, "pickup_ped1") and played(LEAD, "move") and played(LEAD, "putdown_ped1"))
+    T.equal(p.on, VAN)
+    T.equal(Native.in_seat(PARKED, 1), nil)
+    T.truthy(car.x == 0 and car.y == 0 and car.on == nil)
+    clean()
+end)
+
+T.test("a refused or silently ignored passenger exit is never retried or treated as a pickup", function()
+    for _, mode in { "refused", "ignored" } do
+        local w, p = passenger("coroner", 2)
+        host.exit = mode
+        T.equal(drive(w, 40), "crew_lost")
+        T.equal(host.exits, 1)
+        T.equal(p.car, PARKED)
+        T.equal(p.on, nil)
+        T.equal(#w.ride.load, 0)
+        T.equal(played(LEAD, "pickup_ped1"), false)
+        clean()
+    end
+end)
+
+T.test("the coroner never infers an empty seat from an unreadable handle or vacancy", function()
+    for _, read in { "vehicle", "index", "occupant", "vacancy" } do
+        local w, p = passenger("coroner", -1)
+        host.miss = read
+        T.equal(drive(w, 40), "target_gone")
+        T.equal(host.exits, if read == "vacancy" then 1 else 0)
+        T.equal(p.on, nil)
+        T.equal(#w.ride.load, 0)
+        T.equal(played(LEAD, "move"), false)
+        clean()
+    end
+end)
+
+T.test("a changed vehicle or new occupant stops the examination and never ejects a replacement", function()
+    for _, change in { "car", "occupant", "during_lift" } do
+        local w, p, car = passenger("coroner", 0)
+        local stage = if change == "during_lift" then "lift" else "examine"
+        drive(w, 40, stage)
+        T.equal(w.step, stage)
+        if change == "car" then
+            car.model = "0x99"
+        else
+            p.car, p.seat = nil, nil
+            local newcomer = entity(OTHER, "0x15", 0, 0)
+            newcomer.car, newcomer.seat = PARKED, 0
+        end
+        T.equal(drive(w, 0.5), "target_gone")
+        T.equal(host.exits, if change == "during_lift" then 1 else 0)
+        if change ~= "car" then T.equal(Native.in_seat(PARKED, 0), OTHER) end
+        T.equal(p.on, nil)
+        T.equal(#w.ride.load, 0)
+        clean()
+    end
+end)
+
+T.test("turning off service clips still requires a confirmed exit before a carry", function()
+    local w, p = passenger("coroner", 1)
+    Settings.set("service_animation", false)
+    actors[LEAD].x = -1.5
+    host.exit = "late"
+    drive(w, 20, "carry")
+    Settings.set("service_animation", true)
+    T.equal(w.step, "carry")
+    T.equal(host.exits, 1)
+    T.equal(p.car, nil)
+    T.equal(p.on, LEAD)
+    T.equal(#actors[LEAD].clips, 0)
+    Work.stop(w)
+    T.equal(p.on, nil)
+    clean()
+end)
+
+T.test("EMS treats a verified passenger at the correct door without transferring them", function()
+    local w, p = passenger("ems", 0)
+    host.hinge = { x = 1.05, y = 0.85 }
+    host.miss = "occupant"
+    drive(w, 0.6)
+    T.equal(w.step, "out")
+    host.miss = nil
+    T.equal(drive(w, 45), "treated")
+    T.equal(host.bone, vise.joaat("door_pside_f"))
+    T.truthy(actors[LEAD].x > 1)
+    T.equal(host.exits, 0)
+    T.equal(p.health, 100)
+    T.equal(p.car, PARKED)
+    T.equal(#w.ride.load, 0)
+    clean()
+end)
+
+T.test("a lost seat read, replacement patient or moving vehicle blocks seated treatment", function()
+    for _, fault in { "occupant", "vehicle", "replaced", "moving" } do
+        local w, p, car = passenger("ems", -1)
+        p.down = true
+        drive(w, 12, "treat")
+        T.equal(w.step, "treat")
+        if fault == "replaced" then
+            p.car, p.seat = nil, nil
+            local newcomer = entity(OTHER, "0x15", 0, 0)
+            newcomer.car, newcomer.seat, newcomer.health = PARKED, -1, 60
+        elseif fault == "moving" then
+            car.speed = 3
+        else
+            host.miss = fault
+        end
+        T.equal(drive(w, 5), "target_gone")
+        T.equal(host.exits, 0)
+        T.equal(p.health, 15)
+        T.equal(p.down, true)
+        if fault == "replaced" then
+            T.equal(actors[OTHER].health, 60)
+            T.equal(Native.in_seat(PARKED, -1), OTHER)
+        end
+        clean()
+    end
 end)
 
 T.test("the van corner and fallback walk share the carry limit and release a stranded body", function()

@@ -1,7 +1,7 @@
 --!strict
 -- The car of a service, with its crew: made out of your sight, driven to the scene, and away again.
 --
---   making -> en_route -> stopping -> there -> boarding -> leaving -> gone
+--   making -> en_route -> stopping -> there -> boarding -> [departing with load] -> leaving -> gone
 --
 -- What the crew does while it is "there" is up to services/work. How it drives and how it is braked is as in backup/unit, after
 -- Florinida FR by ItsMK1 (GPL-3.0). Nothing is deleted before your eyes: at the end the game takes it back in the traffic.
@@ -30,6 +30,11 @@ local STILL_MPS, HALT_MAX_S = 1, 12
 local SAME_M = 25
 local BOARD_AGAIN_S, BOARD_S, VERIFY_S = 4, 10, 1.5
 local AWAY_M, AWAY_S = 70, 14
+local DEPART_S, AGAIN_S, ORDERS = 8, 2.5, 3
+local ROLL_MPS, CAR_M, LOAD_M = 0.5, 3, 2
+
+type Pair = { x: number, y: number, cx: number, cy: number }
+type Departure = { item: string, start: Pair, last: Pair, moving: number, orders: number, accepted: boolean }
 
 export type Goal = { x: number, y: number, z: number, heading: number }
 export type Ride = {
@@ -46,7 +51,8 @@ export type Ride = {
     models: { [string]: string }, -- claimed loads can outlive Work
     exits: { [string]: number },
     boarding: { [string]: boolean }, -- entry ordered, true after the one fallback
-    pending: string?, -- report a loaded ride only once the crew is safely back
+    pending: string?, -- a loaded ride must move before reporting a transfer
+    departure: Departure?,
     missing: number,
     goal: Goal?,
     slow: boolean,
@@ -70,7 +76,7 @@ local function prepare(service: string, spec: Units.Unit, aim: () -> Goal?, patr
             return if goal ~= nil then { x = goal.x, y = goal.y, z = goal.z } else nil
         end })
     return { service = service, spec = spec, aim = aim, step = "making", time = 0, check = 0, maker = maker, taken = nil, crew = {}, load = {},
-        models = {}, exits = {}, boarding = {}, pending = nil, missing = 0,
+        models = {}, exits = {}, boarding = {}, pending = nil, departure = nil, missing = 0,
         goal = nil, slow = false, best = math.huge, stuck = 0, still = 0, used = {}, relocated = nil, search = nil, tries = 0, task = 0, from = { x = 0, y = 0 } }
 end
 
@@ -299,6 +305,19 @@ local function cargo(r: Ride, t: Driving.Taken): boolean
     return true
 end
 
+-- A load can still have its old model while someone else has attached
+-- it or put the patient in another ambulance. Do not release their claim.
+local function transferred(r: Ride, t: Driving.Taken, thing: string): boolean
+    local owner = nil :: string?
+    if r.service == "ems" then
+        owner = Native.vehicle(thing)
+    else
+        local ok, h = Native.call("ENTITY::GET_ENTITY_ATTACHED_TO", "h->h", thing)
+        if ok and type(h) == "string" and vise.native.handle_valid(h) then owner = h end
+    end
+    return owner ~= nil and (owner ~= t.car or not same(t.car, t.car_model))
+end
+
 local function let_all_go(r: Ride, t: Driving.Taken, interrupted: boolean)
     for i, ped in r.crew do
         if not same(ped, r.spec.crew[i]) then continue end
@@ -312,17 +331,21 @@ local function let_all_go(r: Ride, t: Driving.Taken, interrupted: boolean)
         if i > 1 then Native.let_go(ped) end
     end
     for _, thing in r.load do
-        if not same(thing, r.models[thing]) then continue end
+        if not same(thing, r.models[thing]) or transferred(r, t, thing) then continue end
         -- Only detach our own unfinished transfer. Never pull an object
         -- back off a new owner or eject an ambulance passenger.
         if interrupted and r.service ~= "ems" and same(t.car, t.car_model) and attached(thing, t.car) then
-            Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", thing, true, true)
+            if r.departure == nil or (Driving.measured(t.car) or math.huge) < STILL_MPS then
+                Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", thing, true, true)
+            else
+                Log.info("services: " .. r.service .. " interrupted without a confirmed stop, keeping the load attached")
+            end
         end
         Native.let_go(thing)
     end
     table.clear(r.load)
     table.clear(r.models)
-    r.pending = nil
+    r.pending, r.departure = nil, nil
 end
 
 -- Everything goes back to the game at once: no more ticks will come.
@@ -334,14 +357,87 @@ function Ride.drop(r: Ride)
     else
         local interrupted = r.step ~= "leaving"
         if interrupted and same(t.car, t.car_model) then
-            if r.spec.siren then Signal.signal(t.car, false, false) end
-            Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
-            Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", t.car, false)
+            local ok, driver = Native.call("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", t.car, -1)
+            if ok and (driver == t.driver or driver == string.rep("\0", 16)) then
+                if r.spec.siren then Signal.signal(t.car, false, false) end
+                Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
+                Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", t.car, false)
+            else
+                -- Relinquish the original vehicle without changing the new driver's controls.
+                Native.let_go(t.car)
+                t.left = true
+            end
         end
         let_all_go(r, t, interrupted)
         if interrupted then Driving.give_back(t) end
     end
     go(r, "gone")
+end
+
+-- A task alone, wheel speed against a wall and the player walking away
+-- all used to count as a completed transfer. Measure both original entities.
+local function positions(t: Driving.Taken, item: string): Pair?
+    local x, y, z = Native.position(t.car)
+    local cx, cy, cz = Native.position(item)
+    if x == nil or y == nil or z == nil or cx == nil or cy == nil or cz == nil
+        or not ((x - cx)^2 + (y - cy)^2 + (z - cz)^2 <= 10^2) then return nil end
+    return { x = x, y = y, cx = cx, cy = cy }
+end
+
+local function send(r: Ride, t: Driving.Taken, d: Departure, p: Pair)
+    Driving.handbrake(t.car, false)
+    Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
+    local ok = Native.call("TASK::TASK_VEHICLE_DRIVE_WANDER", "h,h,f32,u32,b->", t.driver, t.car, 12, CALM, false)
+    d.orders += 1
+    d.accepted = d.accepted or ok
+    d.start, d.last, d.moving = p, p, 0
+    r.task = r.time + AGAIN_S
+    Log.info(string.format("services: %s departure order %d accepted %s after %.1fs", r.service, d.orders, tostring(ok), r.time))
+end
+
+-- Do not use Driving.release here. Its general traffic watcher can hand
+-- the vehicle back while this service still owes a result for its load.
+local function depart(r: Ride, t: Driving.Taken, dt: number): string?
+    local d = r.departure
+    if d == nil or r.pending == nil or #r.load ~= 1 or r.load[1] ~= d.item then return "crew_lost" end
+    local speed = Driving.measured(t.car)
+    local crew, load = seated(r, t), cargo(r, t)
+    local p = if crew and load then positions(t, d.item) else nil
+    if p == nil or speed == nil then
+        d.moving = 0
+        r.missing += dt
+        if r.missing < VERIFY_S and r.time < DEPART_S then return nil end
+        Log.info(string.format("services: %s departure lost after %.1fs, crew %s, load %s, positions %s, speed %s",
+            r.service, r.time, tostring(crew), tostring(load), tostring(p ~= nil), tostring(speed)))
+        return "crew_lost"
+    end
+    r.missing = 0
+    local dx, dy = p.x - d.last.x, p.y - d.last.y
+    local lx, ly = p.cx - d.last.cx, p.cy - d.last.cy
+    -- Require two readings a quarter-second apart. Neither a single jump
+    -- nor a car sliding past an object at its original position can pass.
+    local rolling = d.accepted and speed >= ROLL_MPS and dx * lx + dy * ly > 0.05^2
+    d.moving = if rolling then d.moving + 1 else 0
+    d.last = p
+    local vehicle = math.sqrt((p.x - d.start.x)^2 + (p.y - d.start.y)^2)
+    local item = math.sqrt((p.cx - d.start.cx)^2 + (p.cy - d.start.cy)^2)
+    if d.moving >= 2 and vehicle >= CAR_M and item >= LOAD_M then
+        Log.info(string.format("services: %s departing %.1fm, load %.1fm at %.1fm/s after %.1fs", r.service, vehicle, item, speed, r.time))
+        local result = r.pending
+        r.pending, r.departure = nil, nil
+        go(r, "leaving")
+        -- The original driver is already driving. Keep that task instead
+        -- of replacing it with another route or starting a second watcher.
+        Native.call("PED::SET_PED_KEEP_TASK", "h,b->", t.driver, true)
+        Driving.give_back(t)
+        return result
+    elseif r.time >= DEPART_S then
+        Log.info(string.format("services: %s departure stalled %.1fm, load %.1fm at %.1fm/s after %.1fs", r.service, vehicle, item, speed, r.time))
+        return "crew_lost"
+    elseif speed < ROLL_MPS and r.time >= r.task and d.orders < ORDERS then
+        send(r, t, d, p)
+    end
+    return nil
 end
 
 -- Wait for the right seats, not just the right vehicle. Unknown reads
@@ -377,17 +473,27 @@ local function board(r: Ride, t: Driving.Taken, dt: number): string?
     end
     if ordered then r.task = BOARD_AGAIN_S end
     if ready and loaded and speed ~= nil then
-        if r.spec.siren then Signal.signal(t.car, false, false) end
-        Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
-        Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", t.car, false)
-        local x, y = Native.position(t.car)
-        r.from = { x = x or 0, y = y or 0 }
-        local outcome = r.pending
-        r.pending = nil
-        go(r, "leaving")
-        Driving.release(t) -- watched there until it rolls
-        return outcome
-    elseif r.time >= BOARD_S + VERIFY_S then
+        local item = r.load[1]
+        local p = if r.pending ~= nil and #r.load == 1 and speed < STILL_MPS then positions(t, item) else nil
+        if r.pending == nil or p ~= nil then
+            if r.spec.siren then Signal.signal(t.car, false, false) end
+            Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
+            Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", t.car, false)
+            if p ~= nil then
+                local d: Departure = { item = item, start = p, last = p, orders = 0, accepted = false, moving = 0 }
+                r.departure, r.from = d, { x = p.x, y = p.y }
+                go(r, "departing")
+                send(r, t, d, p)
+            else
+                local x, y = Native.position(t.car)
+                r.from = { x = x or 0, y = y or 0 }
+                go(r, "leaving")
+                Driving.release(t)
+            end
+            return nil
+        end
+    end
+    if r.time >= BOARD_S + VERIFY_S then
         Log.info(string.format("services: %s boarding not confirmed after %.1fs, load %s, speed %s",
             r.service, r.time, tostring(loaded), tostring(speed)))
         return "crew_lost"
@@ -403,8 +509,18 @@ end
 
 -- Sends it away. More than once is no harm.
 function Ride.leave(r: Ride)
-    if r.step == "gone" or r.step == "leaving" then return end
-    if r.taken == nil or r.pending ~= nil then
+    if r.step == "gone" or r.step == "leaving" or r.step == "securing" then return end
+    local t = r.taken
+    if r.departure ~= nil and t ~= nil and same(t.car, t.car_model) and same(t.driver, t.driver_model)
+        and Native.seat_state(t.car, t.driver, -1) == "seated" then
+        local speed = Driving.measured(t.car)
+        if speed == nil or speed >= STILL_MPS then
+            Native.call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", t.car, 3.0, 3, false, false)
+            go(r, "securing")
+            return
+        end
+    end
+    if t == nil or r.pending ~= nil then
         Ride.drop(r)
     elseif r.step ~= "boarding" then
         go(r, "boarding")
@@ -437,6 +553,13 @@ function Ride.tick(r: Ride, me: string, dt: number): string?
         end
         return nil
     end
+    if r.step == "securing" then
+        if r.time >= 2.5 or not same(t.car, t.car_model) or (Driving.measured(t.car) or math.huge) < STILL_MPS then
+            Ride.drop(r)
+            return "gone"
+        end
+        return nil
+    end
     if r.step == "leaving" then
         local x, y = nil :: number?, nil :: number?
         if same(t.car, t.car_model) then x, y = Native.position(t.car) end
@@ -451,7 +574,7 @@ function Ride.tick(r: Ride, me: string, dt: number): string?
         Log.info("services: " .. r.service .. " crew lost: identity or health")
         -- While at work the host first stops the animation and detaches any
         -- unfinished load. Never release the same passenger or load twice.
-        if r.step ~= "there" then Ride.drop(r) end
+        if r.step ~= "there" and r.pending == nil then Ride.drop(r) end
         return "crew_lost"
     end
     r.check += dt
@@ -459,9 +582,14 @@ function Ride.tick(r: Ride, me: string, dt: number): string?
         return nil
     end
     dt, r.check = r.check, 0
+    if r.step == "departing" then
+        -- Keep the claim until the coordinator has accepted failure or
+        -- cancellation. Ride.leave then unwinds this exact load.
+        return depart(r, t, dt)
+    end
     if r.step == "boarding" then
         local result = board(r, t, dt)
-        if result == "crew_lost" then Ride.drop(r) end
+        if result == "crew_lost" and r.pending == nil then Ride.drop(r) end
         return result
     end
     if r.step ~= "en_route" and r.step ~= "stopping" then return nil end

@@ -68,6 +68,17 @@ type Sent = {
 
 local engine: Services.Engine = Services.new(function() return State.now.clock end, function() return math.random() * 0.999999 end)
 local sent: { [string]: Sent } = {}
+-- One active request per service. Retries and queue time count toward the
+-- same response. A camera sighting is a separate observation from arrival.
+local asked_at: { [string]: number } = {}
+local in_view: { [string]: boolean } = {}
+local function elapsed(service: string): number
+    return math.max(0, State.now.clock - (asked_at[service] or State.now.clock))
+end
+local function timestamp(service: string)
+    asked_at[service], in_view[service] = State.now.clock, false
+    Log.info(string.format("services: requested %s at %.2fs", service, State.now.clock))
+end
 local latest: Scene.Input? = nil
 local scene_id, scenes = "scene-0", 0
 local anchor = { x = 0, y = 0 }
@@ -157,7 +168,7 @@ local function report(s: Sent, what: string)
         what = "gone" -- however it went: nobody is there any more
     end
     local ok, why, actions = engine.report(s.id, what, v.token, now, s.target)
-    Log.info(string.format("services: %s reports %s: %s", s.service, what, if ok then "ok" else tostring(why)))
+    Log.info(string.format("services: %s reports %s: %s after %.2fs", s.service, what, if ok then "ok" else tostring(why), elapsed(s.service)))
     perform(actions)
 end
 
@@ -425,7 +436,7 @@ function Host.request(service: any): boolean
         tell(if existing == "services.stage.leaving" then "services.leaving" elseif existing == "services.searching" then "services.checking" else "services.already")
         return true
     end
-    Log.info(string.format("services: requested %s at %.2fs", service, State.now.clock))
+    timestamp(service)
     if (service == "ems" or service == "coroner") and me ~= nil and Native.exists(me) then
         if #waiting_for == 0 then
             Lying.start(me)
@@ -456,6 +467,7 @@ function send(service: string, choice: Choice?): boolean
             return false
         end
     end
+    if choice ~= nil then timestamp(service) end
     local id, why, actions = engine.request(service, now)
     now.target_id = nil
     perform(actions)
@@ -519,6 +531,8 @@ local function drop_all()
     Scan.reset_driver()
     forget_choices()
     table.clear(waiting_for)
+    table.clear(asked_at)
+    table.clear(in_view)
     Lying.stop()
     engine.clear() -- what it returns is done here, and nobody speaks any more
     for _, s in table.clone(sent) do
@@ -554,6 +568,17 @@ local function put_markers(dt: number)
         local x, y, z = nil :: number?, nil :: number?, nil :: number?
         if car ~= nil then
             x, y, z = Native.position(car)
+        end
+        local me = State.now.player.ped
+        if me ~= nil and car ~= nil and x ~= nil and y ~= nil and z ~= nil and in_view[s.service] == false then
+            local ok, visible = Native.call("CAMERA::IS_SPHERE_VISIBLE", "v3,f32->b", x, y, z + 1, 2)
+            if ok and visible == true then
+                local read, clear = Native.call("ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY", "h,h,b,b->b", me, car, true, false)
+                if read and clear == true then
+                    in_view[s.service] = true
+                    Log.info(string.format("services: %s in view after %.2fs", s.service, elapsed(s.service)))
+                end
+            end
         end
         if x == nil or y == nil or z == nil then
             unmark(s)

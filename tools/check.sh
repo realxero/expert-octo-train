@@ -48,6 +48,9 @@ python3 -I tests/fleet-pack.py || fail=1
 echo "== Offline package safeguards"
 python3 -I tests/offline-package.py || fail=1
 
+echo "== Private log diagnostics"
+python3 -I -B tests/doctor.py || fail=1
+
 echo "== Words dispatch says"
 python3 -I tools/voice-words.py --check || fail=1
 python3 -I tools/voice-words.py --make --offline "$tmp/words.txt" || fail=1

@@ -397,6 +397,10 @@ function Chase.tick(c: Chase, me: string, dt: number): string?
     c.last = state
     if s.terminal then
         Log.info("chase: " .. c.case.summary())
+        if frame ~= nil then
+            Log.info(string.format("chase: end %s after %.1fs at %.1f m/s wheel %s", tostring(s.outcome),
+                c.time, frame.driver_speed, tostring(frame.driver_confirmed)))
+        end
         local seen = frame ~= nil and frame.visible
         if s.outcome == "caught" or s.outcome == "surrendered"
             or (seen and (s.outcome == "chase_timeout" or s.outcome == "state_timeout")) then

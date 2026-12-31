@@ -1,0 +1,47 @@
+# Private patrol diagnostics
+
+LFR Doctor reads one local UTF-8 log you choose. It never connects to VISE or the game. There is no network listener, file browser, upload, game control or write tool. Keep the log and any per-machine editor configuration outside the repository.
+
+## A quick check
+
+Use a recent Python 3 interpreter. No packages are required.
+
+```sh
+python -I tools/lfr-doctor.py --log "<private log>"
+python -I tools/lfr-doctor.py --log "<private log>" --section services --mark 2
+```
+
+A mark means the number shown by **Test → Mark this moment in the log**. It looks at the latest matching mark in the last 16 MiB, with up to 64 KiB before and 16 KiB after it. Multiple events can overlap. The unfiltered report includes the whole tail. An absent mark returns an error. A log rotated to a different file requires restarting the helper.
+
+## Local MCP
+
+In the local settings of an MCP client, launch this process over standard input and output. Substitute paths locally. Keep these values private. The server supports the [MCP stdio transport](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports), [initialization](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) and [tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+
+```json
+{
+  "mcpServers": {
+    "lfr-doctor": {
+      "command": "python",
+      "args": ["-I", "-B", "<absolute path to tools/lfr-doctor.py>", "--log", "<absolute path to the private log>", "--stdio"]
+    }
+  }
+}
+```
+
+The client can request a fresh summary of this one file with an optional integer `mark` from 1 to 9999. It cannot choose another file. Only fixed keys, counts and measurements leave the process. A connected client may share these aggregates with its own provider. Use the one-shot command to keep the report local.
+
+| Tool | How to read it |
+| --- | --- |
+| `lfr_patrol` | All sections, tail and mark coverage. An empty section means no matching samples. |
+| `lfr_response` | Requests and refusals by service. First camera sighting requires a camera volume test and a clear sightline. Arrival is a separate positive report. The worst time includes waits and retries. Drift is the increase from closest approach in logged stall samples. |
+| `lfr_incidents` | Offers, attendance and disposition counts, priority cases closed, missing targets and observed shots. Closure can include cancellation. |
+| `lfr_chases` | Mode transitions, reported duration and moving wheel surrenders under three minutes. Check apparent foot transitions while driving against actual play. |
+| `lfr_clips` | Maximum 3D joint error, the sampled clip second, maximum absolute rotation and counts above 30 cm. Older samples may lack an angle. |
+| `lfr_voice` | Maximum delay, maximum generation time and count of heard lines delayed at least two seconds. |
+| `lfr_backup` | Starts, missing entities and unconfirmed moves. |
+
+## Limits
+
+A sighting can be a vehicle only partly on screen. Markers and log entries do not establish that a player saw an animation, heard the right line or received help. Logs from older builds have fewer fields. Incomplete lines, lines over 8192 bytes and unknown events can be ignored. Counts describe the selected window. They do not reconstruct removed requests or groups of events across log rotation. Never put raw logs, save files, screenshots, local configuration or private voice references on GitHub.
+
+Run `python -I -B tests/doctor.py` to exercise the command line, protocol and privacy filters on synthetic data.

@@ -712,6 +712,7 @@ local lines: { [string]: string } = {
     ["backup.blocked"] = "The {agency} unit cannot get to you and turned back. Ask again from a street.",
     ["backup.walks"] = "The {agency} car cannot get any closer. The officer walks to you and is on your map.",
     ["backup.waits"] = "The {agency} officer finds no way to you and waits. They are on your map.",
+    ["backup.finished"] = "Incident cleared. Unassigned units can return to patrol.",
     ["backup.done"] = "You are done here. The {agency} unit goes back on patrol.",
     ["backup.left"] = "You drove off. The {agency} unit goes back on patrol.",
 

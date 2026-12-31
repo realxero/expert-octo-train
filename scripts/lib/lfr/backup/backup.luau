@@ -36,7 +36,7 @@ local COAST_GUARD = "uscg" -- comes only when it is your own
 
 local SAYS: { [string]: string } = { left = "backup.left", walks = "backup.walks", waits = "backup.waits", done = "backup.done" }
 
-type Wave = { moving: boolean, arrived: boolean }
+type Wave = { moving: boolean, arrived: boolean, finished: boolean }
 type Sent = { unit: Unit.Unit, marker: number?, token: number, wave: Wave? }
 export type View = { token: number, stage: string, agency: string, held: boolean, ready: boolean }
 
@@ -230,7 +230,7 @@ local function request(full: boolean): boolean
     local x, y = Native.position(me)
     if x == nil or y == nil then return false end
     local list = Backup.departments(x, y)
-    local wave: Wave? = if full then { moving = false, arrived = false } else nil
+    local wave: Wave? = if full then { moving = false, arrived = false, finished = false } else nil
     local count = 0
     for slot = 1, Backup.MAX do
         if Backup.view(slot) ~= nil then continue end
@@ -322,6 +322,11 @@ local function happened(s: Sent, what: string)
         tell("backup.lost", { agency = agency.short })
     elseif what == "blocked" then
         tell("backup.blocked", { agency = agency.short })
+    elseif what == "done" and wave ~= nil then
+        if not wave.finished then
+            wave.finished = true
+            tell("backup.finished")
+        end
     elseif what == "left" or what == "walks" or what == "waits" or what == "done" then
         tell(SAYS[what], { agency = agency.short })
     end
@@ -378,8 +383,7 @@ function Backup.tick(dt: number)
     end
     for i = #sent, 1, -1 do
         local s = sent[i]
-        if s.unit.step == "making" and s ~= oldest then continue end
-        local what = Unit.tick(s.unit, me, dt)
+        local what = Unit.tick(s.unit, me, dt, s ~= oldest)
         if what ~= nil then
             happened(s, what)
         end

@@ -75,12 +75,18 @@ export type Unit = {
     waits: boolean, -- the officer finds no way to you on foot
 }
 
+-- Is there anything the officer is here for?
+local function business(): boolean
+    local s = State.now
+    return s.stop.driver ~= nil or s.custody.on or s.call.stage == "en_route" or s.call.stage == "on_scene"
+end
+
 function Unit.new(agency: Types.Agency, choice: Types.Choice, officer: string, place: number): Unit
     return { agency = agency, step = "making", time = 0, check = 0, maker = nil, taken = nil, place = place,
         begin = function() return Maker.new(choice, officer) end,
         goal = nil, anchor = { x = 0, y = 0 }, since_order = math.huge, slow = false, best = math.huge, stuck = 0, tries = 0, siren = 0,
         loud = true, task = 0, looks_at = nil, away = 0, after = nil,
-        busy = false, done = 0, waits = false, post = nil }
+        busy = business(), done = 0, waits = false, post = nil }
 end
 
 local function go(u: Unit, step: string)
@@ -343,18 +349,13 @@ local function walk(u: Unit, t: Driving.Taken, me: string, far: number, dt: numb
     return nil
 end
 
--- Is there anything the officer is here for?
-local function business(): boolean
-    local s = State.now
-    return s.stop.driver ~= nil or s.custody.on or s.call.stage == "on_scene"
-end
-
 -- True when it is all over and you are back in your car. On foot you may still want them.
 local function done(u: Unit, me: string, dt: number): boolean
-    if business() then
+    local active = business()
+    if active then
         u.busy = true
     end
-    u.done = if u.busy and not business() and Native.vehicle(me) ~= nil then u.done + dt else 0
+    u.done = if u.busy and not active and Native.vehicle(me) ~= nil then u.done + dt else 0
     return u.done >= DONE_S
 end
 
@@ -518,8 +519,21 @@ end
 -- Every tick. What happened, once each: "en_route" it is on the way, "on_scene" the officer stands there, "none" there is no
 -- unit, "walks" the car gets no closer and the officer comes on foot, "waits" they find no way either, "lost" the officer or the car is gone, "blocked" it cannot get to you, "left" you drove off without it,
 -- "done" it is over and you are back in your car. After "none" and the last four the unit is on its way out by itself. me: nil while you are dead or not there.
-function Unit.tick(u: Unit, me: string?, dt: number): string?
+function Unit.tick(u: Unit, me: string?, dt: number, queued: boolean?): string?
     u.time += dt
+    -- Check the incident even when another unit owns the creation queue.
+    -- Pause creation through the brief gap between a pursuit and custody.
+    if u.step == "making" then
+        if me == nil then
+            u.done = 0
+            return nil
+        end
+        if done(u, me, dt) then
+            Unit.leave(u)
+            return "done"
+        end
+        if queued or u.done > 0 then return nil end
+    end
     -- A queued slot owns no streaming requests until its turn to create a car.
     local begin = u.begin
     if u.step == "making" and me ~= nil and begin ~= nil then

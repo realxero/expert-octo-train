@@ -652,6 +652,44 @@ T.test("backup: one key request followed by all remaining units, cancelled befor
     clean()
 end)
 
+T.test("backup: end a chase or cancel an accepted call before the six cars are made", function()
+    for _, why in { "pursuit", "call" } do
+        fresh()
+        world.car, world.loads = MINE, false
+        if why == "pursuit" then runs("vehicle") else now.call.stage = "en_route" end
+        T.truthy(Backup.full())
+        if why == "pursuit" then run(0.25) end
+        over()
+        now.call.stage, world.loads = nil, true
+        run(1)
+        T.equal(now.backup.units, 6)
+        T.equal(#units("car"), 0)
+        run(3.5)
+        clean()
+        T.equal(#units("car"), 0)
+        T.equal(#spoken, 1)
+        local n = 0
+        for _, id in told do if id == "backup.finished" then n += 1 end end
+        T.equal(n, 1)
+    end
+end)
+
+T.test("backup: a brief gap before custody preserves the pending response", function()
+    fresh()
+    world.car, world.loads = MINE, false
+    runs("vehicle")
+    T.truthy(Backup.full())
+    over()
+    run(1)
+    now.custody.on, world.loads = true, true
+    run_until(stage("en_route"), 20)
+    T.equal(now.backup.units, 6)
+    T.equal(was("backup.finished"), false)
+    Backup.dismiss()
+    run(5)
+    clean()
+end)
+
 T.test("backup: six pursuit cars receive distinct following distances and leave on duty end", function()
     fresh()
     runs("vehicle")

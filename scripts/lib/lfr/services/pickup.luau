@@ -4,6 +4,7 @@
 -- three people are seated in the same car the original arrest stays open.
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
+local Settings = require("lfr/core/settings")
 local Log = require("lfr/core/log")
 local Text = require("lfr/core/text")
 local Officers = require("lfr/data/backup_officers")
@@ -15,6 +16,7 @@ local Walking = require("lfr/world/walking")
 local Driving = require("lfr/stop/driving")
 local Prompt = require("lfr/stop/prompt")
 local CarDoor = require("lfr/stop/car_door")
+local Cuffing = require("lfr/stop/cuffing")
 local WalkIn = require("lfr/stop/walk_in")
 local Ride = require("lfr/services/ride")
 local Motion = require("lfr/services/motion")
@@ -26,6 +28,8 @@ type Job = {
     source: Driving.Taken, ride: Ride.Ride, stage: string, time: number, age: number, again: number,
     escort: string?, model: string?, seat: number, door: number?, pressed: boolean, ready: number,
     motion: Motion.Group, prompt: Prompt.Prompt, released: boolean, leaving: boolean,
+    route: { CarDoor.Spot }, at: number, guide: number, grip: number, holding: boolean, observed: boolean,
+    checked: boolean, seated: boolean,
     x: number?, y: number?, station: { x: number, y: number, z: number }?,
 }
 
@@ -62,6 +66,48 @@ local function helper(j: Job): string?
         and not Native.is_dead(h) and h ~= shared.player.ped then h else nil
 end
 
+-- The existing one-arm overlay and rear-door references in stop/cuffing
+-- and stop/custody follow Florinida FR by ItsMK1 (GPL-3.0). Use only the
+-- escort's arm. The player's input and the prisoner's cuffs belong to Custody.
+local HOLD_DICT = vise.joaat("gameplay@grapple@unarmed@arrest@combat")
+local HOLD_CLIP = vise.joaat("stand_arrest_v1_att")
+
+local function release_arm(j: Job)
+    if not j.holding then return end
+    local officer = helper(j)
+    if officer ~= nil then Cuffing.let_go(officer) end
+    j.holding, j.grip = false, 0
+end
+
+local function guide_arm(j: Job, escort: string, ped: string)
+    if not Settings.get("service_animation") or Native.vehicle(escort) ~= nil or Native.vehicle(ped) ~= nil then
+        release_arm(j)
+        return
+    end
+    local x, y, z = Native.position(ped)
+    if x == nil or y == nil or z == nil then release_arm(j) return end
+    local ok, right, ahead, up = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", escort, x, y, z)
+    if not ok or type(right) ~= "number" or type(ahead) ~= "number" or type(up) ~= "number"
+        or right < 0.15 or right > 0.92 or ahead < -0.2 or ahead > 0.85 or math.abs(up) > 0.55 then
+        release_arm(j)
+        return
+    end
+    if j.grip > 0 then return end
+    j.grip = 0.6
+    if j.holding then
+        local read, on = Native.call("ENTITY::IS_ENTITY_PLAYING_ANIM", "h,u32,u32,i32->b", escort, HOLD_DICT, HOLD_CLIP, 1)
+        if not read then return end
+        if on == true then
+            if not j.observed then
+                Log.info(string.format("services: transport escort arm playing at %.2f right %.2f ahead", right, ahead))
+                j.observed = true
+            end
+            return
+        end
+    end
+    j.holding = Cuffing.hold(escort)
+end
+
 local function shut(j: Job)
     local car, door = j.ride.taken, j.door
     if car ~= nil and door ~= nil and same_car(car) then
@@ -71,7 +117,7 @@ local function shut(j: Job)
 end
 
 local function aboard(j: Job, t: Driving.Taken, escort: string): boolean
-    return Native.driver(t.car) == t.driver and Native.in_seat(t.car, 0) == escort
+    return Native.driver(t.car) == t.driver and Native.in_seat(t.car, 0) == escort and Native.vehicle(escort) == t.car
         and Native.in_seat(t.car, j.seat) == j.source.driver and Native.vehicle(j.source.driver) == t.car
 end
 
@@ -84,6 +130,7 @@ local function finish(j: Job)
     j.marker = nil
     Prompt.drop(j.prompt)
     Motion.stop(j.motion)
+    release_arm(j)
     shut(j)
     local unit = j.ride.taken
     local escort = helper(j)
@@ -161,7 +208,8 @@ local function begin(taken: Driving.Taken, me: string): Job?
     local second = pool[math.random(#pool)]
     local ride = Ride.patrol(choice, { pool[math.random(#pool)], second }, aim)
     local j: Job = { source = taken, ride = ride, stage = "request", time = 0, age = 0, again = 0,
-        mark = 0, seat = 1, pressed = false, ready = 0, motion = {}, prompt = Prompt.new(), released = false, leaving = false }
+        mark = 0, seat = 1, pressed = false, ready = 0, motion = {}, prompt = Prompt.new(), released = false, leaving = false,
+        route = {}, at = 1, guide = 0, grip = 0, holding = false, observed = false, checked = false, seated = false }
     Native.call("TASK::TASK_STAND_STILL", "h,i32->", taken.driver, -1)
     Log.info(string.format("services: requested transport at %.2fs", shared.clock))
     tell("pickup.requested")
@@ -171,6 +219,50 @@ end
 local function free(car: string, seat: number): boolean
     local ok, empty = Native.call("VEHICLE::IS_VEHICLE_SEAT_FREE", "h,i32->b", car, seat)
     return ok and empty == true and Native.in_seat(car, seat) == nil
+end
+
+local function relative(car: string, ped: string): (number?, number?)
+    local x, y, z = Native.position(ped)
+    if x == nil or y == nil or z == nil then return nil, nil end
+    local ok, a, b = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", car, x, y, z)
+    if not ok or type(a) ~= "number" or type(b) ~= "number" then return nil, nil end
+    return a, b
+end
+
+-- Use the door hinge when present, retaining the known patrol-car fallback.
+local function beside(car: string, side: number): CarDoor.Spot
+    local name = if side > 0 then "door_pside_r" else "door_dside_r"
+    local read, bone = Native.call("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", "h,u32->i32", car, vise.joaat(name))
+    if read and type(bone) == "number" and bone > 0 then
+        local pos, x, y, z = Native.call("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "h,i32->v3", car, bone)
+        if pos and type(x) == "number" and type(y) == "number" and type(z) == "number" then
+            local ok, a, b = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", car, x, y, z)
+            if ok and type(a) == "number" and type(b) == "number" and a * side >= 0.4 and a * side <= 1.7 and math.abs(b) < 2.5 then
+                return { x = a + side * 0.8, y = b - 0.5 }
+            end
+        end
+    end
+    return { x = 1.85 * side, y = -1.1 }
+end
+
+local function plan(j: Job, t: Driving.Taken): boolean
+    local x, y = relative(t.car, j.source.driver)
+    local near = if x ~= nil and x < 0 then 1 else 2
+    if free(t.car, near) then j.seat = near elseif free(t.car, 3 - near) then j.seat = 3 - near else return false end
+    local side = if j.seat == 2 then 1 else -1
+    local target = beside(t.car, side)
+    if x ~= nil and y ~= nil and x * side < -0.3 then
+        -- The near seat is full. Two separate legs avoid a straight walk
+        -- across the cabin to the opposite rear door.
+        local lo, hi = buffer.create(32), buffer.create(32)
+        if not Native.call("MISC::GET_MODEL_DIMENSIONS", "u64,buf,buf->", t.car_model, lo, hi) then return false end
+        local rear = buffer.readf32(lo, 4)
+        if not (rear <= -1 and rear > -6) then return false end
+        if y > rear - 0.5 then table.insert(j.route, { x = -target.x, y = rear - 1.2 }) end
+        table.insert(j.route, { x = target.x, y = rear - 1.2 })
+    end
+    table.insert(j.route, target)
+    return true
 end
 
 local function approach(j: Job, me: string, dt: number): string?
@@ -185,7 +277,7 @@ local function approach(j: Job, me: string, dt: number): string?
     elseif result == "arrived" then
         local t = j.ride.taken
         if t == nil or helper(j) == nil or distance(t.car, j.source.driver) > 38 then return "failed" end
-        if free(t.car, 2) then j.seat = 2 elseif free(t.car, 1) then j.seat = 1 else return "failed" end
+        if not plan(j, t) then return "failed" end
         change(j, "meet")
         Log.info(string.format("services: transport reports arrived: ok after %.2fs", j.age))
         tell("pickup.arrived")
@@ -197,16 +289,19 @@ local function meet(j: Job, me: string, escort: string, dt: number): string?
     if j.time > 40 then return "failed" end
     if not Ride.get_out(j.ride, escort, dt) then return nil end
     local ped = j.source.driver
-    if distance(escort, ped) > 2.8 then
+    if distance(escort, ped) > (if j.time < 12 then 1.8 else 2.5) then
         if j.again <= 0 then
-            Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", escort, ped, 5000, 1.55, 1.85)
+            Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", escort, ped, 5000, 1.25, 1.85)
             j.again = 3
         end
         return nil
     end
-    Native.call("TASK::TASK_TURN_PED_TO_FACE_ENTITY", "h,h,i32,f32,f32,f32->", escort, ped, 1200, 0, 0, 0)
+    local x, y, z = Native.position(ped)
+    if x == nil or y == nil or z == nil then return "failed" end
     change(j, "handover")
-    Motion.start(j.motion, escort, "check", 1.2)
+    if not Motion.start(j.motion, escort, "reassess", 0.25, { x = x, y = y, z = z }) then
+        Native.call("TASK::TASK_TURN_PED_TO_FACE_ENTITY", "h,h,i32,f32,f32,f32->", escort, ped, 1200, 0, 0, 0)
+    end
     tell("pickup.ready")
     return nil
 end
@@ -239,20 +334,56 @@ end
 
 local function walk(j: Job, t: Driving.Taken, escort: string): string?
     local ped, car = j.source.driver, t.car
-    if j.time > 38 or not free(car, j.seat) or Native.vehicle(ped) ~= nil then return "failed" end
-    local side = if j.seat == 2 then 1 else -1
-    local ok, x, y, z = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", car, 1.85 * side, -1.1, 0)
+    if j.time > 38 or not free(car, j.seat) or Native.vehicle(ped) ~= nil or Native.vehicle(escort) ~= nil then
+        return "failed"
+    end
+    local spot = j.route[j.at]
+    local ok, x, y, z = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", car, spot.x, spot.y, 0)
     local px, py, pz = Native.position(ped)
     if not ok or type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number"
         or px == nil or py == nil or pz == nil then return "failed" end
-    if (x - px)^2 + (y - py)^2 + (z - pz)^2 <= 2.3^2 and distance(escort, ped) <= 3.6 then
+    local dx, dy = x - px, y - py
+    local d, gap = math.sqrt(dx * dx + dy * dy), distance(escort, ped)
+    local side = if spot.x < 0 then -1 else 1
+    guide_arm(j, escort, ped)
+    if d <= 0.85 and math.abs(z - pz) <= 1.55 and gap <= 1.6 then
+        if j.at < #j.route then
+            j.at += 1
+            j.again, j.guide = 0, 0
+            return nil
+        end
         local door = if j.seat == 2 then 3 else 1
+        Native.call("TASK::TASK_STAND_STILL", "h,i32->", escort, 1200)
+        Native.call("TASK::TASK_TURN_PED_TO_FACE_ENTITY", "h,h,i32,f32,f32,f32->", escort, ped, 600, 0, 0, 0)
         if CarDoor.open(car, door) then j.door = door end
+        Log.info(string.format("services: transport at rear door %d, %.2fm off, escort %.2fm away", door, d, gap))
         change(j, "seat")
-    elseif j.again <= 0 then
-        Walking.to_side(ped, car, 1.85 * side, -1.1, 1.3, 6)
-        Walking.to_side(escort, car, 2.3 * side, -2.7, 1.6, 6)
-        j.again = 3
+        return nil
+    end
+    if j.again <= 0 and d > 0.85 then
+        if gap > 3.5 then
+            Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, 1600)
+            j.again = 1.5
+        else
+            Walking.to_side(ped, car, spot.x, spot.y, 1.3, 6)
+            j.again = 3
+        end
+    end
+    if j.guide <= 0 then
+        if d <= 2.2 then
+            -- Leave room for the door to swing away from both people.
+            Walking.to_side(escort, car, spot.x + 0.22 * side, spot.y - 0.85, 1.5, 4)
+            j.guide = 1.5
+        else
+            -- Follow the actual prisoner, just to their left so the right
+            -- hand can reach. A lagging escort catches up before resuming.
+            local fx, fy = dx / d, dy / d
+            local pace = if gap > 1.6 then 1.95 else 1.3
+            if not Walking.to(escort, px + 0.95 * fx - 0.62 * fy, py + 0.95 * fy + 0.62 * fx, pz, pace, 2) then
+                Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", escort, ped, 2000, 0.85, pace)
+            end
+            j.guide = 0.8
+        end
     end
     return nil
 end
@@ -263,7 +394,11 @@ local function seat(j: Job, t: Driving.Taken, escort: string, dt: number): strin
     local back, front = Native.in_seat(car, j.seat), Native.in_seat(car, 0)
     if (back ~= nil and back ~= ped) or (front ~= nil and front ~= escort) then return "failed" end
     if back == ped and Native.vehicle(ped) == car then
-        shut(j)
+        if not j.seated then
+            j.seated, j.again = true, 0
+            release_arm(j)
+            shut(j)
+        end
         if aboard(j, t, escort) then
             j.ready += dt
             if j.ready >= 0.7 then
@@ -278,13 +413,25 @@ local function seat(j: Job, t: Driving.Taken, escort: string, dt: number): strin
                 if not Driving.go(t, station.x, station.y, station.z, 14) then return "failed" end
                 change(j, "depart")
             end
-        elseif j.again <= 0 then
+        else
             j.ready = 0
-            Native.call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", escort, car, 8000, 0, 1.5, 1)
-            j.again = 6
+            if j.again <= 0 and Native.vehicle(escort) == nil then
+                Native.call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", escort, car, 8000, 0, 1.5, 1)
+                j.again = 6
+            end
         end
     else
         j.ready = 0
+        if j.seated then return "failed" end
+        if not j.checked then
+            if j.time < 0.8 then
+                guide_arm(j, escort, ped)
+                return nil
+            end
+            if j.door ~= nil then CarDoor.ensure(car, j.door) end
+            release_arm(j)
+            j.checked = true
+        end
         if j.again <= 0 and Native.vehicle(ped) == nil and free(car, j.seat) then
             Native.call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", ped, car, 8000, j.seat, 1, 1)
             j.again = 5
@@ -297,6 +444,9 @@ local function advance(j: Job, me: string, dt: number): string?
     j.age += dt
     j.time += dt
     j.again -= dt
+    j.guide -= dt
+    j.grip -= dt
+    if not Driving.driver_here(j.source) or j.source.driver == me or Native.is_dead(j.source.driver) then return "failed" end
     if j.stage == "request" or j.stage == "drive" then return approach(j, me, dt) end
     local u, escort = j.ride.taken, helper(j)
     if u == nil or escort == nil or Driving.lost(u) ~= nil then return "failed" end
@@ -314,7 +464,7 @@ local function advance(j: Job, me: string, dt: number): string?
         if j.time > 12 then Driving.halt(u) end
         return nil
     end
-    if Driving.speed(u.car) >= 1 or j.age > 170 then return "failed" end
+    if (Driving.measured(u.car) or math.huge) >= 1 or j.age > 170 then return "failed" end
     if j.stage == "meet" then return meet(j, me, escort, dt) end
     if j.stage == "handover" then return handover(j, me, escort, dt) end
     if j.stage == "walk" then return walk(j, u, escort) end

@@ -237,6 +237,9 @@ local function act_out(s: Current, scene: string, done: () -> ())
     if me == nil then
         done()
     else
+        if scene == "prisoner" and s.custody ~= nil then
+            Custody.wait(s.custody)
+        end
         Acting.start(scene, me, s.taken.driver, s.taken.car, s.taken.car_model, s.custody ~= nil or s.case.out, done)
         State.now.stop.acting = Acting.is_on()
     end

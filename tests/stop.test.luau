@@ -1827,6 +1827,36 @@ T.test("own clips: you open the front door on your side, search, shut it, and go
     end
 end)
 
+T.test("own clips: your controls are off while you act, a resting stick does not end it, a pushed one does", function()
+    with_bodies(0, function(body)
+        out_there("sober"); tap("Breath test"); body.go(3); local before = count("PAD::DISABLE_CONTROL_ACTION"); body.go(1)
+        T.truthy(count("PAD::DISABLE_CONTROL_ACTION") >= before + 20)
+        anim.stick = 0.3; body.go(1); plays(ME, "own_breath_you"); T.equal(body.has("turned 0, cm off"), #body.logged > 0 and body.has("stop: clip"))
+        anim.stick = 0; T.pad_axis("LY", 0.9); body.go(0.2); calm(); body.go(1); T.truthy(row("Breath test: 0.000")); T.pad_axis("LY", 0); let_go()
+        before = count("PAD::DISABLE_CONTROL_ACTION"); body.go(1); T.equal(count("PAD::DISABLE_CONTROL_ACTION"), before)
+    end)
+end)
+
+T.test("own clips: when you do not stand or look right at first, you are put in place again, and the older scene comes only after three tries", function()
+    local real, off = Native.call, 1
+    with_bodies(0, function(body)
+        local inner = Native.call
+        Native.call = function(name, sig, ...)
+            if name == "TASK::CLEAR_PED_TASKS" then off -= 1 end
+            if name == "ENTITY::SET_ENTITY_HEADING" and ... == ME and off >= 0 then return true end -- the game does not turn you yet
+            return inner(name, sig, ...)
+        end
+        out_there("sober"); things[ME].hx, things[ME].hy = 0.6, 0.8; off = 1; tap("Breath test"); body.go(5)
+        plays(ME, "own_breath_you"); T.equal(body.has("scene breath, try 1"), 1); T.equal(body.has("the older one instead"), 0)
+        body.go(12); calm(); let_go()
+        out_there("sober"); things[ME].hx, things[ME].hy = 0.6, 0.8; off = 99; tap("Breath test"); body.go(8)
+        T.equal(things[ME].clip, OFFICER_ACTS); T.equal(body.has("scene breath, try 3"), 1); T.equal(body.has("the older one instead"), 1)
+        T.truthy(not Acting.spoiled.breath); body.go(20); calm(); let_go()
+        Native.call = inner
+    end)
+    T.equal(Native.call, real)
+end)
+
 T.test("own clips: one that does not look right gives way to the older scene, from then on too", function()
     with_bodies(0.5, function(body)
         out_there("sober"); tap("Breath test"); body.go(7); T.equal(things[ME].clip, OFFICER_ACTS); T.equal(things[DRIVER].clip, DRIVER_ACTS)

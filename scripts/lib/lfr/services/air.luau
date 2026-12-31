@@ -4,6 +4,7 @@
 -- (GPL-3.0).
 local State = require("lfr/core/state")
 local Log = require("lfr/core/log")
+local Ground = require("lfr/calls/ground")
 local Units = require("lfr/data/service_units")
 local Maker = require("lfr/backup/maker")
 local Driving = require("lfr/stop/driving")
@@ -13,17 +14,20 @@ local Settings = require("lfr/core/settings")
 
 local Air = {}
 
-local FAR_M, UP_M = 260, 75 -- where it starts
+local FAR_M, UP_M, RECOVER_M = 145, 75, 105
 local BEHIND_M, OVER_M = -22, 48
 local AWAY_M, AWAY_UP_M = 700, 160
-local ORDER_S, CHECK_S = 8, 0.5
+local ORDER_S, CHECK_S = 5, 0.5
 local THERE_M, SEES_M, HIGHER_M = 85, 200, 8
 local LOST_S = 2 -- a tree in between is not yet out of sight
-local LATE_S = 60
+local STALLED_S, LATE_S = 8, 22
+local VERIFY_S = 1.5
 local AWAY_S = 15
 
+type Spot = { x: number, y: number, z: number, heading: number }
+
 export type Air = {
-    step: string, -- making, en_route, over, leaving, gone
+    step: string, -- making, launch, en_route, over, leaving, gone
     time: number,
     check: number,
     maker: Maker.Maker?,
@@ -32,13 +36,16 @@ export type Air = {
     order: number,
     sees: boolean,
     blind: number,
+    at: Spot?, miss: number, order_failures: number,
+    best: number, stalled: number, recovered: boolean, moved: boolean,
 }
 
 function Air.new(): Air
     local spec = Units.helicopter
     local maker = Maker.new({ id = "helicopter", name = "helicopter", model = spec.model }, spec.crew[1],
         { plain = { preset = spec.preset, parts = spec.parts }, where = "air" })
-    return { step = "making", time = 0, check = 0, maker = maker, taken = nil, after = nil, order = 0, sees = false, blind = 0 }
+    return { step = "making", time = 0, check = 0, maker = maker, taken = nil, after = nil, order = 0, sees = false, blind = 0,
+        miss = 0, order_failures = 0, best = math.huge, stalled = 0, recovered = false, moved = false }
 end
 
 local function go(a: Air, step: string)
@@ -50,38 +57,77 @@ local function follow(t: Driving.Taken, who: string, behind: number, up: number)
     return (Native.call("TASK::TASK_HELI_CHASE", "h,h,v3->", t.driver, who, 0, behind, up))
 end
 
--- From above you to a place in the distance, the engine running.
-local function launch(t: Driving.Taken, me: string): boolean
-    local x, y, z = Native.position(me)
-    if x == nil or y == nil or z == nil then
-        return false
-    end
-    local best = 0
-    for i = 0, 7 do
-        local a = i / 8 * 2 * math.pi
-        local ok, seen = Native.call("CAMERA::IS_SPHERE_VISIBLE", "v3,f32->b", x - math.sin(a) * FAR_M, y + math.cos(a) * FAR_M, z + UP_M, 12)
-        if ok and seen == false then
-            best = a
-            break
+local function hidden(x: number, y: number, z: number): boolean
+    local ok, seen = Native.call("CAMERA::IS_SPHERE_VISIBLE", "v3,f32->b", x, y, z, 12)
+    return ok and seen == false
+end
+
+-- A placement request is asynchronous. Verify the pilot and position before
+-- starting the rotors or reporting the aircraft to dispatch.
+local function launch(a: Air, t: Driving.Taken, target: string, distance: number): boolean
+    local x, y, z = Native.position(target)
+    if x == nil or y == nil or z == nil then return false end
+    local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", Native.vehicle(target) or target)
+    local heading = if ok and type(fx) == "number" and type(fy) == "number" then math.atan2(-fx, fy) else 0
+    for _, n in { 0, 1, -1, 2, -2, 3, -3, 4 } do
+        local angle = heading + n * math.pi / 4
+        local px, py, pz = x - math.sin(angle) * distance, y + math.cos(angle) * distance, z + UP_M
+        if hidden(px, py, pz) and Ground.vacant(px, py, pz, 10, t.car) then
+            a.at = { x = px, y = py, z = pz, heading = (angle + math.pi) % (2 * math.pi) }
+            Native.place(t.car, px, py, pz)
+            return true
         end
     end
-    Native.place(t.car, x - math.sin(best) * FAR_M, y + math.cos(best) * FAR_M, z + UP_M)
-    Native.call("ENTITY::SET_ENTITY_HEADING", "h,f32->", t.car, (best + math.pi) % (2 * math.pi))
+    return false
+end
+
+local function powered(t: Driving.Taken)
     Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
     Native.call("VEHICLE::SET_HELI_BLADES_FULL_SPEED", "h->", t.car)
     Native.freeze(t.car, false)
-    return follow(t, me, BEHIND_M, OVER_M)
+end
+
+local function start(a: Air, t: Driving.Taken, me: string): string?
+    local spot = a.at
+    if a.time >= 4 then
+        Log.info("services: helicopter placement not confirmed")
+        return "blocked"
+    end
+    if spot == nil then
+        launch(a, t, me, FAR_M)
+        return nil
+    end
+    local x, y, z = Native.position(t.car)
+    if x == nil or y == nil or z == nil or (x-spot.x)^2 + (y-spot.y)^2 + (z-spot.z)^2 > 10^2 then return nil end
+    Native.call("ENTITY::SET_ENTITY_HEADING", "h,f32->", t.car, spot.heading)
+    powered(t)
+    if not follow(t, me, BEHIND_M, OVER_M) then
+        a.order_failures += 1
+        Log.info("services: helicopter launch order refused")
+        return if a.order_failures >= 3 then "blocked" else nil
+    end
+    a.order, a.after, a.order_failures = ORDER_S, me, 0
+    local retry = a.recovered
+    go(a, "en_route")
+    return if retry then nil else "spawned"
 end
 
 function Air.car(a: Air): string?
-    return if a.taken ~= nil then a.taken.car else nil
+    return if a.taken ~= nil and a.step ~= "launch" then a.taken.car else nil
 end
 
 -- Both belong to the game again, which flies it on.
 function Air.drop(a: Air)
     local m, t = a.maker, a.taken
     if t ~= nil then
-        Driving.give_back(t)
+        if a.step == "launch" and not a.recovered and Driving.lost(t) == nil then
+            -- Only the original staged pair, never a replacement or an active aircraft.
+            Native.delete(t.driver)
+            Native.delete(t.car)
+        else
+            if a.step == "launch" and not t.left and Native.model(t.car) == t.car_model then Native.freeze(t.car, false) end
+            Driving.give_back(t)
+        end
     elseif m ~= nil then
         Maker.cancel(m)
     end
@@ -94,7 +140,7 @@ end
 function Air.leave(a: Air, me: string?)
     if a.step == "gone" or a.step == "leaving" then
         return
-    elseif a.taken == nil or me == nil then
+    elseif a.taken == nil or me == nil or a.step == "launch" or Driving.lost(a.taken) ~= nil then
         Air.drop(a)
         return
     end
@@ -126,27 +172,24 @@ function Air.tick(a: Air, me: string, dt: number): string?
         local taken = Maker.tick(m, me, dt)
         if taken ~= nil then
             a.taken, a.maker = taken, nil
-            if not launch(taken, me) then
-                Log.info("services: helicopter does not take the order")
-                Native.delete(taken.driver)
-                Native.delete(taken.car)
-                a.taken = nil
-                go(a, "gone")
-                return "blocked"
-            end
-            go(a, "en_route")
-            return "spawned"
+            go(a, "launch")
+            a.check = CHECK_S
         elseif m.step == "failed" then
             go(a, "gone")
             return "blocked"
         end
         return nil
     end
-    if Driving.lost(t) ~= nil then
+    local lost = Driving.lost(t)
+    local seat = if lost == "gone" then "unknown" else Native.seat_state(t.car, t.driver, -1)
+    if lost ~= nil or seat ~= "seated" then
+        a.miss += dt
+        if lost ~= "dead" and seat ~= "changed" and a.miss < VERIFY_S then return nil end
         local left = a.step == "leaving"
         Air.drop(a)
         return if left then "gone" else "crew_lost"
     end
+    a.miss = 0
     if a.step == "leaving" then
         if a.time >= AWAY_S then
             Air.drop(a)
@@ -159,6 +202,7 @@ function Air.tick(a: Air, me: string, dt: number): string?
         return nil
     end
     dt, a.check = a.check, 0
+    if a.step == "launch" then return start(a, t, me) end
     local who = State.now.stop.driver
     if State.now.stop.chase == nil or who == nil or not Native.exists(who) then
         who = nil
@@ -169,18 +213,40 @@ function Air.tick(a: Air, me: string, dt: number): string?
     local after = if who ~= nil and (seen or (a.sees and a.blind < LOST_S)) then who else me
     a.order -= dt
     if after ~= a.after or a.order <= 0 then
-        a.after, a.order = after, ORDER_S
-        follow(t, after, BEHIND_M, OVER_M)
+        if after ~= a.after then a.best = math.huge end
+        if follow(t, after, BEHIND_M, OVER_M) then
+            a.after, a.order, a.order_failures = after, ORDER_S, 0
+        else
+            a.order_failures += 1
+            a.order = 0.75
+            if a.order_failures == 1 then Log.info("services: helicopter follow order refused") end
+        end
     end
     if a.step == "en_route" then
-        local x, y = Native.position(t.car)
-        local u, v = Native.position(after)
-        if x ~= nil and y ~= nil and u ~= nil and v ~= nil and (x - u) ^ 2 + (y - v) ^ 2 <= THERE_M ^ 2 then
-            go(a, "over")
-            return "arrived"
-        elseif a.time >= LATE_S then
-            return "blocked"
+        local x, y, z = Native.position(t.car)
+        local u, v, w = Native.position(after)
+        if x ~= nil and y ~= nil and z ~= nil and u ~= nil and v ~= nil and w ~= nil then
+            local gap = math.sqrt((x-u)^2 + (y-v)^2)
+            local from = a.at
+            if from ~= nil and (x-from.x)^2 + (y-from.y)^2 >= 5^2 then a.moved = true end
+            if a.moved and gap <= THERE_M and z - w >= HIGHER_M and z - w <= UP_M + 40 then
+                go(a, "over")
+                return "arrived"
+            end
+            if gap < a.best - 3 then
+                a.best, a.stalled = gap, 0
+            else
+                a.stalled += dt
+            end
+            if a.stalled >= STALLED_S and not a.recovered and hidden(x, y, z) and launch(a, t, after, RECOVER_M) then
+                a.recovered, a.moved, a.stalled, a.best = true, false, 0, math.huge
+                a.order_failures = 0
+                Log.info(string.format("services: helicopter retry off camera at %.0fm after %.1fs", gap, a.time))
+                go(a, "launch")
+                return nil
+            end
         end
+        if a.time >= LATE_S or a.order_failures >= 3 then return "blocked" end
         return nil
     end
     if seen and not a.sees then

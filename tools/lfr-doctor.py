@@ -29,7 +29,7 @@ REFUSALS = frozenset("no_eligible_target occupied_vehicle protected_vehicle evid
 TOW_SCAN = frozenset("none_nearby out_of_range model_unreadable speed_unreadable dimensions_unreadable "
                      "seats_unreadable protected_vehicle occupied_vehicle evidence_not_released too_large "
                      "moving unsupported_model".split())
-REPORTS = frozenset("spawned arrived ready gone treated hospital work_finished blocked crew_lost target_gone "
+REPORTS = frozenset("spawned arrived ready gone treated hospital work_finished blocked crew_lost target_gone air_timeout "
                     "hit avoided stopped turned_around never_came".split())
 CLIPS = frozenset("own_breath_you own_breath_them own_eye_you own_eye_them own_eye_drunk_them own_frisk_you "
                   "own_front_you own_front_right_you own_patdown_you own_patdown_them own_trunk_you".split())
@@ -219,6 +219,10 @@ def service(rows, body):
         scan = re.fullmatch(r"scan: ([a-z_]+) at (-?[0-9]{1,3})m", detail)
         if scan and scan[1] in TOW_SCAN:
             count["scan_" + scan[1]] += 1
+    elif name == "helicopter" and detail.startswith("retry off camera at "):
+        count["flight_retries"] += 1
+    elif name == "helicopter" and detail in ("launch order refused", "follow order refused"):
+        count["flight_orders_refused"] += 1
     elif detail.startswith("approach order refused "):
         count["drive_orders_refused"] += 1
     elif detail.startswith("stopped outside working reach"):

@@ -72,6 +72,10 @@ Native.position = function(h)
 end
 Native.place = function(h, x, y, z)
     local o = things[h]
+    if o.model == Units.helicopter.model and z > 55 then
+        world.launches = (world.launches or 0) + 1
+        if world.ignore_air then return end
+    end
     if o.hidden and o.kind == 1 then
         if world.gear_fault == "side" then x += 0.30 end
         if world.gear_fault == "gap" then x -= 0.09 end
@@ -288,7 +292,10 @@ Native.call = function(name, _, ...)
         return true, true
     elseif name == "FIRE::STOP_FIRE_IN_RANGE" then world.fire = false
     elseif name == "FIRE::IS_ENTITY_ON_FIRE" then return true, o ~= nil and o.burns == true
-    elseif name == "TASK::TASK_HELI_CHASE" then o.flies, o.offset = a[2], { a[3], a[4], a[5] }
+    elseif name == "TASK::TASK_HELI_CHASE" then
+        world.air_orders = (world.air_orders or 0) + 1
+        if world.refuse_air then world.refuse_air = false return false end
+        o.flies, o.offset = a[2], { a[3], a[4], a[5] }
     elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY" then return true, not world.blocked
     elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then
         if world.reject_drive then
@@ -370,7 +377,7 @@ local function move()
                 local x, y = at(o.to)
                 if x ~= nil and (x - o.x) ^ 2 + (y - o.y) ^ 2 > o.stops ^ 2 then step_to(o, x, y, 2) end
             elseif o.point ~= nil then step_to(o, o.point.x, o.point.y, 2) end
-        elseif o.kind == 2 and o.flies ~= nil then
+        elseif o.kind == 2 and o.flies ~= nil and not world.grounded and (not world.hold_first or world.launches > 1) then
             local x, y, z = at(o.flies)
             local heli = things[o.car]
             step_to(heli, x + o.offset[1], y + o.offset[2], 40)
@@ -1246,6 +1253,42 @@ T.test("services: the helicopter follows whoever runs, says what it sees, and fl
     run_until(stage("helicopter", "services.stage.there"), 90)
     Events.emit("services.dismiss")
     run_until(over, 40)
+    clean()
+end)
+
+T.test("air: verify placement before orders and retry a refused flight or a stalled helicopter", function()
+    fresh()
+    world.ignore_air = true
+    ask("helicopter")
+    run_until(over, 40)
+    T.equal(world.air_orders, nil)
+    T.truthy(was("services.approach_failed"))
+    clean()
+    fresh()
+    world.refuse_air, world.hold_first = true, true
+    ask("helicopter")
+    run_until(stage("helicopter", "services.stage.there"), 32)
+    T.equal(world.made[Units.helicopter.model], 1)
+    T.equal(world.launches, 2)
+    T.truthy(world.air_orders >= 3)
+    Events.emit("services.dismiss")
+    run_until(over, 30)
+    clean()
+end)
+
+T.test("air: no visible relocation or false arrival when every flight order stalls", function()
+    fresh()
+    world.grounded = true
+    ask("helicopter")
+    run_until(function() return world.air_orders ~= nil end, 15)
+    world.visible = true
+    run(12)
+    T.equal(world.launches, 1)
+    T.truthy(Host.stage("helicopter") ~= "services.stage.there")
+    world.visible = false
+    run_until(function() return was("services.approach_failed") end, 35)
+    T.truthy(Host.stage("helicopter") ~= "services.stage.there")
+    run_until(over, 20)
     clean()
 end)
 

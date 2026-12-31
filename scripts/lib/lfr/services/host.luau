@@ -698,7 +698,11 @@ local function units(me: string, dt: number)
                 end
             end
         elseif air ~= nil then
-            what = Air.tick(air, me, dt)
+            if (air.step == "making" or air.step == "launch" or air.step == "en_route") and elapsed(s.service) >= 45 then
+                what = "air_timeout" -- all attempts share one dispatch clock
+            else
+                what = Air.tick(air, me, dt)
+            end
         elseif road ~= nil then
             what = Roadwork.tick(road, me, dt)
         end

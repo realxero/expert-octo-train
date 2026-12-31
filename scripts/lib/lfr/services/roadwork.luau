@@ -1,7 +1,7 @@
 --!strict
 -- The roadblock and the tire strip, for somebody who drives away from you.
 --
---   making -> waiting -> placing -> ready -> over -> gone
+--   making -> waiting -> placing -> deploying -> ready -> over -> gone
 --
 -- Both are made over you, where the game lets us find them, kept there out of sight, and put on the road ahead of the one who
 -- runs in one go when a place is right (services/route). Only their tires are looked at, so your car and everybody else's
@@ -10,6 +10,7 @@
 local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
 local Log = require("lfr/core/log")
+local Settings = require("lfr/core/settings")
 local Signal = require("lfr/backup/unit")
 local Maker = require("lfr/backup/maker")
 local Route = require("lfr/services/route")
@@ -49,6 +50,7 @@ export type Roadwork = {
     along: number?, -- how far the runner is past it, a tick ago
     still: number,
     closest: number,
+    animated: boolean,
     cover: number, -- half the width of the strip
 }
 
@@ -57,7 +59,7 @@ function Roadwork.new(kind: string, choice: Types.Choice): Roadwork
         Native.call("STREAMING::REQUEST_MODEL", "u64->", STRIP)
     end
     return { kind = kind, choice = choice, step = "making", time = 0, maker = nil, cars = {}, strips = {}, asked = 0, at = { x = 0, y = 0, z = 0 },
-        called = false, site = nil, along = nil, still = 0, closest = math.huge, cover = 0 }
+        called = false, site = nil, along = nil, still = 0, closest = math.huge, animated = false, cover = 0 }
 end
 
 local function go(r: Roadwork, step: string)
@@ -219,7 +221,7 @@ local function put_all(r: Roadwork, s: Route.Site)
                 local across = (s.width / 2 - CAR_ACROSS_M / 2) * (if i == 1 then 1 else -1)
                 put(car, s, if i == 1 then 0 else BACK_M, across, lowest(r.choice.model), heading + (if i == 1 then ANGLE else -ANGLE))
                 Native.call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", car, true)
-                Signal.signal(car, true, false)
+                if i == 1 or not r.animated then Signal.signal(car, true, false) end
             end
         end
     else
@@ -232,11 +234,52 @@ local function put_all(r: Roadwork, s: Route.Site)
         end
         for i, strip in r.strips do
             if Native.exists(strip) then
-                put(strip, s, 0, (i - (STRIPS + 1) / 2) * wide, if a ~= nil then -a.z else 0.02, heading + turn)
+                put(strip, s, 0, (if r.animated then -1 else i - (STRIPS + 1) / 2) * wide, if a ~= nil then -a.z else 0.02, heading + turn)
             end
         end
         r.cover = wide * STRIPS / 2
     end
+end
+
+-- Unfold the three non-colliding sections from the shoulder. The tire
+-- check stays off until the whole strip reaches its final position.
+-- Solid cars stay fixed. Bring up their warning lights in sequence.
+local function deploy(r: Roadwork, s: Route.Site): boolean
+    local p = if r.animated and Settings.get("service_animation") then math.min(1, r.time / 0.55) else 1
+    if r.kind == "roadblock" then
+        if p == 1 and r.animated and s.width >= CAR_ACROSS_M * 2 + GAP_M then
+            local other = r.cars[2]
+            if other ~= nil and Native.exists(other) then Signal.signal(other, true, false) end
+        end
+    elseif r.animated then
+        local wide = r.cover * 2 / STRIPS
+        for i = 2, STRIPS do
+            local strip = r.strips[i]
+            if Native.exists(strip) then
+                local across = (math.min(i - 1, 2 * p) - 1) * wide
+                local _, _, z = Native.position(strip)
+                if z ~= nil then Native.place(strip, s.x + s.fy * across, s.y - s.fx * across, z) end
+            end
+        end
+    end
+    return p == 1
+end
+
+local function placed(r: Roadwork, s: Route.Site): boolean
+    local block = r.kind == "roadblock"
+    local list = if block then r.cars else r.strips
+    local count = if not block then STRIPS elseif s.width >= CAR_ACROSS_M * 2 + GAP_M then 2 else 1
+    for i = 1, count do
+        local h = list[i]
+        if h == nil or not Native.exists(h) then return false end
+        local x, y, z = Native.position(h)
+        if x == nil or y == nil or z == nil or math.abs(z - s.z) > 3 then return false end
+        local across = if block then (s.width - CAR_ACROSS_M) / 2 * (if i == 1 then 1 else -1)
+            else (i - 2) * r.cover * 2 / STRIPS
+        local along = if block and i == 2 then BACK_M else 0
+        if (x - s.x - s.fx * along - s.fy * across) ^ 2 + (y - s.y - s.fy * along + s.fx * across) ^ 2 > 1 then return false end
+    end
+    return true
 end
 
 function Roadwork.set_up(r: Roadwork)
@@ -262,7 +305,7 @@ function Roadwork.clear(r: Roadwork)
         Maker.cancel(r.maker)
         r.maker = nil
     end
-    if r.step == "ready" or r.step == "over" then
+    if r.step == "ready" or r.step == "over" or r.step == "deploying" or r.step == "checking" then
         for _, car in r.cars do
             if Native.exists(car) then
                 Signal.signal(car, false, false)
@@ -371,10 +414,22 @@ function Roadwork.tick(r: Roadwork, me: string, dt: number): string?
         local s = seeker.site
         if s ~= nil and seeker.age <= PLACE_FRESH_S then
             r.site = s
+            r.animated = Settings.get("service_animation")
             put_all(r, s)
+            go(r, "deploying")
+        end
+    elseif r.step == "deploying" then
+        local s = r.site
+        if s ~= nil and deploy(r, s) then go(r, "checking") end
+    elseif r.step == "checking" then
+        local s = r.site
+        if s ~= nil and placed(r, s) then
             go(r, "ready")
             Log.info(string.format("services: %s at %.0f, %.0f, %.0f m ahead, road %.0f m wide", r.kind, s.x, s.y, s.lead, s.width))
             return "ready"
+        elseif r.time >= 0.45 then
+            Log.info("services: " .. r.kind .. " placement not confirmed")
+            return "crew_lost"
         end
     elseif r.step == "ready" then
         local s = r.site

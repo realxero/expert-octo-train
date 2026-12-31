@@ -107,6 +107,7 @@ local function put(t: Thing, h: string)
     end
     Log.once("in_hand.bone", "stop: no hand to put a thing in")
     Native.delete(h)
+    t.made = nil
 end
 
 -- Every tick while it is wanted.

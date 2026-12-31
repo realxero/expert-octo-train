@@ -9,6 +9,8 @@ local Maker = require("lfr/backup/maker")
 local Driving = require("lfr/stop/driving")
 local Native = require("lfr/world/native")
 
+local Settings = require("lfr/core/settings")
+
 local Air = {}
 
 local FAR_M, UP_M = 260, 75 -- where it starts
@@ -183,6 +185,11 @@ function Air.tick(a: Air, me: string, dt: number): string?
     end
     if seen and not a.sees then
         a.sees = true
+        -- A brief glance only. The pilot keeps the flight task and both hands free.
+        if who ~= nil and Settings.get("service_animation") then
+            local ok = Native.call("TASK::TASK_LOOK_AT_ENTITY", "h,h,i32,b,i32->", t.driver, who, 1400, false, 2)
+            Log.info("services: pilot look request " .. tostring(ok))
+        end
         return "sighting"
     elseif a.sees and a.blind >= LOST_S then
         a.sees = false

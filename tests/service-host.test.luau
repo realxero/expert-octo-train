@@ -9,6 +9,8 @@ local Parts = require("lfr/world/car_parts")
 local Units = require("lfr/data/service_units")
 local Driving = require("lfr/stop/driving")
 local GameUI = require("game_ui")
+local Motion = require("lfr/services/motion")
+local Settings = require("lfr/core/settings")
 local Host = require("lfr/services/host")
 
 local ME, MINE = T.handle(1), T.handle(2)
@@ -19,7 +21,7 @@ local world, things, told, spoken, blips
 local made = 0
 
 local function reset()
-    world = { x = 0, y = 0, z = 4, dead = false, wall = false, hopeless = false, blocked = false, bridge = false, no_attach = false, shy = false, stands = nil, no_roads = 0, made = {}, freeway = nil, sweeps = {} }
+    world = { clips = {}, loaded = {}, playing = {}, lights = {}, x = 0, y = 0, z = 4, dead = false, wall = false, hopeless = false, blocked = false, bridge = false, no_attach = false, shy = false, stands = nil, no_roads = 0, made = {}, freeway = nil, sweeps = {} }
     things, told, spoken, blips = {}, {}, {}, {}
     things[MINE] = { kind = 1, x = 2, y = -12, z = 4, h = 0, model = "0x1", speed = 0 }
 end
@@ -87,7 +89,28 @@ end
 Native.call = function(name, _, ...)
     local a = { ... }
     local o = things[a[1]]
-    if name == "STREAMING::HAS_MODEL_LOADED" then return true, true
+    if name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, world.anim ~= "missing"
+    elseif name == "STREAMING::REQUEST_ANIM_DICT" then world.loaded[a[1]] = now.clock
+    elseif name == "STREAMING::HAS_ANIM_DICT_LOADED" then
+        return true, world.anim ~= "timeout" and now.clock - world.loaded[a[1]] >= 0.1
+    elseif name == "STREAMING::REMOVE_ANIM_DICT" then world.loaded[a[1]] = nil
+    elseif name == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" then
+        if world.anim == "refused" then return false end
+        local dict, clip = buffer.readu32(a[2], 8), buffer.readu32(a[2], 12)
+        T.truthy(o ~= nil and o.kind == 2 and o.car == nil)
+        T.truthy(buffer.readi32(a[2], 0x28) > 0)
+        world.clips[clip] = a[1]
+        world.playing[a[1]] = { dict, clip }
+    elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then
+        local p = world.playing[a[1]]
+        return true, world.anim ~= "dropped" and p ~= nil and p[1] == a[2] and p[2] == a[3]
+    elseif name == "TASK::STOP_ANIM_TASK" then
+        local p = world.playing[a[1]]
+        if p ~= nil and p[1] == a[2] and p[2] == a[3] then world.playing[a[1]] = nil end
+    elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, 4
+    elseif name == "TASK::TASK_LOOK_AT_ENTITY" then o.look = a[2]
+    elseif name == "VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS" and a[2] then table.insert(world.lights, now.clock)
+    elseif name == "STREAMING::HAS_MODEL_LOADED" then return true, true
     elseif name == "VISE::_CREATE_VEHICLE" then return create(1, a)
     elseif name == "VISE::_CREATE_PED" then return create(2, a)
     elseif name == "VISE::_CREATE_OBJECT" then return create(3, a)
@@ -267,6 +290,8 @@ local function was(id) return table.find(told, id) ~= nil end
 local function heard(part) return string.find(table.concat(spoken, "\n"), part, 1, true) ~= nil end
 -- nobody of ours is left that the game may not take back, and no marker
 local function clean()
+    T.equal(next(world.loaded), nil)
+    T.equal(next(world.playing), nil)
     for h, o in things do T.truthy(h == MINE or not o.ours) end
     for _, b in blips do T.equal(b, false) end
 end
@@ -305,6 +330,7 @@ T.test("services: the tow truck takes the closest empty car along", function()
     T.truthy(math.abs(car.offset.x) < 0.01 and math.abs(car.offset.y + 2.25) < 0.01)
     T.truthy(math.abs(car.offset.z - (0.7 + 0.6 + 0.03)) < 0.01)
     run_until(over, 60)
+    T.truthy(world.clips[vise.joaat("rf_base")] ~= nil)
     T.equal(things[empty].on, truck)
     clean()
 end)
@@ -360,6 +386,7 @@ T.test("services: medics treat somebody who is hurt, and leave", function()
     run_until(stage("ems", "services.stage.there"), 60)
     T.equal(count(Units.ems.crew[1]), 2)
     run_until(function() return ped.health == 100 end, 60)
+    T.truthy(world.clips[vise.joaat("revive")] ~= nil)
     T.equal(ped.down, false)
     run_until(over, 60)
     T.equal(ped.car, nil)
@@ -391,6 +418,7 @@ T.test("services: the coroner only comes for somebody the game says is dead", fu
     ped.dead = true
     ask("coroner")
     run_until(over, 150)
+    T.truthy(world.clips[vise.joaat("idle_b")] ~= nil)
     T.equal(ped.on, (of(Units.coroner.model)))
     clean()
 end)
@@ -406,6 +434,8 @@ T.test("services: firefighters put a fire out, and the medics wait for them", fu
     T.equal(Host.stage("ems"), "services.stage.waiting")
     ask("fire")
     run_until(function() return not world.fire end, 90)
+    T.truthy(world.clips[vise.joaat("idle_a")] or world.clips[vise.joaat("idle_f")])
+    T.equal(count(vise.mm3_64("prop_am_ped_gardenhose_wand_anim_01a")), 0)
     run_until(function() return Host.stage("fire") == nil end, 60)
     run_until(function() return ped.health == 100 end, 120)
     run_until(over, 60)
@@ -542,6 +572,7 @@ T.test("services: coroner finds an unlisted passenger outside tow range and igno
     local _, other = add(2, 0, 0, { fallen = true, car = moving, dead = true })
     ask("coroner")
     run_until(over, 150)
+    T.truthy(world.clips[vise.joaat("base")] ~= nil)
     T.truthy(passenger.on ~= nil)
     T.equal(other.on, nil)
     clean()
@@ -625,6 +656,7 @@ T.test("services: the helicopter follows whoever runs, says what it sees, and fl
     run(3)
     local _, pilot = of(Units.helicopter.crew[1])
     T.equal(pilot.flies, ped)
+    T.equal(pilot.look, ped)
     T.truthy(heard("We have a visual from up here."))
     world.blocked = true
     run(4)
@@ -675,6 +707,7 @@ T.test("services: the roadblock leaves a gap, and none is put on a bridge or wit
     local across = {}
     for h, o in things do if o.kind == 1 and h ~= MINE and h ~= car then table.insert(across, o.x); T.equal(o.hidden, false) end end
     T.equal(#across, 2)
+    T.truthy(world.lights[2] > world.lights[1])
     T.truthy(math.abs(across[1] - across[2]) >= 7.6)
     run_until(over, 60)
     T.equal(things[car].flat, nil)
@@ -684,6 +717,41 @@ T.test("services: the roadblock leaves a gap, and none is put on a bridge or wit
     run(1)
     ask("roadblock")
     T.truthy(was("services.no.place"))
+end)
+
+T.test("service motion: missing, slow, refused and silently dropped requests release the dictionary", function()
+    for _, mode in { "missing", "timeout", "refused", "dropped" } do
+        fresh()
+        world.anim = mode
+        local group = {}
+        local ped = add(2, 0, 0)
+        Motion.start(group, ped, "revive", 0.1)
+        for _ = 1, 40 do now.clock += STEP; Motion.tick(group, STEP) end
+        T.equal(#group, 0)
+        clean()
+    end
+end)
+
+T.test("service motion: switching off or cancelling clears only the crew motion and nozzle", function()
+    for _, how in { "setting", "dismiss", "reload" } do
+        fresh()
+        world.fire = true
+        ask("fire")
+        run_until(function() return count(vise.mm3_64("prop_am_ped_gardenhose_wand_anim_01a")) > 0 end, 90)
+        run(0.3)
+        if how == "setting" then Settings.set("service_animation", false)
+        elseif how == "dismiss" then Host.dismiss()
+        else Host.stop("reload") end
+        run(0.2)
+        T.equal(next(world.playing), nil)
+        T.equal(next(world.loaded), nil)
+        T.equal(count(vise.mm3_64("prop_am_ped_gardenhose_wand_anim_01a")), 0)
+        if how == "setting" then
+            run_until(over, 90)
+            T.equal(world.fire, false)
+            Settings.set("service_animation", true)
+        end
+    end
 end)
 
 T.test("services: sent away, off duty, dead or reloaded at any moment nothing is left behind", function()

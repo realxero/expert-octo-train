@@ -11,6 +11,9 @@ local Ride = require("lfr/services/ride")
 local Native = require("lfr/world/native")
 local Walking = require("lfr/world/walking")
 
+local Motion = require("lfr/services/motion")
+local Clips = require("lfr/world/clips")
+
 local Work = {}
 
 local WALK_AGAIN_S, WALK_MAX_S = 4, 45
@@ -24,6 +27,7 @@ local WALK, RUN = 1.35, 2.0
 
 type Point = { x: number, y: number, z: number }
 export type Work = {
+    motion: Motion.Group,
     ride: Ride.Ride,
     target: string?, -- a car or a person, nil: a fire at the spot
     spot: Point,
@@ -44,11 +48,12 @@ local low, high = buffer.create(32), buffer.create(32)
 local hit, hit_at, hit_normal, hit_entity = buffer.create(16), buffer.create(32), buffer.create(32), buffer.create(16)
 
 function Work.new(ride: Ride.Ride, target: string?, spot: Point): Work
-    return { ride = ride, target = target, spot = spot, step = "out", time = 0, walk = 0, walked = 0, round = 0, from = spot, to = spot,
+    return { motion = {}, ride = ride, target = target, spot = spot, step = "out", time = 0, walk = 0, walked = 0, round = 0, from = spot, to = spot,
         yaw = 0, turned = 0, long = 0, deck = nil }
 end
 
 local function go(w: Work, step: string)
+    Motion.stop(w.motion)
     Log.info(string.format("services: %s %s after %.0f s", w.ride.service, step, w.time))
     w.step, w.time, w.walk = step, 0, 0
 end
@@ -173,6 +178,7 @@ local function tow(w: Work, dt: number): string?
         if there or never then -- the winch reaches further than they walk
             face(worker, car)
             go(w, "hook")
+            if there then Motion.start(w.motion, worker, "hook", 0.55) end
         end
     elseif w.step == "hook" then
         local model, truck_model = Native.model(car), Native.model(t.car)
@@ -271,6 +277,13 @@ local function treat(ped: string)
     end
 end
 
+local function attend(w: Work, medic: string, patient: string)
+    face(medic, patient)
+    go(w, "treat")
+    local down = Native.vehicle(patient) == nil and Work.down(patient)
+    Motion.start(w.motion, medic, if down then "revive" else "check", 0.5)
+end
+
 local function ems(w: Work, dt: number): string?
     local r = w.ride
     local patient, medic = w.target, r.crew[2] or r.crew[1]
@@ -293,8 +306,7 @@ local function ems(w: Work, dt: number): string?
     elseif w.step == "walk" then
         local there, never = walk_to(w, medic, patient, 1.2, dt, RUN)
         if there then
-            face(medic, patient)
-            go(w, "treat")
+            attend(w, medic, patient)
         elseif never then
             Log.info("services: ems: no way to the patient")
             return "crew_lost"
@@ -307,7 +319,7 @@ local function ems(w: Work, dt: number): string?
         if not Work.down(patient) then
             return "treated"
         elseif w.round < ROUNDS then
-            go(w, "treat")
+            attend(w, medic, patient)
         elseif yours(patient) then
             return "treated" -- nothing more can be done here, and they are not taken from you
         end
@@ -344,6 +356,7 @@ local function coroner(w: Work, dt: number): string?
         if there then
             face(worker, body)
             go(w, "examine")
+            Motion.start(w.motion, worker, if Native.vehicle(body) == nil then "examine" else "check", 0.45)
         elseif never then
             Log.info("services: coroner: no way to the body")
             return "crew_lost"
@@ -416,12 +429,15 @@ local function fire(w: Work, dt: number): string?
             w.walk = WALK_AGAIN_S
         end
         if close then
-            for _, ped in r.crew do
-                if Native.exists(ped) then
+            go(w, "spray")
+            for i, ped in r.crew do
+                if Native.exists(ped) and Native.vehicle(ped) == nil and between(ped, w.spot) <= SPRAY_FAR_M then
                     Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, -1)
+                    local x, y = Native.position(ped)
+                    if x ~= nil and y ~= nil then Clips.face(ped, w.spot.x - x, w.spot.y - y) end
+                    Motion.start(w.motion, ped, if i == 1 then "spray" else "cover", if i == 1 then 0.15 else 0.55)
                 end
             end
-            go(w, "spray")
         elseif w.walked > WALK_MAX_S then
             Log.info("services: fire: no way to it")
             return "crew_lost"
@@ -452,6 +468,7 @@ function Work.tick(w: Work, dt: number): string?
         return nil
     end
     w.time += dt
+    Motion.tick(w.motion, dt)
     local what = DO[w.ride.service](w, dt)
     if what ~= nil then
         go(w, "over")
@@ -461,6 +478,7 @@ end
 
 -- Broken off: nothing stays hanging on somebody or half on the truck.
 function Work.stop(w: Work)
+    Motion.stop(w.motion)
     local thing = w.target
     if (w.step == "winch" or w.step == "carry") and thing ~= nil and Native.exists(thing) then
         Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", thing, true, true)

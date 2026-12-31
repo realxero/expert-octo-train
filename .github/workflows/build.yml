@@ -135,7 +135,9 @@ jobs:
         with:
           path: scripts
           tests: tests
-          seconds: 600 # the controller tests hold buttons in real time, and the arrests and scenes wait for each step
+          # This is simulated time per file. The stop suite includes long
+          # custody, release and interrupted scene sequences.
+          seconds: 900
           junit: test-results/vise-junit.xml
       - uses: actions/upload-artifact@v4
         if: always()

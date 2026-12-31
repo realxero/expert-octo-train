@@ -1,6 +1,6 @@
 # Updating an existing LFR test install on Windows
 
-Use only the **LeonidaFirstResponder** artifact from the approved commit's successful GitHub Actions run. Check the commit and the status of the entire run before installing. The development build keeps the Test page and elevated pursuit odds. The separate Offline ZIP has different settings.
+Use only the **LeonidaFirstResponder** artifact from the approved commit's successful GitHub Actions run. Check the commit and the status of the entire run before installing. The development build keeps the Test page and elevated pursuit odds. The separate Offline ZIP has different settings. Each Test update is complete. Skip intermediate builds. A push and pull request run can have different numbers for the same commit. Install only one of them. The optional **LFR-Animation-Review** artifact is a self-contained viewer for the original LFR choreography. Keep it outside VISE.
 
 ## Update
 

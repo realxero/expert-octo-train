@@ -694,6 +694,9 @@ local function units(me: string, dt: number)
                 drop(s)
             elseif v.stage == "leaving" and (if ride ~= nil then ride.step elseif air ~= nil then air.step elseif road ~= nil then road.step else "gone") == "gone" then
                 report(s, "gone")
+                -- A failed boarding can enter and finish departure in this
+                -- tick. Retire its marker with the request, even between map updates.
+                if sent[s.id] == s and view(s.id) == nil then drop(s) end
             end
         end
     end

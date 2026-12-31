@@ -115,7 +115,9 @@ jobs:
           sparse-checkout: scripts/stream-anim
           persist-credentials: false
       - name: Rebuild and measure the original LFR animations
-        run: python3 -I -B tests/owned-clips.py .vise-clips build/LFR-Animation-Review.html
+        run: |
+          python3 -I -B tests/owned-clips.py .vise-clips build/LFR-Animation-Review.html
+          node tests/clip-review.mjs build/LFR-Animation-Review.html
       - uses: actions/upload-artifact@v4
         with:
           name: LFR-Animation-Review

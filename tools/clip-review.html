@@ -38,7 +38,7 @@ footer{margin:16px 0;color:#afc1ce;line-height:1.5;font-size:13px}#label{color:#
 <label><input id="props" type="checkbox" checked> Reference props</label>
 <label>Zoom <input type="range" min="65" max="200" value="100" id="zoom"></label>
 </div>
-<canvas id="stage" width="960" height="525" aria-label="Projected joint positions of original LFR actors"></canvas>
+<canvas id="stage" tabindex="0" width="960" height="525" aria-label="Projected joint positions of original LFR actors"></canvas>
 <div class="seek">
 <button id="play">Play</button><button id="back" aria-label="Previous frame">−1</button><button id="next" aria-label="Next frame">+1</button>
 <input id="position" type="range" step="1" min="0" aria-label="Animation frame">
@@ -156,10 +156,10 @@ function seek(i){
 }
 function advance(t){
     if(active){
-        cursor+=Math.min(120,t-then)*0.03*Number(el("speed").value);
+        cursor+=Math.max(0,Math.min(120,t-then))*0.03*Number(el("speed").value);
         if(cursor>=frames.length-1)seek(frames.length-1);else draw();
     }
-    then=t;requestAnimationFrame(advance);
+    then=Math.max(then,t);requestAnimationFrame(advance);
 }
 function view(yaw,pitch){angle=yaw;elev=pitch;draw()}
 function choose(){
@@ -187,7 +187,7 @@ canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e
 canvas.onpointermove=e=>{if(drag)view(drag[2]+(e.clientX-drag[0])/170,Math.min(Math.PI/2,Math.max(-.1,drag[3]+(e.clientY-drag[1])/190)))};
 canvas.onpointerup=canvas.onlostpointercapture=()=>{drag=null};
 window.addEventListener("keydown",e=>{
-    if(e.altKey||e.metaKey||e.ctrlKey||e.target.matches("select,input,button"))return;
+    if(e.altKey||e.metaKey||e.ctrlKey||e.target.matches("select,input")||(e.key===" "&&e.target.matches("button")))return;
     if(e.key===" ")play(!active);
     else if(e.key==="ArrowLeft"||e.key==="ArrowRight")seek(cursor+(e.key==="ArrowLeft"?-1:1));else return;
     e.preventDefault();

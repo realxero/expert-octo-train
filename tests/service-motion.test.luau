@@ -29,7 +29,9 @@ local function scene(service)
     Settings.set("service_animation", true)
     entity(LEAD, "0x11", 0, -0.85)
     entity(HELP, "0x11", 0.2, -5)
-    entity(VAN, "0x12", 4, 4)
+    host.tow = service == "tow"
+    -- Tow fixtures put a full-length truck ahead of the operator and load.
+    entity(VAN, "0x12", if host.tow then 0.25 else 4, if host.tow then 11.5 else 4)
     local who = entity(SUBJECT, "0x13", 0, 0)
     local crew = if service == "ems" then { HELP, LEAD } elseif service == "fire" or service == "coroner" then { LEAD, HELP } else { LEAD }
     local ride = { service = service, taken = { car = VAN, car_model = actors[VAN].model }, crew = crew, load = {}, models = {}, exits = {}, task = 0 }
@@ -179,6 +181,10 @@ Native.call = function(name, sig, ...)
         return false
     elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then
         if o.prop and host.loose then return true end
+        if host.tow and h == SUBJECT then
+            o.carry = { x = a[4], y = a[5], z = a[6] }
+            host.pitch = math.max(host.pitch or 0, math.abs(a[7]))
+        end
         if h == SUBJECT and (o.dead or o.down) then
             o.carry = { x = a[4], y = a[5], z = a[6] }
             T.equal(o.car, nil)
@@ -207,8 +213,10 @@ Native.call = function(name, sig, ...)
     elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, -math.sin(o.heading), math.cos(o.heading), 0
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then return true, o.x + a[2], o.y + a[3], o.z + a[4]
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" then return true, a[2] - o.x, a[3] - o.y, a[4] - o.z
+    elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, host.in_path == true
     elseif name == "MISC::GET_MODEL_DIMENSIONS" then
-        for i, x in { 1, 2.3, 1 } do
+        local length = if host.tow and a[1] == "0x12" then 5 else 2.3
+        for i, x in { 1, length, 1 } do
             buffer.writef32(a[2], 4 * (i - 1), -x)
             buffer.writef32(a[3], 4 * (i - 1), x)
         end
@@ -538,6 +546,7 @@ T.test("tow operator works at the edge then reaches for the controls before the 
     T.equal(p.on, nil)
     T.equal(drive(w, 20), "work_finished")
     T.truthy(played(LEAD, "rf_base"))
+    T.truthy(host.pitch > 0.1 and host.pitch < 0.55)
     T.equal(p.on, VAN)
     Work.stop(w)
     T.equal(p.on, VAN)
@@ -593,6 +602,21 @@ T.test("an imperfect stance still works within reach of the actual lever", funct
     T.truthy(played(LEAD, "rf_enter") and played(LEAD, "rf_base"))
     T.equal(p.on, VAN)
     clean()
+end)
+
+T.test("a person or car in the winch path stops the pull until it clears", function()
+    for _, clears in { true, false } do
+        local w, p = scene("tow")
+        actors[LEAD].y = -3.65
+        drive(w, 45, "winch")
+        host.in_path = true
+        drive(w, 3)
+        T.equal(p.on, nil)
+        host.in_path = not clears
+        T.equal(drive(w, 19), if clears then "work_finished" else "crew_lost")
+        T.equal(p.on, if clears then VAN else nil)
+        clean()
+    end
 end)
 
 T.test("moving the operator or flatbed during the lever animation releases the pending tow", function()

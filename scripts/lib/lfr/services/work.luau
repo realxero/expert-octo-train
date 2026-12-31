@@ -10,6 +10,7 @@ local Driving = require("lfr/stop/driving")
 local Ride = require("lfr/services/ride")
 local Native = require("lfr/world/native")
 local Towable = require("lfr/services/towable")
+local Winch = require("lfr/services/winch")
 local Walking = require("lfr/world/walking")
 
 local Settings = require("lfr/core/settings")
@@ -21,7 +22,7 @@ local Work = { HURT = 0.75 } -- same threshold for dispatch and treatment readba
 
 local WALK_AGAIN_S, WALK_MAX_S = 4, 45
 local TOW_REACH_M, PANEL_TRY_S, PANEL_MAX_S = 1.35, 8, 16
-local HOOK_S, WINCH_MPS, WINCH_MIN_S, WINCH_MAX_S = 5, 1.4, 2, 9
+local HOOK_S = 5
 local DECK_S, DECK_GUESS_M, DECK_GAP_M = 3, 1.1, 0.03
 local TREAT_S, CHECK_S, ROUNDS = 6, 4, 3
 local EXAMINE_S, READ_S, EXIT_S = 7, 1.6, 3
@@ -51,11 +52,7 @@ export type Work = {
     walk: number,
     walked: number,
     round: number,
-    from: Point, -- on the winch, seen from the truck
-    to: Point,
-    yaw: number,
-    turned: number, -- the way it points on the truck: 0 or half a turn
-    long: number,
+    winch: Winch.Path?,
     deck: number?,
     controls: Point?,
     goal: Point?, -- bumper, corner, parked truck or van doors
@@ -77,11 +74,12 @@ function Work.new(ride: Ride.Ride, target: string?, spot: Point): Work
         if id ~= nil then crew_models[ped] = id end
     end
     return { motion = {}, crew_models = crew_models, ride = ride, target = target, model = model, attached_to = nil, spot = spot,
-        step = "out", time = 0, walk = 0, walked = 0, round = 0, from = spot, to = spot, unread = 0, telemetry = 0,
-        yaw = 0, turned = 0, long = 0, deck = nil, controls = nil, places = {}, posted = {}, again = 0, lead = 0 }
+        step = "out", time = 0, walk = 0, walked = 0, round = 0, unread = 0, telemetry = 0,
+        winch = nil, deck = nil, controls = nil, places = {}, posted = {}, again = 0, lead = 0 }
 end
 
 local function go(w: Work, step: string)
+    if w.step == "winch" and step ~= "winch" then Winch.hide() end
     Motion.stop(w.motion)
     Log.info(string.format("services: %s %s after %.0f s", w.ride.service, step, w.time))
     w.step, w.time, w.walk = step, 0, 0
@@ -186,12 +184,6 @@ local function attached(thing: string, parent: string): boolean
     return ok and on == true
 end
 
-local function attach(w: Work, thing: string, to: string, at: Point, yaw: number, solid: boolean): boolean
-    if not Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", thing, to, -1, at.x, at.y, at.z, 0, 0, yaw,
-        false, false, false, solid, 2) then return false end
-    w.attached_to = to
-    return attached(thing, to)
-end
 
 local function heading(entity: string): number?
     local ok, x, y = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", entity)
@@ -318,6 +310,44 @@ local function controls(w: Work, worker: string, truck: string, right: number, r
     return false, false
 end
 
+local function pull(w: Work, path: Winch.Path, truck: string, car: string, dt: number): string?
+    local status = Winch.read(path, truck, car)
+    if status ~= "free" and status ~= "held" then
+        path.wait += dt
+        Winch.hide()
+        if status ~= "foreign" and path.wait <= 0.65 then return nil end
+        Log.info(string.format("services: tow winch failed: %s after %.2fs", status, path.elapsed))
+        return "crew_lost"
+    end
+    path.wait = 0
+    if path.complete then
+        Log.info(string.format("services: tow deck confirmed after %.2fs", path.elapsed))
+        return "work_finished"
+    end
+    local pose = path.last or Winch.pose(path, 0)
+    if Settings.get("service_animation") then Winch.show(path, truck, car, pose) else Winch.hide() end
+    path.inspect -= dt
+    if path.inspect <= 0 then
+        if not Winch.clear(path, truck, car, pose) then
+            path.blocked += dt
+            if path.blocked <= 3 then return nil end
+            Log.info("services: tow winch failed: path blocked")
+            return "crew_lost"
+        end
+        path.blocked, path.inspect = 0, 0.16
+    end
+    if status == "held" then path.elapsed = math.min(path.seconds, path.elapsed + math.min(dt, 0.18)) end
+    local next_pose = Winch.pose(path, path.elapsed / path.seconds)
+    if not Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->",
+        car, truck, -1, next_pose.x, next_pose.y, next_pose.z, next_pose.pitch, 0, next_pose.yaw,
+        false, false, false, true, 2) then
+        Log.info("services: tow winch failed: attachment refused")
+        return "crew_lost"
+    end
+    path.last, path.complete, w.attached_to = next_pose, path.elapsed >= path.seconds, truck
+    return nil
+end
+
 local function tow(w: Work, dt: number): string?
     local r = w.ride
     local t = r.taken :: Driving.Taken
@@ -387,16 +417,21 @@ local function tow(w: Work, dt: number): string?
         if x ~= nil and cy ~= nil and z ~= nil then
             ok, ox, oy, oz = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", t.car, x, cy, z)
         end
-        if not ok or type(ox) ~= "number" or mine == nil or theirs == nil or not empty(car) then
+        if not ok or type(ox) ~= "number" or type(oy) ~= "number" or type(oz) ~= "number" or mine == nil or theirs == nil or not empty(car) then
             return "target_gone"
         end
-        w.from = { x = ox, y = oy, z = oz }
-        w.to = { x = 0, y = y, z = (w.deck or (ta.z + DECK_GUESS_M)) - a.z + DECK_GAP_M }
-        -- whichever end is closer to the truck goes first
+        local start = { x = ox, y = oy, z = oz }
+        local finish = { x = 0, y = y, z = (w.deck or (ta.z + DECK_GUESS_M)) - a.z + DECK_GAP_M }
         local turn = (theirs - mine + math.pi) % (2 * math.pi) - math.pi
-        w.turned = if math.abs(turn) <= math.pi / 2 then 0 else math.pi
-        w.yaw = (turn - w.turned + math.pi) % (2 * math.pi) - math.pi
-        w.long = math.clamp(math.sqrt((w.to.x - ox) ^ 2 + (w.to.y - oy) ^ 2) / WINCH_MPS, WINCH_MIN_S, WINCH_MAX_S)
+        local reverse = math.abs(turn) > math.pi / 2
+        local yaw = (turn - (if reverse then math.pi else 0) + math.pi) % (2 * math.pi) - math.pi
+        local path, why = Winch.plan(start, finish, ta.y, a, b, yaw, reverse, model ~= nil and Towable.kind(model) == "motorcycle")
+        if path == nil then
+            Log.info(string.format("services: tow alignment failed: %s, %.1fm across %.1fm behind", why or "unknown", ox, -oy))
+            return "crew_lost"
+        end
+        if Winch.read(path, t.car, car) ~= "free" then return "target_gone" end
+        w.winch = path
         w.goal = place_of(t.car)
         if w.goal == nil then return "crew_lost" end
         if not Ride.take(r, car, w.model) then return "target_gone" end
@@ -407,7 +442,7 @@ local function tow(w: Work, dt: number): string?
         end
     elseif w.step == "winch" then
         local parked = w.goal
-        if parked == nil or not nearby(t.car, parked, 0.65) or not in_reach(w, worker) then
+        if parked == nil or not nearby(t.car, parked, 0.65) or (Driving.measured(t.car) or math.huge) >= 0.7 or not in_reach(w, worker) then
             Log.info("services: tow: truck or operator moved during winching")
             return "crew_lost"
         end
@@ -418,20 +453,9 @@ local function tow(w: Work, dt: number): string?
             end
             w.lead = w.time
         end
-        local s = math.min(1, (w.time - w.lead) / w.long)
-        -- first behind the truck, and only then up
-        local up = math.max(0, (s - 0.5) * 2)
-        local at = { x = w.from.x * (1 - math.min(1, s * 2)), y = w.from.y + (w.to.y - w.from.y) * s, z = w.from.z + (w.to.z - w.from.z) * up }
-        if w.attached_to ~= nil and not attached(car, t.car) then
-            Log.info("services: tow: lost the winch attachment")
-            return "crew_lost"
-        end
-        if not attach(w, car, t.car, at, w.turned + w.yaw * (1 - s), true) then
-            Log.info("services: tow: the car does not stay on the winch")
-            return "crew_lost"
-        elseif s >= 1 then
-            return "work_finished"
-        end
+        local path = w.winch
+        if path == nil then return "crew_lost" end
+        return pull(w, path, t.car, car, dt)
     end
     return nil
 end
@@ -947,6 +971,7 @@ local DO: { [string]: (Work, number) -> string? } = { tow = tow, ems = ems, coro
 -- On cancellation release only our pending load. A completed load travels
 -- with the ride. Remove a vanished handle before the game can reuse it.
 function Work.stop(w: Work)
+    if w.winch ~= nil then Winch.hide() end
     Motion.stop(w.motion)
     if w.step == "over" then return end
     local thing, parent, team = w.target, w.attached_to, w.transfer

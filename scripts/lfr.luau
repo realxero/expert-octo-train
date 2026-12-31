@@ -34,10 +34,12 @@ local VERSION = require("lfr/version")
 local Panel = require("lfr/ui/panel")
 local Cad = require("lfr/cad/cad")
 local Focus = require("lfr/contacts/focus")
+local Winch = require("lfr/services/winch")
 Focus.busy = function(): boolean
     return Panel.has_buttons() or Panel.vise_menu_open() or Cad.has_buttons() or State.now.computer
 end
 vise.ui.on_hud(function()
+    Winch.draw(vise.ui)
     Cad.draw(vise.ui) -- first, the HUD stays readable over it
     Panel.draw(vise.ui)
 end)

@@ -184,6 +184,7 @@
     "scripts/lib/lfr/services/scene.luau",
     "scripts/lib/lfr/services/services.luau",
     "scripts/lib/lfr/services/towable.luau",
+    "scripts/lib/lfr/services/winch.luau",
     "scripts/lib/lfr/services/work.luau",
     "scripts/lib/lfr/stop/acting.luau",
     "scripts/lib/lfr/stop/arrest_clips.luau",

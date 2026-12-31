@@ -43,7 +43,7 @@ local function at(h)
     local o = things[h]
     if o == nil then return nil, nil, nil end
     if o.fixed then return o.fixed.x, o.fixed.y, o.fixed.z end
-    if o.on ~= nil and o.kind == 2 and o.offset ~= nil then
+    if o.on ~= nil and (o.kind == 2 or o.kind == 1) and o.offset ~= nil then
         local x, y, z = at(o.on)
         return x + o.offset.x, y + o.offset.y, z + o.offset.z
     end
@@ -293,7 +293,11 @@ Native.call = function(name, _, ...)
         buffer.writestring(a[5], 0, truck)
         return true, 2
     elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then
-        if not world.no_attach then o.on, o.offset = a[2], { x = a[4], y = a[5], z = a[6] } end
+        if not world.no_attach then
+            o.on = a[2]
+            if not world.stale_offset or o.offset == nil then o.offset = { x = a[4], y = a[5], z = a[6] } end
+            if o.kind == 1 then o.max_pitch = math.max(o.max_pitch or 0, math.abs(a[7])) end
+        end
     elseif name == "ENTITY::IS_ENTITY_ATTACHED" then return true, o.on ~= nil
     elseif name == "ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY" then return true, o.on == a[2]
     elseif name == "ENTITY::GET_ENTITY_ATTACHED_TO" then return true, o.on
@@ -475,6 +479,7 @@ T.test("services: the tow truck takes the closest empty car along", function()
     run_until(stage("tow", "services.stage.leaving"), 60)
     T.truthy(math.abs(car.offset.x) < 0.01 and math.abs(car.offset.y + 2.25) < 0.01)
     T.truthy(math.abs(car.offset.z - (0.7 + 0.6 + 0.03)) < 0.01)
+    T.truthy(car.max_pitch ~= nil and car.max_pitch > 0.1 and car.max_pitch < 0.65)
     run_until(over, 60)
     local operator = world.clips[vise.joaat("rf_base")]
     T.truthy(operator ~= nil)
@@ -558,6 +563,18 @@ T.test("tow: report a specific refusal and accept an eligible car across the str
     T.truthy(Host.request("tow"))
     Events.emit("services.dismiss")
     run_until(over, 20)
+    clean()
+end)
+
+T.test("tow: an accepted attachment that never moved cannot complete loading", function()
+    fresh()
+    local _, car = add(1, 3, 6)
+    world.stale_offset = true
+    ask("tow")
+    run_until(function() return car.on ~= nil end, 60)
+    run_until(over, 60)
+    T.truthy(was("services.incomplete"))
+    T.equal(car.on, nil)
     clean()
 end)
 

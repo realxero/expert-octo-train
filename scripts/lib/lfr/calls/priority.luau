@@ -364,7 +364,8 @@ function Priority.tick(j: Job, me: string, dt: number): string?
         j.away = if range > 75 then j.away + dt else 0
         if j.away > 10 then return "lost" end
     end
-    Hands.tick(dt)
+    -- Foot reads ragdolls before advancing any pending hands-up motion.
+    if j.foot == nil or j.phase ~= "confront" then Hands.tick(dt) end
     if j.phase == "evidence" then return examine(j, me, dt) end
     local k = j.kit
     if k == nil then return "failed" end

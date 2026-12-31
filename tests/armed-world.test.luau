@@ -10,6 +10,7 @@ local Kit = require("lfr/armed/kit")
 local Cues = require("lfr/armed/cues")
 local Drive = require("lfr/armed/drive")
 local Foot = require("lfr/armed/foot")
+local Hands = require("lfr/stop/hands")
 local Motion = require("lfr/armed/motion")
 local Casework = require("lfr/armed/casework")
 local GameUI = require("game_ui")
@@ -44,12 +45,18 @@ Native.call = function(name, _, ...)
     elseif name == "VEHICLE::IS_VEHICLE_DRIVEABLE" then return true, true
     elseif name == "VEHICLE::GET_VEHICLE_ENGINE_HEALTH" then return true, 1
     elseif name == "PED::_IS_PED_AIMING" then return true, world.aimed
-    elseif name == "PED::IS_PED_SHOOTING" then return true, h == ped and world.shooting == true
+    elseif name == "PED::IS_PED_RAGDOLL" then return true, world.down == h
+    elseif name == "PED::IS_PED_SHOOTING" then return true, (h == ped and world.shooting == true) or (h == me and world.trigger == true)
+    elseif name == "PLAYER::IS_PLAYER_FREE_AIMING_AT_ENTITY" then return true, world.target == a[2]
+    elseif name == "TASK::TASK_STAND_STILL" then
+        T.truthy(h ~= world.down and h ~= world.dead)
+        world.stands = (world.stands or 0) + 1
     elseif name == "TASK::TASK_VEHICLE_SHOOT_AT_PED" then
         T.equal(h, ped); T.equal(a[2], me)
         world.sent += 1
     elseif name == "TASK::TASK_COMBAT_PED" then
         T.equal(h, ped); T.equal(a[2], me); T.truthy(a[5] <= 1500)
+        T.truthy(world.down == nil and world.dead == nil)
         world.attacks += 1
     elseif name == "TASK::CLEAR_PED_TASKS" then world.clear += 1
     elseif name == "TASK::TASK_VEHICLE_MISSION_PED_TARGET" then world.driven += 1; world.speed = a[5]
@@ -64,8 +71,9 @@ Native.call = function(name, _, ...)
 end
 Plates.ask = function() end
 Plates.of = function() return "FIXTURE" end
-GameUI.prompt_on = function()
-    return { exists = function() return true end, remove = function() end }
+GameUI.prompt_on = function(_, _, _, press)
+    world.press = press
+    return { exists = function() return true end, remove = function() world.press = nil end }
 end
 
 local function loadout()
@@ -214,3 +222,126 @@ for _, refused in { false, true } do
         Foot.stop(j)
     end)
 end
+
+-- Run real armed decisions. A short physical stumble must not become an
+-- irreversible down report, a fresh burst or a free extension of a deadline.
+local function scene(key)
+    local c = reset()
+    if key == "hostage" then world[witness] = { 3, 1, 0 } end
+    Foot.random = function() return 0.999 end
+    return assert(Foot.new(c, key or "bank_robbery", loadout(), witness, 0))
+end
+
+local function step(j, dt)
+    T.wait(0)
+    State.now.clock += dt
+    return Foot.tick(j, me, dt)
+end
+
+local function aiming()
+    local j = scene("shots_fired")
+    step(j, 0.1); step(j, 12.1); step(j, 4.1); step(j, 0.3)
+    T.equal(j.api.status("p1"), "aiming")
+    T.truthy(j.aim and j.aim.sent)
+    return j
+end
+
+T.test("bank: a tumble closes stale orders, keeps shot evidence and resumes the same decision", function()
+    local j = scene()
+    step(j, 0.1)
+    local phase, deadline = j.api.status("p1")
+    T.equal(phase, "ready")
+    local late = world.press
+    T.truthy(late)
+    world.down, world.trigger, world.target = ped, true, ped
+    T.equal(step(j, 0.1), nil)
+    T.equal(world.press, nil); T.equal(j.control.hint, nil)
+    late(); T.equal(j.control.pressed, false)
+    world.down, world.trigger = nil, false
+    T.equal(step(j, 0.1), nil); T.equal(step(j, 0.1), nil)
+    local after, by = j.api.status("p1")
+    T.equal(after, phase); T.equal(by, deadline)
+    T.truthy(world.press); T.equal(j.calls, 0); T.equal(world.attacks, 0)
+    Foot.stop(j)
+    local force = j.api.result().force
+    T.equal(#force, 1); T.equal(force[1].person_id, "p1"); T.equal(force[1].threat, false)
+end)
+
+T.test("armed: a fall breaks aim, including when the old aim deadline passes", function()
+    local j = aiming()
+    world.down = ped
+    T.equal(step(j, 0.1), nil); T.equal(j.aim, nil)
+    T.equal(step(j, 0.6), nil)
+    world.down = nil
+    T.equal(step(j, 2.2), nil)
+    T.equal(world.attacks, 0); T.equal(j.combat, false); T.equal(j.api.status("p1"), "cover")
+    Foot.stop(j)
+end)
+
+T.test("armed: stop a live burst without ordering anyone upright, death overrides grace", function()
+    local j = aiming()
+    step(j, 2.8)
+    T.truthy(j.combat); T.equal(world.attacks, 1)
+    local clears, stands = world.clear, world.stands
+    world.down = ped
+    T.equal(step(j, 0.1), nil); T.equal(j.combat, false)
+    T.equal(world.clear, clears + 1); T.equal(world.stands, stands)
+    world.dead = ped
+    T.equal(step(j, 0.1), "medical")
+    T.equal(j.api.result().outcome, "dead")
+    Foot.stop(j); Foot.stop(j)
+    world.dead, world.down = nil, nil
+    T.equal(step(j, 4), nil); T.equal(world.stands, stands); T.equal(world.attacks, 1)
+end)
+
+T.test("armed: a single long frame cannot prove a medical emergency, a sustained fall does", function()
+    local j = scene()
+    step(j, 0.1)
+    world.down = ped
+    T.equal(step(j, 3), nil)
+    T.equal(step(j, 1.4), nil)
+    T.equal(step(j, 0.2), "medical")
+    T.equal(j.api.status("p1"), "down"); T.equal(world.attacks, 0)
+    Foot.stop(j)
+end)
+
+T.test("armed: a down report from the decision engine already qualifies for medical care", function()
+    local j = scene()
+    local tick, command = j.api.tick, nil
+    j.api.tick = function(frame)
+        local actions, why = tick(frame)
+        for _, a in actions do
+            if a.person_id == "p1" and a.kind == "stand" then command = a.token end
+        end
+        return actions, why
+    end
+    step(j, 0.1)
+    T.truthy(j.api.report("p1", command, "down"))
+    T.equal(step(j, 0.1), "medical")
+    T.equal(world.attacks, 0)
+    Foot.stop(j)
+end)
+
+T.test("hostage: either fall breaks a hold without claiming a confirmed separation", function()
+    for _, who in { ped, witness } do
+        local j = scene("hostage")
+        step(j, 0.1)
+        T.truthy(j.held); T.truthy(Hands.are_up(witness))
+        world.down = who
+        T.equal(step(j, 0.1), nil)
+        T.equal(j.held, false); T.equal(j.aim, nil); T.equal(Hands.are_up(witness), false)
+        world.down = nil
+        T.equal(step(j, 0.2), nil); T.equal(step(j, 0.1), nil)
+        T.equal(j.held, false); T.equal(j.released, false); T.equal(world.attacks, 0)
+        Foot.stop(j)
+    end
+end)
+
+T.test("armed: stumbling cannot carry an incident past the case deadline", function()
+    local j = scene()
+    step(j, 0.1)
+    world.down = ped
+    T.equal(step(j, 180), "timeout")
+    T.equal(world.attacks, 0); T.equal(world.press, nil)
+    Foot.stop(j)
+end)

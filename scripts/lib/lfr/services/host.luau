@@ -556,7 +556,7 @@ function Host.shortcuts(): { Shortcut }
         local service = hint.service
         if Host.stage(service) ~= nil then continue end
         if service == "fire" then
-            table.insert(rows, { service = service, label = t("services.fire"), dispatch = function()
+            table.insert(rows, { service = service :: string, label = t("services.fire"), dispatch = function()
                 if State.now.player.ped == me and State.now.clock < until_clock then Host.request("fire")
                 else tell("services.changed") end
             end })
@@ -569,7 +569,7 @@ function Host.shortcuts(): { Shortcut }
             local label = nearby_label(me, h, service)
             if model == nil or label == nil then continue end
             local choice: Choice = { service = service, entity = h, model = model }
-            table.insert(rows, { service = service, label = label, dispatch = function()
+            table.insert(rows, { service = service :: string, label = label, dispatch = function()
                 if off or not State.now.duty.on or State.now.player.ped ~= me or State.now.clock >= until_clock
                     or State.now.stop.chase ~= nil or Host.stage(service) ~= nil or Native.vehicle(me) ~= nil then
                     tell("services.changed")

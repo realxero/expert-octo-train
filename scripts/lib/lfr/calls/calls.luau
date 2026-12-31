@@ -639,13 +639,19 @@ local function run_priority(d: typeof(assert(dispatch)), n: Now, job: Priority.J
     if n.check > 0 then return end
     n.check = 0.75
     local h = Priority.target(job, me)
-    if h == nil or not Native.exists(h) then unmark(n) return end
+    if h == nil or not Native.exists(h) then
+        unmark(n)
+        return
+    end
     local x, y, z = Native.position(h)
     if x ~= nil and y ~= nil and z ~= nil then mark(n, x, y, z) end
 end
 
 local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
-    if n.priority ~= nil then run_priority(d, n, n.priority, me, dt) return end
+    if n.priority ~= nil then
+        run_priority(d, n, n.priority, me, dt)
+        return
+    end
     local case = n.case
     if case == nil or case.scene == nil or case.scene.id ~= n.call.id or case.people[case.scene.subject] == nil then
         cancel("scene_unavailable")

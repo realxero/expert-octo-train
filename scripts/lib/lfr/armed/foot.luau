@@ -99,7 +99,10 @@ local function react(j: Scene, a: Armed.Action, me: string)
         return
     end
     if move == "release" or move == "remove" then return end
-    if a.person_id == "p2" then witness(j, a) return end
+    if a.person_id == "p2" then
+        witness(j, a)
+        return
+    end
     if move == "stand" then
         Motion.stand(ped)
         Motion.face(ped, me)
@@ -152,7 +155,10 @@ local function react(j: Scene, a: Armed.Action, me: string)
     elseif move == "shoot" then
         local ms = math.floor(math.clamp(a.duration or 0, 0, 1.5) * 1000)
         if ms < 1 or a.target_id ~= "player" or not Kit.drawn(j.k) or not Motion.clear(ped, me, j.w)
-            or not Motion.facing(ped, me) then report(j, a, "failed") return end
+            or not Motion.facing(ped, me) then
+            report(j, a, "failed")
+            return
+        end
         stop_aim(j)
         j.combat = Native.call("TASK::TASK_COMBAT_PED", "h,h,u32,i32,i32,i32->", ped, me, 0, 16, ms, 0)
         Log.info(string.format("armed: combat %d ms sent=%s", ms, tostring(j.combat)))
@@ -213,7 +219,10 @@ function Foot.tick(j: Scene, me: string, dt: number): string?
         if Native.exists(h) and not Native.is_dead(h) and Motion.distance(ped, h) <= 30 then backup += 1 end
     end
     local actions, why = j.api.tick({ arrived = true, people = { p1 = r, p2 = w }, player = officer, backup = backup })
-    if why ~= nil then Log.info("armed: " .. why) return "failed" end
+    if why ~= nil then
+        Log.info("armed: " .. why)
+        return "failed"
+    end
     local result = j.api.result()
     if result ~= nil then
         return if result.outcome == "dead" then "medical" elseif result.outcome == "escaped" then "lost" else "timeout"
@@ -225,7 +234,10 @@ function Foot.tick(j: Scene, me: string, dt: number): string?
         j.last = phase
         if phase ~= "threatening" and phase ~= "aiming" and not j.held then stop_aim(j) end
     end
-    if phase == "down" then quiet(j) return "medical" end
+    if phase == "down" then
+        quiet(j)
+        return "medical"
+    end
     local can = Native.vehicle(me) == nil and not officer.down and not officer.shooting and r.visible == true
     if phase == "running" then
         Cues.hint(j.control, "incident.pursue")

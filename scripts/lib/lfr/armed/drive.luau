@@ -87,7 +87,10 @@ end
 local function identify(r: Run, me: string, dt: number)
     local plate = Plates.of(r.car)
     r.check -= dt
-    if plate == nil and r.check <= 0 then Plates.again() r.check = 1 end
+    if plate == nil and r.check <= 0 then
+        Plates.again()
+        r.check = 1
+    end
     if not r.heard and r.phase ~= "pursuit" and Motion.distance(me, r.witness) <= 27
         and Motion.sees(r.witness, r.k.ped) and Native.driver(r.car) == r.k.ped then
         r.heard, r.plate = true, plate

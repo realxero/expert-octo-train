@@ -8,7 +8,6 @@ local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
-local Text = require("lfr/core/text")
 local Agencies = require("lfr/data/agencies")
 local Assignment = require("lfr/duty/assignment")
 local Native = require("lfr/world/native")
@@ -19,8 +18,6 @@ local Portrait = require("lfr/cad/portrait")
 local Lookup = require("lfr/stop/lookup")
 local Pages = require("lfr/cad/pages")
 local Screen = require("lfr/cad/screen")
-
-local t = Text.t
 
 local Cad = { name = "cad", start = nil :: any, tick = nil :: any, stop = nil :: any }
 

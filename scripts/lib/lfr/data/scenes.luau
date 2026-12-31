@@ -2,9 +2,10 @@
 -- What the sobriety tests and searches look like: one step after the other, each with the game's own clips.
 -- The tests are scenes the game has for its own roadside stops. Which of the two plays the officer is known for the breath test
 -- (Florinida FR) and taken over for the others. The names and lengths of the clips are from ragetools/vi-data.
+local OwnClip = require("lfr/world/own_clip")
 local Steer = require("lfr/world/steer")
 
-export type Clip = { dict: number, clip: number, from: number? }
+export type Clip = { dict: number, clip: number, from: number?, own: string? } -- own: the name of ours, in data/own_clips
 -- walk: what you go to first: "driver", "door" or "trunk" of their car. near: this close to the driver, metres.
 -- out: the driver goes this far out from the side of the car first, metres, to have room.
 -- facing: which way the driver turns: "you", "away" from you, or "aside": the walking clip turns left and goes 2.5 m that way,
@@ -27,6 +28,9 @@ export type Step = {
     mouth: { from: number, to: number, aim: Steer.Aim }?,
     again: boolean?, -- your clip starts over when it ends early
     fingers: boolean?, -- the thing is held upright between two fingers of the left hand
+    upright: number?, -- from this second on the thing stands upright in your hand, or it is turned over
+    you_right: Clip?, -- instead of yours on the right side of their car
+    swing: { number }?, -- seconds in which the door opens, from and to, and in which it shuts
 }
 
 local OFFICER, DRIVER = 0x615E042D, 0xE2C086F4 -- action_ped_00, action_ped_01
@@ -72,6 +76,30 @@ local scenes: { [string]: { Step } } = {
         { walk = "door", you = REACH, seconds = 3.833, again = true },
         { walk = "trunk", you = REACH_LOW, seconds = 3.4, again = true },
     },
+}
+
+-- LFR's own, made in Blender (tools/own-scenes.py, tools/own-arrest-scenes.py). They are played instead of the scene without
+-- "own_" in front, as long as the game shows them as they were made (world/own_clip). The driver has to stand outside.
+local PEN_GRIP = { 0.039, 0.095, -0.015, 0, 0, math.pi / 2 } -- upright between the thumb and the first finger, held below its middle
+local function eye(theirs: string): { Step }
+    return { { walk = "driver", near = 1, facing = "you", exact = true, prop = PENCIL, grip = PEN_GRIP,
+        you = OwnClip.clip("own_eye_you"), driver = OwnClip.clip(theirs), seconds = 16 } }
+end
+scenes.own_eye = eye("own_eye_them")
+scenes.own_eye_signs = eye("own_eye_drunk_them")
+scenes.own_person = { { walk = "driver", near = 0.947, facing = "away", exact = true, you = OwnClip.clip("own_patdown_you"),
+    driver = OwnClip.clip("own_patdown_them"), seconds = 19.5 } }
+-- The tester stands in your fist, its tube over the first finger and towards their mouth. Two turns, so tools/clip-view.py draws it, and
+-- `upright` looks whether the game takes them the same way.
+scenes.own_breath = { { walk = "driver", near = 0.8, facing = "you", exact = true, prop = TESTER,
+    grip = { 0.009, -0.012, -0.05, math.pi / 2, 0, math.pi }, upright = 1.6, you = OwnClip.clip("own_breath_you"),
+    driver = OwnClip.clip("own_breath_them"), seconds = 12 } }
+-- Their arms stay in the cuffs.
+scenes.own_prisoner = { { walk = "driver", near = 0.95, facing = "away", exact = true, you = OwnClip.clip("own_frisk_you"), seconds = 15 } }
+scenes.own_vehicle = {
+    { walk = "door", you = OwnClip.clip("own_front_you"), you_right = OwnClip.clip("own_front_right_you"), seconds = 14.2,
+        swing = { 0.8, 1.6, 12.6, 13.5 } },
+    { walk = "trunk", you = OwnClip.clip("own_trunk_you"), seconds = 12 },
 }
 
 return scenes

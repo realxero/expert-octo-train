@@ -24,6 +24,10 @@ local Store = require("lfr/core/store")
 local Checks = require("lfr/stop/checks")
 local Data = require("lfr/data/evidence")
 local Chase = require("lfr/stop/chase")
+local Acting = require("lfr/stop/acting")
+local Log = require("lfr/core/log")
+local Own = require("lfr/data/own_clips")
+local OwnClip = require("lfr/world/own_clip")
 
 local ME, MINE, CAR, DRIVER, OTHER, OTHER_DRIVER = T.handle(1), T.handle(2), T.handle(3), T.handle(4), T.handle(5), T.handle(6)
 local THING = T.handle(99) -- made by us, in your hand
@@ -116,6 +120,7 @@ Native.call = function(name, _, ...)
     elseif name == "MISC::GET_MODEL_DIMENSIONS" then
         local wide, up = 0.95, 0.6
         if a[1] == "0xEE" then wide, up = 1.3, 1.2 end
+        buffer.writef32(a[3], 8, if anim.tall then 2.5 else 0)
         buffer.writef32(a[2], 4, -2.4); buffer.writef32(a[2], 0, -wide); buffer.writef32(a[2], 8, -up); buffer.writef32(a[3], 0, wide)
     elseif name == "VEHICLE::ROLL_DOWN_WINDOW" then T.equal(a[2], 0); o.window = true
     elseif name == "VEHICLE::ROLL_UP_WINDOW" then T.equal(a[2], 0); o.window = false
@@ -1615,7 +1620,9 @@ end)
 
 local OFFICER_ACTS, DRIVER_ACTS, REACHES = 0x615E042D, 0xE2C086F4, 0x49F4AC81
 local HANDS_IN, HANDS_LOOP, HANDS_OUT = 0xDA8F5F53, 0x4C633D07, 0x5D40B28D
-local function game_has(what) anim.there, anim.loaded, anim.models, anim.stick, anim.gun = what, what, what, 0, false end
+-- The older scenes, unless a test asks for ours.
+local function ours(on) for _, name in { "eye", "eye_signs", "breath", "person", "prisoner", "vehicle" } do Acting.spoiled[name] = not on end end
+local function game_has(what) ours(false); anim.there, anim.loaded, anim.models, anim.stick, anim.gun = what, what, what, 0, false end
 local function tap(text) -- like pick, without the time it takes
     for i, r in list.rows do
         if string.find(r.text, text, 1, true) then
@@ -1723,6 +1730,126 @@ T.test("acting: the eye test next to the car is the game's own, with a pencil up
     -- a game without that scene
     game_has(true); out_there("sober"); anim.lacks = 0x8815E94B; tap("Eye test"); run(1); anim.lacks = 0
     T.truthy(row("Eye test: nothing unusual")); calm(); let_go(); game_has(false)
+end)
+
+-- Our own clips, in a game that shows them as they were made, but for `wrong` metres. body.go is like run, and knows how late it is.
+local NAMES = {}
+for name in Own do NAMES[vise.joaat(name)] = name end
+local ROWS = { [vise.joaat("SKEL_R_Hand")] = 2, [vise.joaat("SKEL_L_Hand")] = 5, [vise.joaat("SKEL_Head")] = 8, [vise.joaat("SKEL_Pelvis")] = 11 }
+local function with_bodies(wrong, test)
+    local real, time, began, placed = Native.call, 0, {}, {}
+    local logged = {}
+    local info = Log.info
+    Log.info = function(text) T.truthy(#text <= 251, "VISE cuts this line: " .. #text); table.insert(logged, text) end
+    Native.call = function(name, sig, ...)
+        local a = { ... }
+        local o = things[a[1]]
+        local own = o and o.clip and NAMES[o.clip]
+        if name == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" then began[a[1]] = time
+        elseif name == "ENTITY::SET_ENTITY_COORDS_NO_OFFSET" and own then table.insert(placed, own)
+        elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" and own and ROWS[a[2]] then return true, 100 + ROWS[a[2]]
+        elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" and a[2] > 100 then
+            local at, best = time - began[a[1]], nil
+            for _, look in Own[own].looks do if best == nil or math.abs(look[1] - at) < math.abs(best[1] - at) then best = look end end
+            local r, f, u = best[a[2] - 100], best[a[2] - 99], best[a[2] - 98]
+            local x, y, z = Native.position(a[1])
+            return true, x + r * o.hy + f * o.hx, y - r * o.hx + f * o.hy, z + u + wrong
+        end
+        return real(name, sig, ...)
+    end
+    local body = { logged = logged, placed = placed }
+    function body.go(s) for i = 1, math.round(s / 0.1) do time += 0.1; run(0.1); if i % 4 == 0 then T.wait(0) end end end
+    function body.has(what) local n = 0; for _, l in logged do if string.find(l, what, 1, true) then n += 1 end end; return n end
+    game_has(true); ours(true)
+    test(body)
+    Native.call, Log.info = real, info
+    game_has(false)
+end
+local function plays(h, name) T.equal(NAMES[things[h].clip or 0], name) end
+
+T.test("own clips: the eye test and the breath test, both where they were made to stand, and nobody is moved meanwhile", function()
+    for _, case in { { "Eye test", "own_eye", 1, 16, "0xCB62B6984BBE7C87" }, { "Breath test", "own_breath", 0.8, 12, "0x1D6A46E6DAD581D1" } } do -- vise-validate: model-hash
+        with_bodies(0, function(body)
+            out_there("sober"); things[ME].bones = 1; tap(case[1]); body.go(3); local me, them = things[ME], things[DRIVER]
+            plays(ME, case[2] .. "_you"); plays(DRIVER, case[2] .. "_them")
+            T.near(math.sqrt((me.x - them.x) ^ 2 + (me.y - them.y) ^ 2), case[3], 0.02); T.near(me.hx * them.hx + me.hy * them.hy, -1, 0.01)
+            T.equal(things[THING].model, case[5]); T.equal(things[THING].on, ME)
+            body.go(case[4] - 4); plays(ME, case[2] .. "_you"); T.equal(list, nil); T.equal(#body.placed, 0); body.go(6); T.truthy(list); calm()
+            T.truthy(body.has("stop: clip " .. case[2] .. "_you, second") >= 5 and body.has("played to the end") == 1); let_go()
+        end)
+    end
+end)
+
+T.test("own clips: a driver with signs sways, a tester upside down is turned over", function()
+    with_bodies(0, function(body)
+        out_there("alcohol_over_limit", { signs = true, fails = true }); tap("Eye test"); body.go(3)
+        plays(DRIVER, if things[DRIVER].clip == vise.joaat("own_eye_them") then "own_eye_them" else "own_eye_drunk_them"); body.go(18); calm()
+        local real, turns = Native.call, {}
+        Native.call = function(name, sig, ...)
+            local a = { ... }
+            if name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then table.insert(turns, a[7])
+            elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" and a[1] == THING then
+                local o = things[THING]; return true, o.x, o.y, (o.z or 0) - 0.9
+            end
+            return real(name, sig, ...)
+        end
+        things[ME].bones = 1; tap("Breath test"); body.go(17); Native.call = real
+        T.equal(#turns, 2); T.near(turns[1], math.pi / 2, 0.001); T.near(turns[2], -math.pi / 2, 0.001); calm(); let_go()
+    end)
+end)
+
+T.test("own clips: a pat-down with the arms out, the older one for the arms in the cuffs has its own", function()
+    with_bodies(0, function(body)
+        out_there("sober"); pick("Ask to search the driver"); tap("Search the driver"); body.go(3); local me, them = things[ME], things[DRIVER]
+        plays(ME, "own_patdown_you"); plays(DRIVER, "own_patdown_them")
+        T.near(math.sqrt((me.x - them.x) ^ 2 + (me.y - them.y) ^ 2), 0.947, 0.02); T.near(me.hx * them.hx + me.hy * them.hy, 1, 0.01)
+        body.go(20); T.truthy(list); calm(); T.equal(#body.placed, 0); let_go()
+    end)
+    arrest_of("possession"); step_up()
+    with_bodies(0, function(body)
+        prompt.press(); body.go(3); plays(ME, "own_frisk_you"); T.truthy(NAMES[things[DRIVER].clip or 0] == nil)
+        body.go(16); T.truthy(table.find(told, "arrest.added"))
+    end)
+    key(); key(); run(20); free()
+end)
+
+T.test("own clips: you open the front door on your side, search, shut it, and go on to the trunk", function()
+    for _, side in { -1, 1 } do
+        with_bodies(0, function(body)
+            out_there("possession_vehicle"); local me, car = things[ME], things[CAR]
+            me.x = car.x + side * 1.6; pick("Ask to search the car"); tap("Search the car"); body.go(1.4)
+            plays(ME, if side < 0 then "own_front_you" else "own_front_right_you"); T.equal(car.door, nil)
+            T.near(me.x - car.x, side * (0.95 - 0.92 + 1.338), 0.02); T.near(me.y - car.y, -0.31, 0.02); T.near(me.hx, -side, 0.01) -- 1.9 m wide
+            body.go(2); T.equal(car.door, if side < 0 then 0 else 2); body.go(12.5); T.equal(car.door, 5)
+            body.go(3); plays(ME, "own_trunk_you"); T.near(me.y - car.y, -3.2, 0.02); T.near(me.hy, 1, 0.01)
+            body.go(12); T.truthy(table.find(told, "check.list")); calm(); T.equal(#body.placed, 0); let_go()
+        end)
+    end
+end)
+
+T.test("own clips: one that does not look right gives way to the older scene, from then on too", function()
+    with_bodies(0.5, function(body)
+        out_there("sober"); tap("Breath test"); body.go(7); T.equal(things[ME].clip, OFFICER_ACTS); T.equal(things[DRIVER].clip, DRIVER_ACTS)
+        T.equal(body.has("does not look as it was made, the older one instead"), 1); body.go(20)
+        T.truthy(row("Breath test: 0.000")); calm(); let_go(); T.truthy(Acting.spoiled.breath)
+    end)
+end)
+
+T.test("own clips: whatever is missing, the result comes, and a truck is searched the older way", function()
+    local cases = {
+        function() anim.lacks = vise.joaat("lfr_own_breath_you") end, function() refuse["ENTITY::IS_ENTITY_PLAYING_ANIM"] = true end,
+        function() anim.loaded = false end, function() refuse["ENTITY::GET_ENTITY_FORWARD_VECTOR"] = true end, function() anim.push = 0.4 end,
+    }
+    for i, case in cases do
+        with_bodies(0, function(body)
+            out_there("sober"); case(); tap("Breath test"); body.go(28); T.truthy(list, "case " .. i .. table.concat(body.logged, "|")); T.truthy(row("Breath test: 0.000")); calm()
+            table.clear(refuse); anim.lacks, anim.push = 0, 0; let_go()
+        end)
+    end
+    with_bodies(0, function(body)
+        out_there("sober"); anim.tall = true; pick("Ask to search the car"); tap("Search the car"); body.go(1)
+        T.equal(NAMES[things[ME].clip or 0], nil); body.go(12); T.truthy(list); calm(); anim.tall = nil; let_go()
+    end)
 end)
 
 T.test("acting: walking away cuts it short with the result, the stick you held already does not", function()

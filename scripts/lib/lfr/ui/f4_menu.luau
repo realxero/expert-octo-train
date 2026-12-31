@@ -75,11 +75,16 @@ end
 -- All rows with what is true now, as VISE wants them. The names of the ON/OFF rows only change in signs, not in letters:
 -- VISE makes the id of a row for the player's own key bindings from its letters and digits.
 local function make(row: Row): any
-    local id, label, help = row.id, row.label(), row.help
+    local id, help = row.id, row.help
     local state = row.state
-    if state ~= nil then
-        local on = state()
+    local on = if state ~= nil then state() else nil
+    if on ~= nil then
         id ..= if on then ".off" else ".on"
+        -- Switches always have a fixed title and help. Their id is a complete cache key.
+        if row.last ~= nil and row.last.id == id then return row.last end
+    end
+    local label = row.label()
+    if on ~= nil then
         label = t(if on then "menu.is_on" else "menu.is_off", { name = label })
         help = t(if on then "menu.is_on.help" else "menu.is_off.help", { help = help })
     end

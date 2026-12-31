@@ -10,6 +10,7 @@ local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Settings = require("lfr/core/settings")
+local Siren = require("lfr/duty/siren")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
 local Driving = require("lfr/stop/driving")
@@ -35,11 +36,15 @@ local PASSED_M = 8
 local LOST_M, LONGEST_S = 90, 15
 local AGAIN_S = 20 -- before the same driver is asked again
 local MAX_LOGGED = 40
+-- A WAV is not a traffic order. With no safe shoulder let a moving
+-- driver ease up briefly on the ordinary road network, never halt.
+local EASE_S, EASE_MIN_MPS = 3, 6
+local TRAFFIC = 0x00104083 -- ordinary traffic, as in stop/driving
 
 type Car = {
     taken: Driving.Taken,
     x: number, y: number, fx: number, fy: number, -- where it was and how it stood
-    spot: Roadside.Spot,
+    spot: Roadside.Spot?, -- nil only while easing in lane for our custom audio
     top: number, -- never faster than it was
     time: number,
     stands: boolean,
@@ -47,9 +52,9 @@ type Car = {
 
 local duty, player, lights = State.now.duty, State.now.player, State.now.lights
 local cars: { Car } = {}
-local asked: { [string]: number } = {} -- driver -> when, on the mod's clock
+local asked: { [string]: number } = {} -- driver -> next eligible time, on the mod's clock
 local wait, halted, logged = 0.0, 0.0, 0
-local paused, off = false, false
+local paused, off, sound_failed = false, false, false
 local out = buffer.create(32)
 
 local function log(line: string)
@@ -79,7 +84,7 @@ function Yield.pace(left: number, top: number): number
     return math.clamp(math.sqrt(2 * BRAKE * math.max(left, 0)), SLOWEST_MPS, math.max(top, START_MPS))
 end
 
--- The same clearance checks as a traffic stop. Without a shoulder, leave the car to traffic.
+-- For the game siren keep the existing single probe. It already slows traffic.
 local function place(car: string, x: number, y: number, z: number, fx: number, fy: number, v: number): Roadside.Spot?
     local ahead = math.clamp(v + v * v / (2 * BRAKE), AHEAD_MIN_M, AHEAD_MAX_M)
     local mx, my = Driving.spot(x, y, fx, fy, ahead, 0)
@@ -100,18 +105,40 @@ end
 
 local function let(i: number, why: string, at_once: boolean?)
     local c = table.remove(cars, i) :: Car
-    asked[c.taken.driver] = State.now.clock
-    local x, y = Native.position(c.taken.car)
-    if x ~= nil and y ~= nil then
-        log(string.format("%s after %.0f s, %.1f m to the right%s", why, c.time,
-            Driving.right_of(x, y, c.x, c.y, c.fx, c.fy), if c.stands then ", stood" else ""))
+    local t = c.taken
+    asked[t.driver] = State.now.clock + AGAIN_S
+    if Driving.lost(t) == nil then
+        local x, y = Native.position(t.car)
+        if x ~= nil and y ~= nil then
+            log(string.format("%s after %.1f s, %.1f m to the right%s", why, c.time,
+                Driving.right_of(x, y, c.x, c.y, c.fx, c.fy), if c.stands then ", stood" else ""))
+        end
+        if not t.steered then
+            -- No order was accepted. Leave the original task alone.
+            Native.call("PED::SET_PED_KEEP_TASK", "h,b->", t.driver, false)
+            Driving.give_back(t)
+            return
+        elseif c.spot == nil then
+            -- Restore only this driver's pace. A refusal falls back to normal release.
+            if Native.call("TASK::SET_DRIVE_TASK_CRUISE_SPEED", "h,f32->", t.driver, c.top) then
+                Driving.give_back(t)
+                return
+            end
+            at_once = true
+        end
     end
-    Driving.release(c.taken, at_once)
+    Driving.release(t, at_once)
 end
 
 local function let_all(why: string, at_once: boolean?)
     for i = #cars, 1, -1 do
         let(i, why, at_once)
+    end
+end
+
+local function end_easing()
+    for i = #cars, 1, -1 do
+        if cars[i].spot == nil then let(i, "custom siren ended") end
     end
 end
 
@@ -130,7 +157,9 @@ end
 function Yield.adopt(car: string, driver: string): Driving.Taken?
     for i, c in cars do
         if c.taken.car == car and c.taken.driver == driver then
-            local t = Driving.from_yield(c.taken, c.x, c.y, c.fx, c.fy, c.spot, c.stands)
+            local s = c.spot
+            local t = if s == nil then Driving.approach(c.taken)
+                else Driving.from_yield(c.taken, c.x, c.y, c.fx, c.fy, s, c.stands)
             if t ~= nil then table.remove(cars, i) end
             return t
         end
@@ -166,18 +195,39 @@ local function fits(car: string, driver: string): boolean
     end
     -- at a red light the only way is into the crossing
     local ok_l, red = Native.call("VEHICLE::IS_VEHICLE_STOPPED_AT_TRAFFIC_LIGHTS", "h->b", car)
-    return not (ok_l and red == true) and Target.allowed(car, driver)
+    return ok_l and red == false and Target.allowed(car, driver)
 end
 
-local function take(car: string, driver: string, v: number)
+local function held(entity: string): boolean
+    local ok, yes = Native.call("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", entity)
+    return ok and yes == true
+end
+
+local function take(car: string, driver: string, v: number, custom: boolean, may_ease: boolean)
     local x, y, z = Native.position(car)
     local fx, fy = forward(car)
     if x == nil or y == nil or z == nil or fx == nil or fy == nil then
         return
     end
-    local spot = place(car, x, y, z, fx, fy, v)
-    if spot == nil then return end
-    local tx, ty, tz = spot.x, spot.y, spot.z
+    local spot: Roadside.Spot? = nil
+    local source = "side"
+    if custom then
+        -- Try a directed marker, the old marker and measured pavement.
+        -- Do not compress stopping distance just to fit the search range.
+        local room = math.max(AHEAD_MIN_M, v * 2, v + v * v / (2 * BRAKE))
+        if room <= AHEAD_MAX_M then
+            spot, source = Roadside.look(car, x, y, z, fx, fy, room)
+            if spot ~= nil and Driving.right_of(spot.x, spot.y, x, y, fx, fy) < 1.6 then
+                spot, source = nil, "no useful shift"
+            end
+        else
+            source = "too fast for a bay"
+        end
+        if spot == nil and (not may_ease or v < EASE_MIN_MPS or Roadside.crossing(x, y, z)) then return end
+    else
+        spot = place(car, x, y, z, fx, fy, v)
+        if spot == nil then return end
+    end
     local taken = Driving.claim(car, driver, "yield")
     if taken == nil then
         return
@@ -185,9 +235,22 @@ local function take(car: string, driver: string, v: number)
     local c: Car = { taken = taken, x = x, y = y, fx = fx, fy = fy, spot = spot, top = v, time = 0, stands = false }
     table.insert(cars, c)
     logged += 1
+    if custom and not (held(car) and held(driver)) then
+        let(#cars, "claim not confirmed")
+        return
+    end
+    if spot == nil then
+        local lower = math.max(4, v - math.min(4, v * 0.3))
+        taken.steered = Native.call("TASK::TASK_VEHICLE_DRIVE_WANDER", "h,h,f32,u32,b->", driver, car, lower, TRAFFIC, false)
+        log(string.format("custom, %s, ease %.1f to %.1f m/s: %s", source, v, lower, tostring(taken.steered)))
+        if not taken.steered then let(#cars, "no easing order") end
+        return
+    end
+    local tx, ty, tz = spot.x, spot.y, spot.z
     local left = (tx - x) * fx + (ty - y) * fy
     local ok = Driving.go(taken, tx, ty, tz, Yield.pace(left, v))
-    log(string.format("asked at %.1f m/s, to %.0f m ahead and %.1f m right: %s", v, left,
+    taken.steered = ok
+    log(string.format("%s %s at %.1f m/s, to %.0f m ahead and %.1f m right: %s", if custom then "custom" else "game", source, v, left,
         Driving.right_of(tx, ty, x, y, fx, fy), tostring(ok)))
     if not ok then
         let(#cars, "no order")
@@ -196,19 +259,19 @@ end
 
 type Me = { x: number, y: number, z: number, fx: number, fy: number, v: number }
 
-local function look(me: string, mine: string, at: Me)
-    local list: { { car: string, driver: string, ahead: number, v: number } } = {}
+local function look(me: string, mine: string, at: Me, custom: boolean)
+    local list: { { car: string, driver: string, ahead: number, side: number, v: number } } = {}
     for _, listed in Nearby.vehicles(me) do
         local driver = if listed ~= mine then Native.driver(listed) else nil
         if driver == nil or driver == me then
             continue
         end
-        local last = asked[driver]
-        if last ~= nil and State.now.clock - last < AGAIN_S then
+        local next_time = asked[driver]
+        if next_time ~= nil and State.now.clock < next_time then
             continue
         end
         local car = Native.vehicle(driver) or listed -- the list may hold handles that do not last
-        if Yield.has(car) then
+        if car == mine or driver == State.now.stop.driver or car == State.now.call.vehicle or Yield.has(car) then
             continue
         end
         local x, y, z = Native.position(car)
@@ -218,30 +281,33 @@ local function look(me: string, mine: string, at: Me)
         end
         local dx, dy = x - at.x, y - at.y
         if Yield.in_way(dx, dy, z - at.z, at.fx, at.fy, fx * at.fx + fy * at.fy) then
-            local v = Driving.speed(car)
-            if v <= at.v + FASTER_MPS then
-                table.insert(list, { car = car, driver = driver, ahead = dx * at.fx + dy * at.fy, v = v })
+            local v = Driving.measured(car)
+            if v ~= nil and v <= at.v + FASTER_MPS then
+                table.insert(list, { car = car, driver = driver, ahead = dx * at.fx + dy * at.fy,
+                    side = math.abs(dx * at.fy - dy * at.fx), v = v })
             end
         end
     end
     table.sort(list, function(a, b)
         return a.ahead < b.ahead
     end)
-    local new = 0
+    -- One full traffic and pavement search at most per quarter second.
+    local new, limit = 0, if custom then 1 else MAX_NEW
     for _, l in list do
-        if new >= MAX_NEW or #cars >= MAX_CARS then
+        if new >= limit or #cars >= MAX_CARS then
             break
         end
         if fits(l.car, l.driver) then
             new += 1
-            take(l.car, l.driver, l.v)
+            if custom then asked[l.driver] = State.now.clock + 0.75 end -- a blocked car must not starve the next
+            local margin = math.max(12, NEAR_M + 1.5 * (at.v - l.v))
+            take(l.car, l.driver, l.v, custom, at.v >= MOVING_MPS and l.side <= LEFT_M and l.ahead >= margin)
         end
     end
 end
 
 -- One car, every check. The reason when it may go.
 local function follow(c: Car, at: Me): string?
-    c.time += CHECK_S
     local x, y, z = Native.position(c.taken.car)
     if x == nil or y == nil or z == nil then
         return "gone"
@@ -258,6 +324,15 @@ local function follow(c: Car, at: Me): string?
         return nil
     end
     local s = c.spot
+    if s == nil then
+        local fx, fy = forward(c.taken.car)
+        if c.time >= EASE_S or at.v < MOVING_MPS or fx == nil or fy == nil
+            or fx * at.fx + fy * at.fy < SAME_WAY or math.abs(dx * at.fy - dy * at.fx) > LEFT_M
+            or dx * at.fx + dy * at.fy <= 0 or Roadside.at_red(c.taken.car) then
+            return "finished easing"
+        end
+        return nil
+    end
     local left = (s.x - x) * c.fx + (s.y - y) * c.fy
     local miss = math.abs(Driving.right_of(s.x, s.y, x, y, c.fx, c.fy))
     local fx, fy = forward(c.taken.car)
@@ -265,7 +340,9 @@ local function follow(c: Car, at: Me): string?
         or fx * c.fx + fy * c.fy < 0.86 or not Roadside.clear(c.taken.car, x, y, z, s) then
         return "approach no longer clear"
     end
-    if left <= ARRIVED_M and Driving.speed(c.taken.car) < STILL_MPS then
+    local v = Driving.measured(c.taken.car)
+    if v == nil then return "speed unknown" end
+    if left <= ARRIVED_M and v < STILL_MPS then
         c.stands = true
         Driving.handbrake(c.taken.car, true) -- or it creeps back
     else
@@ -291,7 +368,14 @@ function Yield.start()
             logged = 0
         end
     end)
+    Events.on("siren.changed", function()
+        if not Siren.custom() then end_easing() end
+    end)
     Events.on("module.failed", function(name: any)
+        if name == Siren.name then
+            sound_failed = true
+            end_easing()
+        end
         if name == Yield.name or name == "stop" then -- the stop watches the cars that leave
             off = true
             let_all("switched off", true)
@@ -301,6 +385,7 @@ end
 
 function Yield.tick(dt: number)
     for i = #cars, 1, -1 do -- every tick: nothing below may ask about a car that is gone
+        cars[i].time += dt
         if Driving.lost(cars[i].taken) ~= nil then
             let(i, "lost")
         end
@@ -319,10 +404,14 @@ function Yield.tick(dt: number)
     end
     local x, y, z = Native.position(mine)
     local fx, fy = forward(mine)
-    if x == nil or y == nil or z == nil or fx == nil or fy == nil then
+    local v = Driving.measured(mine)
+    if x == nil or y == nil or z == nil or fx == nil or fy == nil or v == nil then
+        let_all("patrol position or speed unknown")
         return
     end
-    local at: Me = { x = x, y = y, z = z, fx = fx, fy = fy, v = Driving.speed(mine) }
+    local custom = not sound_failed and Siren.playing_for(mine)
+    if not custom then end_easing() end
+    local at: Me = { x = x, y = y, z = z, fx = fx, fy = fy, v = v }
     halted = if at.v < MOVING_MPS then halted + CHECK_S else 0
     if halted >= HALT_S then
         let_all("you stand")
@@ -334,13 +423,13 @@ function Yield.tick(dt: number)
             let(i, why)
         end
     end
-    for driver, last in asked do
-        if State.now.clock - last >= AGAIN_S then
+    for driver, next_time in asked do
+        if State.now.clock >= next_time then
             asked[driver] = nil
         end
     end
     if #cars < MAX_CARS then
-        look(me, mine, at)
+        look(me, mine, at, custom)
     end
 end
 

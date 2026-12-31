@@ -7,12 +7,21 @@ local Settings = require("lfr/core/settings")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
 local GameUI = require("game_ui")
+local Siren = require("lfr/duty/siren")
 local Yield = require("lfr/stop/yield")
 local Stop = require("lfr/stop/stop")
 local Chase = require("lfr/stop/chase")
 
 local ME, MINE = T.handle(1), T.handle(2)
 local things, calls, refuse, side = {}, {}, {}, nil
+local play_audio, directed = false, nil
+Siren.audio = {
+    play_at = function() return if refuse.audio then nil else 1 end,
+    playing = function() return not refuse.audio end,
+    stop = function() end,
+    move = function() return true end,
+    listener = function() end,
+}
 local function count(name, of)
     local n = 0
     for _, c in calls do if c[1] == name and (of == nil or c[2] == of) then n += 1 end end
@@ -48,6 +57,11 @@ Native.call = function(name, _, ...)
     elseif name == "VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE" then return true, 0
     elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD" or name == "PATH::IS_POINT_ON_ROAD" then return true, true
     elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, false
+    elseif name == "PATH::_GET_POSITION_BY_SIDE_OF_ROAD_USING_HEADING" then
+        if directed == nil then return true, false end
+        buffer.writef32(a[5], 0, directed); buffer.writef32(a[5], 4, a[2]); buffer.writef32(a[5], 8, a[3])
+        buffer.writef32(a[6], 0, 0)
+        return true, true
     elseif name == "PATH::GET_POSITION_BY_SIDE_OF_ROAD" then
         if side == nil then return true, false end
         buffer.writef32(a[5], 0, side); buffer.writef32(a[5], 4, a[2]); buffer.writef32(a[5], 8, a[3])
@@ -56,8 +70,12 @@ Native.call = function(name, _, ...)
     elseif name == "PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS" then o.blocked = a[2]
     elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then o.brake = a[2]
     elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then things[a[2]].task = { x = a[3], y = a[4], v = a[6] }
-    elseif name == "TASK::SET_DRIVE_TASK_CRUISE_SPEED" then things[o.seat].task.v = a[2]
-    elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then things[a[2]].task = "wander" end
+    elseif name == "TASK::SET_DRIVE_TASK_CRUISE_SPEED" then
+        local vehicle = things[o.seat]
+        if vehicle.task == "wander" then vehicle.cruise = a[2] else vehicle.task.v = a[2] end
+    elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then
+        things[a[2]].task, things[a[2]].cruise = "wander", a[3]
+    end
     return true, nil
 end
 GameUI.blip = function() return 1 end
@@ -72,7 +90,7 @@ local function drive(o, dt)
         if d > 0.01 then o.x += dx / d * o.v * dt; o.y += dy / d * o.v * dt end
         return
     elseif o.task == "wander" and not o.brake then
-        o.v = 12
+        o.v = o.cruise or 12
     end
     o.x += o.fx * o.v * dt; o.y += o.fy * o.v * dt
 end
@@ -82,6 +100,7 @@ local function run(s, each)
         State.now.clock += 0.05
         for _, o in things do if o.fx then drive(o, 0.05) end end
         if each then each() end
+        if play_audio then Siren.tick(0.05) end
         Yield.tick(0.05); Stop.tick(0.05)
     end
 end
@@ -96,7 +115,8 @@ local function world(v)
     State.now.duty.on = true
     Stop.stop("reload"); Yield.stop("reload"); Events.emit("duty.changed", { on = false })
     table.clear(things); table.clear(calls); table.clear(refuse)
-    side = 3.5
+    Siren.stop("reload")
+    side, directed, play_audio = 3.5, nil, false
     things[ME] = { model = "0xA", seat = MINE }
     things[MINE] = { x = 0, y = 0, fx = 0, fy = 1, v = v or 25, model = "0xC", driver = ME }
     State.now.player.ped, State.now.player.visible = ME, true
@@ -111,7 +131,7 @@ end
 Chase.random = function() return 0.999 end -- nobody runs here, see chase.test
 local stage = nil
 Events.on("stop.stage", function(value) stage = value end)
-Yield.start(); Stop.start()
+Siren.start(); Yield.start(); Stop.start()
 
 T.test("in the way: ahead, on your side of the road and going your way", function()
     T.truthy(Yield.in_way(0, 30, 0, 0, 1, 1))
@@ -270,6 +290,165 @@ T.test("a displaced or unsafe car held for the siren releases the old brake and 
         T.equal(count("TASK::TASK_VEHICLE_DRIVE_WANDER", d), 1)
         Events.emit("key.stop"); run(4); clean(h)
         T.wait(0)
+    end
+end)
+
+local function custom()
+    world(12)
+    for _ = 1, #require("lfr/data/sirens") do
+        if Siren.custom() and Siren.tone() == "siren.wail" then break end
+        Events.emit("siren.next")
+    end
+    T.truthy(Siren.custom())
+    side, play_audio = nil, true
+    return car(3, 0, 40, 10)
+end
+
+T.test("custom siren uses a checked directional bay when the ordinary side marker misses", function()
+    local h, d = custom()
+    directed = 3.5
+    run(0.65)
+    T.truthy(Siren.playing_for(MINE))
+    T.equal(count("TASK::TASK_VEHICLE_DRIVE_TO_COORD", d), 1)
+    T.equal(things[h].task.x, 3.5)
+    T.equal(count("TASK::TASK_VEHICLE_DRIVE_WANDER", d), 0)
+    run(11)
+    clean(h)
+end)
+
+T.test("without a safe bay custom audio makes moving traffic ease up briefly, never halt", function()
+    local h, d = custom()
+    run(0.7)
+    T.truthy(things[h].v >= 6 and things[h].v < 10)
+    T.equal(things[h].x, 0)
+    T.equal(count("TASK::TASK_VEHICLE_DRIVE_TO_COORD"), 0)
+    T.equal(count("VEHICLE::BRING_VEHICLE_TO_HALT"), 0)
+    T.equal(count("VEHICLE::SET_VEHICLE_HANDBRAKE"), 0)
+    run(4)
+    T.equal(things[h].v, 10)
+    T.equal(count("TASK::TASK_VEHICLE_DRIVE_WANDER", d), 1)
+    T.equal(count("let_go", d), 1)
+    clean(h)
+end)
+
+T.test("a selected tone alone, the game's siren and failed custom audio leave ordinary traffic in control", function()
+    local h = custom()
+    play_audio = false
+    run(0.6)
+    T.equal(count("ENTITY::SET_ENTITY_AS_MISSION_ENTITY"), 0)
+    play_audio = true
+    run(0.6)
+    T.truthy(things[h].mission)
+    for _ = 1, 4 do Events.emit("siren.next") end
+    T.equal(Siren.tone(), "siren.game")
+    clean(h)
+    T.equal(things[h].cruise, 10)
+    local other, driver = car(5, 0, things[MINE].y + 48, 10)
+    run(0.7)
+    T.equal(count("TASK::TASK_VEHICLE_DRIVE_WANDER", driver), 0)
+    Events.emit("siren.next")
+    run(0.7)
+    T.truthy(things[other].mission)
+    refuse.audio = true
+    run(0.1)
+    T.equal(Siren.custom(), false)
+    T.equal(things[other].cruise, 10)
+    clean(other)
+    T.equal(count("VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS"), 0)
+    T.equal(count("VEHICLE::SET_VEHICLE_SIREN"), 0)
+end)
+
+T.test("refused easing and refused restoration both hand back the driver and vehicle", function()
+    local h, d = custom()
+    refuse["TASK::TASK_VEHICLE_DRIVE_WANDER"] = true
+    run(1)
+    T.equal(count("TASK::TASK_VEHICLE_DRIVE_WANDER", d), 1)
+    T.equal(things[h].task, nil)
+    clean(h)
+    h, d = custom()
+    run(0.6)
+    refuse["TASK::SET_DRIVE_TASK_CRUISE_SPEED"] = true
+    siren(false)
+    run(0.6)
+    T.equal(count("TASK::TASK_VEHICLE_DRIVE_WANDER", d), 2)
+    T.equal(things[h].cruise, 12)
+    clean(h)
+end)
+
+T.test("a refused claim never replaces the driver's original task", function()
+    local h = custom()
+    refuse["ENTITY::SET_ENTITY_AS_MISSION_ENTITY"] = true
+    run(0.7)
+    T.equal(count("TASK::TASK_VEHICLE_DRIVE_WANDER"), 0)
+    T.equal(count("TASK::TASK_VEHICLE_DRIVE_TO_COORD"), 0)
+    clean(h)
+end)
+
+T.test("a replacement driver never gets the old cruise order", function()
+    local h, d = custom()
+    run(0.7)
+    local replacement = T.handle(33)
+    things[replacement] = { model = "0xD", seat = h, cop = true }
+    things[h].driver, things[d].seat = replacement, nil
+    run(0.5)
+    T.equal(count("TASK::SET_DRIVE_TASK_CRUISE_SPEED"), 0)
+    T.equal(count("TASK::TASK_VEHICLE_DRIVE_WANDER", replacement), 0)
+    T.equal(count("let_go", d), 1)
+    T.equal(count("let_go", replacement), 0)
+end)
+
+T.test("custom audio does not slow a queue, protected traffic, the next lane or a car too close", function()
+    for _, change in {
+        function(h) things[h].v = 0 end,
+        function(h) things[h].red = true end,
+        function(h) things[h].mission = true end,
+        function(h) things[things[h].driver].cop = true end,
+        function(h) things[h].x = 4 end,
+        function(h) things[h].y = 11 end,
+        function() refuse["ENTITY::GET_ENTITY_SPEED"] = true end,
+        function() refuse["VEHICLE::IS_VEHICLE_STOPPED_AT_TRAFFIC_LIGHTS"] = true end,
+        function() Settings.set("yield", false) end,
+    } do
+        local h = custom()
+        change(h)
+        run(0.7)
+        T.equal(count("ENTITY::SET_ENTITY_AS_MISSION_ENTITY"), 0)
+        Settings.set("yield", true)
+        T.wait(0)
+    end
+end)
+
+T.test("a traffic stop inherits the easing driver, with no imaginary bay and no competing orders", function()
+    local h, d = custom()
+    run(0.7)
+    T.truthy(things[h].mission)
+    side = 3.5
+    Events.emit("key.stop")
+    T.equal(stage, "pulling_over")
+    T.equal(count("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", h), 1)
+    T.equal(count("TASK::TASK_VEHICLE_DRIVE_TO_COORD", d), 1)
+    run(0.5)
+    T.equal(count("let_go", h), 0)
+    Events.emit("key.stop")
+    run(4)
+    clean(h)
+end)
+
+T.test("the setting, going off duty and unloading each end custom yielding", function()
+    for _, ending in {
+        function() Settings.set("yield", false) end,
+        function() State.now.duty.on = false; Events.emit("duty.changed", { on = false }) end,
+        function() Yield.stop("reload"); siren(false) end,
+    } do
+        local h, d = custom()
+        run(0.6)
+        T.truthy(things[h].mission)
+        ending()
+        run(0.6)
+        clean(h)
+        T.equal(things[h].cruise, 10)
+        T.equal(count("let_go", d), 1)
+        Settings.set("yield", true)
     end
 end)
 

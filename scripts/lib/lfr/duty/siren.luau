@@ -22,6 +22,7 @@ Siren.audio = vise.audio :: any -- the tests put a stand-in here
 local tone = 1
 local broken: { [string]: boolean } = {}
 local playing: number? = nil
+local source: string? = nil -- car with a live custom round this tick
 local fading: number? = nil -- previous round, still audible during its fade-out
 local played = 0.0 -- how long this round has been going
 
@@ -32,6 +33,13 @@ end
 
 function Siren.custom(): boolean
     return file() ~= nil
+end
+
+-- A selected file is enough to mute the game's siren before playback,
+-- but traffic should only get extra help once playback has started.
+function Siren.playing_for(car: string): boolean
+    local lights = State.now.lights
+    return lights.siren and lights.car == car and source == car and playing ~= nil
 end
 
 -- The text id of its name.
@@ -47,6 +55,7 @@ local function stop_fading()
 end
 
 local function hush()
+    source = nil
     stop_fading()
     if playing ~= nil then
         Siren.audio.stop(playing)
@@ -73,6 +82,7 @@ function Siren.start()
 end
 
 function Siren.tick(dt: number)
+    source = nil
     local lights, f = State.now.lights, file()
     local car = lights.car
     if not lights.siren or f == nil or car == nil or not Native.exists(car) then
@@ -96,6 +106,7 @@ function Siren.tick(dt: number)
     if playing ~= nil and Siren.audio.playing(playing) then
         Siren.audio.move(playing, x, y, z)
         if round == nil or played + dt / 2 < round then
+            source = car
             return
         end
         -- the next round starts while this one fades out by itself
@@ -113,7 +124,7 @@ function Siren.tick(dt: number)
         return
     end
     fading = if playing ~= id then playing else nil
-    playing = id
+    playing, source = id, car
     played = if round ~= nil and played + dt / 2 >= round and played < round + 0.5 then played - round else 0
 end
 

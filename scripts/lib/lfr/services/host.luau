@@ -94,6 +94,35 @@ local off = false
 local swept = false
 local waiting_for: { string } = {} -- asked for, but first it is looked who lies around you
 local said: { string } = {}
+-- A newer status supersedes an unplayed update for this service only.
+-- The voice queue and captions share these short-lived markers.
+type Radio = { current: boolean, expires: number }
+local tags: { Radio } = {}
+local requests: { [string]: Radio } = {}
+local replies: { [string]: Radio } = {}
+
+local function retire_radio(service: string)
+    local question, reply = requests[service], replies[service]
+    if question ~= nil then question.current = false end
+    if reply ~= nil then reply.current = false end
+    requests[service], replies[service] = nil, nil
+end
+
+local function radio_tag(a: Services.Action): Radio
+    local service = a.service
+    local question = a.speaker == "officer" and a.stage == "requested"
+    local marker = { current = true, expires = State.now.clock + (if question then 4.5 else 6) }
+    if question then
+        retire_radio(service)
+        requests[service] = marker
+    else
+        if a.stage ~= "en_route" and a.stage ~= "requested" then retire_radio(service) end
+        local previous = replies[service]
+        if previous ~= nil then previous.current = false end
+        replies[service] = marker
+    end
+    return marker
+end
 -- Only labels and a temporary selection number leave the host.
 type Choice = { service: string, entity: string, model: string }
 export type Shortcut = { service: string, label: string, dispatch: () -> () }
@@ -318,6 +347,7 @@ local function act(a: Services.Action)
         local text = a.text
         if text ~= nil then
             Log.info(string.format("services: %s %s %.2fs %s: %s", a.request_id, a.service, State.now.clock, tostring(a.speaker), text))
+            table.insert(tags, radio_tag(a))
             table.insert(said, if a.speaker == "officer" then t("talk.you", { line = text })
                 elseif a.speaker == "crew" then t("call.crew", { line = text })
                 else t("call.dispatch", { line = text }))
@@ -325,6 +355,8 @@ local function act(a: Services.Action)
     elseif a.kind == "spawn" then
         spawn(a)
     elseif a.kind == "result" or a.kind == "state" then
+        if a.kind == "result" and (a.result == "work_failed" or a.result == "approach_failed" or a.result == "crew_failed"
+            or a.result == "road_timeout") then retire_radio(a.service) end
         if a.result == "queued_capacity" then
             Events.emit("notice", { topic = "services", id = "services.queued", slow = true })
         elseif a.result == "searching_road" then
@@ -379,8 +411,8 @@ function perform(actions: { Services.Action })
     end
     depth -= 1
     if depth == 0 and #said > 0 then
-        Events.emit("speech", { title = t("call.radio"), body = table.concat(said, "\n") })
-        table.clear(said)
+        Events.emit("speech", { title = t("call.radio"), body = table.concat(said, "\n"), radio = tags })
+        said, tags = {}, {}
     end
 end
 
@@ -620,6 +652,9 @@ function Host.busy(): boolean
 end
 
 local function drop_all()
+    for service in table.clone(requests) do retire_radio(service) end
+    for service in table.clone(replies) do retire_radio(service) end
+    said, tags = {}, {}
     Scan.reset_driver()
     forget_choices()
     table.clear(waiting_for)

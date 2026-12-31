@@ -48,7 +48,8 @@ local vise_menu_at = -math.huge
 local draw_error: string? = nil
 
 -- What people say, the first one is on the screen. voice: from voice/voice, when somebody is heard saying it.
-type Line = { speaker: string, text: string, preview: boolean, voice: { over: boolean, spoken: boolean }? }
+type Line = { speaker: string, text: string, preview: boolean, voice: { over: boolean, spoken: boolean }?,
+    radio: { current: boolean, expires: number }? }
 local lines: { Line } = {}
 local line_left = 0.0
 
@@ -255,7 +256,23 @@ local function run_menu(k: Kit.State, dt: number)
     quiet = Kit.blockInputTick(k, Input.any_held())
 end
 
+local function prune_radio()
+    for i = #lines, 1, -1 do
+        local l = lines[i]
+        local tag, voice = l.radio, l.voice
+        if tag ~= nil and (not tag.current or now.clock >= tag.expires) and (voice == nil or not voice.spoken or voice.over) then
+            table.remove(lines, i)
+            refresh = 0
+            if i == 1 then
+                local next_line = lines[1]
+                line_left = if next_line ~= nil then math.max(LINE_MIN_S, #next_line.text * LINE_CHAR_S) else 0
+            end
+        end
+    end
+end
+
 local function run_lines(dt: number)
+    prune_radio()
     local line = lines[1]
     if line == nil then
         return
@@ -289,6 +306,7 @@ function Panel.start()
         if not now.subtitles then
             return
         end
+        prune_radio()
         -- A voice test has the HUD to itself or gives way immediately, even while its audio is loading.
         local first = lines[1]
         if first ~= nil and first.preview then
@@ -297,13 +315,15 @@ function Panel.start()
             return
         end
         for i, part in string.split(e.body, "\n") do
+            local tag = if type(e.radio) == "table" then e.radio[i] else nil
+            if tag ~= nil and (not tag.current or now.clock >= tag.expires) then continue end
             if #lines < MAX_LINES then
                 local who, said = string.match(part, "^([^:]+): (.+)$")
                 local text = said or part
                 -- the driver goes by the name on the licence once you have seen it, which is the title
                 local driver = who == nil or who .. ": " == t("talk.driver", { line = "" })
                 table.insert(lines, { speaker = if driver then e.title else who :: string, text = text, preview = e.preview == true,
-                    voice = if e.voices ~= nil then e.voices[i] else nil })
+                    radio = tag, voice = if e.voices ~= nil then e.voices[i] else nil })
                 if #lines == 1 then
                     line_left = math.max(LINE_MIN_S, #text * LINE_CHAR_S)
                 end

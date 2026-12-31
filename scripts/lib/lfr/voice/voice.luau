@@ -43,7 +43,9 @@ Voice.random = math.random -- and here
 export type Spoken = { over: boolean, spoken: boolean }
 type Span = { from: number, to: number }
 type Piece = { file: string, seconds: number, spans: { Span }? }
+type Radio = { current: boolean, expires: number }
 type Line = {
+    radio: Radio?,
     ambient: Ambient.Reply?, fallback: string?, id: string, role: string, ped: string?, model: string?, call_token: number?,
     pieces: { Piece }, count: number?, at: number, late: number, asked: number, made: number?, token: Spoken,
 }
@@ -137,7 +139,8 @@ local function voice_for(role: string, ped: string?): Cast.Voice?
     return if role == "officer" then Cast.officer[sex_of(ped)][1] else voice_of(ped)
 end
 
-local function say(part: string, reply: string?): Spoken?
+local function say(part: string, reply: string?, radio: Radio?): Spoken?
+    if radio ~= nil and (not radio.current or State.now.clock >= radio.expires) then return nil end
     local role, text, ped = speaker(part)
     if text == "" then
         return nil
@@ -169,7 +172,7 @@ local function say(part: string, reply: string?): Spoken?
     local id = (if role == "person" then "face-" else "") .. session .. "-" .. count
     local token: Spoken = { over = false, spoken = false }
     local request = string.format("say %s %s %d %s", id, voice.id, voice.pace, text)
-    table.insert(waiting, { id = id, role = role, ped = ped, model = model, call_token = call_token,
+    table.insert(waiting, { id = id, role = role, ped = ped, model = model, call_token = call_token, radio = radio,
         pieces = {}, count = nil, at = 1, late = 0,
         asked = clock, made = nil, token = token, ambient = ambient, fallback = if ambient then request else nil })
     if ambient == nil then vise.events.emit(ASK, request) end
@@ -349,6 +352,20 @@ local function look_after_helper(dt: number)
     vise.events.emit(ASK, "start")
 end
 
+-- Once a line is playing let the speaker finish. Never let an old service
+-- status keep a fresh update or a face-to-face answer out of the queue.
+local function prune_radio()
+    for i = #waiting, 1, -1 do
+        local line = waiting[i]
+        local tag = line.radio
+        if tag ~= nil and not line.token.spoken and (not tag.current or State.now.clock >= tag.expires) then
+            line.token.over = true
+            table.remove(waiting, i)
+            Log.info("voice: skipped radio " .. (if tag.current then "expired" else "superseded"))
+        end
+    end
+end
+
 function Voice.start()
     local saved = Store.get(VOLUME)
     volume = if valid_volume(saved) then saved else 100
@@ -363,15 +380,18 @@ function Voice.start()
         if sample ~= nil and not sample.over then
             hush() -- an incoming line takes priority over the sample
         end
+        prune_radio()
         e.voices = {}
         local parts = string.split(e.body, "\n")
         for i, part in parts do
-            e.voices[i] = say(part, if i == #parts and type(e.reply) == "string" then e.reply else nil)
+            e.voices[i] = say(part, if i == #parts and type(e.reply) == "string" then e.reply else nil,
+                if type(e.radio) == "table" then e.radio[i] else nil)
         end
     end)
 end
 
 local function speak(dt: number)
+    prune_radio()
     left -= dt
     local line = waiting[1]
     if line == nil then
@@ -392,7 +412,7 @@ local function speak(dt: number)
         end
         Voice.audio.stop(playing)
         playing = nil
-        left = GAP_S
+        left = if #waiting >= 3 then 0.12 else GAP_S
         line.at += 1
     end
     if x == nil and not line.token.spoken then
@@ -421,7 +441,13 @@ local function speak(dt: number)
     local piece = line.pieces[line.at]
     if piece == nil then
         line.late += dt
-        if line.late > LATE_S then
+        local next_line = waiting[2]
+        if line.radio ~= nil and not line.token.spoken and line.late >= 2.5 and next_line ~= nil
+            and (next_line.pieces[1] ~= nil or next_line.ambient ~= nil) then
+            Log.info("voice: skipped radio synthesis delay")
+            line.radio.current = false
+            drop_line()
+        elseif line.late > LATE_S then
             Log.info("voice: a line took too long to make")
             drop_line()
         end

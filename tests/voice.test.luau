@@ -274,6 +274,54 @@ T.test("voice: without the plugin or the voices everything is only read", functi
     T.equal(say("Driver: Hi."), nil)
 end)
 
+local function radio(body, marker)
+    local e = { title = "Radio", body = body, radio = { marker } }
+    Events.emit("speech", e)
+    return e.voices[1]
+end
+
+T.test("voice: obsolete service updates make room without discarding an unrelated witness", function()
+    fresh()
+    local tag = { current = true, expires = State.now.clock + 5 }
+    local old = radio("Dispatch: A unit is on the way.", tag)
+    local witness = say("Driver: I saw it.")[1]
+    tag.current = false
+    local newest = radio("Dispatch: The unit has arrived.", {current = true, expires = State.now.clock + 6})
+    made(1); made(2); made(3)
+    run(0.2)
+    T.truthy(old.over and not old.spoken and witness.spoken)
+    T.equal(heard[1].file, file(2))
+    on[1] = nil
+    run(0.5)
+    T.truthy(newest.spoken)
+    T.equal(heard[2].file, file(3))
+end)
+
+T.test("voice: stale radio drops on the clock, a playing sentence can finish", function()
+    fresh()
+    local tag = { current = true, expires = State.now.clock + 1 }
+    local live = radio("Dispatch: Responding.", tag)
+    local old = radio("Dispatch: Stand by.", tag)
+    made(1); made(2); run(0.2)
+    State.now.clock += 1.5
+    run(0.1)
+    T.truthy(live.spoken and not live.over and old.over and not old.spoken)
+    on[1] = nil
+    run(0.5)
+    T.truthy(live.over and #heard == 1)
+end)
+
+T.test("voice: a missing radio recording cannot hold up a ready reply for eight seconds", function()
+    fresh()
+    local late = radio("Dispatch: Stand by.", {current = true, expires = State.now.clock + 6})
+    local person = say("Driver: Hello.")[1]
+    made(2)
+    run(3.1)
+    T.truthy(person.spoken and late.over and not late.spoken)
+    made(1); run(0.1)
+    T.equal(#heard, 1)
+end)
+
 T.test("voice: a line that cannot be made, or takes too long, lets the next one through", function()
     fresh()
     local voices = say("You: One.\nDriver: Two.\nYou: Three.")

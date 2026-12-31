@@ -219,6 +219,29 @@ def service(rows, body):
         scan = re.fullmatch(r"scan: ([a-z_]+) at (-?[0-9]{1,3})m", detail)
         if scan and scan[1] in TOW_SCAN:
             count["scan_" + scan[1]] += 1
+    elif name == "tow" and detail.startswith("alignment failed: "):
+        cause = detail.removeprefix("alignment failed: ").split(",", 1)[0]
+        if cause in ("range", "height", "angle", "ramp"):
+            count["alignment_" + cause] += 1
+    elif name == "tow" and detail.startswith("winch failed: "):
+        cause = detail.removeprefix("winch failed: ").split(" after ", 1)[0]
+        if cause in ("unknown", "foreign", "offset", "path blocked", "attachment refused"):
+            count["winch_" + cause.replace(" ", "_")] += 1
+    elif name == "tow" and detail.startswith("deck confirmed after "):
+        count["deck_confirmed"] += 1
+    elif name in ("ems", "coroner") and detail.startswith("transfer "):
+        failure = re.match(r"transfer (pair|lift|carry|load|boarding) failed after " + NUMBER + r"s: ", detail)
+        if failure:
+            count["transfer_failed_" + failure[1]] += 1
+        elif detail.startswith("transfer pair,"):
+            count["two_responders"] += 1
+    elif name in ("ems", "coroner") and detail.startswith("contact "):
+        contact = re.fullmatch("contact " + NUMBER + "m after " + NUMBER + "s", detail)
+        if contact:
+            count["contact_confirmed"] += 1
+            peak(count, "max_contact_cm", round(float(contact[1])*100))
+    elif name == "coroner" and detail.startswith("at rear, van attachment and position confirmed "):
+        count["van_confirmed"] += 1
     elif name == "helicopter" and detail.startswith("retry off camera at "):
         count["flight_retries"] += 1
     elif name == "helicopter" and detail in ("launch order refused", "follow order refused"):
@@ -418,8 +441,16 @@ def count_line(stats, prefix, body):
             count["heard"] += 1
             peak(count, "max_wait_s", float(voice[1]))
             peak(count, "max_generation_s", float(voice[2]))
+            after_ready = max(0, round(float(voice[1]) - float(voice[2]), 1))
+            peak(count, "max_ready_wait_s", after_ready)
+            if after_ready >= 2:
+                count["ready_wait_at_least_2s"] += 1
+            if float(voice[2]) >= 2:
+                count["generation_at_least_2s"] += 1
             if float(voice[1]) >= 2:
                 count["wait_at_least_2s"] += 1
+        elif body in ("skipped radio superseded", "skipped radio expired", "skipped radio synthesis delay"):
+            stats["voice"][body.replace(" ", "_")] += 1
     elif prefix == "chase":
         end = re.fullmatch(r"end ([a-z_]+) after " + NUMBER + "s at " + NUMBER + " m/s wheel (true|false)", body)
         if end:
@@ -462,7 +493,15 @@ def count_line(stats, prefix, body):
         elif body.startswith("could not verify removal"):
             stats["incidents"]["unconfirmed_disarm"] += 1
     elif prefix == "backup":
-        if "was loaded and asked for, but not found" in body:
+        pursuit = re.fullmatch(r"pursuit slot [1-6] (catch-up|chase requested|rejoined|blocked|route refused|chase refused|no road|no heading)"
+                               r" after " + NUMBER + "s gap " + NUMBER + "m unit " + NUMBER + "m/s target " + NUMBER + "m/s", body)
+        if pursuit:
+            count = stats["backup"]
+            count["pursuit_" + pursuit[1].replace(" ", "_").replace("-", "_")] += 1
+            peak(count, "max_pursuit_gap_m", float(pursuit[3]))
+            if pursuit[1] == "rejoined":
+                peak(count, "latest_rejoin_s", float(pursuit[2]))
+        elif "was loaded and asked for, but not found" in body:
             stats["backup"]["missing_entities"] += 1
         elif body.startswith("move not confirmed at "):
             stats["backup"]["move_unconfirmed"] += 1

@@ -95,6 +95,31 @@ services: tow: approach_failed
         self.assertEqual(services["transport"], {"stopped_too_far": 1, "drive_orders_refused": 1})
         self.assertEqual(services["ems"], {"crew_unreadable": 1})
 
+    def test_carry_winch_pursuit_and_speech_timing(self):
+        self.log.write_text("""services: ems transfer pair, 12.2m to rear, 2 legs, animation true
+services: ems contact 0.24m after 1.05s
+services: coroner transfer load failed after 3.1s: SECRET
+services: tow alignment failed: range, 1.0m across 27.0m behind
+services: tow winch failed: path blocked
+services: tow deck confirmed after 7.10s
+services: tow winch failed: SECRET
+backup: pursuit slot 6 catch-up after 4.0s gap 120m unit 23.5m/s target 27.0m/s
+backup: pursuit slot 6 rejoined after 10.5s gap 42m unit 31.2m/s target 26.0m/s
+backup: pursuit slot 1 SECRET after 2.0s gap 923m unit 4.2m/s target 18.0m/s
+voice: dispatcher heard after 6.3 s, made in 1.1 s
+voice: skipped radio superseded
+""", encoding="utf-8")
+        stats = doctor.summary(self.src)["metrics"]
+        self.assertNotIn("SECRET", json.dumps(stats))
+        self.assertEqual(stats["services"]["ems"], {"two_responders": 1, "contact_confirmed": 1, "max_contact_cm": 24})
+        self.assertEqual(stats["services"]["coroner"], {"transfer_failed_load": 1})
+        self.assertEqual(stats["services"]["tow"], {"alignment_range": 1, "winch_path_blocked": 1, "deck_confirmed": 1})
+        self.assertEqual(stats["backup"], {"pursuit_catch_up": 1, "pursuit_rejoined": 1,
+                                           "max_pursuit_gap_m": 120, "latest_rejoin_s": 10.5})
+        self.assertEqual(stats["voice"]["ready_wait_at_least_2s"], 1)
+        self.assertEqual(stats["voice"]["skipped_radio_superseded"], 1)
+        self.assertEqual(stats["voice"]["max_ready_wait_s"], 5.2)
+
     def test_pullovers_and_road_equipment(self):
         self.log.write_text("""stop: taken at 12.0 m/s, at a red light
 stop: no place here (other side or level / bay occupied), it drives on first: true

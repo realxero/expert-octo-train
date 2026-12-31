@@ -403,7 +403,13 @@ GameUI.map = { sprite = function(_, opts) loaded_icons[opts.image] = true; retur
 GameUI.blip = function() table.insert(blips, true) return #blips end
 GameUI.remove_blip = function(id) blips[id] = false return true end
 Events.on("notice", function(e) table.insert(told, e.id) end)
-Events.on("speech", function(e) table.insert(spoken, e.body) end)
+Events.on("speech", function(e)
+    table.insert(spoken, e.body)
+    if e.radio ~= nil then
+        world.radio = world.radio or {}
+        for _, tag in e.radio do table.insert(world.radio, tag) end
+    end
+end)
 
 local function step_to(o, gx, gy, mps)
     local d = math.sqrt((gx - o.x) ^ 2 + (gy - o.y) ^ 2)
@@ -1274,6 +1280,23 @@ T.test("services: the tow truck still comes when you walk away from the car", fu
     world.x = -30
     run_until(function() return car.on ~= nil end, 90)
     run_until(over, 60)
+    clean()
+end)
+
+T.test("radio: arrival retires an unheard en-route line and cancellation ends crew updates", function()
+    fresh()
+    add(1, 3, 6)
+    ask("tow")
+    run_until(function() return world.radio ~= nil and #world.radio >= 2 end, 30)
+    local first = world.radio[#world.radio]
+    T.equal(first.current, true)
+    run_until(stage("tow", "services.stage.there"), 45)
+    T.equal(first.current, false)
+    local arrived = world.radio[#world.radio]
+    T.equal(arrived.current, true)
+    Events.emit("services.dismiss")
+    T.equal(arrived.current, false)
+    run_until(over, 45)
     clean()
 end)
 

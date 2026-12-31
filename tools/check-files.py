@@ -42,7 +42,7 @@ for key in ("store_robbery", "bank_robbery", "atm_robbery", "fireworks"):
 for key in ("knife_threat", "atm_robbery", "shots_fired"):
     dynamic.add("incident.conflict." + key)
 for key in ("order_drop_weapon", "order_hands_up", "talk", "calm", "offer_deal", "wait_for_backup",
-            "order_assault", "arrest", "release"):
+            "order_assault", "arrest", "release", "refer", "serve"):
     dynamic.add("incident.order." + key)
 errors += [f'{english}: missing dynamic text "{i}"' for i in sorted(dynamic - set(lines))]
 errors += [f'{english}: nothing uses "{i}"' for i in lines

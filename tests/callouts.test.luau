@@ -293,7 +293,7 @@ local function bind(d,id,c)
     return people
 end
 
-T.test("callouts: all 30 actual scenarios and 62 explicit outcomes",function()
+T.test("callouts: all 30 actual scenarios and 65 explicit outcomes",function()
     local rngCalls=0
     local d,f=rig(nil,function() rngCalls=rngCalls+1; return 0 end)
     local n=0
@@ -321,7 +321,7 @@ T.test("callouts: all 30 actual scenarios and 62 explicit outcomes",function()
             n=n+1; T.wait(0)
         end
     end
-    T.equal(n,62); T.equal(rngCalls,0,"explicit outcomes must never use chance")
+    T.equal(n,65); T.equal(rngCalls,0,"explicit outcomes must never use chance")
 end)
 
 T.test("callouts: invalid transitions, stale token, bindings and detached copies",function()

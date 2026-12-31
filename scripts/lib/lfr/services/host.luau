@@ -85,6 +85,7 @@ local scene_id, scenes = "scene-0", 0
 local anchor = { x = 0, y = 0 }
 local look, mark = 0.0, 0.0
 local off = false
+local swept = false
 local waiting_for: { string } = {} -- asked for, but first it is looked who lies around you
 local said: { string } = {}
 -- Only labels and a temporary selection number leave the host.
@@ -529,6 +530,7 @@ function Host.dismiss()
     forget_choices()
     local searching = #waiting_for > 0
     table.clear(waiting_for)
+    swept = false
     Lying.stop()
     local list = engine.list()
     if #list == 0 then
@@ -604,6 +606,7 @@ local function drop_all()
     Scan.reset_driver()
     forget_choices()
     table.clear(waiting_for)
+    swept = false
     table.clear(asked_at)
     table.clear(in_view)
     Lying.stop()
@@ -716,12 +719,19 @@ function Host.tick(dt: number)
         drop_all()
         return
     end
-    if me ~= nil and #waiting_for > 0 and Lying.tick(me) then
-        local list = table.clone(waiting_for)
-        table.clear(waiting_for)
-        for _, service in list do
-            if service == "list" then list_people(me) else send(service, nil) end
+    -- Reuse the ground sweep, never the eligibility snapshot. Drain one
+    -- request per callback so a joint EMS, coroner and list request does
+    -- not trigger four complete searches in the frame the sweep finishes.
+    local dispatched = false
+    if me ~= nil and #waiting_for > 0 and (swept or Lying.tick(me)) then
+        local service = table.remove(waiting_for, 1)
+        swept = #waiting_for > 0
+        if service == "list" then
+            list_people(me)
+        elseif service ~= nil then
+            send(service, nil)
         end
+        dispatched = true
     end
     if #engine.list() == 0 and next(sent) == nil then
         return
@@ -731,7 +741,7 @@ function Host.tick(dt: number)
         return
     end
     look -= dt
-    if look <= 0 then
+    if look <= 0 and not dispatched then
         look = LOOK_S
         local now = snapshot()
         if now ~= nil then

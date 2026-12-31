@@ -1098,3 +1098,32 @@ T.test("backup: when the traffic stop's part fails, everything goes back and nob
     T.equal(Backup.request(), false)
     clean()
 end)
+
+T.test("arrival reservations: an ambulance and six patrol cars share a curb with separate spaces", function()
+    fresh()
+    local cars = {}
+    local spots = {}
+    for i = 1, 7 do
+        local h = T.handle(860 + i)
+        cars[i] = h
+        local preferred = Roads.scene(0, 0, 4, nil, if i == 2 then 1 else math.max(0, i - 2))
+        local got = Roads.reserve(h, preferred, false)
+        T.truthy(got ~= nil)
+        for _, s in spots do T.truthy((got.x - s.x)^2 + (got.y - s.y)^2 >= 8^2) end
+        table.insert(spots, got)
+    end
+    local car, first = cars[1], spots[1]
+    T.equal(Roads.reserve(car, first, false), first)
+    Roads.release(car)
+    T.equal(Roads.reserve(car, first, false), first)
+    for _, h in cars do Roads.release(h) end
+    T.equal(Roads.reserve(cars[2], first, false), first)
+    world.no_road = true
+    T.equal(Roads.reserve(car, first, false), nil)
+    world.no_road = false
+    local tow = Roads.reserve(car, first, true)
+    T.truthy(tow ~= nil and tow.y > first.y)
+    Roads.release(car)
+    Roads.release(cars[2])
+    clean()
+end)

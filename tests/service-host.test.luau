@@ -13,6 +13,7 @@ local GameUI = require("game_ui")
 local Motion = require("lfr/services/motion")
 local Settings = require("lfr/core/settings")
 local Host = require("lfr/services/host")
+local Backup = require("lfr/backup/backup")
 
 local ME, MINE = T.handle(1), T.handle(2)
 local STRIP = "0x4CBAC5C3F119EDA8"
@@ -268,7 +269,17 @@ Native.call = function(name, _, ...)
     elseif name == "FIRE::IS_ENTITY_ON_FIRE" then return true, o ~= nil and o.burns == true
     elseif name == "TASK::TASK_HELI_CHASE" then o.flies, o.offset = a[2], { a[3], a[4], a[5] }
     elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY" then return true, not world.blocked
-    elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then things[a[2]].goal = { x = a[3], y = a[4], v = a[6] }
+    elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then
+        things[a[2]].goal = { x = a[3], y = a[4], v = a[6] }
+        if world.joint then
+            for other in world.joint do
+                if other ~= a[2] and things[other] and things[other].ours and not things[other].driving then
+                    local q = things[other].goal or things[other]
+                    T.truthy((q.x-a[3])^2 + (q.y-a[4])^2 >= 8^2, "two response vehicles sharing an active stop")
+                end
+            end
+            world.joint[a[2]] = true
+        end
     elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then o.brakes = (o.brakes or 0) + 1
     elseif name == "VEHICLE::BRING_VEHICLE_TO_HALT" then -- it rolls on for that long
         o.halts = (o.halts or 0) + 1
@@ -347,9 +358,10 @@ local function run(s)
         now.clock += STEP
         move()
         Driving.tick(STEP)
+        if world.joint then Backup.tick(STEP) end
         Host.tick(STEP)
         ticks += 1
-        if ticks % 20 == 0 then T.wait(1) end
+        if ticks % (if world.joint then 2 else 20) == 0 then T.wait(1) end
     end
 end
 local function run_until(what, most)
@@ -1455,5 +1467,37 @@ T.test("services: a newly occupied car comes off the winch and stays with the dr
     T.equal(vehicle.on, nil)
     T.equal(person.car, handle)
     T.truthy(was("services.incomplete"))
+    clean()
+end)
+
+T.test("ground response: six patrol cars share a street with a working ambulance without sharing its bay", function()
+    fresh()
+    Backup.start()
+    now.call.stage, now.call.with, now.kit.car = "on_scene", nil, nil
+    world.joint = {}
+    local _, patient = add(2, 0, 0, { down = true, dying = true, health = 5 })
+    T.truthy(Backup.full())
+    ask("ems")
+    local elapsed, arrival = 0, nil
+    while elapsed < 110 and (#now.backup.officers < 6 or patient.health < 100 or Host.busy()) do
+        run(0.2)
+        elapsed += 0.2
+        if arrival == nil and Host.stage("ems") == "services.stage.there" then arrival = elapsed end
+    end
+    T.equal(now.backup.units, 6)
+    T.equal(#now.backup.officers, 6)
+    T.truthy(arrival ~= nil and arrival <= 45, "the ambulance should not wait behind six units")
+    T.equal(patient.health, 100)
+    T.truthy(world.clips[vise.joaat("revive")] ~= nil)
+    T.truthy(over())
+    local n = 0
+    for _ in world.joint do n += 1 end
+    T.equal(n, 7)
+    for i = 1, 6 do T.truthy(loaded_icons["lfr/icons/unit_" .. i .. ".png"]) end
+    T.truthy(loaded_icons["lfr/icons/ems.png"])
+    now.call.stage = nil
+    Backup.stop("reload")
+    Host.stop("reload")
+    Driving.stop()
     clean()
 end)

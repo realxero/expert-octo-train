@@ -223,4 +223,65 @@ function Roads.scene(x: number, y: number, z: number, car: string?, n: number): 
     return { x = rx, y = ry, z = road.z, heading = road.heading }
 end
 
+-- Vehicles can be ordered on different ticks, long before either is
+-- physically at the curb. Keep their planned stops apart as well as the
+-- cars already parked there. No reservations for a moving pursuit.
+local bays: { [string]: Spot } = {}
+local GAP_M = 8
+local function clear(car: string, p: Spot): boolean
+    for owner, at in bays do
+        if owner ~= car and math.abs(at.z - p.z) < LEVEL_M and (at.x - p.x)^2 + (at.y - p.y)^2 < GAP_M^2 then
+            return false
+        end
+    end
+    return not Ground.taken(p.x, p.y, p.z + 1, 3.5, car)
+end
+
+function Roads.release(car: string)
+    bays[car] = nil
+end
+
+function Roads.parked(car: string)
+    local planned = bays[car]
+    if planned == nil then return end
+    local x, y, z = Native.position(car)
+    if x ~= nil and y ~= nil and z ~= nil then
+        bays[car] = { x = x, y = y, z = z, heading = planned.heading }
+    end
+end
+
+-- An alternative must still be on the same street, facing the same
+-- direction and next to a measured curb. Do not move a tow behind its load.
+local function adjacent(p: Spot, distance: number, highway: boolean): Spot?
+    local x, y = p.x - math.sin(p.heading) * distance, p.y + math.cos(p.heading) * distance
+    local lane = Roads.closest(x, y, p.z)
+    if lane == nil or math.abs(lane.z - p.z) > 2.5 or math.cos(lane.heading - p.heading) < 0.92
+        or (lane.x - x)^2 + (lane.y - y)^2 > 9^2 or freeway(lane) ~= highway
+        or Roadside.crossing(lane.x, lane.y, lane.z) then return nil end
+    buffer.fill(node, 0, 0)
+    local ok, side = Native.call("PATH::GET_POSITION_BY_SIDE_OF_ROAD", "v3,i32,buf->b", lane.x, lane.y, lane.z, 0, node)
+    if not ok or side ~= true then return nil end
+    local sx, sy, sz = buffer.readf32(node, 0), buffer.readf32(node, 4), buffer.readf32(node, 8)
+    if not (math.abs(sz - p.z) < 2.5 and (sx - x)^2 + (sy - y)^2 <= 5^2) then return nil end
+    return { x = sx, y = sy, z = sz, heading = lane.heading }
+end
+
+function Roads.reserve(car: string, preferred: Spot, ahead: boolean): Spot?
+    bays[car] = nil
+    if clear(car, preferred) then
+        bays[car] = preferred
+        return preferred
+    end
+    local highway = freeway(preferred)
+    for _, n in { 1, -1, 2, -2, 3, -3 } do
+        if ahead and (n < 0 or n > 2) then continue end
+        local bay = adjacent(preferred, n * BEHIND_M, highway)
+        if bay ~= nil and clear(car, bay) then
+            bays[car] = bay
+            return bay
+        end
+    end
+    return nil
+end
+
 return Roads

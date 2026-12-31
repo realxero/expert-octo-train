@@ -468,17 +468,17 @@ end
 -- VISE 1.2.2 natives-verified-1.0.2.1 (MIT). The convenience vehicle
 -- query also returns nil on a refused read. That cannot prove an exit.
 local function seat_read(w: Work, ped: string): string
-    local s: Seat? = w.seat
-    if s == nil then
+    if w.seat == nil then
         local read, car = Native.call("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
         if not read or type(car) ~= "string" or #car ~= 16 then return "unknown" end
         if car == NOBODY then return "outside" end
         if (w.step ~= "out" and w.step ~= "walk") or not Native.exists(car) then return "changed" end
         local id, p = Native.model(car), place_of(car)
         if id == nil or p == nil then return "changed" end
-        s = { car = car, model = id, index = -2, parked = p, route = {}, leg = 1 }
-        w.seat = s
+        w.seat = { car = car, model = id, index = -2, parked = p, route = {}, leg = 1 }
     end
+    local s = w.seat
+    if s == nil then return "unknown" end
     if not Native.exists(s.car) or Native.model(s.car) ~= s.model or not nearby(s.car, s.parked, 0.65) then
         return "changed"
     end
@@ -502,8 +502,11 @@ local function observe(w: Work, ped: string, dt: number): string
         if w.unread < READ_S then return state end
     else
         w.unread = 0
-        if state == "seated" and w.step ~= "lift" then return state end
-        if state == "outside" and (w.seat == nil or w.step == "exit" or w.step == "lift") then return state end
+        if state == "seated" then
+            if w.step ~= "lift" then return state end
+        elseif state == "outside" then
+            if w.seat == nil or w.step == "exit" or w.step == "lift" then return state end
+        end
     end
     Log.info(string.format("services: %s seat %s during %s at %.1fs", w.ride.service, state, w.step, w.time))
     return "changed"
@@ -785,7 +788,8 @@ local function coroner(w: Work, dt: number): string?
     if not Native.exists(worker) or Native.is_dead(worker) then return "crew_lost" end
     local state = observe(w, body, dt)
     if state == "changed" then return "target_gone" end
-    if w.step == "exit" and state ~= "outside" and w.time >= EXIT_S then
+    local seated, outside = state == "seated", state == "outside"
+    if w.step == "exit" and not outside and w.time >= EXIT_S then
         Log.info(string.format("services: coroner: exit still %s after %.1fs", state, w.time))
         return "crew_lost"
     end
@@ -811,12 +815,12 @@ local function coroner(w: Work, dt: number): string?
         end
     elseif w.step == "examine" or w.step == "exit" or w.step == "lift" then
         if Native.vehicle(worker) ~= nil or not by_door(w, worker) then return "crew_lost" end
-        if w.step == "exit" and state ~= "outside" then return nil end
+        if w.step == "exit" and not outside then return nil end
         local spot = place_of(body)
-        if spot == nil or not nearby(worker, spot, if state == "seated" then 3 else 1.9) then return "target_gone" end
+        if spot == nil or not nearby(worker, spot, if seated then 3 else 1.9) then return "target_gone" end
         if w.step ~= "exit" and not nearby(body, w.spot, 1.25) then return "target_gone" end
         if w.step == "examine" and busy(w, worker, EXAMINE_S, 21) then return nil end
-        if w.step == "examine" and state == "seated" then
+        if w.step == "examine" and seated then
             -- Only this confirmed dead occupant, once. Even an accepted
             -- warp needs a later empty seat and an independent exit read.
             if not Native.call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", body) then
@@ -826,7 +830,7 @@ local function coroner(w: Work, dt: number): string?
             go(w, "exit")
             return nil
         end
-        if state ~= "outside" then return "target_gone" end
+        if not outside then return "target_gone" end
         if w.step == "exit" then
             Log.info(string.format("services: coroner: passenger and seat clear after %.1fs", w.time))
         end

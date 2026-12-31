@@ -159,8 +159,18 @@ local function choose_goal(u: Unit, t: Driving.Taken, me: string, mine: number)
     if x == nil or y == nil or z == nil then
         return
     end
-    local goal = Roads.scene(x, y, z, if mine < DRIVING_MPS then State.now.kit.car else nil, u.place)
-        or { x = x, y = y, z = z, heading = 0 }
+    local goal: Roads.Spot? = Roads.scene(x, y, z, if mine < DRIVING_MPS then State.now.kit.car else nil, u.place)
+    if mine < DRIVING_MPS then
+        if goal ~= nil then goal = Roads.reserve(t.car, goal, false) end
+        if goal == nil then
+            -- Wait for a free curb rather than converging on the player.
+            u.goal, u.since_order = nil, 0
+            return
+        end
+    else
+        Roads.release(t.car)
+        if goal == nil then goal = { x = x, y = y, z = z, heading = 0 } end
+    end
     u.goal, u.anchor = goal, { x = x, y = y }
     u.slow, u.best, u.stuck = false, math.huge, 0
     order(u, t, goal)
@@ -178,6 +188,7 @@ local function chase(u: Unit, t: Driving.Taken, dt: number): boolean
     u.since_order += dt
     if u.after ~= who or (u.since_order >= CHASE_AGAIN_S and Driving.speed(t.car) < CHASE_SLOW_MPS) then
         u.since_order = 0
+        Roads.release(t.car)
         Driving.handbrake(t.car, false)
         Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
         Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
@@ -216,7 +227,7 @@ local function drive(u: Unit, t: Driving.Taken, me: string, dt: number): string?
         return nil
     end
     u.since_order += dt
-    if u.goal == nil or (u.since_order >= ORDER_S and (mx - u.anchor.x) ^ 2 + (my - u.anchor.y) ^ 2 > MOVED_M ^ 2) then
+    if (u.goal == nil and u.since_order >= 0.75) or (u.since_order >= ORDER_S and (mx - u.anchor.x) ^ 2 + (my - u.anchor.y) ^ 2 > MOVED_M ^ 2) then
         choose_goal(u, t, me, mine)
     end
     local goal = u.goal
@@ -232,7 +243,7 @@ local function drive(u: Unit, t: Driving.Taken, me: string, dt: number): string?
     if mine < DRIVING_MPS then
         local level = math.abs(z - mz) <= WALK_UP_M
         local braking = math.clamp(v * BRAKE_S, BRAKE_MIN_M, BRAKE_MAX_M)
-        if level and (left <= braking or to_me <= NEAR_ME_M or (u.stuck >= STUCK_S and v < STILL_MPS and to_me <= WALK_M)) then
+        if level and (left <= braking or (u.place == 0 and to_me <= NEAR_ME_M) or (u.stuck >= STUCK_S and v < STILL_MPS and to_me <= WALK_M)) then
             halt(u, t)
             go(u, "stopping")
             return nil
@@ -265,6 +276,7 @@ local function stop_car(u: Unit, t: Driving.Taken, dt: number)
         Driving.handbrake(t.car, true)
         Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", t.car, true)
         u.loud = false
+        Roads.parked(t.car)
         signal(t.car, true, false)
         go(u, "getting_out")
         return
@@ -488,6 +500,7 @@ local function lost(u: Unit, t: Driving.Taken): boolean
 end
 
 local function gone(u: Unit)
+    if u.taken ~= nil then Roads.release(u.taken.car) end
     u.begin = nil
     u.taken, u.maker = nil, nil
     go(u, "gone")

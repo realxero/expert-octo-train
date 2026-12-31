@@ -55,6 +55,7 @@ export type Ride = {
     departure: Departure?,
     missing: number,
     goal: Goal?,
+    target: Goal?, -- the unadjusted curb, before separating vehicles
     slow: boolean,
     best: number,
     stuck: number,
@@ -90,6 +91,13 @@ function Ride.patrol(choice: Types.Choice, crew: { string }, aim: () -> Goal?): 
 end
 
 local function go(r: Ride, step: string)
+    if r.taken ~= nil then
+        if step == "gone" or step == "leaving" then
+            Roads.release(r.taken.car)
+        elseif step == "there" then
+            Roads.parked(r.taken.car)
+        end
+    end
     Log.info(string.format("services: %s %s after %.0f s", r.service, step, r.time))
     r.step, r.time, r.task, r.missing = step, 0, 0, 0
 end
@@ -170,12 +178,21 @@ local function drive(r: Ride, t: Driving.Taken, me: string, dt: number, v: numbe
     if known ~= nil and r.task <= 0 then
         r.task = 3
         local latest = r.aim()
-        if latest ~= nil and (latest.x - known.x)^2 + (latest.y - known.y)^2 > 14^2 then
-            known, r.slow = nil, false
+        local base = r.target or known
+        if latest ~= nil and (latest.x - base.x)^2 + (latest.y - base.y)^2 > 14^2 then
+            Roads.release(t.car)
+            known, r.goal, r.slow = nil, nil, false
             Log.info("services: " .. r.service .. " retargeting a moving scene")
         end
     end
-    local goal = known or r.aim()
+    local goal = known
+    if goal == nil then
+        local target = r.aim()
+        if target ~= nil then
+            r.target = target
+            goal = Roads.reserve(t.car, target, r.service == "tow")
+        end
+    end
     if goal == nil then
         if r.time > STUCK_S then
             Log.info(string.format("services: %s: it is not known where to go", r.service))

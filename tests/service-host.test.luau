@@ -223,7 +223,7 @@ Native.call = function(name, _, ...)
         end
         o.goal = nil; o.speed = 0
     elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then things[a[2]].goal = { x = 0, y = 5000, v = 12 }
-    elseif name == "TASK::TASK_LEAVE_ANY_VEHICLE" then local c = things[o.car]; o.x, o.y, o.z, o.car = c.x + 2, c.y, c.z, nil
+    elseif name == "TASK::TASK_LEAVE_ANY_VEHICLE" then local c = things[o.car]; o.x, o.y, o.z, o.car = c.x + (if world.split and o.seat == 0 then -2 else 2), c.y, c.z, nil
     elseif name == "TASK::TASK_GO_TO_ENTITY" then o.to, o.stops, o.point = a[2], a[4], nil
     elseif name == "TASK::TASK_GO_STRAIGHT_TO_COORD" then
         local coords = buffer.create(8)
@@ -778,6 +778,17 @@ T.test("services: the roadblock leaves a gap, and none is put on a bridge or wit
     run(1)
     ask("roadblock")
     T.truthy(was("services.no.place"))
+end)
+
+T.test("service motion: two separated firefighters each return their own nozzle", function()
+    fresh()
+    world.fire, world.split = true, true
+    local nozzle = "0x" .. string.upper(string.sub(vise.mm3_64("prop_am_ped_gardenhose_wand_anim_01a"), 3))
+    ask("fire")
+    run_until(function() return count(nozzle) == 2 end, 90)
+    run_until(over, 90)
+    T.equal(count(nozzle), 0)
+    clean()
 end)
 
 T.test("service motion: missing, slow, refused and silently dropped requests release the dictionary", function()

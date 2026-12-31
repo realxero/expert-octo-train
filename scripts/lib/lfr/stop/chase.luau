@@ -188,7 +188,7 @@ local function damage(car: string): number
         return 1
     end
     local ok_h, health = Native.call("VEHICLE::GET_VEHICLE_ENGINE_HEALTH", "h->f32", car)
-    return if ok_h and type(health) == "number" and health >= 0 and health <= 1 then 1 - health else 0
+    return if ok_h and type(health) == "number" and health >= 0 and health <= 1 then math.min(0.99, 1 - health) else 0
 end
 
 local function between(a: string, b: string): number?

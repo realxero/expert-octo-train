@@ -133,7 +133,11 @@ function InHand.tick(t: Thing, dt: number)
             t.spot = { x = x, y = y, z = z + 1.2 } -- over the head, for a tick
             local there = closest(t)
             if there ~= nil then
+                -- Two actors may start at the same spot. A second object
+                -- here could never be distinguished from the first one.
                 t.seen[there] = true
+                forget(t)
+                return
             end
             local made, taken = Native.call("VISE::_CREATE_OBJECT", "u64,v3,b->i32", t.model, x, y, z + 1.2, false)
             t.asked = made and taken == 1

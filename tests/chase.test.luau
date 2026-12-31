@@ -152,7 +152,7 @@ local function plan(kind, moment, o)
     for _ = 1, 5 do table.insert(d, if o.signs then 0 else 0.99) end
     for _ = 1, 5 do table.insert(d, if o.calm then 0 else 0.99) end
     table.insert(d, 0) -- after 4 s
-    table.insert(d, 0) -- short: 12 to 28 s in the car, 5 to 12 s on foot
+    table.insert(d, 0) -- shortest configured vehicle and foot bands
     table.insert(d, 0); table.insert(d, 0); table.insert(d, 0.99)
     table.insert(d, if o.bail then 0 else 0.99); table.insert(d, 0.99)
     local i = 0
@@ -254,6 +254,9 @@ T.test("lights: they drive off, slow down in the end, and it ends in the arrest 
     run(5); T.truthy(things[CAR].v > 15); T.equal(things[CAR].brake, false)
     T.truthy(#spoken >= 2) -- the shout and the radio
     run(45)
+    T.equal(State.now.stop.chase, "vehicle")
+    T.truthy(things[CAR].v > 15)
+    run(150)
     T.equal(over, "surrendered"); T.truthy(has("chase.caught")); T.equal(State.now.stop.chase, nil); T.equal(stages[#stages], "arrest")
     T.truthy(things[CAR].v < 1)
     T.truthy(table.find(to_booking(), "lfr.offense.fleeing"))
@@ -261,7 +264,7 @@ end)
 
 T.test("a surrender without observed flight resumes the stop without inventing resistance", function()
     plan("flee", 1); world(); State.now.lights.flashing = false
-    key(); run(56)
+    key(); run(206)
     T.truthy(has("chase.no_arrest")); T.equal(State.now.stop.chase, nil)
     T.equal(stages[#stages], "parked"); T.truthy(not has("arrest.begin"))
     near(DRIVER); run(1); T.equal(prompt.text, "TALK")
@@ -324,7 +327,7 @@ T.test("approach: they drive off as you stand at the window, and the threat is y
     run(5)
     T.equal(State.now.stop.chase, "vehicle"); T.equal(list, nil); T.truthy(prompt.gone)
     T.truthy(table.find(calls, "TASK::TASK_VEHICLE_MISSION_PED_TARGET"))
-    sit(ME, MINE, -1); run(40)
+    sit(ME, MINE, -1); run(190)
     T.truthy(has("chase.caught")); T.truthy(table.find(to_booking(), "lfr.offense.fleeing"))
 end)
 
@@ -376,14 +379,16 @@ T.test("an order the game drops is given again before anybody leaves the car", f
 end)
 
 T.test("boxed in: nobody gives up right away, they leave the car, run, and give up tired", function()
-    plan("flee", 1); world(); key(); run(3.5); things[CAR].stuck = true; run(12)
+    plan("flee", 1); world(); key(); run(3.5); things[CAR].stuck = true; run(42)
+    T.equal(State.now.stop.chase, "vehicle")
+    run(25)
     T.equal(State.now.stop.chase, "foot"); T.truthy(has("chase.bails")); T.truthy(not has("chase.caught"))
     run(30)
     T.truthy(has("chase.caught")); to_booking()
 end)
 
 T.test("a car that never stops rolling still ends in the arrest", function()
-    plan("flee", 1); world(); things[CAR].rolls = true; key(); run(95)
+    plan("flee", 1); world(); things[CAR].rolls = true; key(); run(245)
     T.truthy(has("chase.caught")); T.truthy(things[DRIVER].seat == nil)
     to_booking()
 end)
@@ -529,7 +534,7 @@ end)
 T.test("a game that takes none of the orders still ends the chase", function()
     for _, name in { "TASK::TASK_VEHICLE_MISSION", "TASK::TASK_FLEE_PED", "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY",
         "VEHICLE::GET_VEHICLE_ENGINE_HEALTH", "VEHICLE::IS_VEHICLE_DRIVEABLE", "VEHICLE::BRING_VEHICLE_TO_HALT" } do
-        plan("flee", 1, { bail = true }); world(); refuse[name] = true; key(); run(160)
+        plan("flee", 1, { bail = true }); world(); refuse[name] = true; key(); run(310)
         T.equal(State.now.stop.chase, nil, name); if name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY" then
             T.truthy(has("chase.no_arrest") or has("chase.lost"), name)
             T.truthy(not has("arrest.begin"))

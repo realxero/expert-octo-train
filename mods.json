@@ -27,6 +27,7 @@
     "scripts/lfr/sirens/README.md",
     "scripts/lfr/voices/README.md",
     "scripts/lib/lfr/armed/armed.luau",
+    "scripts/lib/lfr/armed/bank.luau",
     "scripts/lib/lfr/armed/casework.luau",
     "scripts/lib/lfr/armed/cues.luau",
     "scripts/lib/lfr/armed/data.luau",

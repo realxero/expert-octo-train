@@ -15,6 +15,7 @@ local Driving = require("lfr/stop/driving")
 local Hands = require("lfr/stop/hands")
 local Person = require("lfr/stop/person")
 local Lookup = require("lfr/stop/lookup")
+local Bank = require("lfr/armed/bank")
 local Foot = require("lfr/armed/foot")
 local Drive = require("lfr/armed/drive")
 local Cues = require("lfr/armed/cues")
@@ -34,7 +35,7 @@ export type Job = {
     g: People.Group?, set: Things.Set?, who: Types.Person?, kit: Kit.Item?, foot: Foot.Scene?, run: Drive.Run?,
     custody: Custody.Custody?, file: Casework.File?, visit: Inquiry.Visit?, proof: { string },
     warrant: Warrant.Check?, match: Warrant.Source?, lane: Lane.Run?,
-    tagged: boolean, closed: boolean, hand: string?,
+    bank: Bank.Scene?, tagged: boolean, closed: boolean, hand: string?,
 }
 
 local function change(j: Job, next_step: string)
@@ -56,7 +57,7 @@ function Priority.new(call: Content.Callout, x: number, y: number): Job?
     local mixed = def.key == "knife_threat" or def.key == "atm_robbery" or def.key == "shots_fired"
     return { call = call, def = def, x = x, y = y, c = Cues.new(call.title), age = 0, time = 0, away = 0, phase = "approach",
         harmless = harmless, conflicting = mixed and not harmless and math.random() < 0.2, proof = {},
-        tagged = false, closed = false }
+        bank = if def.key == "bank_robbery" then Bank.new() else nil, tagged = false, closed = false }
 end
 
 local function untag(j: Job)
@@ -101,6 +102,7 @@ end
 function Priority.stop(j: Job, immediate: boolean?)
     if j.closed then return end
     j.closed = true
+    if j.bank ~= nil then Bank.stop(j.bank) end
     untag(j)
     Cues.close(j.c)
     if j.foot ~= nil then
@@ -321,6 +323,15 @@ function Priority.tick(j: Job, me: string, dt: number): string?
     if j.closed then return nil end
     j.time += dt
     j.age += dt
+    if j.bank ~= nil then
+        local cast = j.g
+        if j.custody ~= nil then
+            Bank.stop(j.bank)
+            j.bank = nil
+        else
+            Bank.tick(j.bank, me, j.x, j.y, if cast then cast.list[1].ped else nil, if cast then cast.list[2].ped else nil, dt)
+        end
+    end
     if j.custody ~= nil then return transport(j, j.custody, me, dt) end
     if j.lane ~= nil then
         local result = Lane.tick(j.lane, me, dt)

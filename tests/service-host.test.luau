@@ -43,6 +43,10 @@ local function at(h)
     local o = things[h]
     if o == nil then return nil, nil, nil end
     if o.fixed then return o.fixed.x, o.fixed.y, o.fixed.z end
+    if o.on ~= nil and o.kind == 2 and o.offset ~= nil then
+        local x, y, z = at(o.on)
+        return x + o.offset.x, y + o.offset.y, z + o.offset.z
+    end
     if o.on ~= nil then return at(o.on) end
     if o.car ~= nil and things[o.car] ~= nil then return at(o.car) end
     return o.x, o.y, o.z
@@ -134,7 +138,22 @@ Native.call = function(name, _, ...)
     elseif name == "TASK::STOP_ANIM_TASK" then
         local p = world.playing[a[1]]
         if p ~= nil and p[1] == a[2] and p[2] == a[3] then world.playing[a[1]] = nil end
-    elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, 4
+    elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then
+        if a[2] == vise.joaat("SKEL_R_Hand") then return true, 11 end
+        if a[2] == vise.joaat("SKEL_L_Hand") then return true, 12 end
+        if a[2] == vise.joaat("SKEL_Pelvis") then return true, 13 end
+        return true, 4
+    elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" then
+        if a[2] == 13 then return true, at(a[1]) end
+        if a[2] == 11 or a[2] == 12 then
+            local x, c, s = if a[2] == 11 then 0.18 else -0.18, math.cos(o.h), math.sin(o.h)
+            return true, o.x + x * c - 0.52 * s, o.y + x * s + 0.52 * c, o.z
+        end
+        return false
+    elseif name == "VEHICLE::_DOES_VEHICLE_HAVE_DOOR" then return true, a[2] == 5
+    elseif name == "VEHICLE::SET_VEHICLE_DOOR_OPEN" then o.open = a[2]
+    elseif name == "VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO" then return true, if o.open == a[2] then 1 else 0
+    elseif name == "VEHICLE::SET_VEHICLE_DOOR_SHUT" then o.open = nil
     elseif name == "TASK::TASK_LOOK_AT_ENTITY" then o.look = a[2]
     elseif name == "VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS" and a[2] then table.insert(world.lights, now.clock)
     elseif name == "STREAMING::HAS_MODEL_LOADED" then return true, true
@@ -238,6 +257,7 @@ Native.call = function(name, _, ...)
         if world.unknown_traffic then return false end
         return true, world.traffic == true
     elseif name == "ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY" then return true, true
+    elseif name == "MISC::GET_HEADING_FROM_VECTOR_2D" then return true, math.atan2(-a[1], a[2])
     elseif name == "ENTITY::SET_ENTITY_HEADING" then
         if o.hidden then
             world.placing = true
@@ -274,6 +294,7 @@ Native.call = function(name, _, ...)
         return true, 2
     elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then
         if not world.no_attach then o.on, o.offset = a[2], { x = a[4], y = a[5], z = a[6] } end
+    elseif name == "ENTITY::IS_ENTITY_ATTACHED" then return true, o.on ~= nil
     elseif name == "ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY" then return true, o.on == a[2]
     elseif name == "ENTITY::GET_ENTITY_ATTACHED_TO" then return true, o.on
     elseif name == "ENTITY::DETACH_ENTITY" then o.x, o.y, o.z = at(a[1]); o.on = nil
@@ -377,7 +398,7 @@ local function move()
                 local x, y = at(o.to)
                 if x ~= nil and (x - o.x) ^ 2 + (y - o.y) ^ 2 > o.stops ^ 2 then step_to(o, x, y, 2) end
             elseif o.point ~= nil then step_to(o, o.point.x, o.point.y, 2) end
-        elseif o.kind == 2 and o.flies ~= nil and not world.grounded and (not world.hold_first or world.launches > 1) then
+        elseif o.kind == 2 and o.flies ~= nil and not things[o.car].frozen and not world.grounded and (not world.hold_first or world.launches > 1) then
             local x, y, z = at(o.flies)
             local heli = things[o.car]
             step_to(heli, x + o.offset[1], y + o.offset[2], 40)
@@ -578,6 +599,8 @@ T.test("services: who cannot be brought back is taken to the hospital, but not t
     ask("ems")
     run_until(over, 150)
     T.equal(ped.car, (of(Units.ems.model)))
+    T.truthy(world.clips[vise.joaat("pickup_ped1")] and world.clips[vise.joaat("putdown_ped1")])
+    T.equal(things[ped.car].open, nil)
     clean()
     fresh()
     h, ped = add(2, 5, 8, { down = true, health = 5 })
@@ -599,7 +622,9 @@ T.test("services: the coroner only comes for somebody the game says is dead", fu
     ask("coroner")
     run_until(over, 150)
     T.truthy(world.clips[vise.joaat("idle_b")] ~= nil)
+    T.equal(count(Units.coroner.crew[1]), 2)
     T.equal(ped.on, (of(Units.coroner.model)))
+    T.equal(things[ped.on].open, nil)
     clean()
 end)
 

@@ -169,6 +169,7 @@
     "scripts/lib/lfr/records/records.luau",
     "scripts/lib/lfr/records/schema.luau",
     "scripts/lib/lfr/services/air.luau",
+    "scripts/lib/lfr/services/carry.luau",
     "scripts/lib/lfr/services/data.luau",
     "scripts/lib/lfr/services/host.luau",
     "scripts/lib/lfr/services/k9.luau",

@@ -61,7 +61,7 @@ local refs: { [number]: number } = {}
 type Session = {
     ped: string, model: string, role: string, aim: Point?, steps: { Clip }, held: { [number]: boolean },
     index: number, age: number, ready: number, sent: number?, confirmed: boolean, again: boolean, poll: number,
-    prop: InHand.Thing?, attached: boolean, fx: number?, stream: number?, tried: boolean,
+    prop: InHand.Thing?, attached: boolean, fx: number?, stream: number?, tried: boolean, missing: number?, loose: number?,
 }
 export type Group = { Session }
 
@@ -162,14 +162,17 @@ local function equipment(s: Session, dt: number, check: boolean)
         end
         local ok, held = Native.call("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "h,h->b", h, s.ped)
         if not ok or held ~= true then
-            if s.attached or s.age - (s.sent or s.age) > 1.25 then
-                Log.info("services: " .. s.role .. " prop attachment lost")
+            local since = s.loose or s.age
+            s.loose = since
+            local patience = if prop.model == NOZZLE then 0 else 0.48
+            if (s.attached and s.age - since >= patience) or (not s.attached and s.age - since > 1.25) then
+                Log.info(string.format("services: %s prop attachment lost after %.2fs, read %s", s.role, s.age - since, tostring(ok)))
                 stow(s)
             end
             return
         end
         if not s.attached then Log.info("services: " .. s.role .. " prop attached") end
-        s.attached = true
+        s.attached, s.loose = true, nil
     end
     if prop.model == NOZZLE then water(s, h) end
 end
@@ -220,6 +223,18 @@ function Motion.active(group: Group, ped: string, playing: string?): boolean
     return false
 end
 
+-- Cargo moves only on confirmed poses. Elapsed time is measured from
+-- issuing this play request, including the time spent blending into it.
+function Motion.elapsed(group: Group, ped: string, name: string): number?
+    for _, s in group do
+        local sent = s.sent
+        if s.ped == ped and s.confirmed and s.missing == nil and sent ~= nil and s.steps[s.index].name == name then
+            return s.age - sent
+        end
+    end
+    return nil
+end
+
 function Motion.start(group: Group, ped: string, role: string, delay: number, aim: Point?): boolean
     local action = actions[role]
     if action == nil or not Settings.get("service_animation") or not available(ped) or Motion.active(group, ped) then
@@ -261,7 +276,7 @@ local function finish_clip(s: Session)
         local c = s.steps[s.index]
         Clips.stop(s.ped, c.dict, c.clip)
     end
-    s.sent, s.confirmed = nil, false
+    s.sent, s.confirmed, s.missing, s.loose = nil, false, nil, nil
 end
 
 local function release(s: Session)
@@ -337,12 +352,18 @@ local function advance(s: Session, dt: number): boolean
     if check then
         s.poll = s.age + 0.16
         if Clips.plays(ped, c.dict, c.clip) then
+            s.missing = nil
             if not s.confirmed then
                 s.confirmed = true
                 Log.info(string.format("services: animation %s %s playing after %.2fs%s", s.role, c.name, s.age, alignment(s)))
                 if c.prop ~= nil and s.prop == nil then s.prop = InHand.new(c.prop, ped, nil, false) end
             end
         elseif s.confirmed or elapsed >= 0.52 then
+            if s.confirmed and (s.role == "lift" or s.role == "carry" or s.role == "unload") then
+                local since = s.missing or s.age
+                s.missing = since
+                if s.age - since < 0.42 then return true end
+            end
             -- A walk order can land after an animation that was accepted.
             -- Retry once, provided it was never observed playing.
             if not s.confirmed and not s.again then

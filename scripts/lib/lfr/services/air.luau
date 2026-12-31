@@ -36,7 +36,7 @@ export type Air = {
     order: number,
     sees: boolean,
     blind: number,
-    at: Spot?, miss: number, order_failures: number,
+    at: Spot?, positioned: boolean, miss: number, order_failures: number,
     best: number, stalled: number, recovered: boolean, moved: boolean,
 }
 
@@ -45,7 +45,7 @@ function Air.new(): Air
     local maker = Maker.new({ id = "helicopter", name = "helicopter", model = spec.model }, spec.crew[1],
         { plain = { preset = spec.preset, parts = spec.parts }, where = "air" })
     return { step = "making", time = 0, check = 0, maker = maker, taken = nil, after = nil, order = 0, sees = false, blind = 0,
-        miss = 0, order_failures = 0, best = math.huge, stalled = 0, recovered = false, moved = false }
+        positioned = false, miss = 0, order_failures = 0, best = math.huge, stalled = 0, recovered = false, moved = false }
 end
 
 local function go(a: Air, step: string)
@@ -74,6 +74,9 @@ local function launch(a: Air, t: Driving.Taken, target: string, distance: number
         local px, py, pz = x - math.sin(angle) * distance, y + math.cos(angle) * distance, z + UP_M
         if hidden(px, py, pz) and Ground.vacant(px, py, pz, 10, t.car) then
             a.at = { x = px, y = py, z = pz, heading = (angle + math.pi) % (2 * math.pi) }
+            a.positioned = false
+            -- Keep an existing flight task from carrying it past the readback point.
+            Native.freeze(t.car, true)
             Native.place(t.car, px, py, pz)
             return true
         end
@@ -97,9 +100,12 @@ local function start(a: Air, t: Driving.Taken, me: string): string?
         launch(a, t, me, FAR_M)
         return nil
     end
-    local x, y, z = Native.position(t.car)
-    if x == nil or y == nil or z == nil or (x-spot.x)^2 + (y-spot.y)^2 + (z-spot.z)^2 > 10^2 then return nil end
-    Native.call("ENTITY::SET_ENTITY_HEADING", "h,f32->", t.car, spot.heading)
+    if not a.positioned then
+        local x, y, z = Native.position(t.car)
+        if x == nil or y == nil or z == nil or (x-spot.x)^2 + (y-spot.y)^2 + (z-spot.z)^2 > 10^2 then return nil end
+        Native.call("ENTITY::SET_ENTITY_HEADING", "h,f32->", t.car, spot.heading)
+        a.positioned = true
+    end
     powered(t)
     if not follow(t, me, BEHIND_M, OVER_M) then
         a.order_failures += 1
@@ -120,7 +126,7 @@ end
 function Air.drop(a: Air)
     local m, t = a.maker, a.taken
     if t ~= nil then
-        if a.step == "launch" and not a.recovered and Driving.lost(t) == nil then
+        if a.step == "launch" and not a.recovered and not a.positioned and Driving.lost(t) == nil then
             -- Only the original staged pair, never a replacement or an active aircraft.
             Native.delete(t.driver)
             Native.delete(t.car)

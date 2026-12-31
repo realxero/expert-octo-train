@@ -31,8 +31,8 @@ local function scene(service)
     entity(HELP, "0x11", 0.2, -5)
     entity(VAN, "0x12", 4, 4)
     local who = entity(SUBJECT, "0x13", 0, 0)
-    local crew = if service == "ems" then { HELP, LEAD } elseif service == "fire" then { LEAD, HELP } else { LEAD }
-    local ride = { service = service, taken = { car = VAN }, crew = crew, load = {}, models = {}, exits = {}, task = 0 }
+    local crew = if service == "ems" then { HELP, LEAD } elseif service == "fire" or service == "coroner" then { LEAD, HELP } else { LEAD }
+    local ride = { service = service, taken = { car = VAN, car_model = actors[VAN].model }, crew = crew, load = {}, models = {}, exits = {}, task = 0 }
     local target = if service == "fire" then nil else SUBJECT
     return Work.new(ride, target, { x = 0, y = 0, z = 4 }), who
 end
@@ -48,6 +48,10 @@ end
 local function at(h)
     local o = actors[h]
     if o == nil then return nil, nil, nil end
+    if o.on ~= nil and o.carry ~= nil then
+        local x, y, z = at(o.on)
+        return x + o.carry.x, y + o.carry.y, z + o.carry.z
+    end
     if o.on ~= nil then return at(o.on) end
     if o.car ~= nil then return at(o.car) end
     return o.x, o.y, o.z
@@ -157,20 +161,34 @@ Native.call = function(name, sig, ...)
             end
         end
         return true, nil
+    elseif name == "VEHICLE::_DOES_VEHICLE_HAVE_DOOR" then return true, h == VAN and a[2] == 5
+    elseif name == "VEHICLE::SET_VEHICLE_DOOR_OPEN" then o.open = a[2]
+    elseif name == "VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO" then return true, if o.open == a[2] then 1 else 0
+    elseif name == "VEHICLE::SET_VEHICLE_DOOR_SHUT" then o.open = nil
     elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then
         if h == PARKED then host.bone = a[2] end
         return true, 2
     elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" and h == PARKED and host.hinge then
         return true, host.hinge.x, host.hinge.y, 4
+    elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" then
+        if h == SUBJECT then return true, at(h) end
+        if h == LEAD or h == HELP then
+            local x, c, s = if h == LEAD then 0.18 else -0.18, math.cos(o.heading), math.sin(o.heading)
+            return true, o.x + x * c - 0.52 * s, o.y + x * s + 0.52 * c, o.z
+        end
+        return false
     elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then
         if o.prop and host.loose then return true end
-        if h == SUBJECT and o.dead then
+        if h == SUBJECT and (o.dead or o.down) then
+            o.carry = { x = a[4], y = a[5], z = a[6] }
             T.equal(o.car, nil)
             T.truthy(host.delay == nil or host.time >= host.delay)
         end
         if h == SUBJECT and o.dead and a[2] == VAN then
             local p, v = actors[LEAD], actors[VAN]
             T.truthy(p.y < v.y - 2.3)
+            T.equal(v.open, 5)
+            T.truthy(actors[HELP].y < v.y - 2.3)
             host.loaded_body = host.time
         end
         o.on, o.attached_at = a[2], if o.prop then host.time + 0.22 else host.time
@@ -328,6 +346,8 @@ T.test("coroner photographs and examines on the ground, carries to the rear and 
     T.equal(drive(w, 65), "work_finished")
     T.truthy(played(LEAD, "idle_b") and played(LEAD, "pickup_ped1") and played(LEAD, "move"))
     T.truthy(played(LEAD, "putdown_ped1") and host.loaded_body ~= nil)
+    T.truthy(played(HELP, "pickup_ped1") and played(HELP, "move") and played(HELP, "putdown_ped1"))
+    T.equal(actors[VAN].open, nil)
     T.equal(host.props[model("prop_am_camera_digital_01a")], 1)
     T.equal(p.on, VAN)
     clean()
@@ -467,15 +487,15 @@ T.test("a lost seat read, replacement patient or moving vehicle blocks seated tr
     end
 end)
 
-T.test("the van corner and fallback walk share the carry limit and release a stranded body", function()
+T.test("both workers stop at the carry limit if they cannot round the van corner", function()
     local w, p = scene("coroner")
     p.dead = true
     -- Force a route around the side and accept every task without moving.
     actors[VAN].x, actors[VAN].y = 9, -2
     drive(w, 45, "carry")
     T.equal(w.step, "carry")
-    T.truthy(w.places[LEAD] ~= nil)
-    actors[LEAD].stuck = true
+    T.truthy(w.transfer ~= nil and #w.transfer.route >= 2)
+    actors[LEAD].stuck, actors[HELP].stuck = true, true
     drive(w, 44)
     T.equal(w.step, "carry")
     T.truthy(played(LEAD, "move") and host.playing[LEAD] ~= nil)

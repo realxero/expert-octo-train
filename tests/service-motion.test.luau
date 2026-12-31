@@ -199,7 +199,7 @@ local function step()
     if frames % 12 == 0 then T.wait(1) end
     host.time += DT
     for _, o in actors do
-        if o.to == nil then continue end
+        if o.to == nil or o.stuck then continue end
         local dx, dy = o.to.x - o.x, o.to.y - o.y
         local d = math.sqrt(dx * dx + dy * dy)
         if d < 0.01 then o.to = nil continue end
@@ -281,6 +281,27 @@ T.test("coroner photographs and examines on the ground, carries to the rear and 
     clean()
 end)
 
+T.test("the van corner and fallback walk share the carry limit and release a stranded body", function()
+    local w, p = scene("coroner")
+    p.dead = true
+    -- Force a route around the side and accept every task without moving.
+    actors[VAN].x, actors[VAN].y = 9, -2
+    drive(w, 45, "carry")
+    T.equal(w.step, "carry")
+    T.truthy(w.places[LEAD] ~= nil)
+    actors[LEAD].stuck = true
+    drive(w, 44)
+    T.equal(w.step, "carry")
+    T.truthy(played(LEAD, "move") and host.playing[LEAD] ~= nil)
+    T.equal(p.on, LEAD)
+    T.equal(drive(w, 1.5), "crew_lost")
+    T.equal(p.on, nil)
+    T.equal(p.released, true)
+    T.equal(#w.ride.load, 0)
+    T.equal(host.loaded_body, nil)
+    clean()
+end)
+
 T.test("dismissal during loading detaches the body and releases it just once", function()
     local w, p = scene("coroner")
     p.dead = true
@@ -316,6 +337,86 @@ T.test("tow operator works at the edge then reaches for the controls before the 
     T.equal(p.on, VAN)
     T.equal(#w.ride.load, 1)
     clean()
+end)
+
+T.test("an unreachable car or blocked final alignment cannot start the hook", function()
+    for _, x in { 20, 3.8 } do
+        local w, p = scene("tow")
+        local worker = actors[LEAD]
+        worker.x, worker.y, worker.stuck = x, 0, true
+        T.equal(drive(w, 47), "crew_lost")
+        T.equal(#worker.clips, 0)
+        T.equal(p.on, nil)
+        T.equal(p.released, nil)
+        T.equal(#w.ride.load, 0)
+        clean()
+    end
+end)
+
+T.test("neither a refused walk nor an accepted stall at the flatbed starts a remote pull", function()
+    for _, refused in { false, true } do
+        local w, p = scene("tow")
+        local worker = actors[LEAD]
+        worker.y = -3
+        drive(w, 3, "hook")
+        T.equal(w.step, "hook")
+        worker.stuck, host.blocked = true, refused
+        drive(w, 18, "controls")
+        T.equal(w.step, "controls")
+        T.equal(drive(w, 17), "crew_lost")
+        T.truthy(played(LEAD, "base"))
+        T.equal(played(LEAD, "rf_enter"), false)
+        T.equal(p.on, nil)
+        T.equal(p.released, nil)
+        T.equal(#w.ride.load, 0)
+        clean()
+    end
+end)
+
+T.test("an imperfect stance still works within reach of the actual lever", function()
+    local w, p = scene("tow")
+    local worker = actors[LEAD]
+    worker.y = -3
+    drive(w, 25, "controls")
+    T.equal(w.step, "controls")
+    T.truthy(w.goal ~= nil and worker.to.y < actors[VAN].y - 2.3)
+    worker.x, worker.y, worker.stuck = w.controls.x, w.controls.y + 1, true
+    drive(w, 7)
+    T.equal(w.step, "controls")
+    T.equal(drive(w, 20), "work_finished")
+    T.truthy(played(LEAD, "rf_enter") and played(LEAD, "rf_base"))
+    T.equal(p.on, VAN)
+    clean()
+end)
+
+T.test("moving the operator or flatbed during the lever animation releases the pending tow", function()
+    for _, id in { LEAD, VAN } do
+        local w, p = scene("tow")
+        actors[LEAD].y = -3
+        drive(w, 45, "winch")
+        drive(w, 1.3)
+        T.truthy(played(LEAD, "rf_enter"))
+        actors[id].x += 10
+        T.equal(drive(w, 0.3), "crew_lost")
+        T.equal(p.on, nil)
+        T.equal(p.released, true)
+        T.equal(#w.ride.load, 0)
+        clean()
+    end
+end)
+
+T.test("the animation switch keeps a close manual tow but never bypasses a blocked approach", function()
+    for _, blocked in { false, true } do
+        local w, p = scene("tow")
+        Settings.set("service_animation", false)
+        actors[LEAD].y = if blocked then -22 else -3.6
+        local result = drive(w, 47)
+        Settings.set("service_animation", true)
+        T.equal(result, if blocked then "crew_lost" else "work_finished")
+        T.equal(p.on, if blocked then nil else VAN)
+        T.equal(#actors[LEAD].clips, 0)
+        clean()
+    end
 end)
 
 T.test("firefighters spread out and both spray until the fire is clear", function()

@@ -18,6 +18,7 @@ local Clips = require("lfr/world/clips")
 local Work = { HURT = 0.75 } -- same threshold for dispatch and treatment readback
 
 local WALK_AGAIN_S, WALK_MAX_S = 4, 45
+local TOW_REACH_M, PANEL_TRY_S, PANEL_MAX_S = 1.35, 8, 16
 local HOOK_S, WINCH_MPS, WINCH_MIN_S, WINCH_MAX_S = 5, 1.4, 2, 9
 local DECK_S, DECK_GUESS_M, DECK_GAP_M = 3, 1.1, 0.03
 local TREAT_S, CHECK_S, ROUNDS = 6, 4, 3
@@ -47,7 +48,7 @@ export type Work = {
     long: number,
     deck: number?,
     controls: Point?,
-    goal: Point?, -- bumper or van doors
+    goal: Point?, -- bumper, corner, parked truck or van doors
     focus: Point?,
     places: { [string]: Point }, -- individual positions for partners
     posted: { [string]: boolean },
@@ -245,27 +246,66 @@ local function bumper(w: Work, worker: string, car: string): boolean
     return true
 end
 
-local function connect(w: Work, worker: string, car: string, reached: boolean)
-    local point = w.focus or place_of(car)
-    face(worker, point)
-    go(w, "hook")
-    if reached and point ~= nil and nearby(worker, point, if w.focus ~= nil then 1.35 else 3.1) then
-        Motion.start(w.motion, worker, "connect", 0.35, point)
-    end
+-- A completed task is not proof of arrival. Check the measured edge even
+-- after a blocked alignment. With clips off, keep the original short walk.
+local function in_reach(w: Work, worker: string): boolean
+    local edge = w.focus
+    if edge ~= nil then return nearby(worker, edge, TOW_REACH_M) end
+    return nearby(worker, w.spot, if Settings.get("service_animation") then 2.4 else 3.9)
 end
 
--- Work from the right side of the bed, clear of the winch path.
-local function controls(w: Work, worker: string, truck: string, right: number, ahead: number)
-    if not Settings.get("service_animation") then return end
-    local _, _, z = Native.position(worker)
-    if z == nil then return end
-    local target = offset(truck, right + 0.55, ahead, z)
-    if target == nil then return end
-    Motion.stop(w.motion)
-    if Walking.to(worker, target.x, target.y, target.z, WALK, 8) then
-        w.controls, w.focus = target, offset(truck, right, ahead, z)
+local function missed(w: Work, worker: string): string
+    Log.info(string.format("services: tow: operator out of reach during %s after %.1fs, %.1fm away",
+        w.step, w.time, between(worker, w.focus or w.spot)))
+    return "crew_lost"
+end
+
+local function connect(w: Work, worker: string): string?
+    if not in_reach(w, worker) then return missed(w, worker) end
+    local point = w.focus or w.spot
+    face(worker, point)
+    go(w, "hook")
+    Motion.start(w.motion, worker, "connect", 0.35, point)
+    return nil
+end
+
+-- Approach from behind the bed before moving up its right side. Retry a
+-- dropped walk. Accept an imperfect stance only within reach of the lever.
+local function controls(w: Work, worker: string, truck: string, right: number, rear: number,
+    ahead: number, dt: number): (boolean, boolean)
+    local p = place_of(truck)
+    if p == nil then return false, true end
+    local target = offset(truck, right + 0.55, ahead, p.z)
+    local edge = offset(truck, right, ahead, p.z)
+    if target == nil or edge == nil then return false, true end
+    if w.step == "hook" then
         go(w, "controls")
+        w.goal = nil
+        local at = place_of(worker)
+        if at == nil then return false, true end
+        local ok, x, y = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", truck, at.x, at.y, at.z)
+        if ok and type(x) == "number" and type(y) == "number" and x < right and y < rear then
+            w.goal = offset(truck, right + 0.7, rear - 0.8, p.z)
+        end
     end
+    w.controls, w.focus = target, edge
+    if nearby(worker, edge, TOW_REACH_M) and (nearby(worker, target, 0.8) or w.time >= PANEL_TRY_S) then
+        return true, false
+    end
+    if w.time >= PANEL_MAX_S then return false, true end
+    local via = w.goal
+    if via ~= nil and (nearby(worker, via, 0.55) or w.time >= PANEL_TRY_S) then
+        w.goal, w.walk = nil, 0
+    end
+    w.walk -= dt
+    if w.walk <= 0 then
+        local next_at = w.goal or target
+        w.walk = WALK_AGAIN_S
+        if not Walking.to(worker, next_at.x, next_at.y, next_at.z, WALK, 5) then
+            Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", worker, truck, 4000, 1.4, WALK)
+        end
+    end
+    return false, false
 end
 
 local function tow(w: Work, dt: number): string?
@@ -277,7 +317,10 @@ local function tow(w: Work, dt: number): string?
         return "target_gone"
     end
     if not Native.exists(worker) or Native.is_dead(worker) then return "crew_lost" end
-    if w.step ~= "winch" and ((Driving.measured(car) or math.huge) >= 1 or not nearby(car, w.spot, 2.5)) then
+    if w.step ~= "out" and Native.vehicle(worker) ~= nil then return "crew_lost" end
+    local approach = w.step == "out" or w.step == "walk"
+    if w.attached_to == nil and ((Driving.measured(car) or math.huge) >= 1
+        or not nearby(car, w.spot, if approach then 2.5 else 0.6)) then
         Log.info("services: tow target moved before connection")
         return "target_gone"
     end
@@ -289,12 +332,18 @@ local function tow(w: Work, dt: number): string?
         end
     elseif w.step == "walk" then
         local there, never = walk_to(w, worker, car, 3, dt, WALK)
-        if there and bumper(w, worker, car) then return nil end
-        if there or never then connect(w, worker, car, there) end
+        if never then return missed(w, worker) end
+        if there then
+            local at = place_of(car)
+            if at == nil then return "target_gone" end
+            w.spot = at
+            if not bumper(w, worker, car) then return connect(w, worker) end
+        end
     elseif w.step == "align" then
         if w.goal ~= nil and not nearby(worker, w.goal, 0.28) and w.time < 5 then return nil end
-        connect(w, worker, car, true)
+        return connect(w, worker)
     elseif w.step == "hook" or w.step == "controls" then
+        if w.step == "hook" and not in_reach(w, worker) then return missed(w, worker) end
         local model, truck_model = Native.model(car), Native.model(t.car)
         local a, b = nil :: Point?, nil :: Point?
         local ta, tb = nil :: Point?, nil :: Point?
@@ -314,12 +363,11 @@ local function tow(w: Work, dt: number): string?
         if w.step == "hook" and (busy(w, worker, HOOK_S, 16) or (w.deck == nil and w.time < HOOK_S + DECK_S)) then
             return nil
         end
-        if w.step == "hook" then
-            controls(w, worker, t.car, tb.x, y)
-            if w.controls ~= nil then return nil end
+        if w.step == "controls" or Settings.get("service_animation") then
+            local there, never = controls(w, worker, t.car, tb.x, ta.y, y, dt)
+            if never then return missed(w, worker) end
+            if not there then return nil end
         end
-        local panel = w.controls
-        if panel ~= nil and between(worker, panel) > 0.8 and w.time < 8 then return nil end
         if w.deck == nil then
             Log.info("services: tow: the flatbed's height was not found, guessing it")
         end
@@ -339,13 +387,20 @@ local function tow(w: Work, dt: number): string?
         w.turned = if math.abs(turn) <= math.pi / 2 then 0 else math.pi
         w.yaw = (turn - w.turned + math.pi) % (2 * math.pi) - math.pi
         w.long = math.clamp(math.sqrt((w.to.x - ox) ^ 2 + (w.to.y - oy) ^ 2) / WINCH_MPS, WINCH_MIN_S, WINCH_MAX_S)
+        w.goal = place_of(t.car)
+        if w.goal == nil then return "crew_lost" end
         if not Ride.take(r, car, w.model) then return "target_gone" end
         Native.call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", t.car, 1.0, 5, false, false)
         go(w, "winch")
-        if panel ~= nil and nearby(worker, panel, 0.8) and Motion.start(w.motion, worker, "hook", 0.18, w.focus) then
+        if w.controls ~= nil and Motion.start(w.motion, worker, "hook", 0.18, w.focus) then
             w.lead = -1
         end
     elseif w.step == "winch" then
+        local parked = w.goal
+        if parked == nil or not nearby(t.car, parked, 0.65) or not in_reach(w, worker) then
+            Log.info("services: tow: truck or operator moved during winching")
+            return "crew_lost"
+        end
         if w.lead < 0 then
             -- A request for the lever does not mean the hand reached it.
             if w.time < 2.8 and Motion.active(w.motion, worker) and not Motion.active(w.motion, worker, "rf_base") then
@@ -570,6 +625,8 @@ local function van_doors(w: Work, worker: string, van: string)
 end
 
 local function to_van(w: Work, worker: string, van: string, dt: number): (boolean, boolean)
+    -- Corner, rear doors and fallback share the carry overlay's 45 seconds.
+    if w.time >= WALK_MAX_S then return false, true end
     local goal = w.goal
     if goal ~= nil and w.time < 16 then
         if nearby(worker, goal, 0.6) then return true, false end
@@ -647,7 +704,10 @@ local function coroner(w: Work, dt: number): string?
         if not attached(body, worker) or Native.vehicle(worker) ~= nil then return "crew_lost" end
         if w.step == "carry" then
             local there, never = to_van(w, worker, t.car, dt)
-            if never then return "crew_lost" end
+            if never then
+                Log.info(string.format("services: coroner: no way back to the van after %.1fs", w.time))
+                return "crew_lost"
+            end
             if not there then return nil end
             go(w, "load")
             if Motion.start(w.motion, worker, "unload", 0.2, w.focus or place_of(t.car)) then return nil end

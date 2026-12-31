@@ -117,6 +117,16 @@ local function put(t: Thing, h: string)
     t.made = nil
 end
 
+-- Temporarily inspect one already owned scene object. Its caller retains
+-- ownership and restores its original place, even if the attachment fails.
+function InHand.show(ped: string, h: string): boolean
+    local bone = bone_of(ped, HANDLE) or bone_of(ped, HAND)
+    if bone == nil then return false end
+    Native.call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", h, false, false, false)
+    return (Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", h, ped, bone,
+        0, 0, 0.02, 0, 0, 0, false, false, false, false, 2))
+end
+
 -- A search exhibit moves from the seat or cargo floor to the officer's hand.
 -- It is one inert object throughout. Never give the officer a weapon or a pickup.
 function InHand.lift(t: Thing): boolean

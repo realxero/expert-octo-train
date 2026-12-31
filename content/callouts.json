@@ -123,15 +123,15 @@
     {
       "id": "lfr.callout.gator_queue",
       "title": "Gator at the Drive-Thru",
-      "priority": "low",
+      "priority": "medium",
       "location_type": "drive_through",
       "dispatch_line": "Customers report an alligator near a drive-through queue.",
-      "setup": "A customer refuses to leave the restaurant property after staff ask; wildlife responders handle the animal.",
+      "setup": "Clear customers away from the alligator. Determine how it reached the queue and isolate that route while wildlife responders are requested.",
       "people_involved": [
         {
           "id": "customer",
           "role": "subject",
-          "personality_id": "lfr.personality.hostile"
+          "personality_id": "lfr.personality.nervous"
         },
         {
           "id": "manager",
@@ -142,28 +142,26 @@
       "outcomes": [
         {
           "id": "lfr.callout.gator_queue.outcome.01",
-          "description": "Customer leaves voluntarily before any offense is established.",
+          "description": "Block the drive-through approach where the gator crossed the entrance.",
           "record_updates": [
             {
               "person_id": "customer",
               "disposition": "contact",
               "offense_ids": [],
-              "note": "Assistance contact only.",
+              "note": "Wildlife hazard at the vehicle entrance. No offense.",
               "conviction": false
             }
           ]
         },
         {
           "id": "lfr.callout.gator_queue.outcome.02",
-          "description": "Evidence establishes unlawful remaining after valid notice.",
+          "description": "Keep people off the patio beside the open canal gate.",
           "record_updates": [
             {
               "person_id": "customer",
-              "disposition": "citation",
-              "offense_ids": [
-                "lfr.offense.trespass"
-              ],
-              "note": "Trespass citation pending adjudication.",
+              "disposition": "contact",
+              "offense_ids": [],
+              "note": "Wildlife hazard at the patio gate. No offense.",
               "conviction": false
             }
           ]
@@ -899,7 +897,7 @@
       "priority": "low",
       "location_type": "residential",
       "dispatch_line": "Neighbors arguing over a lizard count. Is that seven or is that four again?",
-      "setup": "A neighbor is counting lizards inside a fenced front yard. Number seven looks a lot like number four.",
+      "setup": "Keep people back from a live iguana, secure a trap and determine why a neighbor brought it into the yard during a lizard count.",
       "people_involved": [
         {
           "id": "neighbor",
@@ -915,7 +913,7 @@
       "outcomes": [
         {
           "id": "lfr.callout.lizard_tour.outcome.01",
-          "description": "The owner invited the neighbor into the yard for a lizard count.",
+          "description": "The homeowner asked a neighbor to help with a damaged trap. The iguana is clear of it.",
           "record_updates": [
             {
               "person_id": "neighbor",
@@ -928,13 +926,13 @@
         },
         {
           "id": "lfr.callout.lizard_tour.outcome.02",
-          "description": "The neighbor heard the owner tell them to leave the fenced yard and stayed inside to finish counting.",
+          "description": "The neighbor admits deliberately bending the owner's trap in a dispute over collecting iguanas.",
           "record_updates": [
             {
               "person_id": "neighbor",
               "disposition": "citation",
               "offense_ids": [
-                "lfr.offense.trespass"
+                "lfr.offense.criminal_mischief"
               ],
               "note": "Citation pending adjudication.",
               "conviction": false

@@ -1,6 +1,6 @@
 --!strict
 -- What belongs to a callout besides its people: the alligator, the two cars that bumped, a bag or another object. Made one after the
--- other once the people stand there. A thing that cannot be made is only missed: the call goes on without it.
+-- other once the people stand there. Field checks the result before letting the officer close the call.
 --
 -- As with people, the game does not say what it made: it is found again by its model, close to where it was asked for.
 -- Afterwards everything stays where it is until you are far away, so nothing vanishes before your eyes.
@@ -171,7 +171,7 @@ local function try_spot(s: Set, me: string, thing: List.Thing): boolean
         end
         return true
     end
-    local alone = s.time > ONE_S
+    local alone = thing.parked == true or s.time > ONE_S
     local line: { number } = if alone then ONE else LINE
     for turn = 0, 1 do -- across the view of the people, or along it
         local h = a + turn * math.pi / 2
@@ -506,6 +506,14 @@ end
 
 -- No room for two: the car that was hit stands there alone, with its boot off.
 local function alone(s: Set)
+    if s.list[s.at].parked then
+        local car = s.made[#s.made]
+        lift(car, s.jobs[1])
+        Native.call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", car.entity, true)
+        visible(car.entity, true)
+        next_thing(s)
+        return
+    end
     if s.time >= ALONE_S then
         local car = s.made[#s.made]
         lift(car, s.jobs[1])

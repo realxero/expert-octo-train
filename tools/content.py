@@ -201,7 +201,10 @@ def scenes(calls):
             need(len(updates) == 1 and updates[0]["person_id"] == s.get("subject"), s, f"{o['id']} is not about the subject alone")
             kinds.append(updates[0]["disposition"])
             need(kinds[-1] != "citation" or len(updates[0]["offense_ids"]) == 1, s, "a citation for more than one offense")
-        need(sorted(kinds) == ["citation", "contact"], s, "only one contact and one citation can be played so far")
+        if s.get("id") == "lfr.callout.gator_queue":
+            need(kinds == ["contact", "contact"], s, "both wildlife hazards must be assistance only")
+        else:
+            need(sorted(kinds) == ["citation", "contact"], s, "a contact and a citation are required")
         said = {(x.get("person_id"), x.get("outcome_id")): x.get("text_en") for x in s.get("statements", [])}
         need(set(said) == {(p, o) for p in people for o in outcomes} and len(said) == len(s["statements"]), s,
              "not one statement for each person and outcome")

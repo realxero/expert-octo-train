@@ -22,6 +22,7 @@ local list: { Types.Setting } = {
     { id = "arrest_animation", default = true },
     { id = "search_props", default = true },
     { id = "check_animation", default = true },
+    { id = "call_animation", default = true },
     { id = "service_animation", default = true },
     { id = "radio_animation", default = true },
     { id = "station_icons", default = true },

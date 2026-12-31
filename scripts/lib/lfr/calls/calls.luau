@@ -34,6 +34,8 @@ local Age = require("lfr/data/age_bands")
 local Prompt = require("lfr/stop/prompt")
 local Interview = require("lfr/calls/interview")
 local People = require("lfr/calls/people")
+local Field = require("lfr/calls/field")
+local Plans = require("lfr/data/fieldwork")
 local Things = require("lfr/calls/things")
 local GameUI = require("game_ui")
 
@@ -64,6 +66,7 @@ type Now = {
     case: Interview.Case?, -- once you took it
     group: People.Group?,
     things: Things.Set?, -- once the people are there
+    field: Field.Job?,
     staged: boolean,
     marker: number?,
     route: boolean,
@@ -254,6 +257,7 @@ local function clean_up()
         return
     end
     Prompt.drop(n.prompt)
+    if n.field ~= nil then Field.stop(n.field) end
     stop_route(n)
     unmark(n)
     if n.group ~= nil then
@@ -341,7 +345,8 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
         clean_up()
         Events.emit("call.over", { stop = n.stop, id = n.call.id, fits = n.fits, result = if e.state == "resolved" or e.state == "declined" then e.state
             elseif e.state == "expired" then "missed" elseif e.reason == "player_cancelled" and not n.shots then "abandoned" else "cancelled" })
-        local id = if e.state == "resolved" or e.reason == nil then nil elseif n.shots then "call.shots" else ENDED[e.reason]
+        local id = if e.state == "resolved" or e.reason == nil then nil elseif n.shots then "call.shots"
+            elseif e.reason == "scene_unavailable" and n.staged then "field.missing" else ENDED[e.reason]
         if id ~= nil then
             tell(id)
         end
@@ -364,6 +369,8 @@ local function settle(n: Now, decision: string)
         or (decision == "cite" and (case.offense == nil or outcome ~= case.truth)) then
         return
     end
+    local work = n.field
+    if work == nil or work.phase ~= "done" or not Field.intact(work) then return end
     local subject = case.scene.subject
     local who = case.people[subject]
     local contact = CaseFile.open_contact(who)
@@ -399,7 +406,7 @@ local function settle(n: Now, decision: string)
         if c ~= nil and offense ~= nil then
             tell("call.cited", { name = who.name, offense = offense.name, fine = c.fine }, true)
         else
-            tell("call.cleared", nil, true)
+            tell(if case.call.id == "lfr.callout.gator_queue" then "field.verified" else "call.cleared", nil, true)
         end
     else -- no records: the call still ends, and nobody claims that something was written down
         cancel("record_refused")
@@ -578,11 +585,27 @@ local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
                 local person = case.people[actor.slot]
                 if person ~= nil then person.age = Age.draw(actor.model, math.random()) end
             end
-            n.things = Things.new(n.call.id, case.truth, g)
+            local set = Things.new(n.call.id, case.truth, g)
+            n.things = set
+            if set == nil or Plans[n.call.id] == nil then
+                cancel("scene_unavailable")
+                return
+            end
+            n.field = Field.new(case, set)
         end
         if n.things ~= nil then
             Things.tick(n.things, me, dt)
         end
+    end
+    local done = false
+    if n.field ~= nil and shared.stage == "on_scene" then
+        local result = Field.tick(n.field, n.prompt, me, available(), dt)
+        if result == "failed" then
+            Log.info("calls: field lost or incomplete " .. n.call.id .. " step " .. n.field.at)
+            cancel("scene_unavailable")
+            return
+        end
+        done = result == "done"
     end
     Interview.tick(dt)
     if now ~= n then
@@ -614,7 +637,7 @@ local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
             mark(n, x, y, z)
             on_event(d, d.advance(n.token, "on_scene"))
         end
-    else
+    elseif done then
         talk_to(n, me, step)
     end
     n.away = if n.group ~= nil and far > LEFT_M then n.away + step else 0

@@ -6,6 +6,9 @@ local Events = require("lfr/core/events")
 local Store = require("lfr/core/store")
 local History = require("lfr/callouts/history")
 local Native = require("lfr/world/native")
+local Text = require("lfr/core/text")
+local Plans = require("lfr/data/fieldwork")
+local Walking = require("lfr/world/walking")
 local Nearby = require("lfr/world/nearby")
 local Settings = require("lfr/core/settings")
 local Places = require("lfr/data/callout_places")
@@ -24,6 +27,21 @@ local world = { me = { x = 0, y = 0, z = 4 }, car = nil, dead = false, people = 
 local told, spoken, list, prompt, blips, routes = {}, {}, nil, nil, {}, 0
 
 local GATOR, GATOR_2 = "0xD824844D21A18524", "0x2BAC3FDB15AB81A9" -- vise-validate: model-hash
+local reptiles = { [GATOR] = true, [GATOR_2] = true }
+for _, info in Things do
+    for _, item in info do
+        if item.kind == "animal" then
+            for _, model in item.models do reptiles[model] = true end
+        end
+    end
+end
+Walking.to = function(h, x, y, z)
+    local o = world.people[h]
+    if not o or o.gator or world.stuck then return false end
+    world.walks += 1
+    o.x, o.y, o.z = x, y, z
+    return true
+end
 local function get(h) return world.people[h] or world.things[h] end
 Native.exists = function(h) return h == ME or get(h) ~= nil end
 Native.delete = function(h) world.people[h] = nil; world.things[h] = nil end
@@ -45,6 +63,12 @@ Native.call = function(name, _, ...)
     if name == "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then
         buffer.writef32(a[4], 0, world.ground + (if world.slope then a[1] * 0.3 % 1.9 else 0))
         return true, true
+    elseif name == "STREAMING::DOES_ANIM_DICT_EXIST" or name == "STREAMING::HAS_ANIM_DICT_LOADED" then return true, true
+    elseif name == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" then world.clips += 1
+    elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then return true, true
+    elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, 4
+    elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then o.held = a[2]; world.held += 1
+    elseif name == "ENTITY::DETACH_ENTITY" then o.held = nil
     elseif name == "PED::IS_PED_SHOOTING" then return true, world.shooting == true
     elseif name == "TASK::TASK_FLEE_PED" then o.runs = a[2]
     elseif name == "PATH::IS_POINT_ON_ROAD" then return true, world.road
@@ -67,7 +91,7 @@ Native.call = function(name, _, ...)
         if world.busy > 0 then world.busy -= 1 return true, 0 end
         if not world.never then
             world.made += 1
-            world.people[T.handle(100 + world.made)] = { x = a[2] + 1, y = a[3], z = a[4], model = a[1], gator = a[1] == GATOR or a[1] == GATOR_2 }
+            world.people[T.handle(100 + world.made)] = { x = a[2] + 1, y = a[3], z = a[4], model = a[1], gator = reptiles[a[1]] == true }
         end
         return true, 1
     elseif name == "VISE::_CREATE_VEHICLE" or name == "VISE::_CREATE_OBJECT" then
@@ -107,6 +131,11 @@ GameUI.prompt_on = function(ped, text, _, press)
     p.exists = function() return not p.gone end
     p.remove = function() p.gone = true end
     prompt = p
+    return p
+end
+GameUI.prompt_at = function(x, y, z, text, press)
+    local p = GameUI.prompt_on(nil, text, nil, press)
+    p.x, p.y, p.z = x, y, z
     return p
 end
 GameUI.blip = function() table.insert(blips, true) return #blips end
@@ -156,6 +185,7 @@ for _, s in Scenes do
 end
 local function title(id) for _, c in Callouts do if c.id == id then return c.title end end return nil end
 local function offer(kind, id)
+    world.stuck, world.walks, world.clips, world.held = false, 0, 0, 0
     table.clear(told); table.clear(spoken); table.clear(world.people); table.clear(world.things); prompt = nil
     world.room, world.stand, world.slope, world.tilt, world.taken, world.shooting = nil, nil, false, false, nil, false
     world.wall, world.no_things, world.physics, world.absent, world.collision = false, false, true, nil, true
@@ -189,8 +219,35 @@ local function arrive(place)
     run(0.5)
     T.equal(now.call.stage, "on_scene")
 end
+local function fieldwork()
+    world.car = nil
+    for i = 1, 120 do
+        run(0.25)
+        if i % 4 == 0 then T.wait(0) end
+        T.equal(now.call.stage, "on_scene")
+        local p = prompt
+        if p ~= nil and p.x ~= nil and not p.gone then
+            local distance = 1.2
+            for _, plan in Plans do
+                for step, a in plan.actions do
+                    if p.text == Text.t(plan.key .. "." .. step) then
+                        if a.op == "watch" or a.op == "cordon" then distance = 9
+                        elseif a.op == "pass" then distance = -2.2 end
+                    end
+                end
+            end
+            world.me = { x = p.x + distance, y = p.y, z = 4 }
+            p.press()
+            run(0.25)
+            T.wait(0)
+        end
+        if now.call.pending.field == nil and i > 4 and world.clips > 0 then return end
+    end
+    error("field action not completed " .. tostring(now.call.pending.field))
+end
 local function walk_to(text)
     world.car = nil
+    if now.call.pending.field ~= nil or world.clips == 0 then fieldwork() end
     for _, o in world.people do
         if o.ours and not o.gator then
             world.me = { x = o.x + 0.5, y = o.y, z = 4 }
@@ -246,7 +303,15 @@ for _, scene in Scenes do
             arrive(place)
             Interview.new_case = new_case
             T.equal(ours(), 2); T.equal(marks(), 1); T.equal(routes, 0)
+            fieldwork()
             for _, o in world.people do T.equal(o.visible, true) end
+            for _, o in world.things do T.equal(o.held, nil) end
+            T.truthy(world.clips > 0)
+            for _, a in Plans[scene.id].actions do
+                if a.op == "move" then T.truthy(world.walks >= 1)
+                elseif a.op == "cordon" then T.equal(world.walks, 2)
+                elseif a.op == "tag" then T.truthy(world.held >= 1) end
+            end
             local before = #CaseFile.book().recent(32)
             local other
             for id in scene.titles do if id ~= scene.subject then other = id end end
@@ -283,10 +348,20 @@ for _, scene in Scenes do
             pick(4)
             walk_to("TALK: " .. scene.titles[scene.subject])
             prompt.press()
-            T.equal(list.rows[3].enabled, truth == 2)
+            local wildlife = scene.id == "lfr.callout.gator_queue"
+            T.equal(list.rows[3].enabled, wildlife or truth == 2)
             T.equal(list.rows[4].enabled, true)
-            pick(if truth == 2 then 3 else 4)
-            T.truthy(was(if truth == 2 then "call.cited" else "call.cleared"))
+            if wildlife then
+                pick(if truth == 1 then 4 else 3)
+                run(0.5)
+                T.truthy(was("field.wrong"))
+                T.equal(now.call.stage, "on_scene")
+                pick(if truth == 1 then 3 else 4)
+                T.truthy(was("field.verified") and not was("call.cited"))
+            else
+                pick(if truth == 2 then 3 else 4)
+                T.truthy(was(if truth == 2 then "call.cited" else "call.cleared"))
+            end
             T.truthy(string.match(over.stop, "^s%-%d+$"))
             T.equal(over, { id = scene.id, result = "resolved", fits = true, stop = over.stop })
             clean()
@@ -294,8 +369,8 @@ for _, scene in Scenes do
             T.equal(#recent, math.min(before + 1, 32))
             local stop = recent[1].history[1]
             T.equal(stop.status, "completed"); T.equal(stop.vehicle_id, nil)
-            T.equal(#stop.outcome.citations, truth - 1)
-            if truth == 2 then T.equal(stop.outcome.citations[1].id, call.outcomes[2].record_updates[1].offense_ids[1]) end
+            T.equal(#stop.outcome.citations, if wildlife then 0 else truth - 1)
+            if truth == 2 and not wildlife then T.equal(stop.outcome.citations[1].id, call.outcomes[2].record_updates[1].offense_ids[1]) end
         end)
     end
 end
@@ -389,10 +464,10 @@ T.test("calls: the alligator lies there, bites nobody, and goes once you are far
     for _, o in world.people do
         if not o.gator then T.truthy(math.sqrt((o.x - gators[1].x) ^ 2 + (o.y - gators[1].y) ^ 2) >= 3) end
     end
-    gators[1].dead = true -- somebody shot it: the call goes on
+    gators[1].dead = true -- a dead animal cannot be certified as a contained live one
     run(1)
-    T.equal(now.call.stage, "on_scene")
-    Events.emit("key.decline"); Events.emit("key.decline")
+    T.truthy(was("field.missing"))
+    T.equal(was("call.cited"), false)
     clean()
     run(3)
     T.equal(#things("gator"), 1) -- not before your eyes
@@ -598,15 +673,15 @@ T.test("calls: a car that comes only after the call is over does not stay behind
     T.equal(#things("car"), 0)
 end)
 
-T.test("calls: without a free place or when the game makes none, the call goes on without its things", function()
+T.test("calls: no invented impact or incident report without a real car", function()
     for _, wrong in { "wall", "no_things" } do
         local place = offer("shopping_center")
         world[wrong] = true
         arrive(place)
-        run(30)
+        run(50)
         T.equal(#things("car"), 0)
-        walk_to("TALK: Driver")
-        Calls.stop("reload")
+        T.truthy(was("field.missing"))
+        T.truthy(not was("call.cleared") and not was("call.cited"))
         clean()
     end
 end)
@@ -747,6 +822,7 @@ T.test("calls: without records the call ends and no citation is claimed", functi
     local open_contact = CaseFile.open_contact
     CaseFile.open_contact = function() return nil end
     pick(4)
+    if now.call.stage ~= nil then run(0.5); pick(3) end
     CaseFile.open_contact = open_contact
     T.truthy(was("call.no_record")); T.truthy(not was("call.cleared"))
     clean()
@@ -811,7 +887,7 @@ T.test("calls: a refused finish records no citation and the next call can file e
     local filed = 0
     Events.on("case.closed", function() filed += 1 end)
     for _, refuse in { true, false } do
-        local place = offer("drive_through")
+        local place = offer("gas_station", "lfr.callout.unpaid_pump")
         local new_case = Interview.new_case
         Interview.new_case = function(c, s)
             local case = new_case(c, s, math.random)
@@ -821,8 +897,8 @@ T.test("calls: a refused finish records no citation and the next call can file e
         end
         arrive(place)
         Interview.new_case = new_case
-        walk_to("TALK: Manager"); prompt.press(); pick(1); run(0.5); pick(3)
-        walk_to("TALK: Customer"); prompt.press(); pick(1); run(0.5)
+        walk_to("TALK: Clerk"); prompt.press(); pick(1); run(0.5); pick(1); run(0.5); pick(3)
+        walk_to("TALK: Customer"); prompt.press(); pick(1); run(0.5); pick(1); run(0.5)
         T.wait(0)
         local book = CaseFile.book()
         local finish, attempts = book.finish, 0
@@ -865,6 +941,7 @@ T.test("calls: CAD keeps the offer details and only the people still to be heard
     arrive(place)
     T.equal(call.token, token)
     T.equal(call.deadline, nil)
+    fieldwork()
     T.equal(call.pending, { customer = "Customer", manager = "Manager" })
     walk_to("TALK: Manager"); prompt.press(); pick(1)
     T.equal(call.pending, { customer = "Customer" })
@@ -872,6 +949,7 @@ T.test("calls: CAD keeps the offer details and only the people still to be heard
     walk_to("TALK: Customer"); prompt.press(); pick(1)
     T.equal(next(call.pending), nil)
     run(0.5); pick(4)
+    if now.call.stage ~= nil then run(0.5); pick(3) end
     clean()
     T.equal(call.token, nil); T.equal(call.place, nil)
     T.equal(call.line, nil); T.equal(call.deadline, nil)
@@ -917,4 +995,51 @@ T.test("calls: a test call is the one asked for, close by, and the next one is a
     Events.emit("call.request")
     T.equal(now.call.place, place.name)
     Events.emit("key.decline"); run(0.1); clean()
+end)
+
+T.test("calls: wildlife needs distance, a real retreat and a live animal even between presses", function()
+    T.wait(0)
+    arrive(offer("drive_through"))
+    world.car = nil
+    run(1)
+    local animal = things("gator")[1]
+    local p = prompt
+    T.truthy(p and p.x)
+    world.me = { x = animal.x, y = animal.y, z = 4 }
+    p.press()
+    run(0.5)
+    T.equal(world.walks, 0)
+    T.truthy(was("field.distance"))
+    world.me.x += 9
+    run(0.5)
+    world.stuck = true
+    local stale = prompt.press
+    stale()
+    run(0.75)
+    T.truthy(was("field.blocked"))
+    T.equal(now.call.stage, "on_scene")
+    world.stuck = false
+    stale(); run(0.25)
+    T.equal(world.walks, 0)
+    prompt.press(); animal.dead = true
+    run(0.25)
+    T.equal(world.walks, 0)
+    T.truthy(was("field.missing"))
+    clean()
+end)
+
+T.test("calls: a disappearing prop is not replaced by an unrelated entity with the same handle", function()
+    T.wait(0)
+    arrive(offer("beach_parking", "lfr.callout.beach_bag"))
+    world.car = nil
+    run(1)
+    local p = prompt
+    world.me = { x = p.x + 1, y = p.y, z = 4 }
+    p.press()
+    for _, o in world.things do o.model = "different" end
+    run(0.5)
+    T.truthy(was("field.missing"))
+    T.equal(world.held, 0)
+    T.equal(was("call.cited"), false)
+    clean()
 end)

@@ -85,7 +85,10 @@ local function guide_arm(j: Job, escort: string, ped: string)
         return
     end
     local x, y, z = Native.position(ped)
-    if x == nil or y == nil or z == nil then release_arm(j) return end
+    if x == nil or y == nil or z == nil then
+        release_arm(j)
+        return
+    end
     local ok, right, ahead, up = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", escort, x, y, z)
     if not ok or type(right) ~= "number" or type(ahead) ~= "number" or type(up) ~= "number"
         or right < 0.15 or right > 0.92 or ahead < -0.2 or ahead > 0.85 or math.abs(up) > 0.55 then

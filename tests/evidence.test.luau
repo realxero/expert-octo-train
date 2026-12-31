@@ -569,6 +569,20 @@ T.test("roadside grounds: refused breath, drug impairment and unlucky sober driv
     end
 end)
 
+T.test("agreeing to try a balance test never records it or grants a search", function()
+    local c = controlled("alcohol_over_limit", {
+        clues = {red_eyes = 0}, fail = {eye = true, walk_turn = true}, refuse = {one_leg = true},
+    })
+    c.observe(true); c.test("eye")
+    local before = c.summary()
+    T.truthy(c.acceptsTest("walk_turn")); T.truthy(c.acceptsTest("walk_turn"))
+    T.equal(c.acceptsTest("one_leg"), false); T.equal(c.acceptsTest("unknown"), false)
+    T.equal(c.summary(), before); T.equal(#c.findings(), 0); noGrounds(c)
+    T.equal(c.test("one_leg").status, "refused"); noGrounds(c)
+    T.equal(c.test("walk_turn").result, "clues_present"); bothGrounds(c, true)
+    c.close(); T.equal(c.acceptsTest("walk_turn"), false)
+end)
+
 T.test("grounds thresholds, order, refusals and one DUI finding", function()
     local full = {clues = {red_eyes = 0}, fail = {eye = true, walk_turn = true}}
     local c = controlled("alcohol_over_limit", full)

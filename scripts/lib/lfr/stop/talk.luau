@@ -53,7 +53,7 @@ export type Case = {
     on_out: (() -> ())?, -- you tell them to step out. The talk is over by then
     ran: { [string]: boolean }, -- "plate", "name": what you have run by computer or radio
     resume: string?, -- the page to open the next talk on
-    play: ((scene: string, done: () -> ()) -> ())?, -- acts a test or a search out
+    play: ((scene: string, done: (completed: boolean) -> ()) -> ())?, -- acts a test or a search out
     acting: boolean, -- one is being acted out: the list waits
     can_calm: (() -> boolean)?, -- they look as if they might run, see stop/chase
     on_calm: (() -> ())?,
@@ -134,15 +134,15 @@ end
 
 local function stage_for(c: Case): Checks.Stage
     return {
-        play = function(scene: string, done: () -> ())
+        play = function(scene: string, done: (completed: boolean) -> ())
             if c.play == nil then
-                done()
+                done(false)
                 return
             end
             c.acting = true
-            c.play(scene, function()
+            c.play(scene, function(completed: boolean)
                 c.acting = false
-                done()
+                done(completed)
             end)
         end,
         say = function(stage: string) say_only(c, stage) end,

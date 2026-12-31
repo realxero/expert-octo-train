@@ -27,7 +27,7 @@ export type Checks = {
 -- after: when it has been acted out and the result is known
 export type Row = { text: string, enabled: boolean, act: (after: () -> ()) -> () }
 -- Acts a scene out, see data/scenes, then calls back. say: you say a line of that stage, see stop/lines.
-export type Stage = { play: (scene: string, done: () -> ()) -> (), say: (stage: string) -> () }
+export type Stage = { play: (scene: string, done: (completed: boolean) -> ()) -> (), say: (stage: string) -> () }
 
 -- All of them next to the car: the game's scenes for them are of two people who stand.
 local TESTS = {
@@ -144,21 +144,37 @@ local function outcome(r: Evidence.TestResult): string
 end
 
 local function test(k: Checks, id: string, name: string, title: string, stage: Stage, after: () -> ())
+    local function result(r: Evidence.TestResult?)
+        if r ~= nil then
+            k.tests[id] = r
+            tell("check." .. id, if r.bac ~= nil then "check.breath.told" else "check.told", { what = t(name), state = outcome(r) })
+        end
+        after()
+    end
+    -- A balance test can be interrupted before the driver even moves.
+    -- case.test records evidence, so wait until both parts have played.
+    if (id == "walk_turn" or id == "one_leg") and k.case.acceptsTest(id) then
+        speak(k, title, id, id .. "_driver")
+        stage.play(id, function(completed: boolean)
+            if completed then
+                result((k.case.test(id)))
+            else
+                tell("check." .. id, "check.interrupted", { what = t(name) })
+                after()
+            end
+        end)
+        return
+    end
     local r = k.case.test(id)
     if r == nil then
         after()
         return
     end
-    k.tests[id] = r
     speak(k, title, id, if r.status == "refused" then "test_refuse" else id .. "_driver")
-    local function result()
-        tell("check." .. id, if r.bac ~= nil then "check.breath.told" else "check.told", { what = t(name), state = outcome(r) })
-        after()
-    end
     if r.status == "refused" then
-        result()
+        result(r)
     else
-        stage.play(if id == "eye" and r.result == "clues_present" then "eye_signs" else id, result)
+        stage.play(if id == "eye" and r.result == "clues_present" then "eye_signs" else id, function(_: boolean) result(r) end)
     end
 end
 
@@ -220,7 +236,7 @@ local function search(k: Checks, action: string, title: string, arrested: boolea
         end
         k.vehicle_items = labels
     end
-    stage.play(scene, function()
+    stage.play(scene, function(_: boolean)
         k.vehicle_items = nil
         finds(k, r, title)
         after()

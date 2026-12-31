@@ -1,7 +1,6 @@
 --!strict
 -- Acts out a sobriety test or a search: you go to the driver or to their car, and both of you move as the game's own officers
--- and drivers do. The result is never held up for good: when something is missing, breaks off or takes too long, or when you
--- walk away, `done` comes at once and the stop goes on.
+-- and drivers do. The callback tells the stop if the scene finished. An interrupted balance test can be tried again.
 --
 --   loads -> [ walks -> stands -> plays ] for each step -> over
 --
@@ -41,7 +40,8 @@ local STUCK_S, STUCK_M = 1, 0.1 -- nobody comes any closer
 local BY_CAR_M, FRONT_M, BACK_M = 4, 1, -1.5 -- the driver stands next to the car, and how far along it they may stay
 local AT_DOOR_M = 1 -- farther from a door than this, your hands would go through thin air
 local CORNER_M = 0.6 -- clear of the car's back corner on the way to the trunk
-local ROOM, ROOM_M = { 1.5, 3 }, 0.5 -- what the walking test needs free ahead of the driver, metres, and how wide
+local ROOM, ROOM_M = { 1.1, 2, 2.9 }, 0.55 -- metres along the path after the first step, and radius to check
+local BALANCE_LOOK_S = 0.25
 local STEP_M = 0.5 -- the driver first steps this far to where they look
 local SLIDE_M = 0.6 -- the last bit to the exact place, while everybody turns
 local HEAD, HAND, LEFT_HAND = vise.joaat("SKEL_Head"), vise.joaat("SKEL_R_Hand"), vise.joaat("SKEL_L_Hand")
@@ -69,7 +69,7 @@ type Scene = {
     car: string,
     car_model: string,
     outside: boolean, -- the driver stands next to the car
-    done: () -> (),
+    done: (completed: boolean) -> (),
     at: number,
     step: string,
     time: number,
@@ -150,7 +150,7 @@ function Acting.stop()
     end
 end
 
-local function over(s: Scene, why: string)
+local function over(s: Scene, why: string, completed: boolean?)
     Log.info("stop: scene " .. s.name .. " " .. why)
     Acting.stop()
     if s.steps[1].hands then
@@ -159,7 +159,7 @@ local function over(s: Scene, why: string)
     if s.name == "prisoner" then
         Native.call("TASK::_CUFF_PED", "h->", s.driver) -- in the game on 2026-12-27 their arms hung in front afterwards
     end
-    s.done()
+    s.done(completed == true)
 end
 
 -- False when the game does not have this clip.
@@ -238,11 +238,12 @@ local function fail(s: Scene, why: string, again: boolean?)
 end
 
 -- outside: the driver stands next to the car. done: once, when it is over, at once if there is nothing to see.
-function Acting.start(name: string, me: string, driver: string, car: string, car_model: string, outside: boolean, done: () -> (), contents: { string }?)
+function Acting.start(name: string, me: string, driver: string, car: string, car_model: string, outside: boolean, done: (completed: boolean) -> (), contents: { string }?)
     Acting.stop()
     local steps = Scenes[name]
-    if steps == nil or not Settings.get("check_animation") or Native.vehicle(me) ~= nil then
-        done()
+    local animate = Settings.get("check_animation")
+    if steps == nil or not animate or Native.vehicle(me) ~= nil then
+        done(not animate) -- an intentional menu-only test is complete
         return
     end
     local s: Scene = { name = name, steps = steps, me = me, driver = driver, car = car, car_model = car_model, outside = outside,
@@ -383,40 +384,54 @@ local function beside_ours(s: Scene, step: Scenes.Step): (Spot?, number?)
     return { x = own.start[1] + moved.x, y = own.start[2] + moved.y }, door
 end
 
--- No car and nobody else on the way the driver walks: from a place seen by the car, ahead or back.
-local function has_room(s: Scene, from: Spot, way: number): boolean
+local function balance(s: Scene): boolean
+    return s.name == "walk_turn" or s.name == "one_leg"
+end
+
+-- At the start of the clip also check for walls from the driver's
+-- actual position, after the officer has stepped away.
+local function clear(s: Scene, spot: Spot, ignore: string, sight: boolean): boolean
+    local x, y = in_world(s, spot)
     local _, _, z = Native.position(s.driver)
+    if x == nil or y == nil or z == nil then return false end
+    local asked, taken = Native.call("MISC::IS_POSITION_OCCUPIED", "v3,f32,b,b,b,b,b,h,b->b",
+        x, y, z, ROOM_M, false, true, true, false, false, ignore, false)
+    if not asked or taken ~= false then return false end
+    if not sight then return true end
+    local ok, seen_from = Native.call("ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD", "h,v3,b,b->b", s.driver, x, y, z + 0.8, true, false)
+    return ok and seen_from == true
+end
+
+local function has_room(s: Scene, from: Spot, way: number, ready: boolean): boolean
     for _, far in ROOM do
-        local ok, x, y = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", s.car, from.x, from.y + way * far, 0)
-        if ok and type(x) == "number" and type(y) == "number" and z ~= nil then
-            local asked, taken = Native.call("MISC::IS_POSITION_OCCUPIED", "v3,f32,b,b,b,b,b,h,b->b",
-                x, y, z, ROOM_M, false, true, true, false, false, s.me, false)
-            if asked and taken == true then
-                return false
-            end
-        end
+        local spot = { x = from.x + way * STEP_M, y = from.y + way * far }
+        if not clear(s, spot, if ready then s.driver else s.me, ready) then return false end
     end
     return true
 end
 
--- Where the two of you go when the driver needs room. nil: from where you stand.
+-- Both tests need room beside the car. Simply stepping back from the
+-- driver can take the officer through a door. Try both directions.
 local function places(s: Scene, step: Scenes.Step): (Spot?, Spot?)
-    local out, near = step.out, step.near or 1
+    if not balance(s) or not s.outside then return nil, nil end
     local wide = size(s)
     local at, me = where(s, s.driver), where(s, s.me)
-    if out == nil or not s.outside or wide == nil or at == nil or me == nil or math.abs(at.x) > wide + BY_CAR_M then
+    if wide == nil or at == nil or me == nil or math.abs(at.x) > wide + BY_CAR_M then
         return nil, nil
     end
     local side = if at.x < 0 then -1 else 1
-    local theirs: Spot = { x = side * (wide + out), y = math.clamp(at.y, BACK_M, FRONT_M) }
-    local way = if me.y > theirs.y then -1 else 1 -- the driver walks away from you
-    if not has_room(s, theirs, way) and has_room(s, theirs, -way) then
-        way = -way
+    local y = math.clamp(at.y, BACK_M, FRONT_M)
+    local away = if me.y > y then -1 else 1
+    for _, way in { away, -away } do
+        local extra = if step.out ~= nil and way ~= side then STEP_M else 0
+        local x = side * (wide + (step.out or 1.1) + extra)
+        local theirs, mine = { x = x, y = y }, { x = x, y = y - way * (step.near or 1) }
+        if clear(s, mine, s.me, false) and clear(s, theirs, s.driver, false)
+            and (step.out == nil or has_room(s, theirs, way, false)) then
+            return mine, theirs
+        end
     end
-    if way ~= side then
-        theirs.x += side * STEP_M -- they look at the car then, and step towards it
-    end
-    return { x = theirs.x, y = theirs.y - way * near }, theirs
+    return nil, nil
 end
 
 local function at_spot(s: Scene): boolean
@@ -469,6 +484,10 @@ local function begin_step(s: Scene)
     s.spot, s.via, s.theirs_at, s.door, s.been, s.slide, s.tries = nil, nil, nil, nil, {}, nil, 0
     if step.walk == "driver" then
         s.spot, s.theirs_at = places(s, step)
+        if balance(s) and s.spot == nil then
+            fail(s, "no safe space beside the car")
+            return
+        end
         local near = step.near or 1
         local far = apart(s.me, s.driver)
         if s.spot == nil and far > near + (if step.exact and s.outside then 0.15 else 0.3) then
@@ -664,9 +683,48 @@ local function stands_right(s: Scene, step: Scenes.Step): boolean
     return right
 end
 
+-- Check the result of the walk and turn orders before the game takes
+-- over both characters. A short delay is common when a task changes.
+local function balance_problem(s: Scene, step: Scenes.Step): string?
+    local gap, dx, dy = apart(s.me, s.driver)
+    if not at_spot(s) or math.abs(gap - (step.near or 1)) > 0.6 then
+        return string.format("bad test positions, %.2f m apart", gap)
+    end
+    local mine, theirs = where(s, s.me), where(s, s.driver)
+    if mine == nil or theirs == nil or not clear(s, mine, s.me, false) or not clear(s, theirs, s.driver, false) then
+        return "test positions occupied"
+    end
+    local fx, fy = ahead_of(s.me)
+    local tx, ty = ahead_of(s.driver)
+    if fx == nil or fy == nil or tx == nil or ty == nil or (fx * dx + fy * dy) / gap < 0.97 then
+        return "officer did not turn"
+    end
+    if step.out ~= nil then
+        local cx, cy = ahead_of(s.car)
+        if cx == nil or cy == nil then return "road direction lost" end
+        local way = if theirs.y > mine.y then 1 else -1
+        if (cy * tx - cx * ty) * way < ABOUT then return "driver did not turn along the car" end
+        if not has_room(s, theirs, way, true) then return "walking path blocked" end
+    elseif -(tx * dx + ty * dy) / gap < 0.97 then
+        return "driver did not face the officer"
+    end
+    return nil
+end
+
 local function play(s: Scene)
     local step = s.steps[s.at]
     local mine, theirs = step.you, if s.outside then step.driver else nil
+    if balance(s) then
+        local problem = balance_problem(s, step)
+        if problem ~= nil then
+            if s.tries < TRIES then
+                stand(s)
+            else
+                fail(s, problem)
+            end
+            return
+        end
+    end
     if s.ours then
         if s.door == 2 and step.you_right ~= nil then
             mine = step.you_right
@@ -736,7 +794,7 @@ end
 local function next_step(s: Scene)
     s.at += 1
     if s.steps[s.at] == nil then
-        over(s, "played to the end")
+        over(s, "played to the end", true)
     else
         begin_step(s)
     end
@@ -757,7 +815,7 @@ function Acting.tick(me: string, dt: number)
         return
     end
     s.time += dt
-    if s.me ~= me or Native.vehicle(me) ~= nil then
+    if s.me ~= me or Native.vehicle(me) ~= nil or (balance(s) and Native.vehicle(s.driver) ~= nil) then
         over(s, "not possible here")
         return
     elseif you_walk(s) then
@@ -791,6 +849,18 @@ function Acting.tick(me: string, dt: number)
             Log.info(string.format("stop: scene %s playing after %.2f s", s.name, s.time))
         end
         s.time, s.live = math.min(dt, 0.1), true
+    end
+    -- Check both actors through the last half second, allowing the
+    -- natural blend out. Distance logging must not suppress this poll.
+    if balance(s) and s.step == "plays" and s.time >= s.look and s.look < step.seconds - LOOK_S then
+        s.look = s.time + BALANCE_LOOK_S
+        local mine, theirs = s.mine, s.theirs
+        local you = mine ~= nil and Clips.plays(s.me, mine.dict, mine.clip)
+        local they = theirs ~= nil and Clips.plays(s.driver, theirs.dict, theirs.clip)
+        if not you or not they then
+            fail(s, string.format("interrupted after %.1f s, officer=%s partner=%s", s.time, tostring(you), tostring(they)))
+            return
+        end
     end
     local clock = s.time
     if s.ours and s.step == "plays" then
@@ -854,6 +924,10 @@ function Acting.tick(me: string, dt: number)
             if not there then
                 Log.info(string.format("stop: scene %s, did not get there after %.1f s, %.1f m from the driver", s.name, s.time,
                     (apart(s.me, s.driver))))
+                if balance(s) then
+                    fail(s, "could not reach the test positions")
+                    return
+                end
                 if step.walk ~= "driver" and s.spot ~= nil and off(s, s.me, s.spot) > AT_DOOR_M then
                     next_step(s)
                     return
@@ -872,7 +946,7 @@ function Acting.tick(me: string, dt: number)
         tell_way(s)
     elseif step.exact and not s.measured and clock >= step.seconds * LOOK_AT then
         measure(s)
-    elseif s.time >= s.look and s.time < step.seconds - LOOK_S then
+    elseif not balance(s) and s.time >= s.look and s.time < step.seconds - LOOK_S then
         s.look += LOOK_S
         local mine, theirs = s.mine, s.theirs
         local you = mine == nil or Clips.plays(s.me, mine.dict, mine.clip)

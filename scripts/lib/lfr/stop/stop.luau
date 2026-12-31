@@ -239,10 +239,10 @@ local function look_at_gun(s: Current, me: string, far: number?, dt: number)
     end
 end
 
-local function act_out(s: Current, scene: string, done: () -> ())
+local function act_out(s: Current, scene: string, done: (completed: boolean) -> ())
     local me = player.ped
     if me == nil then
-        done()
+        done(false)
     else
         if scene == "prisoner" and s.custody ~= nil then
             Custody.wait(s.custody)
@@ -347,7 +347,7 @@ local function begin(me: string, report: Lane.Run?)
             ch.case.choose("talk_down")
         end
     end
-    case.play = function(scene: string, done: () -> ()) act_out(s, scene, done) end
+    case.play = function(scene: string, done: (completed: boolean) -> ()) act_out(s, scene, done) end
     State.now.stop.driver = taken.driver
     Events.emit("k9.bind", { taken = taken, checks = case.checks })
     CaseFile.stopped(case, who, taken.car_model, taken.car)

@@ -29,6 +29,7 @@ export type Case = {
     permission: (string, Authority, string?) -> Permission,
     askConsent: (string, Authority) -> (ConsentResult?, string?),
     revokeConsent: (string) -> (boolean, string?),
+    acceptsTest: (string) -> boolean,
     test: (string) -> (TestResult?, string?),
     search: (string, Authority, string?) -> (SearchResult?, string?),
     inspect: (string, boolean) -> (Inspection?, string?),
@@ -239,6 +240,12 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
         if consent[target] ~= "granted" then return false, "no_granted_consent" end
         consent[target] = "withdrawn"
         return true, nil
+    end
+
+    -- Agreeing to try is not a test result. The officer still has to
+    -- observe the test. Retrying never rolls a new answer or outcome.
+    function case.acceptsTest(testId: string): boolean
+        return not closed and hidden.refused[testId] == false
     end
 
     function case.test(testId: string): (TestResult?, string?)

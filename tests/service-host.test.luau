@@ -463,6 +463,7 @@ T.test("tow: a motorcycle with late dimensions uses only its two actual seats an
     world.size_pending = false
     world.watch, world.missed = h, 0
     T.equal(Host.request("tow"), false)
+    T.truthy(was("services.no.verify"))
     world.missed = nil
     local rider = add(2, 3, 6, { car = h, seat = 0 })
     T.equal(Host.request("tow"), false)
@@ -515,6 +516,21 @@ T.test("services: no tow truck for a car with somebody in it, a big one, your ow
     now.duty.on = false
     ask("tow")
     T.truthy(was("car.off_duty"))
+end)
+
+T.test("tow: report a specific refusal and accept an eligible car across the street", function()
+    fresh()
+    local _, car = add(1, 3, 29)
+    T.equal(Host.request("tow"), false)
+    T.truthy(was("services.no.range"))
+    car.y, car.speed = 20, 4
+    T.equal(Host.request("tow"), false)
+    T.truthy(was("services.no.moving"))
+    car.speed = 0
+    T.truthy(Host.request("tow"))
+    Events.emit("services.dismiss")
+    run_until(over, 20)
+    clean()
 end)
 
 T.test("services: the car drives off before the truck is there, and one that does not hold is left", function()

@@ -372,6 +372,20 @@ T.test("crash order waits for fire, EMS, coroner and exact occupied tow target",
     e.clear()
 end)
 
+T.test("an unrelated injury does not invent an ambulance or cancel a working coroner", function()
+    local s = fixture("coroner")
+    table.insert(s.people, person("another", true, false))
+    local e = engine({now = 0})
+    local id = ask(e, "coroner", s)
+    T.truthy(not view(e, id).queued)
+    reach(e, id, s, "working")
+    s.target_id = "another"
+    ask(e, "ems", s)
+    e.tick(s)
+    T.equal(view(e, id).stage, "working")
+    e.clear()
+end)
+
 T.test("tow and coroner are conservative and safety is rechecked before work", function()
     for _, field in {"player", "police", "evidence", "occupants"} do
         T.wait(0) -- keep independent cases within VISE's per-tick execution budget

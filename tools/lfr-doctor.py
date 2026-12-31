@@ -21,6 +21,14 @@ MAX_LINE = 8192
 MAX_RPC = 65536
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 SERVICES = frozenset("tow ems coroner fire helicopter roadblock spike_strip police supervisor transport".split())
+# Closed vocabularies only. Never echo a reason supplied by an arbitrary log.
+REFUSALS = frozenset("no_eligible_target occupied_vehicle protected_vehicle evidence_not_released "
+                     "service_busy capacity_full water_scene not_available no_safe_place no_chase "
+                     "no_chase_or_search chase_ended road_service_busy road_cooldown not_on_road "
+                     "unsafe_chase unsafe_strip_target invalid_or_ended_scene".split())
+TOW_SCAN = frozenset("none_nearby out_of_range model_unreadable speed_unreadable dimensions_unreadable "
+                     "seats_unreadable protected_vehicle occupied_vehicle evidence_not_released too_large "
+                     "moving unsupported_model".split())
 REPORTS = frozenset("spawned arrived ready gone treated hospital work_finished blocked crew_lost target_gone "
                     "hit avoided stopped turned_around never_came".split())
 CLIPS = frozenset("own_breath_you own_breath_them own_eye_you own_eye_them own_eye_drunk_them own_frisk_you "
@@ -205,13 +213,33 @@ def service(rows, body):
         peak(count, "max_drift_m", max(0, float(away[2]) - float(away[1])))
     elif detail.startswith("refused:"):
         count["refused"] += 1
+        cause = detail.removeprefix("refused:").strip()
+        count["refused_" + (cause if cause in REFUSALS else "other")] += 1
+    elif name == "tow" and detail.startswith("scan: "):
+        scan = re.fullmatch(r"scan: ([a-z_]+) at (-?[0-9]{1,3})m", detail)
+        if scan and scan[1] in TOW_SCAN:
+            count["scan_" + scan[1]] += 1
+    elif detail.startswith("approach order refused "):
+        count["drive_orders_refused"] += 1
+    elif detail.startswith("stopped outside working reach"):
+        count["stopped_too_far"] += 1
+    elif name == "transport" and detail.startswith("approach failed: "):
+        why = detail.removeprefix("approach failed: ").split(" after ", 1)[0]
+        if why.startswith("out of reach "):
+            count["stopped_too_far"] += 1
+        elif why in ("blocked", "crew", "crew_lost", "no passenger route"):
+            count["approach_" + why.replace(" ", "_")] += 1
+    elif detail.startswith("crew lost: "):
+        reason = detail.removeprefix("crew lost: ").partition(" member ")[0]
+        if reason in ("replaced", "unreadable", "dead", "missing claim", "claim changed"):
+            count["crew_" + reason.replace(" ", "_")] += 1
     elif detail.startswith("requested move "):
         count["move_requests"] += 1
     elif detail.startswith(("cannot be put closer:", "placement not confirmed", "could not stop safely")):
         count["placement_failures"] += 1
     elif detail.startswith("crew lost:"):
         count["crew_losses"] += 1
-    elif detail in {"queued_capacity", "work_failed", "arrival_timeout", "completed", "failed", "cancelled"}:
+    elif detail in {"queued_capacity", "work_failed", "crew_failed", "approach_failed", "arrival_timeout", "completed", "failed", "cancelled"}:
         count[detail] += 1
 
 
@@ -512,7 +540,7 @@ class Server:
                 return error(-32602, "Missing protocol version", request_id)
             result = {"protocolVersion": offered if offered in PROTOCOLS else PROTOCOLS[0],
                       "capabilities": {"tools": {"listChanged": False}},
-                      "serverInfo": {"name": "lfr-doctor", "version": "1.0.0"}}
+                      "serverInfo": {"name": "lfr-doctor", "version": "1.1.0"}}
             self.initialized, self.ready = True, False
         elif not self.ready:
             return error(-32002, "Initialize first", request_id)

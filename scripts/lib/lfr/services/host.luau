@@ -41,6 +41,12 @@ local REFUSED: { [string]: string } = {
     capacity_full = "services.no.capacity", occupied_vehicle = "services.no.occupied", protected_vehicle = "services.no.car",
     evidence_not_released = "services.no.evidence", water_scene = "services.no.water",
 }
+local TOW_CAUSE: { [string]: string } = {
+    moving = "services.no.moving", too_large = "services.no.size", unsupported_model = "services.no.unsupported",
+    model_unreadable = "services.no.verify", speed_unreadable = "services.no.verify", seats_unreadable = "services.no.verify",
+    dimensions_unreadable = "services.no.verify", evidence_not_released = "services.no.evidence",
+    protected_vehicle = "services.no.protected", out_of_range = "services.no.range",
+}
 local NOTHING: { [string]: string } = {
     tow = "services.no.car", ems = "services.no.patient", coroner = "services.no.body", fire = "services.no.fire",
 }
@@ -327,6 +333,10 @@ local function act(a: Services.Action)
             Events.emit("notice", { topic = "services", id = "services.no.place", slow = true })
         elseif a.result == "road_ready" then
             Events.emit("notice", { topic = "services", id = "services.in_place", slow = true })
+        elseif a.result == "approach_failed" then
+            Events.emit("notice", { topic = "services", id = "services.approach_failed", slow = true })
+        elseif a.result == "crew_failed" then
+            Events.emit("notice", { topic = "services", id = "services.crew_failed", slow = true })
         elseif a.result == "work_failed" then
             Events.emit("notice", { topic = "services", id = "services.incomplete", slow = true })
         end
@@ -505,7 +515,13 @@ function send(service: string, choice: Choice?): boolean
     perform(actions)
     if id == nil then
         Log.info(string.format("services: %s refused: %s", service, tostring(why)))
-        tell(if why == "no_eligible_target" and NOTHING[service] ~= nil then nobody(service, now) else REFUSED[why or ""] or "services.no.now")
+        local message = if why == "no_eligible_target" and NOTHING[service] ~= nil then nobody(service, now) else REFUSED[why or ""] or "services.no.now"
+        if service == "tow" then
+            local detail, metres = Scan.tow_reason(why, now.vehicles)
+            Log.info(string.format("services: tow scan: %s at %dm", detail, metres))
+            message = TOW_CAUSE[detail] or message
+        end
+        tell(message)
         return false
     else
         Log.info(string.format("services: %s %s %s, %d people, %d vehicles, %d fires", id, service, tostring(Host.stage(service)), #now.people, #now.vehicles, #now.fires))

@@ -76,6 +76,25 @@ class Doctor(unittest.TestCase):
         self.assertEqual(stats["voice"]["max_generation_s"], 0.6)
         self.assertEqual(stats["backup"]["move_unconfirmed"], 1)
 
+    def test_safe_refusal_categories_and_approach_recovery(self):
+        self.log.write_text("""services: tow refused: no_eligible_target
+services: tow scan: seats_unreadable at -1m
+services: tow scan: SECRET at 3m
+services: tow refused: SECRET
+services: transport approach failed: out of reach 54.1m after 18.0s
+services: transport approach order refused 1 at 0.5s
+services: ems crew lost: unreadable member 2 during there after 1.50s
+services: coroner crew lost: SECRET member 1 during there after 1.50s
+services: tow: approach_failed
+""", encoding="utf-8")
+        data = doctor.summary(self.src)
+        self.assertNotIn("SECRET", json.dumps(data))
+        services = data["metrics"]["services"]
+        self.assertEqual(services["tow"], {"refused": 2, "refused_no_eligible_target": 1,
+                                          "refused_other": 1, "scan_seats_unreadable": 1, "approach_failed": 1})
+        self.assertEqual(services["transport"], {"stopped_too_far": 1, "drive_orders_refused": 1})
+        self.assertEqual(services["ems"], {"crew_unreadable": 1})
+
     def test_pullovers_and_road_equipment(self):
         self.log.write_text("""stop: taken at 12.0 m/s, at a red light
 stop: no place here (other side or level / bay occupied), it drives on first: true

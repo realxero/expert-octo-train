@@ -2,14 +2,19 @@
 -- Where a unit of the backup starts, and where it stops. Looking for a start on roads around you that you cannot see, with the
 -- lane towards you before others, is after Florinida FR by ItsMK1 (GPL-3.0). The numbers are ours.
 local Ground = require("lfr/calls/ground")
+local Roadside = require("lfr/stop/roadside")
 local Native = require("lfr/world/native")
 
 local Roads = {}
 
 export type Spot = { x: number, y: number, z: number, heading: number }
+type Point = { x: number, y: number, z: number }
+-- seen: you could see it come from nowhere there
+export type Start = { spot: Spot, cost: number, seen: boolean }
 export type Search = {
-    x: number, y: number, z: number, asked: number, found: { { spot: Spot, cost: number } },
-    wide: boolean, none: number, off: number, unfit: number, -- the last three: why there is no start, for the log
+    x: number, y: number, z: number, asked: number, found: { Start },
+    goal: Point?, -- where the unit is wanted
+    freeway: boolean, traced: number, wide: boolean, none: number, off: number, unfit: number, -- the last three: why there is no start, for the log
 }
 
 local RINGS = { 90, 130, 170 }
@@ -25,6 +30,12 @@ local LEVEL_M, SLOPE = 4, 0.1
 local CAR_M = 5
 Roads.SEEN_COST = 400 -- more than any other cost: only when there is nothing out of sight
 local WISH_M = 130
+-- Back along the road that leads to the scene, so that the unit only has to drive on. Units that started on a road pointing
+-- the right way still went onto the freeway and away from you (seen in game, 2026-12-31).
+local TRACE_M, TRACE_MAX_M, TRACE_MIN_M, TRACE_MISS_M, TRACE_CLOSER_M = 25, 280, 80, 12, 11
+local TRACE_LEVEL_M, BEND = 5, 0.5
+local TRACE_COST, FAR_SEEN_M, FAR_SEEN_COST = -200, 170, 60
+local FREEWAY, FREEWAY_COST = 0x40, 150 -- the flag of a freeway in the GTA games before; VISE's notes on this one agree
 local BEHIND_M = 9 -- from the middle of your car to the middle of theirs
 local MY_CAR_M = 40 -- your patrol car counts as the scene this close to you
 local LANE_M = 15
@@ -46,6 +57,13 @@ function Roads.closest(x: number, y: number, z: number): Spot?
     return nil
 end
 
+local density, flags = buffer.create(16), buffer.create(16)
+local function freeway(spot: Spot): boolean
+    buffer.fill(flags, 0, 0)
+    local ok, found = Native.call("PATH::GET_VEHICLE_NODE_PROPERTIES", "v3,buf,buf->b", spot.x, spot.y, spot.z, density, flags)
+    return ok and found == true and bit32.band(buffer.readu32(flags, 0), FREEWAY) ~= 0
+end
+
 local function level(s: Search, spot: Spot, far: number): boolean
     return math.abs(spot.z - s.z) <= (if s.wide then WIDE_LEVEL_M + far * WIDE_SLOPE else LEVEL_M + far * SLOPE)
 end
@@ -56,27 +74,68 @@ function Roads.visible(spot: { x: number, y: number, z: number }): boolean
 end
 
 -- How well a unit can start there, lower is better. nil = not there.
-local function cost(s: Search, spot: Spot, me: string): number?
+local function cost(s: Search, spot: Spot, me: string, seen: boolean): number?
     local dx, dy = s.x - spot.x, s.y - spot.y
     local far = math.sqrt(dx * dx + dy * dy)
     if far < FROM_ME_M or not level(s, spot, far) or Ground.taken(spot.x, spot.y, spot.z + 1, CAR_M, me) then
         return nil
     end
     local towards = (-math.sin(spot.heading) * dx + math.cos(spot.heading) * dy) / far -- 1: straight at you
-    return (1 - towards) * 60 + math.abs(far - WISH_M) * 0.4 + (if Roads.visible(spot) then Roads.SEEN_COST else 0)
+    return (1 - towards) * 60 + math.abs(far - WISH_M) * 0.4 + (if seen then Roads.SEEN_COST else 0)
+        + (if not s.freeway and freeway(spot) then FREEWAY_COST else 0)
 end
 
-function Roads.search(x: number, y: number, z: number, wide: boolean?): Search
-    return { x = x, y = y, z = z, asked = 0, found = {}, wide = wide == true, none = 0, off = 0, unfit = 0 }
+local function trace(s: Search, goal: Point, me: string)
+    local first = Roads.closest(goal.x, goal.y, goal.z)
+    if first == nil then
+        return
+    end
+    s.freeway = freeway(first)
+    local fx, fy = -math.sin(first.heading), math.cos(first.heading)
+    local px, py, pz, lead = first.x, first.y, first.z, 0
+    while lead < TRACE_MAX_M do
+        local n = Roads.closest(px - fx * TRACE_M, py - fy * TRACE_M, pz)
+        if n == nil then
+            return
+        end
+        local dx, dy = px - n.x, py - n.y
+        local d = math.sqrt(dx * dx + dy * dy)
+        if d < TRACE_CLOSER_M or d > TRACE_M + TRACE_MISS_M or math.abs(n.z - pz) > TRACE_LEVEL_M or (dx * fx + dy * fy) / d < BEND then
+            return -- it ends, or this is another road
+        end
+        fx, fy = dx / d, dy / d
+        px, py, pz = n.x, n.y, n.z
+        lead += d
+        local mx, my = Native.position(me)
+        local mine = if mx ~= nil and my ~= nil then math.sqrt((mx - n.x) ^ 2 + (my - n.y) ^ 2) else 0
+        -- only where the traffic goes that way too, and not in the middle of a crossing
+        if lead >= TRACE_MIN_M and mine >= FROM_ME_M and -math.sin(n.heading) * fx + math.cos(n.heading) * fy >= BEND
+            and not Roadside.crossing(n.x, n.y, n.z) and (s.freeway or not freeway(n)) and not Ground.taken(n.x, n.y, n.z + 1, CAR_M, me) then
+            local seen = Roads.visible(n)
+            s.traced += 1
+            table.insert(s.found, { spot = n, seen = seen, cost = TRACE_COST + math.abs(lead - WISH_M) * 0.4
+                + (if not seen then 0 elseif mine >= FAR_SEEN_M then FAR_SEEN_COST else Roads.SEEN_COST) })
+        end
+    end
+end
+
+function Roads.search(x: number, y: number, z: number, wide: boolean?, goal: Point?): Search
+    return { x = x, y = y, z = z, asked = 0, found = {}, goal = goal, freeway = false, traced = 0, wide = wide == true, none = 0, off = 0, unfit = 0 }
 end
 
 function Roads.why(s: Search): string
-    return string.format("asked %d at %.0f, %.0f, %d without a road, %d too far off, %d too close, not level or taken, %d good",
-        s.asked, s.x, s.y, s.none, s.off, s.unfit, #s.found)
+    return string.format("asked %d at %.0f, %.0f, %d without a road, %d too far off, %d too close, not level or taken, %d good, %d of them on the way there",
+        s.asked, s.x, s.y, s.none, s.off, s.unfit, #s.found, s.traced)
 end
 
 -- One tick of searching. True when it is done: s.found has the best start first, and is empty when there is none.
 function Roads.step(s: Search, me: string): boolean
+    local goal = s.goal
+    if goal ~= nil then
+        s.goal = nil
+        trace(s, goal, me)
+        return false
+    end
     for _ = 1, ASK_A_TICK do
         local r = (if s.wide then WIDE_RINGS else RINGS)[s.asked // WAYS + 1]
         if r == nil then
@@ -98,9 +157,10 @@ function Roads.step(s: Search, me: string): boolean
         for _, f in s.found do
             known = known or (f.spot.x - spot.x) ^ 2 + (f.spot.y - spot.y) ^ 2 < SAME_M ^ 2
         end
-        local c = if known then nil else cost(s, spot, me)
+        local seen = not known and Roads.visible(spot)
+        local c = if known then nil else cost(s, spot, me, seen)
         if c ~= nil then
-            table.insert(s.found, { spot = spot, cost = c })
+            table.insert(s.found, { spot = spot, cost = c, seen = seen })
         elseif not known then
             s.unfit += 1
         end

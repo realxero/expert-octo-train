@@ -70,7 +70,7 @@ Not in this repository and not in the zip. `get-voices.ps1` downloads it from th
 
 Added with the services (tow truck, ambulance, fire engine, coroner, helicopter, roadblock, tire strip):
 
-- the models, their versions and parts (`data/service_units.luau`), the winch and the place on the flatbed, how medics revive and heal, how a fire is put out, how a body is carried and laid into the van (`services/work.luau`), how the helicopter follows and when it sees somebody (`services/air.luau`), how a place on the road ahead is looked for (`services/route.luau`) and that the script bursts the tires where they cross the strip (`services/roadwork.luau`) follow Florinida FR 1.0.0 by ItsMK1 and contributors (GPL-3.0), rewritten in Luau; the simpler steps, the numbers not named there and all else are new
+- the models, their versions and parts (`data/service_units.luau`), the winch and the place on the flatbed, how medics revive and heal, how a fire is put out, how a body is carried and laid into the van (`services/work.luau`), how the helicopter follows and when it sees somebody (`services/air.luau`), how a place on the road ahead is looked for (`services/route.luau`), how people who lie on the ground are found (`services/lying.luau`) and that the script bursts the tires where they cross the strip (`services/roadwork.luau`) follow Florinida FR 1.0.0 by ItsMK1 and contributors (GPL-3.0), rewritten in Luau; the simpler steps, the numbers not named there and all else are new
 
 Added with the backup:
 

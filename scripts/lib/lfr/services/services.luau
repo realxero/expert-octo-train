@@ -305,8 +305,7 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         if r.attempt >= limits.attempts then depart(out, r, "failed", why); return end
         -- Backup owns actual units. Do not dismiss an arriving patrol just to retry.
         if r.service ~= "police" then release(out, r) end
-        say(out, r, "delayed")
-        deploy(out, r, s)
+        deploy(out, r, s) -- without a word: "nobody is free" and then "on our way" is what you would hear
     end
     local function relocate(out: {Action}, r: Request, s: Scene): boolean
         if r.moves >= 1 or r.attempt >= limits.attempts then return false end
@@ -633,7 +632,8 @@ function Services.new(clock: () -> number, random: () -> number): Engine
                 if not pollBackup(out, r, s) then return false, "no_stage_change", out end
             else return false, "wrong_stage", out end
         elseif what == "spawned" and r.stage == "requested" then
-            advance(out, r, "en_route", "drive_to"); say(out, r, "en_route")
+            advance(out, r, "en_route", "drive_to")
+            if r.attempt == 1 then say(out, r, "en_route") end
             if r.service == "helicopter" then r.fuel = now + rules.fuel_s end
         elseif what == "arrived" and r.stage == "en_route" then
             advance(out, r, "on_scene", nil); say(out, r, "arrived")

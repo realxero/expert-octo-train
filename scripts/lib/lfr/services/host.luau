@@ -13,6 +13,7 @@ local Log = require("lfr/core/log")
 local Text = require("lfr/core/text")
 local Garage = require("lfr/duty/garage")
 local Air = require("lfr/services/air")
+local Lying = require("lfr/services/lying")
 local Ride = require("lfr/services/ride")
 local Roadwork = require("lfr/services/roadwork")
 local Scan = require("lfr/services/scan")
@@ -71,6 +72,7 @@ local scene_id, scenes = "scene-0", 0
 local anchor = { x = 0, y = 0 }
 local look, mark = 0.0, 0.0
 local off = false
+local waiting_for: { string } = {} -- asked for, but first it is looked who lies around you
 local said: { string } = {}
 
 local perform: (actions: { Services.Action }) -> ()
@@ -124,6 +126,13 @@ local function snapshot(): Scene.Input?
         end
     elseif State.now.stop.chase ~= nil then
         anchor = { x = x, y = y }
+    end
+    table.clear(Scan.called)
+    for _, v in engine.list() do
+        local h = if v.target_id ~= nil and v.stage ~= "leaving" then Scan.handle(v.target_id) else nil
+        if h ~= nil then
+            Scan.called[h] = v.service
+        end
     end
     latest = Scan.look(me, scene_id, (x - anchor.x) ^ 2 + (y - anchor.y) ^ 2 > FAR_M ^ 2, ours())
     return latest
@@ -327,7 +336,23 @@ local function tell(id: string)
     Events.emit("notice", { topic = "services", id = id, slow = true })
 end
 
--- True when somebody is on the way, or waits until they can come.
+-- Nobody to help, but somebody for the other service: say so.
+local function nobody(service: string, now: Scene.Input): string
+    local hurt, dead = false, false
+    for _, p in now.people do
+        hurt, dead = hurt or p.hurt, dead or p.dead
+    end
+    if service == "ems" or service == "coroner" then
+        Lying.report(Lying.known())
+    end
+    return if service == "ems" and dead then "services.no.only_dead"
+        elseif service == "coroner" and hurt then "services.no.only_hurt"
+        else NOTHING[service]
+end
+
+local send: (service: string) -> boolean
+
+-- True when somebody is on the way, or waits until they can come, or it is still looked for whom.
 function Host.request(service: any): boolean
     if off or type(service) ~= "string" or (MARKER[service] == nil and service ~= "roadblock" and service ~= "spike_strip") then
         return false
@@ -335,6 +360,20 @@ function Host.request(service: any): boolean
         tell("car.off_duty")
         return false
     end
+    local me = State.now.player.ped
+    if (service == "ems" or service == "coroner") and me ~= nil and Native.exists(me) then
+        if #waiting_for == 0 then
+            Lying.start(me)
+        end
+        if table.find(waiting_for, service) == nil then
+            table.insert(waiting_for, service)
+        end
+        return true
+    end
+    return send(service)
+end
+
+function send(service: string): boolean
     local now = snapshot()
     if now == nil then
         return false
@@ -344,7 +383,7 @@ function Host.request(service: any): boolean
     perform(actions)
     if id == nil then
         Log.info(string.format("services: %s refused: %s", service, tostring(why)))
-        tell(if why == "no_eligible_target" and NOTHING[service] ~= nil then NOTHING[service] else REFUSED[why or ""] or "services.no.now")
+        tell(if why == "no_eligible_target" and NOTHING[service] ~= nil then nobody(service, now) else REFUSED[why or ""] or "services.no.now")
         return false
     elseif had ~= nil then
         tell("services.already")
@@ -353,6 +392,8 @@ function Host.request(service: any): boolean
 end
 
 function Host.dismiss()
+    table.clear(waiting_for)
+    Lying.stop()
     local list = engine.list()
     if #list == 0 then
         tell("services.none")
@@ -379,6 +420,8 @@ function Host.busy(): boolean
 end
 
 local function drop_all()
+    table.clear(waiting_for)
+    Lying.stop()
     engine.clear() -- what it returns is done here, and nobody speaks any more
     for _, s in table.clone(sent) do
         drop(s)
@@ -466,6 +509,13 @@ function Host.tick(dt: number)
         Roadwork.forget()
     end
     Roadwork.clean(me, dt)
+    if me ~= nil and #waiting_for > 0 and State.now.duty.on and Native.exists(me) and Lying.tick(me) then
+        local list = table.clone(waiting_for)
+        table.clear(waiting_for)
+        for _, service in list do
+            send(service)
+        end
+    end
     if not Host.busy() and next(sent) == nil then
         return
     end

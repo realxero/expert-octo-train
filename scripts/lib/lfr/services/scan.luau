@@ -67,19 +67,19 @@ function Scan.reset_driver()
 end
 
 local function name(handle: string): string
-    local id: string? = names[handle]
+    local prior = names[handle]
     local model = Native.model(handle)
-    if id ~= nil and model ~= nil and models[id] ~= nil and models[id] ~= model then
-        -- A game handle was reused. A crew assigned to the old entity must
-        -- never continue with the replacement, even at the original scene.
-        handles[id], models[id], emergency[handle] = nil, nil, nil
-        id = nil
+    if prior ~= nil then
+        if model == nil or models[prior] == nil or models[prior] == model then
+            if model ~= nil then models[prior] = model end
+            return prior
+        end
+        -- The game reused this handle. Retire the old target before assigning a new ID.
+        handles[prior], models[prior], emergency[handle] = nil, nil, nil
     end
-    if id == nil then
-        count += 1
-        id = "thing-" .. count
-        names[handle], handles[id] = id, handle
-    end
+    count += 1
+    local id = "thing-" .. count
+    names[handle], handles[id] = id, handle
     if model ~= nil then models[id] = model end
     return id
 end

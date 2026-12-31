@@ -50,6 +50,12 @@ For an ambulance, coroner or tow truck, the services section counts accepted and
 
 Use `--section incidents` for the bank. The first observed shot and cleanup each sample whether the game reports active witnesses for the officer. These counters cannot identify a caller or confirm that a scripted alarm stayed silent. Guard redirects count sampled task requests. The separate clear observation checks the target on a later tick. Only the officer, the spawned suspect and verified security are considered by the perimeter logic.
 
+## Checking a difficult traffic stop
+
+Use `lfr_stops` or `--section stops` with a Test mark. `slower_search` records the timed slowdown. `short_approach` and `small_lateral_move` count proposed bays under 12 m ahead or marked less than 1.4 m to the right. A new approach can be proposed more than once in a single stop.
+
+`last_pass` records reaching the old time or retry limit. `curb_brake` counts acknowledged orders. Only a later `parked_by_brake` or `parked_in_recovery_bay` confirms the car stopped in a verified location. These are included in `parked`. A recovery can happen before the last pass. The helper returns counters and durations without positions or plates.
+
 ## Limits
 
 A rejection sample reflects a rate-limited log entry. Several checks can happen between entries. A sighting can be a vehicle only partly on screen. Markers and log entries do not establish that a player saw an animation, heard the right line or received help. Logs from older builds have fewer fields. Incomplete lines, lines over 8192 bytes and unknown events can be ignored. Counts describe the selected window. They do not reconstruct removed requests or groups of events across log rotation. Never put raw logs, save files, screenshots, local configuration or private voice references on GitHub.

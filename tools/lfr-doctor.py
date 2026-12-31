@@ -64,6 +64,7 @@ STOP_WHY = {
     "sight unknown": "sight", "outer edge hidden": "sight", "bay occupancy unknown": "unknown_traffic",
     "approach occupancy unknown": "unknown_traffic", "bay occupied": "traffic", "approach occupied": "traffic",
     "traffic in path": "traffic", "not parallel at the shoulder": "alignment", "no progress to the shoulder": "stalled",
+    "curb changed during brake": "edge",
 }
 MOTIONS = frozenset("check revive stabilize dress assist reassess examine passenger lift carry unload "
                     "connect hook spray cover".split())
@@ -224,11 +225,29 @@ def pullover(count, body):
     if re.fullmatch(r"taken at " + NUMBER + r" m/s(?:, at a red light)?", body):
         count["started"] += 1
         return
+    if re.fullmatch("slower shoulder search after " + NUMBER + " s", body):
+        count["slower_search"] += 1
+        return
+    final = re.fullmatch("final shoulder search after " + NUMBER + r" s, ([0-9]{1,3}) retries, .{1,128}", body)
+    if final:
+        count["last_pass"] += 1
+        peak(count, "max_last_pass_start_s", float(final[1]))
+        return
+    if re.fullmatch("curb brake at " + NUMBER + " m/s, " + NUMBER + " m ahead after " + NUMBER + " s", body):
+        count["curb_brake"] += 1
+        return
+    if body in ("recovery parked by curb brake", "recovery parked in bay"):
+        count["parked_by_brake" if body.endswith("brake") else "parked_in_recovery_bay"] += 1
+        return
     bay = BAY.fullmatch(body)
     parked = PARKED.fullmatch(body)
     if bay:
         key = {"heading": "bay_heading", "side": "bay_side", "measured edge": "bay_measured_edge"}[bay[1]]
         count[key] += 1
+        if float(bay[2]) < 12:
+            count["short_approach"] += 1
+        if bay[1] != "measured edge" and float(bay[3]) < 1.4:
+            count["small_lateral_move"] += 1
         if bay[6] == "false":
             count["task_refused"] += 1
         peak(count, "max_bay_wait_s", float(bay[5]))

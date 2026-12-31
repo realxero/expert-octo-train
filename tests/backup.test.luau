@@ -394,6 +394,8 @@ T.test("backup: follows you while you drive, and is no trouble when it cannot ge
     fresh()
     Backup.request()
     run_until(stage("en_route"), 20)
+    -- A same-street start may now be within walking distance. Put this wall beyond 120 m.
+    units("car")[1].o.y = world.y - 160
     world.wall = true
     run_until(function() return was("backup.blocked") end, 100)
     world.wall = false

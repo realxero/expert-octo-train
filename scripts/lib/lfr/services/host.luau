@@ -14,6 +14,7 @@ local Text = require("lfr/core/text")
 local Garage = require("lfr/duty/garage")
 local Air = require("lfr/services/air")
 local Lying = require("lfr/services/lying")
+local K9 = require("lfr/services/k9")
 local Ride = require("lfr/services/ride")
 local Roadwork = require("lfr/services/roadwork")
 local Scan = require("lfr/services/scan")
@@ -489,6 +490,7 @@ function Host.dismiss()
     Lying.stop()
     local list = engine.list()
     if #list == 0 then
+        if K9.busy() and not searching then return end
         tell(if searching then "services.cancel_search" else "services.none")
         return
     end
@@ -510,7 +512,7 @@ function Host.stage(service: string): string?
 end
 
 function Host.busy(): boolean
-    return #waiting_for > 0 or #engine.list() > 0
+    return K9.busy() or #waiting_for > 0 or #engine.list() > 0
 end
 
 local function drop_all()

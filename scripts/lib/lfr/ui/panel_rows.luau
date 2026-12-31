@@ -3,6 +3,7 @@
 -- shows what the module that owns the thing says.
 local State = require("lfr/core/state")
 local Services = require("lfr/services/host")
+local K9 = require("lfr/services/k9")
 local Backup = require("lfr/backup/backup")
 local Assignment = require("lfr/duty/assignment")
 local Packs = require("lfr/community/packs")
@@ -281,6 +282,11 @@ local function fill_services(page: Menu.Page)
     service("fire", t("services.fire"), t("services.fire.help"), false)
     service("coroner", t("services.coroner"), t("services.coroner.help"), false)
     service("helicopter", t("services.helicopter"), t("services.helicopter.help"), false)
+    row(page, "service_k9", "button", t("k9.title"), t("k9.help"), {
+        text = function() return t(K9.label()) end,
+        enabled = function() return K9.busy() or (State.now.duty.on and State.now.stop.driver ~= nil) end,
+        act = emit("k9.request"), closes = true,
+    })
     if Stage.shown then
         service("roadblock", t("services.roadblock"), t("services.roadblock.help"), true)
         service("spike_strip", t("services.spike_strip"), t("services.spike_strip.help"), true)

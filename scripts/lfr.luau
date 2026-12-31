@@ -70,6 +70,7 @@ Runner.add(require("lfr/calls/calls"))
 Runner.add(require("lfr/contacts/street"))
 Runner.add(require("lfr/backup/backup"))
 Runner.add(require("lfr/services/host"))
+Runner.add(require("lfr/services/k9"))
 Runner.add(CourtOffice) -- after the stop and the calls, whose cases it gets
 Runner.add(CareerOffice) -- after all that counts toward a shift
 Runner.add(require("lfr/test/stage")) -- test builds only, see there

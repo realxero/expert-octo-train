@@ -751,3 +751,15 @@ T.test("nervous innocent bonus mainly affects hands, not slurred speech or eyes"
     T.equal(#nervous, 1); T.equal(nervous[1].id, "lfr.evidence.clue.shaking_hands")
     T.equal(#friendly, 0)
 end)
+
+T.test("an exterior indication is limited to the vehicle and never identifies a slot or proves a charge", function()
+    for _, profile in { "possession", "possession_vehicle", "sober", "stolen_property" } do
+        local c = controlled(profile, { items = { medicine_vehicle = true } })
+        T.equal(c.vehicle_scent(), profile == "possession_vehicle")
+        T.equal(#c.findings(), 0)
+        T.equal(c.permission("search_vehicle", CONTACT).allowed, false)
+        T.equal(c.permission("search_person", CONTACT).allowed, false)
+        c.close()
+        T.equal(c.vehicle_scent(), nil)
+    end
+end)

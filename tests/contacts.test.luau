@@ -170,6 +170,21 @@ T.test("street: recheck after a selection, close on interference and ignore an o
     end
 end)
 
+T.test("street: voluntary ID is the same identity at the window, no file or charge on refusal", function()
+    fresh()
+    request()
+    local p = Known.of(two, actors[two].model, nil).person
+    p.license = "license.valid"
+    choose(2); choose(4)
+    T.equal(Lookup.holds(), p)
+    T.equal(Known.of(two, actors[two].model, "car").person, p)
+    choose(5); idle()
+    fresh(); request(); choose(2)
+    Street.random = function() return 0 end
+    choose(4); T.equal(Lookup.holds(), nil)
+    choose(5); idle()
+end)
+
 T.test("street: timeout, failed menu, reload and requests after unload leave no actor or buttons", function()
     fresh()
     no_menu = true; request()
@@ -185,19 +200,4 @@ T.test("street: timeout, failed menu, reload and requests after unload leave no 
     request()
     T.equal(#speech, 0)
     idle()
-end)
-
-T.test("street: voluntary ID is the same identity at the window, no file or charge on refusal", function()
-    fresh()
-    request()
-    local p = Known.of(two, actors[two].model, nil).person
-    p.license = "license.valid"
-    choose(2); choose(4)
-    T.equal(Lookup.holds(), p)
-    T.equal(Known.of(two, actors[two].model, "car").person, p)
-    choose(5); idle()
-    fresh(); request(); choose(2)
-    Street.random = function() return 0 end
-    choose(4); T.equal(Lookup.holds(), nil)
-    choose(5); idle()
 end)

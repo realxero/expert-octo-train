@@ -29,7 +29,7 @@ local RETRY_S = 1 -- when VISE did not take the rows
 local bridge: any = MenuBridge.new()
 
 -- state: only for ON/OFF rows. last: the row as it was last made
-type Row = { id: string, help: string, label: () -> string, state: (() -> boolean)?, last: any? }
+type Row = { id: string, help: string, label: () -> string, state: (() -> boolean)?, last: any?, encoded: string? }
 type Page = { id: string, title: string, help: string, rows: { Row }, clicks: any }
 
 local pages: { Page } = {}
@@ -95,17 +95,26 @@ local function document(): (string, string?)
         for _, row in page.rows do
             local ok, item = pcall(make :: any, row)
             if ok then
-                row.last = item
+                -- The bridge escapes strings in Luau. Re-encoding every unchanged
+                -- help paragraph on one click can consume the whole tick budget.
+                local old = row.last
+                if old == nil or old.id ~= item.id or old.label ~= item.label or old.description ~= item.description then
+                    row.encoded = MenuBridge.encode_json(item)
+                    row.last = item
+                end
             else
                 wrong = row.id .. ": " .. tostring(item)
             end
-            if row.last ~= nil then
-                table.insert(items, row.last)
+            local encoded = row.encoded
+            if encoded ~= nil then
+                table.insert(items, encoded)
             end
         end
-        table.insert(menus, { id = page.id, title = page.title, description = page.help, items = items })
+        -- Only static punctuation is joined here. The bridge escapes every value.
+        local header = MenuBridge.encode_json({ id = page.id, title = page.title, description = page.help })
+        table.insert(menus, string.sub(header, 1, -2) .. ',"items":[' .. table.concat(items, ",") .. ']}')
     end
-    return MenuBridge.encode_json({ menus = menus }), wrong
+    return '{"menus":[' .. table.concat(menus, ",") .. ']}', wrong
 end
 
 -- Nothing counts as shown before VISE took it. Until then we try again.

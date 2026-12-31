@@ -143,3 +143,5 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 The seat and trunk prop references in `stop/exhibits.luau` were checked by name against [vi-data](https://github.com/ragetools/vi-data) by ragetools. The object placement uses the original hand attachment helper credited above. No model files are included.
+
+The K-9 service is original LFR logic. Breed identifiers use the VISE / Kerosene trainer catalog under the MIT notices above. The sniff, sit and bark identifiers were checked in ragetools' [vi-data](https://github.com/ragetools/vi-data). The marker style follows the existing Leonida Dispatch convention. No third-party K-9 plugin code, holster code or animal assets are included.

@@ -36,6 +36,7 @@ export type Case = {
     line: (string) -> (Content.Line?, string?),
     summary: () -> string,
     risk: () -> { impaired: boolean, illegal_item: boolean },
+    vehicle_scent: () -> boolean?,
     close: () -> (string, string?),
 }
 export type Engine = { begin: (string, boolean) -> (Case?, string?) }
@@ -345,6 +346,16 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
     end
 
     -- What the driver knows and you do not: only for how likely they are to run. Never show it or write it down.
+    -- A completed exterior pass can indicate a scent, never a slot, quantity, or charge.
+    function case.vehicle_scent(): boolean?
+        if closed then return nil end
+        for _, item in hidden.items do
+            local def = item.definition
+            if def.location == "vehicle" and def.category == "drugs" then return true end
+        end
+        return false
+    end
+
     function case.risk(): { impaired: boolean, illegal_item: boolean }
         local illegal = false
         for _, item in ipairs(hidden.items) do

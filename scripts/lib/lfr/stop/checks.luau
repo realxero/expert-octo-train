@@ -20,6 +20,7 @@ export type Checks = {
     tests: { [string]: Evidence.TestResult }, -- those done
     asked: { [string]: string }, -- the answer for "person" and "vehicle"
     searched: { [string]: boolean },
+    indicated: boolean?, -- completed exterior pass at this car only
     vehicle_items: { string }?, -- descriptions for this authorized scene only
     weapon: boolean, -- you saw one
 }
@@ -168,7 +169,7 @@ local function ask(k: Checks, target: string, title: string)
 end
 
 local function authority(k: Checks, arrested: boolean): Evidence.Authority
-    return { lawful_contact = true, protective_frisk = k.weapon, lawful_arrest = arrested }
+    return { lawful_contact = true, protective_frisk = k.weapon, lawful_arrest = arrested, vehicle_probable_cause = k.indicated == true }
 end
 
 local function finds(k: Checks, r: Evidence.SearchResult, title: string)
@@ -244,6 +245,7 @@ local function search_row(k: Checks, action: string, name: string, out: boolean,
     local state = if k.searched[action] then "check.done"
         elseif not may.allowed then "check.no_reason"
         elseif not out then "check.out_first"
+        elseif action == "search_vehicle" and may.reason == "probable_cause" and k.indicated then "check.indication"
         else REASONS[may.reason]
     return row(name, if state ~= nil then t(state) else nil, open, function(after: () -> ()) search(k, action, title, false, stage, after) end)
 end

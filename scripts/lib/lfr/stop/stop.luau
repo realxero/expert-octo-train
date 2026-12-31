@@ -332,6 +332,7 @@ local function begin(me: string)
     end
     case.play = function(scene: string, done: () -> ()) act_out(s, scene, done) end
     State.now.stop.driver = taken.driver
+    Events.emit("k9.bind", { taken = taken, checks = case.checks })
     CaseFile.stopped(case, who, taken.car_model, taken.car)
     Events.emit("stop.stage", "pulling_over")
     tell(if limit ~= nil then "stop.pulling_over.over" else "stop.pulling_over", { mph = mph, limit = limit, key = Keybinds.label("stop", State.now.pad) })

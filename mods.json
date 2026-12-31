@@ -140,6 +140,7 @@
     "scripts/lib/lfr/services/air.luau",
     "scripts/lib/lfr/services/data.luau",
     "scripts/lib/lfr/services/host.luau",
+    "scripts/lib/lfr/services/k9.luau",
     "scripts/lib/lfr/services/motion.luau",
     "scripts/lib/lfr/services/ride.luau",
     "scripts/lib/lfr/services/road.luau",

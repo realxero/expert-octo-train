@@ -119,10 +119,23 @@ end
 function Yield.has(car: string): boolean
     for _, c in cars do
         if c.taken.car == car then
-            return true
+            return Driving.lost(c.taken) == nil
         end
     end
     return Driving.leaves_yield(car)
+end
+
+-- Transfer the original mission entities and the original bay together.
+-- A car already sent back into traffic has no live bay to inherit.
+function Yield.adopt(car: string, driver: string): Driving.Taken?
+    for i, c in cars do
+        if c.taken.car == car and c.taken.driver == driver then
+            local t = Driving.from_yield(c.taken, c.x, c.y, c.fx, c.fy, c.spot, c.stands)
+            if t ~= nil then table.remove(cars, i) end
+            return t
+        end
+    end
+    return nil
 end
 
 -- A traffic stop took this car: it is no longer ours, and the others drive on.

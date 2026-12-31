@@ -304,7 +304,7 @@ local function begin(me: string, report: Lane.Run?)
     local taken: Driving.Taken?
     local identity: CaseFile.Known? = nil
     if report == nil then
-        taken = Driving.take(found.car, found.driver)
+        taken = Yield.adopt(found.car, found.driver) or Driving.take(found.car, found.driver)
     else
         taken, identity = Lane.adopt(report, me, found.car, found.driver)
     end

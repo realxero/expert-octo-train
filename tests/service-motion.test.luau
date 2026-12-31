@@ -1,0 +1,372 @@
+--!nonstrict
+-- Delayed clip, prop and particle requests around a small simulated scene.
+local T = require("vise_test")
+local Native = require("lfr/world/native")
+local Walking = require("lfr/world/walking")
+local Motion = require("lfr/services/motion")
+local Work = require("lfr/services/work")
+local Settings = require("lfr/core/settings")
+
+local LEAD, HELP, VAN, SUBJECT = T.handle(10), T.handle(11), T.handle(12), T.handle(13)
+local DT = 0.1
+local actors, host
+local frames = 0
+
+local function model(name)
+    return "0x" .. string.upper(string.sub(vise.mm3_64(name), 3))
+end
+
+local function entity(id, tag, x, y, z)
+    actors[id] = { model = tag, x = x, y = y, z = z or 4, heading = 0, clips = {} }
+    return actors[id]
+end
+
+local function scene(service)
+    actors = {}
+    host = { time = 0, loaded = {}, playing = {}, props = {}, deleted = 0, stopped = 0,
+        fx = {}, jets = 0, stops = 0, requests = 0, drops = 0, fire = true, created = 0 }
+    Settings.set("service_animation", true)
+    entity(LEAD, "0x11", 0, -0.85)
+    entity(HELP, "0x11", 0.2, -5)
+    entity(VAN, "0x12", 4, 4)
+    local who = entity(SUBJECT, "0x13", 0, 0)
+    local crew = if service == "ems" then { HELP, LEAD } elseif service == "fire" then { LEAD, HELP } else { LEAD }
+    local ride = { service = service, taken = { car = VAN }, crew = crew, load = {}, task = 0 }
+    local target = if service == "fire" then nil else SUBJECT
+    return Work.new(ride, target, { x = 0, y = 0, z = 4 }), who
+end
+
+local function at(h)
+    local o = actors[h]
+    if o == nil then return nil, nil, nil end
+    if o.on ~= nil then return at(o.on) end
+    return o.x, o.y, o.z
+end
+
+Native.position = at
+Native.exists = function(h) return actors[h] ~= nil end
+Native.is_dead = function(h) return actors[h].dead == true end
+Native.vehicle = function(h) return actors[h].car end
+Native.in_seat = function() return nil end
+Native.model = function(h) return actors[h].model end
+Native.delete = function(h)
+    T.truthy(actors[h].prop)
+    actors[h] = nil
+    host.deleted += 1
+end
+Native.let_go = function(h) actors[h].released = true end
+
+Walking.to = function(ped, x, y, z, speed)
+    if host.blocked then return false end
+    actors[ped].to = { x = x, y = y, z = z, speed = speed }
+    return true
+end
+
+Native.call = function(name, sig, ...)
+    local a = { ... }
+    local h, o = a[1], actors[a[1]]
+    if name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, host.missing ~= h
+    elseif name == "STREAMING::REQUEST_ANIM_DICT" then
+        T.equal(host.loaded[h], nil)
+        host.loaded[h] = host.time + 0.15
+    elseif name == "STREAMING::HAS_ANIM_DICT_LOADED" then return true, host.time >= host.loaded[h]
+    elseif name == "STREAMING::REMOVE_ANIM_DICT" then
+        T.truthy(host.loaded[h] ~= nil)
+        host.loaded[h] = nil
+    elseif name == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" then
+        T.truthy(h == LEAD or h == HELP)
+        local b = a[2]
+        local dict, clip = buffer.readu32(b, 8), buffer.readu32(b, 12)
+        T.truthy(host.loaded[dict] <= host.time and buffer.readi32(b, 0x28) > 0)
+        if clip == vise.joaat("move") then
+            T.equal(buffer.readu32(b, 0x1C), 0x16F1D420)
+            T.equal(buffer.readu32(b, 0x40), 1)
+            T.equal(buffer.readu32(b, 0x38), 49)
+        end
+        table.insert(o.clips, clip)
+        if host.drop_first then
+            host.drop_first = false
+        else
+            host.playing[h] = { dict = dict, clip = clip, at = host.time + 0.12 }
+        end
+    elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then
+        local play = host.playing[h]
+        return true, play ~= nil and host.time >= play.at and play.dict == a[2] and play.clip == a[3]
+    elseif name == "TASK::STOP_ANIM_TASK" then
+        local play = host.playing[h]
+        if play ~= nil then
+            T.equal(play.dict, a[2])
+            T.equal(play.clip, a[3])
+            host.playing[h] = nil
+        end
+        host.stopped += 1
+    elseif name == "STREAMING::HAS_MODEL_LOADED" then return true, true
+    elseif name == "VISE::_CREATE_OBJECT" then
+        host.created += 1
+        local id = T.handle(600 + host.created)
+        entity(id, h, a[2], a[3], a[4]).prop = true
+        host.props[h] = (host.props[h] or 0) + 1
+        return true, 1
+    elseif name == "OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then
+        for id, v in actors do
+            if v.prop and v.on == nil and v.model == a[5] and (v.x - a[1]) ^ 2 + (v.y - a[2]) ^ 2 < a[4] ^ 2 then
+                return true, id
+            end
+        end
+        return true, nil
+    elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, 2
+    elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then
+        if o.prop and host.loose then return true end
+        if h == SUBJECT and o.dead and a[2] == VAN then
+            local p, v = actors[LEAD], actors[VAN]
+            T.truthy(p.y < v.y - 2.3)
+            host.loaded_body = host.time
+        end
+        o.on, o.attached_at = a[2], if o.prop then host.time + 0.22 else host.time
+    elseif name == "ENTITY::DETACH_ENTITY" then
+        o.x, o.y, o.z = at(h)
+        o.on = nil
+    elseif name == "ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY" then
+        return true, o.on == a[2] and host.time >= o.attached_at
+    elseif name == "TASK::TASK_STAND_STILL" then o.to = nil
+    elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, 0
+    elseif name == "MISC::GET_HEADING_FROM_VECTOR_2D" then return true, math.atan2(-a[1], a[2])
+    elseif name == "ENTITY::SET_ENTITY_HEADING" then o.heading = a[2]
+    elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, -math.sin(o.heading), math.cos(o.heading), 0
+    elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then return true, o.x + a[2], o.y + a[3], o.z + a[4]
+    elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" then return true, a[2] - o.x, a[3] - o.y, a[4] - o.z
+    elseif name == "MISC::GET_MODEL_DIMENSIONS" then
+        for i, x in { 1, 2.3, 1 } do
+            buffer.writef32(a[2], 4 * (i - 1), -x)
+            buffer.writef32(a[3], 4 * (i - 1), x)
+        end
+    elseif name == "SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE" then return false
+    elseif name == "ENTITY::IS_ENTITY_DEAD" then return true, o.dead == true
+    elseif name == "PED::IS_PED_FATALLY_INJURED" then return true, o.down == true
+    elseif name == "PED::IS_PED_RAGDOLL" then return true, false
+    elseif name == "ENTITY::GET_ENTITY_HEALTH" then return true, o.health
+    elseif name == "ENTITY::GET_ENTITY_MAX_HEALTH" then
+        T.equal(sig, "h->i32")
+        T.equal(#a, 1)
+        return true, 100
+    elseif name == "PED::REVIVE_INJURED_PED" then o.down = false
+    elseif name == "ENTITY::SET_ENTITY_HEALTH" then o.health = a[2]
+    elseif name == "STREAMING::HAS_NAMED_PTFX_ASSET_LOADED" then
+        T.equal(h, vise.joaat("ent_core"))
+        return true, host.borrowed or (host.asset ~= nil and host.time >= host.asset)
+    elseif name == "STREAMING::REQUEST_NAMED_PTFX_ASSET" then
+        host.asset, host.requests = host.time + 0.3, host.requests + 1
+    elseif name == "STREAMING::REMOVE_NAMED_PTFX_ASSET" then
+        T.equal(next(host.fx), nil)
+        host.drops += 1
+        host.asset = nil
+    elseif name == "GRAPHICS::USE_PARTICLE_FX_ASSET" then T.equal(h, vise.joaat("ent_core"))
+    elseif name == "GRAPHICS::_START_PTFX_LOOPED_ON_ENTITY" then
+        local prop = actors[a[2]]
+        T.equal(h, vise.joaat("ent_anm_tool_hose_driveway"))
+        T.truthy(prop.on ~= nil and prop.attached_at <= host.time)
+        if host.refuse then return false end
+        host.jets += 1
+        host.fx[host.jets] = host.time + 0.1
+        return true, host.jets
+    elseif name == "GRAPHICS::DOES_PARTICLE_FX_LOOPED_EXIST" then return true, not host.no_fx and host.time >= host.fx[h]
+    elseif name == "GRAPHICS::STOP_PARTICLE_FX_LOOPED" then
+        T.truthy(host.fx[h] ~= nil)
+        host.stops += 1
+    elseif name == "GRAPHICS::REMOVE_PARTICLE_FX" then host.fx[h] = nil
+    elseif name == "FIRE::STOP_FIRE_IN_RANGE" then host.fire = false
+    elseif name == "FIRE::GET_NUMBER_OF_FIRES_IN_RANGE" then return true, if host.fire then 1 else 0
+    end
+    return true, nil
+end
+
+local function step()
+    frames += 1
+    if frames % 12 == 0 then T.wait(1) end
+    host.time += DT
+    for _, o in actors do
+        if o.to == nil then continue end
+        local dx, dy = o.to.x - o.x, o.to.y - o.y
+        local d = math.sqrt(dx * dx + dy * dy)
+        if d < 0.01 then o.to = nil continue end
+        local scale = math.min(1, o.to.speed * DT / d)
+        o.x += dx * scale
+        o.y += dy * scale
+    end
+end
+
+local function drive(w, seconds, until_step)
+    for _ = 1, math.floor(seconds / DT) do
+        step()
+        local result = Work.tick(w, DT)
+        if result ~= nil then return result end
+        if w.step == until_step then return nil end
+    end
+    return nil
+end
+
+local function clean()
+    T.equal(host.created, host.deleted)
+    T.equal(next(host.loaded), nil)
+    T.equal(next(host.playing), nil)
+    T.equal(next(host.fx), nil)
+    T.equal(host.drops, host.requests)
+end
+
+local function played(actor, label)
+    return table.find(actors[actor].clips, vise.joaat(label)) ~= nil
+end
+
+T.test("medics work from separate places and the second medic prepares the kit", function()
+    local w, p = scene("ems")
+    p.health, p.down = 20, true
+    T.equal(drive(w, 40), "treated")
+    T.equal(p.health, 100)
+    T.truthy(played(LEAD, "enter_front_rf") and played(LEAD, "exit_front") and played(LEAD, "revive"))
+    T.truthy(played(HELP, "combat_2h"))
+    T.equal(host.props[model("prop_am_com_bag_firstaid_01a")], 1)
+    T.truthy(math.abs(actors[HELP].x - actors[LEAD].x) > 0.9)
+    clean()
+end)
+
+T.test("a moved patient interrupts work instead of receiving remote treatment", function()
+    local w, p = scene("ems")
+    p.health, p.down = 20, true
+    drive(w, 4)
+    T.equal(w.step, "treat")
+    p.x = 22
+    drive(w, 12)
+    T.equal(w.step, "walk")
+    T.equal(p.health, 20)
+    T.equal(p.down, true)
+    Work.stop(w)
+    clean()
+end)
+
+T.test("a missing entry and a dropped first clip do not skip the whole treatment", function()
+    local w, p = scene("ems")
+    p.health, p.down = 10, true
+    host.missing = vise.joaat("ambient@scenarios@kneel@inspect@ground@male_a@average@stand_enter")
+    host.drop_first = true
+    T.equal(drive(w, 35), "treated")
+    T.equal(played(LEAD, "enter_front_rf"), false)
+    T.equal(actors[LEAD].clips[1], vise.joaat("idle_d"))
+    T.equal(actors[LEAD].clips[2], vise.joaat("idle_d"))
+    T.truthy(played(LEAD, "revive"))
+    clean()
+end)
+
+T.test("coroner photographs and examines on the ground, carries to the rear and loads", function()
+    local w, p = scene("coroner")
+    p.dead = true
+    T.equal(drive(w, 65), "work_finished")
+    T.truthy(played(LEAD, "idle_b") and played(LEAD, "pickup_ped1") and played(LEAD, "move"))
+    T.truthy(played(LEAD, "putdown_ped1") and host.loaded_body ~= nil)
+    T.equal(host.props[model("prop_am_camera_digital_01a")], 1)
+    T.equal(p.on, VAN)
+    clean()
+end)
+
+T.test("dismissal during loading detaches the body and releases it just once", function()
+    local w, p = scene("coroner")
+    p.dead = true
+    drive(w, 65, "load")
+    T.equal(w.step, "load")
+    drive(w, 0.8)
+    T.equal(p.on, LEAD)
+    Work.stop(w)
+    Work.stop(w)
+    T.equal(p.on, nil)
+    T.equal(p.released, true)
+    T.equal(#w.ride.load, 0)
+    clean()
+end)
+
+T.test("tow operator works at the edge then reaches for the controls before the pull", function()
+    local w, p = scene("tow")
+    actors[LEAD].y = -3.65
+    drive(w, 10, "hook")
+    T.equal(w.step, "hook")
+    T.truthy(math.abs(actors[LEAD].y + 2.98) < 0.35)
+    drive(w, 35, "winch")
+    T.equal(w.step, "winch")
+    T.truthy(played(LEAD, "base") and played(LEAD, "exit_front"))
+    drive(w, 0.7)
+    T.truthy(played(LEAD, "rf_enter"))
+    T.equal(p.on, nil)
+    T.equal(drive(w, 20), "work_finished")
+    T.truthy(played(LEAD, "rf_base"))
+    T.equal(p.on, VAN)
+    clean()
+end)
+
+T.test("firefighters spread out and both spray until the fire is clear", function()
+    local w = scene("fire")
+    T.equal(drive(w, 40), "work_finished")
+    local l, h = actors[LEAD], actors[HELP]
+    T.truthy((l.x - h.x) ^ 2 + (l.y - h.y) ^ 2 > 2)
+    T.equal(host.fire, false)
+    T.equal(host.jets, 2)
+    T.equal(host.stops, 2)
+    T.equal(host.requests, 1)
+    T.truthy(played(LEAD, "idle_a") and played(HELP, "idle_f"))
+    clean()
+end)
+
+T.test("repeated hose passes retain one nozzle each and leave borrowed water assets alone", function()
+    scene("fire")
+    host.borrowed = true
+    local a, b = {}, {}
+    Motion.start(a, LEAD, "spray", 0)
+    Motion.start(b, HELP, "cover", 0)
+    for _ = 1, 126 do
+        step()
+        Motion.tick(a, DT)
+        Motion.tick(b, DT)
+    end
+    T.truthy(#actors[LEAD].clips > 1 and #actors[HELP].clips > 1)
+    T.equal(host.jets, 2)
+    T.equal(host.created, 2)
+    T.equal(host.requests, 0)
+    Motion.stop(a)
+    T.truthy(next(host.fx) ~= nil and next(host.loaded) ~= nil)
+    Motion.stop(b)
+    clean()
+end)
+
+T.test("a loose nozzle, a refused effect, or a missing effect handle cannot stall fire service", function()
+    for _, mode in { "loose", "refuse", "no_fx" } do
+        local w = scene("fire")
+        host[mode] = true
+        T.equal(drive(w, 45), "work_finished")
+        T.equal(host.fire, false)
+        if mode == "loose" then T.equal(host.requests, 0) end
+        if mode ~= "no_fx" then T.equal(host.jets, 0) end
+        clean()
+    end
+end)
+
+T.test("a recycled actor handle is never tasked again", function()
+    scene("fire")
+    local a = {}
+    Motion.start(a, LEAD, "spray", 0)
+    for _ = 1, 20 do step(); Motion.tick(a, DT) end
+    T.equal(host.jets, 1)
+    actors[LEAD].model = "0x999"
+    host.playing[LEAD] = nil
+    Motion.tick(a, DT)
+    T.equal(host.stopped, 0)
+    T.equal(#a, 0)
+    clean()
+end)
+
+T.test("turning service animation off keeps the clinical result and sends no clips", function()
+    local w, p = scene("ems")
+    p.health, p.down = 20, true
+    Settings.set("service_animation", false)
+    T.equal(drive(w, 15), "treated")
+    Settings.set("service_animation", true)
+    T.equal(#actors[LEAD].clips, 0)
+    T.equal(host.created, 0)
+    clean()
+end)

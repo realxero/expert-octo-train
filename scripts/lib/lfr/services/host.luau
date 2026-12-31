@@ -321,7 +321,7 @@ local function act(a: Services.Action)
             Events.emit("notice", { topic = "services", id = "services.queued", slow = true })
         elseif a.result == "searching_road" then
             Events.emit("notice", { topic = "services", id = "services.scouting", slow = true })
-        elseif a.result == "road_timeout" then
+        elseif a.kind == "result" and a.result == "road_timeout" then
             Events.emit("notice", { topic = "services", id = "services.no.place", slow = true })
         elseif a.result == "road_ready" then
             Events.emit("notice", { topic = "services", id = "services.in_place", slow = true })

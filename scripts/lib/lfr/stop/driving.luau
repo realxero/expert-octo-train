@@ -38,7 +38,7 @@ local ROLL_S, ROLL_TRIES, ROLLING_MPS = 2.5, 4, 2.0
 type Pull = {
     x: number, y: number, fx: number, fy: number, spot: Roadside.Spot,
     limit: number, far: number, since: number, probe: number,
-    tolerance: number, stopped: number, missing: number,
+    tolerance: number, stopped: number, missing: number, held: boolean,
 }
 -- It drives on until there is a place. rolls, red: for how long already.
 -- fx, fy: where it pointed at the last look. why: what was in the way then.
@@ -244,6 +244,26 @@ local function wander(t: Taken, mps: number): boolean
     return (Native.call("TASK::TASK_VEHICLE_DRIVE_WANDER", "h,h,f32,u32,b->", t.driver, t.car, mps, style, false))
 end
 
+local function plan(x: number, y: number, fx: number, fy: number, spot: Roadside.Spot, held: boolean): Pull
+    local far = math.sqrt((spot.x - x) ^ 2 + (spot.y - y) ^ 2)
+    local right = Driving.right_of(spot.x, spot.y, x, y, fx, fy)
+    return { x = x, y = y, fx = fx, fy = fy, spot = spot, limit = math.max(DRIVE_S, far / PULL_MPS * 1.5 + 3),
+        far = far, since = 0, probe = PROBE_S, stopped = 0, missing = 0,
+        tolerance = math.clamp(right * 0.4, 0.4, MISS_M), held = held }
+end
+
+-- A driver already making way for our siren has a checked target and may
+-- even be held there by our own handbrake. Keep that task and recheck the
+-- approach straight away. A stale bay goes through the normal retry path.
+function Driving.from_yield(t: Taken, x: number, y: number, fx: number, fy: number, spot: Roadside.Spot, held: boolean): Taken?
+    if t.who ~= "yield" or Driving.lost(t) ~= nil then return nil end
+    local p = plan(x, y, fx, fy, spot, held)
+    p.probe = 0
+    t.who, t.pull, t.steered = "stop", p, true
+    Log.info("stop: rechecking the siren bay, brake " .. tostring(held))
+    return t
+end
+
 -- Looks for a place at the side of the road and sends the driver there. False when there is none yet, and why.
 local function steer(t: Taken, nearest: number): (boolean, string)
     local x, y, z = Native.position(t.car)
@@ -260,11 +280,8 @@ local function steer(t: Taken, nearest: number): (boolean, string)
     if spot == nil then
         return false, why
     end
-    local far = math.sqrt((spot.x - x) ^ 2 + (spot.y - y) ^ 2)
     local right = Driving.right_of(spot.x, spot.y, x, y, fx, fy)
-    local tolerance = math.clamp(right * 0.4, 0.4, MISS_M)
-    t.pull = { x = x, y = y, fx = fx, fy = fy, spot = spot, limit = math.max(DRIVE_S, far / PULL_MPS * 1.5 + 3),
-        far = far, since = 0, probe = PROBE_S, stopped = 0, missing = 0, tolerance = tolerance }
+    t.pull = plan(x, y, fx, fy, spot, false)
     t.seek, t.timer, t.braked = nil, 0, false
     t.steered = Driving.go(t, spot.x, spot.y, spot.z, PULL_MPS)
     Log.info(string.format("stop: bay %s, %.1f m ahead, %.1f m right, attempt %d at %.1f s, task %s",
@@ -410,6 +427,10 @@ function Driving.pull_over(t: Taken, dt: number): string?
     local left = (s.x - x) * s.fx + (s.y - y) * s.fy
     local sideways = math.abs(Driving.right_of(s.x, s.y, x, y, s.fx, s.fy))
     local near = math.abs(left) <= ARRIVED_M
+    if p.held and (not near or sideways > p.tolerance or v > STILL_MPS or (t.timer >= 1 and v >= 0.5)
+        or math.abs(z - s.z) > 2) then
+        return reconsider(t, "displaced from the siren bay")
+    end
     p.stopped = if near and v < 0.5 then p.stopped + dt else 0
     p.probe -= dt
     local coasting = not t.braked and left <= 0.55 and left >= -1 and sideways <= math.min(0.55, p.tolerance)
@@ -421,13 +442,17 @@ function Driving.pull_over(t: Taken, dt: number): string?
             return reconsider(t, "heading unknown")
         end
         local alignment = fx * s.fx + fy * s.fy
-        if not (alignment >= 0.88) or left < -ARRIVED_M or (sideways > p.tolerance and sideways > left * 0.45) then
+        if not (alignment >= (if p.held then 0.96 else 0.88)) or left < -ARRIVED_M
+            or (sideways > p.tolerance and sideways > left * 0.45) then
             return reconsider(t, string.format("missed approach, %.1f ahead and %.1f across", left, sideways))
         end
         local blocked = Roadside.recheck(t.car, x, y, z, s)
         if blocked ~= nil then return reconsider(t, blocked) end
         if near and (in_crossing(t) or Roadside.at_red(t.car)) then
             return reconsider(t, "at a junction")
+        end
+        if (p.held or p.stopped >= SETTLE_S) and not Roadside.supported(t.car, x, y, s.z, fx, fy) then
+            return reconsider(t, "wheels off the shoulder")
         end
         if p.stopped >= SETTLE_S then
             if sideways > p.tolerance or alignment < 0.96 or math.abs(z - s.z) > 2 then
@@ -446,8 +471,10 @@ function Driving.pull_over(t: Taken, dt: number): string?
             halt(t, math.clamp(v * 0.5, 1, 2))
             Log.info(string.format("stop: shoulder coast %.1f m/s, brake %s", v, tostring(t.halted == true)))
         end
-        Native.call("TASK::SET_DRIVE_TASK_CRUISE_SPEED", "h,f32->", t.driver,
-            math.clamp(math.sqrt(6 * math.max(0, left - 1)), 1.5, PULL_MPS))
+        if p.stopped == 0 and not p.held and not t.halted then
+            Native.call("TASK::SET_DRIVE_TASK_CRUISE_SPEED", "h,f32->", t.driver,
+                math.clamp(math.sqrt(6 * math.max(0, left - 1)), 1.5, PULL_MPS))
+        end
     end
     -- A driver delayed by traffic may already be past the approach timer.
     -- Let a measured stop finish the brief standstill check before retrying.

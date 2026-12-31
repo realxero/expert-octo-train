@@ -64,6 +64,7 @@ GameUI.blip = function() return 1 end
 GameUI.remove_blip = function() return true end
 
 local function drive(o, dt)
+    if o.brake then o.v = 0; return end
     if type(o.task) == "table" then
         local dx, dy = o.task.x - o.x, o.task.y - o.y
         local d = math.sqrt(dx * dx + dy * dy)
@@ -108,6 +109,8 @@ local function clean(h)
     T.equal(things[d].blocked, false); T.equal(things[h].brake, false)
 end
 Chase.random = function() return 0.999 end -- nobody runs here, see chase.test
+local stage = nil
+Events.on("stop.stage", function(value) stage = value end)
 Yield.start(); Stop.start()
 
 T.test("in the way: ahead, on your side of the road and going your way", function()
@@ -212,6 +215,7 @@ T.test("traffic stop: takes over a car that makes way, the others drive on, and 
     T.equal(things[h].mission, true)
     Events.emit("key.stop"); run(1)
     T.equal(things[h].task ~= "wander", true); T.equal(things[other].task, "wander")
+    T.equal(count("TASK::TASK_VEHICLE_DRIVE_TO_COORD", d), 1)
     things[MINE].v = 6; run(4); T.equal(things[h].mission, true); T.equal(count("let_go", h), 0)
     clean(other)
     Events.emit("key.stop"); run(5); clean(h); T.equal(count("let_go", d), 1)
@@ -224,6 +228,49 @@ T.test("traffic stop: also one that was just sent on, and it is not handed back 
     Events.emit("key.stop"); run(4)
     T.equal(things[h].mission, true); T.equal(count("let_go", h), 0)
     Events.emit("key.stop"); run(5); clean(h)
+end)
+
+local function made_way()
+    world(10)
+    local h, d = car(3, 0, 42, 0)
+    run(4)
+    T.truthy(things[h].brake and things[h].x > 2.8)
+    things[MINE].v, things[MINE].y = 0, things[h].y - 16
+    return h, d
+end
+
+T.test("a driver held at the curb for the siren becomes a stop there without driving off first", function()
+    local h, d = made_way()
+    local x, y = things[h].x, things[h].y
+    Events.emit("key.stop")
+    T.equal(stage, "pulling_over")
+    run(1)
+    T.equal(stage, "parked")
+    T.equal(count("TASK::TASK_VEHICLE_DRIVE_TO_COORD", d), 1)
+    T.equal(count("TASK::TASK_VEHICLE_DRIVE_WANDER", d), 0)
+    T.equal(count("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", h), 1)
+    T.equal(things[h].x, x); T.equal(things[h].y, y)
+    Events.emit("key.stop"); run(4)
+    T.equal(count("let_go", h), 1); T.equal(count("let_go", d), 1); clean(h)
+end)
+
+T.test("a displaced or unsafe car held for the siren releases the old brake and searches again", function()
+    for _, change in {
+        function(o) o.x = 0 end,
+        function(o) o.y -= 8 end,
+        function(o) o.red = true end,
+        function() refuse["PATH::IS_POINT_ON_ROAD"] = true end,
+        function(o) o.fx, o.fy = 0.6, 0.8 end,
+    } do
+        local h, d = made_way()
+        change(things[h])
+        Events.emit("key.stop"); run(0.35)
+        T.equal(stage, "pulling_over")
+        T.equal(things[h].brake, false)
+        T.equal(count("TASK::TASK_VEHICLE_DRIVE_WANDER", d), 1)
+        Events.emit("key.stop"); run(4); clean(h)
+        T.wait(0)
+    end
 end)
 
 T.test("a module that is switched off lets go as well", function()

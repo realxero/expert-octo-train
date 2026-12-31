@@ -236,6 +236,20 @@ function Roadside.clear(car: string, x: number, y: number, z: number, s: Spot): 
     return obstacle(car, x, y, z, s, STANDARD, false, nil) == nil
 end
 
+-- Check the actual tyre positions before accepting a stop, including one
+-- inherited from traffic giving way. Use street height, not the car roof.
+function Roadside.supported(car: string, x: number, y: number, z: number, fx: number, fy: number): boolean
+    local size = dimensions(car)
+    for _, along in { -size.half, size.half } do
+        local ax, ay = x + fx * along, y + fy * along
+        if pavement(ax - fy * size.wheel, ay + fx * size.wheel, z) ~= true
+            or pavement(ax + fy * size.wheel, ay - fx * size.wheel, z) ~= true then
+            return false
+        end
+    end
+    return true
+end
+
 function Roadside.recheck(car: string, x: number, y: number, z: number, s: Spot): string?
     if Roadside.crossing(s.x, s.y, s.z) then return "crossing ahead" end
     local size = dimensions(car)

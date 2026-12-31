@@ -505,7 +505,8 @@ local function van_doors(w: Work, worker: string, van: string)
     w.focus = offset(van, -0.38, a.y, p.z)
     if y > a.y then
         local side = if x < 0 then a.x - 0.7 else b.x + 0.7
-        w.places[worker] = offset(van, side, a.y - 0.8, p.z)
+        local corner = offset(van, side, a.y - 0.8, p.z)
+        if corner ~= nil then w.places[worker] = corner end
     end
 end
 

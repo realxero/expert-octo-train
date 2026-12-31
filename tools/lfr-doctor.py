@@ -214,7 +214,14 @@ def service(rows, body):
     elif detail.startswith("refused:"):
         count["refused"] += 1
         cause = detail.removeprefix("refused:").strip()
-        count["refused_" + (cause if cause in REFUSALS else "other")] += 1
+        safe = cause in REFUSALS or (name == "tow" and cause in TOW_SCAN)
+        count["refused_" + (cause if safe else "other")] += 1
+    elif name == "tow" and detail.startswith("rechecking "):
+        reason = detail.removeprefix("rechecking ")
+        if reason in ("speed_unreadable", "seats_unreadable", "dimensions_unreadable"):
+            count["recheck_" + reason] += 1
+    elif name == "tow" and detail == "recheck accepted":
+        count["recheck_accepted"] += 1
     elif name == "tow" and detail.startswith("scan: "):
         scan = re.fullmatch(r"scan: ([a-z_]+) at (-?[0-9]{1,3})m", detail)
         if scan and scan[1] in TOW_SCAN:

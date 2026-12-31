@@ -518,21 +518,59 @@ T.test("tow: a motorcycle with late dimensions uses only its two actual seats an
     fresh()
     local h, bike = add(1, 3, 6, { model = "0xB1CE" })
     world.size_pending = true
-    T.equal(Host.request("tow"), false)
+    T.truthy(Host.request("tow"))
+    T.equal(Host.stage("tow"), "services.searching")
+    run(0.35)
     world.size_pending = false
     world.watch, world.missed = h, 0
-    T.equal(Host.request("tow"), false)
-    T.truthy(was("services.no.verify"))
+    run(0.4)
+    T.equal(Host.stage("tow"), "services.searching")
+    T.equal(#spoken, 0)
+    T.truthy(not was("services.no.verify"))
     world.missed = nil
-    local rider = add(2, 3, 6, { car = h, seat = 0 })
-    T.equal(Host.request("tow"), false)
-    things[rider] = nil
-    T.truthy(Host.request("tow"))
+    -- A closer car appears while waiting. Never switch the requested load.
+    local _, other = add(1, -6, 0)
     run_until(function() return bike.on ~= nil end, 75)
+    T.equal(other.on, nil)
     run_until(over, 80)
     T.equal(bike.on, (of(Units.tow.model)))
     T.equal(bike.released, 1)
     clean()
+end)
+
+T.test("tow: refuse unresolved seats and never pass a returning passenger or redirect a cancelled check", function()
+    for _, mode in { "unreadable", "occupied", "dismissed", "replaced", "moved", "off duty", "speed" } do
+        fresh()
+        local h, bike = add(1, 3, 6, { model = "0xB1CE" })
+        if mode == "speed" then world.no_speed = h else world.watch, world.missed = h, 0 end
+        T.truthy(Host.request("tow"))
+        T.truthy(Host.busy())
+        T.equal(Host.stage("tow"), "services.searching")
+        T.truthy(Host.request("tow") and was("services.checking"))
+        if mode == "occupied" then
+            world.missed = nil
+            add(2, 3, 6, { car = h, seat = 0 })
+        elseif mode == "dismissed" then
+            Events.emit("services.dismiss")
+            world.missed = nil
+        elseif mode == "replaced" then
+            bike.model = "0x33"
+        elseif mode == "moved" then
+            bike.y, world.missed = 12, nil
+        elseif mode == "off duty" then
+            now.duty.on, world.missed = false, nil
+        end
+        add(1, 3, 3)
+        run(2)
+        T.equal(Host.busy(), false, mode)
+        T.equal(world.made[Units.tow.model], nil)
+        T.equal(#spoken, 0)
+        if mode == "occupied" then T.truthy(was("services.no.occupied"))
+        elseif mode == "dismissed" then T.truthy(was("services.cancel_search"))
+        elseif mode == "unreadable" or mode == "speed" then T.truthy(was("services.no.verify"))
+        elseif mode ~= "off duty" then T.truthy(was("services.changed")) end
+        clean()
+    end
 end)
 
 T.test("tow: a bicycle is ineligible and a rider returning during a pull interrupts it", function()

@@ -483,7 +483,54 @@ function Host.options(): { string }
     return labels
 end
 
-local send: (service: string, choice: Choice?) -> boolean
+local send: (service: string, choice: Choice?, rechecked: boolean?) -> boolean
+type TowCheck = { choice: Choice, me: string, x: number, y: number, z: number, again: number, deadline: number }
+local checking: TowCheck? = nil
+
+local function transient(why: string): boolean
+    return why == "speed_unreadable" or why == "dimensions_unreadable" or why == "seats_unreadable"
+end
+
+local function wait_for_tow(why: string, car: string?): boolean
+    local me = State.now.player.ped
+    if car == nil or me == nil or not transient(why) or not Native.exists(car) then return false end
+    local model = Native.model(car)
+    local x, y, z = Native.position(car)
+    if model == nil or x == nil or y == nil or z == nil or Work.burns(car) then return false end
+    local clock = State.now.clock
+    checking = { choice = { service = "tow", entity = car, model = model }, me = me,
+        x = x, y = y, z = z, again = clock + 0.25, deadline = clock + 1.5 }
+    Log.info("services: tow rechecking " .. why)
+    return true
+end
+
+-- Never switch to a newer or more convenient car while waiting for a read.
+local function check_tow(pending: TowCheck, me: string)
+    local choice = pending.choice
+    local car = choice.entity
+    local clock = State.now.clock
+    checking = nil
+    if me ~= pending.me or not Native.exists(car) or Native.model(car) ~= choice.model then
+        tell("services.changed")
+        return
+    end
+    local x, y, z = Native.position(car)
+    if x == nil or y == nil or z == nil or (x-pending.x)^2 + (y-pending.y)^2 + (z-pending.z)^2 > 1.5^2 then
+        tell("services.changed")
+        return
+    end
+    local why = Scan.tow_check(car)
+    if why == nil then
+        if send("tow", choice, true) then Log.info("services: tow recheck accepted") end
+    elseif transient(why) and clock < pending.deadline then
+        pending.again = clock + 0.25
+        checking = pending
+    else
+        Log.info("services: tow refused: " .. why)
+        Log.info("services: tow scan: " .. why .. " at -1m")
+        tell(TOW_CAUSE[why] or REFUSED[why] or "services.no.verify")
+    end
+end
 
 -- True when somebody is on the way, or waits until they can come, or it is still looked for whom.
 function Host.request(service: any): boolean
@@ -512,7 +559,7 @@ function Host.request(service: any): boolean
     return send(service, nil)
 end
 
-function send(service: string, choice: Choice?): boolean
+function send(service: string, choice: Choice?, rechecked: boolean?): boolean
     local now = snapshot()
     if now == nil then
         return false
@@ -541,18 +588,19 @@ function send(service: string, choice: Choice?): boolean
             return false
         end
     end
-    if choice ~= nil then timestamp(service) end
+    if choice ~= nil and not rechecked then timestamp(service) end
     local id, why, actions = engine.request(service, now)
     now.target_id = nil
     perform(actions)
     if id == nil then
-        Log.info(string.format("services: %s refused: %s", service, tostring(why)))
         local message = if why == "no_eligible_target" and NOTHING[service] ~= nil then nobody(service, now) else REFUSED[why or ""] or "services.no.now"
         if service == "tow" then
-            local detail, metres = Scan.tow_reason(why, now.vehicles)
+            local detail, metres, car = Scan.tow_reason(why, now.vehicles)
+            if choice == nil and wait_for_tow(detail, car) then return true end
             Log.info(string.format("services: tow scan: %s at %dm", detail, metres))
             message = TOW_CAUSE[detail] or message
         end
+        Log.info(string.format("services: %s refused: %s", service, tostring(why)))
         tell(message)
         return false
     else
@@ -577,7 +625,8 @@ end
 
 function Host.dismiss()
     forget_choices()
-    local searching = #waiting_for > 0
+    local searching = #waiting_for > 0 or checking ~= nil
+    checking = nil
     table.clear(waiting_for)
     swept = false
     Lying.stop()
@@ -595,7 +644,7 @@ end
 
 -- What the menu shows about it. nil: nobody was asked for.
 function Host.stage(service: string): string?
-    if table.find(waiting_for, service) ~= nil then return "services.searching" end
+    if (service == "tow" and checking ~= nil) or table.find(waiting_for, service) ~= nil then return "services.searching" end
     for _, v in engine.list() do
         if v.service == service then
             if not v.queued and (service == "roadblock" or service == "spike_strip")
@@ -648,7 +697,7 @@ function Host.shortcuts(): { Shortcut }
 end
 
 function Host.busy(): boolean
-    return K9.busy() or #waiting_for > 0 or #engine.list() > 0
+    return K9.busy() or checking ~= nil or #waiting_for > 0 or #engine.list() > 0
 end
 
 local function drop_all()
@@ -656,6 +705,7 @@ local function drop_all()
     for service in table.clone(replies) do retire_radio(service) end
     said, tags = {}, {}
     Scan.reset_driver()
+    checking = nil
     forget_choices()
     table.clear(waiting_for)
     swept = false
@@ -771,7 +821,7 @@ function Host.tick(dt: number)
     if #choices > 0 and (State.now.clock >= until_time or not State.now.duty.on or me == nil or not Native.exists(me) or Native.is_dead(me)) then
         forget_choices()
     end
-    if #waiting_for > 0 and (me == nil or not State.now.duty.on or not Native.exists(me) or Native.is_dead(me)) then
+    if (#waiting_for > 0 or checking ~= nil) and (me == nil or not State.now.duty.on or not Native.exists(me) or Native.is_dead(me)) then
         drop_all()
         return
     end
@@ -787,6 +837,11 @@ function Host.tick(dt: number)
         elseif service ~= nil then
             send(service, nil)
         end
+        dispatched = true
+    end
+    local pending = checking
+    if not dispatched and me ~= nil and pending ~= nil and State.now.clock >= pending.again then
+        check_tow(pending, me)
         dispatched = true
     end
     if #engine.list() == 0 and next(sent) == nil then

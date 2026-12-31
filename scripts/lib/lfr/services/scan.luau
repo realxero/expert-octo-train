@@ -116,26 +116,28 @@ local function far_from(me: Point, entity: string): number
     return if x ~= nil and y ~= nil and z ~= nil then math.sqrt((x - me.x) ^ 2 + (y - me.y) ^ 2 + (z - me.z) ^ 2) else math.huge
 end
 
--- Keep only a diagnostic category and a rounded distance for the latest scan.
+-- Only the current scan may nominate a vehicle for another read.
 -- No handle, plate or position goes into the refusal summary.
 local problem, nearest = "none_nearby", math.huge
 local missing_seats: { [string]: boolean } = {}
-local function rejected(why: string, metres: number)
+local retry_car: string? = nil
+local function rejected(why: string, metres: number, car: string?)
     if metres < nearest then
-        problem, nearest = why, metres
+        problem, nearest, retry_car = why, metres, car
     end
 end
 
-function Scan.tow_reason(why: string?, vehicles: { Scene.Vehicle }): (string, number)
+function Scan.tow_reason(why: string?, vehicles: { Scene.Vehicle }): (string, number, string?)
     if why == "occupied_vehicle" then
         for _, v in vehicles do
             if not v.player and not v.police and not v.evidence then
-                return if missing_seats[v.id] then "seats_unreadable" else "occupied_vehicle", -1
+                if missing_seats[v.id] then return "seats_unreadable", -1, Scan.handle(v.id) end
+                return "occupied_vehicle", -1, nil
             end
         end
     end
-    if why ~= "no_eligible_target" then return why or "unknown", -1 end
-    return problem, if nearest < math.huge then math.floor(nearest + 0.5) else -1
+    if why ~= "no_eligible_target" then return why or "unknown", -1, nil end
+    return problem, if nearest < math.huge then math.floor(nearest + 0.5) else -1, retry_car
 end
 
 local function size_problem(car: string): string?
@@ -155,6 +157,20 @@ local function speed(entity: string): number
     return if ok and type(v) == "number" and v >= 0 and v < math.huge then v else math.huge
 end
 
+local function tow_problem(car: string): string?
+    local v = speed(car)
+    return if v == math.huge then "speed_unreadable" elseif v >= 1 then "moving" else size_problem(car)
+end
+
+-- Cheap retry between snapshots. The ordinary request must still confirm
+-- the exact vehicle in a fresh scene before a crew can be assigned.
+function Scan.tow_check(car: string): string?
+    local why = tow_problem(car)
+    if why ~= nil then return why end
+    local n = Towable.occupants(car)
+    return if n == nil then "seats_unreadable" elseif n > 0 then "occupied_vehicle" else nil
+end
+
 local function is_emergency(car: string): boolean
     if emergency[car] == nil then
         emergency[car] = Target.emergency(car)
@@ -171,7 +187,7 @@ local function cars(me: string, at: Point, ours: { [string]: boolean }): { Scene
     else
         stop_car = nil
     end
-    problem, nearest = "none_nearby", math.huge
+    problem, nearest, retry_car = "none_nearby", math.huge, nil
     table.clear(missing_seats)
     local rows: { { row: Scene.Vehicle, cost: number } } = {}
     local listed: { [string]: boolean } = {}
@@ -215,9 +231,8 @@ local function cars(me: string, at: Point, ours: { [string]: boolean }): { Scene
                 if not protected and far <= 45 then rejected("out_of_range", far) end
                 continue
             end
-            local v = speed(car)
-            local why = if v == math.huge then "speed_unreadable" elseif v >= 1 then "moving" else size_problem(car)
-            if why == nil then add(car, far, false) elseif not protected then rejected(why, far) end
+            local why = tow_problem(car)
+            if why == nil then add(car, far, false) elseif not protected then rejected(why, far, car) end
         end
     end
     table.sort(rows, function(a, b) return a.cost < b.cost end)

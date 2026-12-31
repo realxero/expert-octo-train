@@ -17,6 +17,7 @@ local OwnClip = require("lfr/world/own_clip")
 local Walking = require("lfr/world/walking")
 local Own = require("lfr/data/own_clips")
 local Scenes = require("lfr/data/scenes")
+local Cuffing = require("lfr/stop/cuffing")
 local Hands = require("lfr/stop/hands")
 
 local Acting = {}
@@ -28,7 +29,8 @@ local LOOK_S = 0.5
 local NEAR_M = 0.4 -- close enough to a door
 local FAR_M = 6 -- from the driver: too far to walk there by itself
 local HANDS_S = 2.7 -- until the hands are up
-local MOVE_LR, MOVE_UD, MOVED = 0x4D8FB4C1, 0xFDA83190, 0.25 -- your stick or keys for walking
+local MOVE_LR, MOVE_UD, MOVED = 0x4D8FB4C1, 0xFDA83190, 0.5 -- your stick or keys for walking, pushed well over: a resting stick is not quite still
+local WALK_KEYS = { "W", "A", "S", "D" }
 -- The doors on each side, the first one the car has, and where you stand for it, metres ahead of the middle. In the game on
 -- 2026-12-27 door 1 was the left one at the back and door 2 the right one in front, not as in the older games.
 type Door = { id: number, y: number }
@@ -53,6 +55,7 @@ local HINGES = { [0] = vise.joaat("door_dside_f"), [2] = vise.joaat("door_pside_
 local TALL_M = 2.3 -- at trucks and buses our hands would go through the door
 local OWN_SLIDE_M, OFF_M = 1, 0.15 -- this far to the start of our own clips, and as near as it has to be
 local REST_S = 0.3 -- then nobody is moved any more: that would end the clip
+local FACING, ABOUT, TRIES = 0.995, 0.95, 3 -- the cosine between the way you look and the way you should; after some tries less will do
 local EARLY_S = 4 -- until then the older scene may still take the place of ours
 
 type Slide = { x: number, y: number, z: number, dx: number, dy: number }
@@ -92,6 +95,7 @@ type Scene = {
     righted: boolean, -- the thing in your hand was looked at
     moved: Spot?, -- how much further right and ahead than in our scene its place at this car is
     runs: { OwnClip.Run },
+    tries: number, -- how often the two of you were put in place for this step
 }
 
 local now: Scene? = nil
@@ -236,7 +240,7 @@ function Acting.start(name: string, me: string, driver: string, car: string, car
     local s: Scene = { name = name, steps = steps, me = me, driver = driver, car = car, car_model = car_model, outside = outside,
         done = done, at = 1, step = "loads", time = 0, look = 0, dicts = {}, spot = nil, via = nil, theirs_at = nil, door = nil,
         been = {}, slide = nil, measured = false, told = 0, began = 0, short = false, open = nil, mine = nil, theirs = nil,
-        thing = nil, arm = nil, released = false, swings = false, ours = false, righted = false, moved = nil, runs = {} }
+        thing = nil, arm = nil, released = false, swings = false, ours = false, righted = false, moved = nil, runs = {}, tries = 0 }
     now = s
     local own = Scenes["own_" .. name]
     if own ~= nil and not Acting.spoiled[name] and (if own[1].walk == "driver" then outside else not is_tall(s)) then
@@ -245,6 +249,7 @@ function Acting.start(name: string, me: string, driver: string, car: string, car
             fail(s, "is not in this game")
             return
         end
+        Cuffing.put_weapon_away(me)
     elseif not ask_all(s) then
         over(s, "is not in this game")
         return
@@ -452,7 +457,7 @@ end
 local function begin_step(s: Scene)
     local step = s.steps[s.at]
     quiet(s)
-    s.spot, s.via, s.theirs_at, s.door, s.been, s.slide = nil, nil, nil, nil, {}, nil
+    s.spot, s.via, s.theirs_at, s.door, s.been, s.slide, s.tries = nil, nil, nil, nil, {}, nil, 0
     if step.walk == "driver" then
         s.spot, s.theirs_at = places(s, step)
         local near = step.near or 1
@@ -560,6 +565,7 @@ end
 local function stand(s: Scene)
     local step = s.steps[s.at]
     Native.call("TASK::CLEAR_PED_TASKS", "h,b->", s.me, true)
+    s.tries += 1
     if s.theirs_at ~= nil then
         Native.call("TASK::TASK_STAND_STILL", "h,i32->", s.driver, -1)
     end
@@ -596,7 +602,7 @@ local function stand(s: Scene)
             s.open, s.swings = door, true
         end
     end
-    if step.prop ~= nil then
+    if step.prop ~= nil and s.thing == nil then
         s.thing = InHand.new(step.prop, s.me, step.grip, step.fingers)
     end
     go(s, "stands")
@@ -612,12 +618,33 @@ local function check_door(s: Scene, door: number)
     end
 end
 
--- Our own clips only fit when both stand where they begin.
+-- Our own clips only fit when both stand where they begin, and you look the right way: 15 degrees are 20 cm at your hands.
 local function stands_right(s: Scene, step: Scenes.Step): boolean
+    local fx, fy = ahead_of(s.me)
+    local x: number?, y: number?, far: number? = nil, nil, nil -- the way you should look
     if step.walk == "driver" then
-        return math.abs(apart(s.me, s.driver) - (step.near or 1)) <= OFF_M
+        local m, dx, dy = apart(s.me, s.driver)
+        x, y, far = dx, dy, math.abs(m - (step.near or 1))
+    elseif s.spot ~= nil then
+        local cx, cy = ahead_of(s.car)
+        far = off(s, s.me, s.spot)
+        if step.walk == "trunk" or cx == nil or cy == nil then
+            x, y = cx, cy
+        elseif s.spot.x < 0 then
+            x, y = cy, -cx
+        else
+            x, y = -cy, cx
+        end
     end
-    return s.spot ~= nil and off(s, s.me, s.spot) <= OFF_M
+    if fx == nil or fy == nil or x == nil or y == nil or far == nil then
+        return false
+    end
+    local facing = (fx * x + fy * y) / math.max(0.01, math.sqrt(x * x + y * y))
+    local right = far <= OFF_M and facing >= (if s.tries < TRIES then FACING else ABOUT)
+    if not right or s.tries > 1 then
+        Log.info(string.format("stop: scene %s, try %d: %.2f m off your place, facing %.3f", s.name, s.tries, far, facing))
+    end
+    return right
 end
 
 local function play(s: Scene)
@@ -628,6 +655,10 @@ local function play(s: Scene)
             mine = step.you_right
         end
         if not stands_right(s, step) then
+            if s.tries < TRIES then
+                stand(s)
+                return
+            end
             fail(s, "cannot begin, you do not stand right", true)
             return
         end
@@ -681,9 +712,13 @@ local function next_step(s: Scene)
     end
 end
 
--- Walking away always wins. What you held already when it began does not count.
+-- Walking away always wins. What you held already when it began does not count. Your controls are off meanwhile, so the keys and
+-- the stick are asked as well.
 local function you_walk(s: Scene): boolean
-    local most = 0
+    local most = math.max(math.abs(vise.input.pad_axis("LX")), math.abs(vise.input.pad_axis("LY")))
+    for _, key in WALK_KEYS do
+        most = if vise.input.is_down(key) then 1 else most
+    end
     for _, control in { MOVE_LR, MOVE_UD } do
         local ok, v = Native.call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", 0, control)
         if ok and type(v) == "number" then
@@ -707,6 +742,10 @@ function Acting.tick(me: string, dt: number)
     elseif you_walk(s) then
         over(s, "cut short, you walked")
         return
+    end
+    if s.step == "stands" or s.step == "plays" then
+        -- A stick that was not quite still turned you by 10 to 17 degrees in the game on 2026-12-31, and your hands with you.
+        Cuffing.hold_controls()
     end
     if s.thing ~= nil then
         InHand.tick(s.thing, dt)

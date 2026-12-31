@@ -115,6 +115,15 @@ local function hold_arms(c: Custody)
     end
 end
 
+-- For a search: they stop where they are. In the game on 2026-12-31 a prisoner still walked after you when it began.
+function Custody.wait(c: Custody)
+    Native.call("TASK::TASK_STAND_STILL", "h,i32->", c.taken.driver, -1)
+    c.task = 0
+    if c.cuffed then
+        hold_arms(c)
+    end
+end
+
 local function free_arms(c: Custody)
     local ped = c.taken.driver
     if c.arms and Native.exists(ped) and not Native.is_dead(ped) then

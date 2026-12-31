@@ -54,7 +54,9 @@ local function measure(r: Run, look: { number }): number?
             end
         end
     end
-    Log.info(string.format("stop: clip %s, second %.1f, cm off to the right, ahead, up: %s", r.name, look[1],
+    local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", r.ped)
+    local turned = if ok and type(fx) == "number" and type(fy) == "number" then math.deg(math.atan2(r.fx * fy - r.fy * fx, r.fx * fx + r.fy * fy)) else 0
+    Log.info(string.format("stop: clip %s, second %.1f, turned %.0f, cm off to the right, ahead, up: %s", r.name, look[1], turned,
         if #told > 0 then table.concat(told, ", ") else "no joints found"))
     return worst
 end

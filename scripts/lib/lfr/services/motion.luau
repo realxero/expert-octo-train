@@ -26,7 +26,7 @@ local NOZZLE = "0x" .. string.upper(string.sub(vise.mm3_64("prop_am_ped_gardenho
 local refs: { [number]: number } = {}
 
 type Session = {
-    ped: string, role: string, spec: Clip, age: number, delay: number,
+    ped: string, model: string?, role: string, spec: Clip, age: number, delay: number,
     sent: number?, confirmed: boolean, prop: InHand.Thing?,
 }
 export type Group = { Session }
@@ -44,13 +44,13 @@ function Motion.start(group: Group, ped: string, role: string, delay: number)
         return
     end
     refs[dict] = (refs[dict] or 0) + 1
-    table.insert(group, { ped = ped, role = role, spec = spec, age = 0, delay = delay,
+    table.insert(group, { ped = ped, model = Native.model(ped), role = role, spec = spec, age = 0, delay = delay,
         sent = nil, confirmed = false, prop = nil })
 end
 
 local function release(s: Session)
     local dict = s.spec.dict
-    if s.sent ~= nil then Clips.stop(s.ped, dict, s.spec.clip) end
+    if s.sent ~= nil and Native.exists(s.ped) and Native.model(s.ped) == s.model then Clips.stop(s.ped, dict, s.spec.clip) end
     if s.prop ~= nil then InHand.stop(s.prop) end
     if refs[dict] == 1 then
         refs[dict] = nil
@@ -63,7 +63,7 @@ end
 local function advance(s: Session, dt: number): boolean
     s.age += dt
     local c, ped, sent = s.spec, s.ped, s.sent
-    if not Settings.get("service_animation") or not available(ped) then return false end
+    if not Settings.get("service_animation") or not available(ped) or Native.model(ped) ~= s.model then return false end
     if sent == nil then
         if s.age < s.delay then return true end
         if not Clips.here(c.dict) then

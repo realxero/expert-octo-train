@@ -60,6 +60,10 @@ Native.place = function() T.fail("no coordinate warp for the crew or casualty") 
 Walking.to = function(h, x, y, z, speed)
     T.truthy(h == A or h == B)
     actors[h].walk = { x = x, y = y, speed = speed }
+    if h == B and actors[h].clip == MOVE and (host.drops or 0) > 0 then
+        host.drops -= 1
+        actors[h].clip = nil
+    end
     return true
 end
 
@@ -94,7 +98,14 @@ Native.call = function(name, _, ...)
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" then return true, local_at(o, a[2], a[3], a[4])
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then return true, world(o, a[2], a[3], a[4])
     elseif name == "MISC::GET_HEADING_FROM_VECTOR_2D" then return true, math.atan2(-a[1], a[2])
-    elseif name == "ENTITY::SET_ENTITY_HEADING" then o.h = a[2]
+    elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, -math.sin(o.h), math.cos(o.h), 0
+    elseif name == "ENTITY::SET_ENTITY_HEADING" then
+        if o.clip == MOVE then
+            host.turns = (host.turns or 0) + 1
+            local delta = a[2] - o.h
+            T.truthy(math.abs(math.atan2(math.sin(delta), math.cos(delta))) <= 0.121)
+        end
+        if not host.stuck_turn or o.clip ~= MOVE then o.h = a[2] end
     elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then
         if a[2] == vise.joaat("SKEL_Pelvis") then return true, 10 end
         if a[2] == vise.joaat("SKEL_L_Hand") then return true, 11 end
@@ -114,6 +125,7 @@ Native.call = function(name, _, ...)
     elseif name == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" then
         T.truthy(h == A or h == B)
         local id = buffer.readu32(a[2], 12)
+        if id == MOVE and h == B then host.overlays = (host.overlays or 0) + 1 end
         if id == host.refused and h == B then return false end
         if id ~= host.ignored or h ~= B then o.clip, o.began = id, host.t end
     elseif name == "TASK::STOP_ANIM_TASK" then if o.clip == a[3] then o.clip = nil end
@@ -242,6 +254,55 @@ T.test("carry: short death, wrist, playback and attachment read gaps pause witho
     run(w, 0.4); host.opaque = nil
     T.equal(run(w, 36), "hospital")
     T.equal(host.count, 1); T.equal(host.seat, 1); T.equal(host.shut, 1)
+end)
+
+T.test("carry: a walk displacing an established overlay gets one recovery within the original deadline", function()
+    for _, drops in { 1, 2 } do
+        local w = setup(true)
+        host.drops = drops
+        T.equal(run(w, 40), if drops == 1 then "hospital" else "treatment_failed")
+        T.equal(host.drops, 0)
+        T.equal(host.overlays, 2)
+        T.equal(host.count, 1)
+        if drops == 2 then
+            T.equal(host.seat, 0); T.equal(host.released, 1)
+            T.equal(actors[A].walk, nil); T.equal(actors[B].walk, nil)
+            clean(w)
+        end
+    end
+end)
+
+T.test("carry: cancellation interrupts only our remaining walk orders", function()
+    local w = setup(false)
+    run(w, 16, "carry")
+    run(w, 0.7)
+    T.truthy(actors[A].walk and actors[B].walk)
+    local other = { x = 10, y = 7, speed = 2 }
+    actors[B].model, actors[B].clip, actors[B].walk = "0xFF", nil, other
+    Work.stop(w)
+    T.equal(actors[A].walk, nil)
+    T.equal(actors[B].walk, other)
+    T.equal(host.released, 1)
+    clean(w)
+end)
+
+T.test("carry: a sideways approach turns gradually under the walking pose before placing the load", function()
+    for _, stuck in { false, true } do
+        local w = setup(false)
+        run(w, 16, "carry")
+        T.equal(w.step, "carry")
+        host.stuck_turn = stuck
+        for _, h in { A, B } do actors[h].h += 0.6 end
+        T.equal(run(w, 40), if stuck then "crew_lost" else "work_finished")
+        T.truthy((host.turns or 0) >= 4)
+        if stuck then
+            T.equal(host.slide, 0)
+            T.equal(actors[PERSON].parent, nil)
+            clean(w)
+        else
+            T.equal(actors[PERSON].parent, VAN)
+        end
+    end
 end)
 
 T.test("carry: dropped or refused contact and a jammed rear door cannot board a patient", function()

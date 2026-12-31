@@ -364,9 +364,9 @@ local function advance(s: Session, dt: number): boolean
                 s.missing = since
                 if s.age - since < 0.42 then return true end
             end
-            -- A walk order can land after an animation that was accepted.
-            -- Retry once, provided it was never observed playing.
-            if not s.confirmed and not s.again then
+            -- A fresh walking order can also displace the carry overlay
+            -- after it started. Allow one recovery, within Carry's deadline.
+            if (not s.confirmed or s.role == "carry") and not s.again then
                 finish_clip(s)
                 stow(s)
                 s.ready, s.again = s.age + 0.08, true

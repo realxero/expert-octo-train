@@ -21,7 +21,7 @@ type Team = {
     patient: string, van: string, ambulance: boolean, animate: boolean,
     step: string, time: number, gap: number, wait: number, last: string?,
     base: Point, parked: Point, right: Point, rear: number, floor: number, route: { Point }, leg: number,
-    stage: { Point }, aim: { Point }, doors: { Door }, opening: number?,
+    stage: { Point }, aim: { Point }, doors: { Door }, opening: number?, walking: { [string]: number },
     parent: string?, offset: Point?, next_move: number, start: Point?, destination: Point?,
     claimed: boolean, supported: boolean, ready: number, handed: boolean, detached: boolean,
     best: number, bone: { [string]: number },
@@ -146,7 +146,7 @@ function Carry.begin(ride: Ride.Ride, group: Motion.Group, lead: string, patient
         ride = ride, motion = group, people = { lead, helper }, models = models,
         patient = patient, van = car, ambulance = ride.service == "ems", animate = Settings.get("service_animation") == true,
         step = "pair", time = 0, gap = 0, wait = 0, base = p, parked = origin, right = right,
-        rear = low.y, floor = low.z, route = {}, leg = 1, stage = {}, aim = {}, doors = {},
+        rear = low.y, floor = low.z, route = {}, leg = 1, stage = {}, aim = {}, doors = {}, walking = {},
         next_move = 0, claimed = false, supported = false, ready = 0, handed = false, detached = false,
         best = math.huge, bone = {},
     }
@@ -258,7 +258,10 @@ local function walk(c: Team, first: Point, second: Point, dt: number, carry: boo
         for i, target in { first, second } do
             local p = if i == 1 then a else b
             local z = if math.abs(p.z - target.z) < 1.4 then p.z else target.z
-            if not Walking.to(c.people[i], target.x, target.y, z, if carry then 1 else 1.55, 4) then
+            local ped = c.people[i]
+            if Walking.to(ped, target.x, target.y, z, if carry then 1 else 1.55, 4) then
+                c.walking[ped] = c.time + 4
+            else
                 c.last = "walk refused"
             end
         end
@@ -268,6 +271,7 @@ end
 
 local function play(c: Team, phase: string, role: string): boolean
     Motion.stop(c.motion)
+    table.clear(c.walking)
     Log.info(string.format("services: %s transfer %s after %.1fs, best reach %.2fm",
         c.ride.service, phase, c.time, if c.best == math.huge then -1 else c.best))
     c.step, c.time, c.wait, c.gap, c.ready, c.next_move, c.last = phase, 0, 0, 0, 0, 0, nil
@@ -361,6 +365,22 @@ local function lift(c: Team, dt: number, left: Point, right: Point, body: Point)
     return nil
 end
 
+-- A side-door pickup can leave the pair looking across the rear. A
+-- single heading snap swings the supported person away from both hands.
+-- Turn under the existing arm pose, checking the wrists on every step.
+local function face_rear(c: Team, ped: string, dt: number): boolean
+    local ok, x, y = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", ped)
+    if not ok or type(x) ~= "number" or type(y) ~= "number" or x * x + y * y < 0.5 then return false end
+    local dx, dy = -c.right.y, c.right.x
+    local angle = math.atan2(x * dy - y * dx, x * dx + y * dy)
+    if math.abs(angle) <= 0.055 then return true end
+    local limit = math.min(0.12, dt * 1.5)
+    local turn = math.clamp(angle, -limit, limit)
+    local co, si = math.cos(turn), math.sin(turn)
+    Clips.face(ped, co * x - si * y, si * x + co * y)
+    return false
+end
+
 local function move(c: Team, dt: number, left: Point, right: Point, body: Point): string?
     if elapsed(c, "move") == nil then
         if c.supported or c.time > 1.9 then return pause(c, "carry playback absent", dt) end
@@ -383,9 +403,16 @@ local function move(c: Team, dt: number, left: Point, right: Point, body: Point)
         if c.time - (c.opening or c.time) > 3.2 then return fail(c, "rear stayed closed") end
         return nil
     end
+    if c.animate then
+        local first, second = face_rear(c, c.people[1], dt), face_rear(c, c.people[2], dt)
+        if not first or not second or gap > 0.34 then
+            if c.time - (c.opening or c.time) > 6 then return fail(c, "not aligned at rear") end
+            return nil
+        end
+    end
     c.opening = nil
     c.stage[1], c.stage[2] = a, b
-    c.aim[1], c.aim[2] = side(a, c.right, 0, -0.7), side(b, c.right, 0, -0.7)
+    c.aim[1], c.aim[2] = side(left, c.right, 0, -0.7), side(right, c.right, 0, -0.7)
     if not play(c, "load", "unload") then return fail(c, "rear placement unavailable") end
     return nil
 end
@@ -546,6 +573,17 @@ function Carry.stop(c: Team, complete: boolean): boolean
         end
     end
     if complete then return false end
+    -- The walking task runs independently of the arm animation. Interrupt
+    -- only our unexpired order, never a fallen, seated or replaced worker.
+    for ped, expires in c.walking do
+        if c.time >= expires or not original(c, ped) or Native.is_dead(ped) then continue end
+        local read, vehicle = Native.call("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
+        local known, fallen = Native.call("PED::IS_PED_RAGDOLL", "h->b", ped)
+        if read and vehicle == EMPTY and known and fallen == false then
+            Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, 300)
+        end
+    end
+    table.clear(c.walking)
     if not original(c, c.patient) or foreign(c) then return false end
     local vehicle = Native.vehicle(c.patient)
     if vehicle ~= nil and vehicle ~= c.van then return false end

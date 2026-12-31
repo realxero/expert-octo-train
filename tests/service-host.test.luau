@@ -925,9 +925,9 @@ T.test("services: a hidden casualty across the street beats a farther visible pa
     clean()
 end)
 
-T.test("services: coroner finds an unlisted passenger outside tow range and ignores a moving car", function()
+local function coroner_passenger(x)
     fresh()
-    local parked = add(1, 22, 5)
+    local parked = add(1, x, 5)
     local moving = add(1, 5, 3, { speed = 9 })
     local _, passenger = add(2, 0, 0, { fallen = true, car = parked, seat = 1, dead = true })
     local _, other = add(2, 0, 0, { fallen = true, car = moving, dead = true })
@@ -937,11 +937,20 @@ T.test("services: coroner finds an unlisted passenger outside tow range and igno
     T.truthy(examiner ~= nil)
     T.equal(world.clips[vise.joaat("idle_f")], examiner)
     T.equal(world.clips[vise.joaat("putdown_ped1")], examiner, world.transfer)
-    T.truthy(passenger.on ~= nil)
+    T.truthy(passenger.on ~= nil, world.transfer)
+    T.equal(passenger.on, (of(Units.coroner.model)))
     T.equal(passenger.car, nil)
     T.equal(Native.in_seat(parked, 1), nil)
     T.equal(other.on, nil)
     clean()
+end
+
+T.test("services: coroner finds an unlisted passenger outside tow range and ignores a moving car", function()
+    coroner_passenger(27)
+end)
+
+T.test("services: a parked car in tow range still permits coroner pickup at its rear door", function()
+    coroner_passenger(22)
 end)
 
 T.test("services: a refused speed or seat read pauses arrival until the crew is confirmed stopped", function()

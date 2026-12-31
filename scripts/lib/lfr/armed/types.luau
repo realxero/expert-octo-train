@@ -19,7 +19,7 @@ export type Frame = {
 }
 export type Action = {
     kind: string, token: number, person_id: string?, target_id: string?, partner_id: string?, text: string?, speaker: string?,
-    direction: string?, duration: number?,
+    direction: string?, duration: number?, choice: string?,
 }
 export type Observation = { kind: string, at: number }
 export type Force = { person_id: string?, at: number, threat: boolean }

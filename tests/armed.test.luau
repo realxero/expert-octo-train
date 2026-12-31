@@ -215,7 +215,7 @@ local function interrupt(r: Run, how: string)
     elseif how == "off_duty" then r.frame.player.on_duty = false
     else error("unknown interruption") end
     step(r, 0.1)
-    finish(r)
+    T.equal(finish(r).outcome, how)
 end
 
 T.test("armed: refuse invalid facts, bad sources, locked hostages and places outside the call", function()
@@ -287,6 +287,7 @@ T.test("armed: every version ends on custody, death, escape, timeout and all thr
                     interrupt(r, how)
                 elseif how == "timeout" or v.mode == "fireworks" then
                     local result = drain(r)
+                    T.equal(result.outcome, if v.mode == "fireworks" then "harmless" else "timeout")
                     if v.mode == "fireworks" then
                         for _, p in result.people do
                             T.equal(p.status, "never_threat")
@@ -594,7 +595,10 @@ T.test("armed: all choices are gated, rechecked and offered in suitable situatio
                         local out = step(r, 0.1)
                         local line = false
                         for _, a in out do
-                            if a.kind == "say" and table.find(Data.officer[requested], a.text) then line = true end
+                            if a.kind == "say" and table.find(Data.officer[requested], a.text) then
+                                T.equal(a.choice, requested)
+                                line = true
+                            end
                         end
                         assert(line, "missing officer line for " .. requested)
                     end
@@ -999,7 +1003,7 @@ T.test("armed: a thousand independent seeded scenes never hang, overrun shooting
             end
         end
         local result = finish(r)
-        assert(#result.force <= expectedShots)
+        T.equal(#result.force, expectedShots)
         forceCount += #result.force
         for _, count in r.bursts do rounds += count end
     end
@@ -1128,4 +1132,72 @@ T.test("armed: terminal reports precede despawn and a downed person passes to me
         T.truthy(find(out, "release", r.first))
         T.equal(outcome(finish(r), r.first).status, if how == "down" then "unresolved" else how)
     end
+end)
+
+T.test("armed: mixed outcomes keep every confirmed disposition for each multi-suspect version", function()
+    for _, call in calls do
+        for _, v in Data.calls[call].versions do
+            local suspects = 0
+            for _, actor in v.people do if actor.role == "suspect" then suspects += 1 end end
+            if suspects < 2 then continue end
+            local r = start(call, v.id, 0.4)
+            step(r, 0)
+            local n = 0
+            local expected = {}
+            for _, actor in r.cast do
+                if actor.role ~= "suspect" then continue end
+                n += 1
+                local row = r.frame.people[actor.id]
+                if n == 1 then
+                    row.cuffed, expected[actor.id] = true, "cuffed"
+                elseif n == 2 then
+                    row.exists, expected[actor.id] = false, "escaped"
+                else
+                    row.alive, expected[actor.id] = false, "dead"
+                end
+            end
+            step(r, 0.1)
+            local result = finish(r)
+            T.equal(result.outcome, "mixed")
+            for id, status in expected do T.equal(outcome(result, id).status, status) end
+        end
+    end
+end)
+
+T.test("armed: contradictory fire readings never give a civilian suspect tasks or another escape", function()
+    for _, civilian in {true, false} do
+        local r = start(SHOTS, "dispute", 0)
+        step(r, 0)
+        local id = if civilian then r.cast[2].id else r.first
+        local row = r.frame.people[id]
+        if not civilian then
+            step(r, limits.decision_s)
+            local drop = assert(find(step(r, limits.sign_min_s), "drop_weapon", id))
+            T.truthy(reply(r, drop, "done"))
+            step(r, limits.report_s)
+            T.equal(r.case.status(id), "surrendered")
+        end
+        row.shooting = true
+        local out = step(r, 0.1)
+        T.truthy(find(out, "stop_shooting", id))
+        T.equal(r.case.status(id), "ended")
+        T.equal(#r.case.choices(id), 0)
+        row.shooting = false
+        T.equal(find(step(r, limits.wait_s), "run", id), nil)
+        drain(r)
+    end
+end)
+
+T.test("armed: a delayed hostage tick renews the cue before moving either person", function()
+    local r = start(HOSTAGE, "short_fuse", 0.999)
+    acknowledge(r, step(r, 0))
+    local _, patience = r.case.status(r.first)
+    acknowledge(r, step(r, patience))
+    local late = step(r, limits.sign_max_s + 1)
+    T.equal(find(late, "release_hostage"), nil)
+    T.equal(r.lastSign[r.first], r.now)
+    local _, due = r.case.status(r.first)
+    assert(due - r.now >= 2 and due - r.now <= 5)
+    T.truthy(find(step(r, due - r.now), "release_hostage", r.first))
+    drain(r)
 end)

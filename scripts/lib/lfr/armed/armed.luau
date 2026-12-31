@@ -90,10 +90,11 @@ local function make(scene: Intent.Scene, clock: Types.Clock, started: number, to
         return a
     end
 
-    local function say(p: Person?, speaker: string, text: string)
+    local function say(p: Person?, speaker: string, text: string): Action
         local a = emit(p, "say")
         a.speaker, a.text = speaker, text
         if p ~= nil and speaker == "sign" then p.pending[a.token].kind = "sign" end
+        return a
     end
 
     local function dispatch(stage: string)
@@ -187,6 +188,7 @@ local function make(scene: Intent.Scene, clock: Types.Clock, started: number, to
             or r.cuffed or r.in_car or not r.visible or r.distance > 30 or p.waiting then return list end
         local role = p.plan.role
         if role ~= "suspect" then
+            if p.state ~= "safe" or r.shooting or r.attacking then return list end
             if (role == "witness" or role == "clerk" or (role == "hostage" and freed))
                 and r.distance <= 12 and not f.player.shooting and (p.attempts.ask_witness or 0) < 3 then
                 table.insert(list, "ask_witness")
@@ -246,7 +248,7 @@ local function make(scene: Intent.Scene, clock: Types.Clock, started: number, to
     local function handle(p: Person, f: Frame, choice: string)
         local n = p.attempts[choice] or 0
         p.attempts[choice] = n + 1
-        say(nil, "officer", pick(Data.officer[choice], scene.offset + n))
+        say(nil, "officer", pick(Data.officer[choice], scene.offset + n)).choice = choice
         if choice == "ask_witness" then
             witness(p)
         elseif choice == "wait_for_backup" then
@@ -343,7 +345,10 @@ local function make(scene: Intent.Scene, clock: Types.Clock, started: number, to
         end
         if unexpectedFire(p, r) then
             if not p.silenced then
-                if p.holding or state == "releasing" then
+                -- A conflicting observation cannot turn a civilian into a suspect,
+                -- or grant a person who surrendered a new attempt to flee.
+                if p.plan.role ~= "suspect" or p.holding or state == "releasing"
+                    or p.dropped or state == "complying" or state == "surrendered" then
                     resolve(p, "unresolved")
                 else
                     enter(p, "cover", L.report_s)
@@ -378,14 +383,14 @@ local function make(scene: Intent.Scene, clock: Types.Clock, started: number, to
             if p.signFailed or (due and p.nextMove == "give_up" and r.attacking) then
                 resolve(p, "unresolved")
             elseif due then
-                if p.holding then
+                if now - p.since > L.sign_max_s then
+                    -- A late host tick cannot turn a stale cue into a surprise.
+                    signal(p, p.nextMove or "give_up")
+                elseif p.holding then
                     local move = p.nextMove
                     enter(p, "releasing", L.report_s)
                     p.nextMove = move
                     release(p)
-                elseif now - p.since > L.sign_max_s then
-                    -- A late host tick cannot turn a stale cue into a surprise.
-                    signal(p, p.nextMove or "give_up")
                 else
                     perform(p, r, f)
                 end

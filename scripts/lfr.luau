@@ -70,7 +70,6 @@ Runner.add(require("lfr/backup/backup"))
 Runner.add(require("lfr/services/host"))
 Runner.add(CourtOffice) -- after the stop and the calls, whose cases it gets
 Runner.add(CareerOffice) -- after all that counts toward a shift
-Runner.add(require("lfr/stop/recorder"))
 Runner.add(require("lfr/ui/f4_menu"))
 Runner.add(Panel)
 Runner.add(Cad) -- after the menu, which can open it

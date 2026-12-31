@@ -29,11 +29,8 @@ def load(name, file):
 
 
 clips, draw = load("scene_clips", "scene-clips.py"), load("blender_scenes", "blender-scenes.py")
-PARENT = {"pelvis": "root", "spine0": "pelvis", "spine1": "spine0", "spine2": "spine1", "spine3": "spine2", "head": "spine3"}
+PARENT = dict(clips.PARENT)  # as measured in the game
 for s in "lr":
-    for b, a in (("clavicle", "spine3"), ("upperarm", "clavicle"), ("forearm", "upperarm"), ("hand", "forearm"), ("thigh", "pelvis"),
-                 ("calf", "thigh"), ("foot", "calf")):
-        PARENT[f"{s}_{b}"] = a if a in ("spine3", "pelvis") else f"{s}_{a}"
     for f in range(5):
         for k in range(3):
             PARENT[f"{s}_finger{f}{k}"] = f"{s}_hand" if k == 0 else f"{s}_finger{f}{k - 1}"
@@ -55,9 +52,10 @@ def stand(clip, ground, k, step):
         tracks[t["bone"][5:], t["kind"]] = t["keyframes"]
     out = []
     for n in range(0, clip["frames"], step):
-        _, x, y, turn = ground[n]
-        up = tracks["root", "boneTranslation"][n][2] - (1 - k)
-        joints = {"root": (Vector((x, y, up)), Matrix.Rotation(turn, 3, "Z"))}
+        _, x, y, turn = ground[0]  # they stay where they began, the clip does the rest
+        level, (right, ahead, up), q = Matrix.Rotation(turn, 3, "Z"), tracks["root", "boneTranslation"][n], tracks["root", "boneRotation"]
+        q = q[n] if len(q) > 1 else q[0]
+        joints = {"root": (Vector((x, y, 0)) + level @ Vector((right, ahead, up - (1 - k))), level @ Quaternion((q[3], q[0], q[1], q[2])).to_matrix())}
         for name, parent in PARENT.items():
             keys = tracks[name, "boneRotation"]
             q = keys[n] if len(keys) > 1 else keys[0]
@@ -79,7 +77,7 @@ def person(who, moments, cloth, skin, palm, dark):
     part("ball", "hips", cloth, "pelvis", (0.03, 0.01, 0), (0.12, 0.11, 0.165))
     part("ball", "belly", cloth, "spine1", (0.02, 0.02, 0), (0.15, 0.11, 0.15))
     part("ball", "chest", cloth, "spine3", (0.10, 0.045, 0), (0.18, 0.125, 0.175))
-    part("rod", "neck", skin, "spine3", (0.32, 0.12, 0), (0.055, 0.055, 0.16), (1, 0.3, 0))
+    part("rod", "neck", skin, "neck1", (0.0, 0, 0), (0.055, 0.055, 0.17), (1, 0, 0))
     part("ball", "head", skin, "head", (0.05, 0.02, 0), (0.125, 0.10, 0.078))
     part("ball", "nose", skin, "head", (-0.005, 0.118, 0), (0.02, 0.02, 0.013))
     part("box", "glasses", dark, "head", (0.035, 0.10, 0), (0.025, 0.04, 0.13))
@@ -98,6 +96,21 @@ def person(who, moments, cloth, skin, palm, dark):
         part("ball", s + " knee", cloth, f"{s}_calf", (0, 0, 0), (0.062, 0.062, 0.062))
         part("rod", s + " calf", cloth, f"{s}_calf", (0.21, -0.005, 0), (0.052, 0.052, 0.43), x)
         part("box", s + " shoe", dark, f"{s}_foot", (0.095, -0.005, 0), (0.095, 0.075, 0.27), (math.cos(0.45), math.sin(0.45), 0))
+
+
+# What the right hand holds, as data/scenes hangs it on: a place seen by PH_R_Hand and turns around x and then z. Its boxes: middle and size.
+TESTER = [((0, 0.005, 0.063), (0.062, 0.042, 0.125)), ((-0.052, 0.005, 0.062), (0.044, 0.012, 0.012))]
+HELD = {"own_breath": ((0.009, -0.012, -0.05), math.pi / 2, math.pi, TESTER),
+        "own_eye": ((0.039, 0.095, -0.015), 0, math.pi / 2, [((0, 0, 0), (0.15, 0.008, 0.008))])}
+
+
+def thing(moments, mat, dark, at, tilt, turn, boxes):
+    for i, (middle, size) in enumerate(boxes):
+        o = draw.solid("box", f"thing {i}", dark if i else mat)
+        for n, joints in enumerate(moments):
+            hand, axes = joints["r_hand"]
+            own = axes @ Matrix.Rotation(turn, 3, "Z") @ Matrix.Rotation(tilt, 3, "X")
+            draw.key(o, n + 1, hand + axes @ (Vector(at) + Vector((0.076, 0, 0))) + own @ Vector(middle), size, own.to_quaternion())
 
 
 def main():
@@ -124,6 +137,8 @@ def main():
             count = len(both[who])
             spots += [j["pelvis"][0] for j in both[who]]
             person(word, both[who], mat(word, color), skin, palm, dark)
+            if who == "y" and a.name in HELD:
+                thing(both[who], mat("thing", (0.75, 0.6, 0.05)), dark, *HELD[a.name])
     take = draw.preview.read(os.path.join(a.scenes, a.name + ".log"))[0]
     draw.solids(take, [{"ms": n * 100} for n in range(count)])
     ground = draw.solid("box", "ground", mat("ground", (0.5, 0.5, 0.5)))

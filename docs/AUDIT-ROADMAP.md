@@ -35,7 +35,7 @@ Map of feature/traffic-stop at commit [e757d00](https://github.com/realxero/expe
 What the deep layer showed at e757d00:
 - Shared state follows its rule: only the owner writes each part, except `State.now.call`, where `calls/interview` also writes, as `core/types` says.
 - Every event that is handled is also sent. `bar.changed`, `backup.stage`, `stop.booked` and `stop.ended` are sent, but no module listens.
-- `car.copied`, `lights.yellow`, `siren.next`, `siren.changed` and `recorder.toggle` are missing from the list in `core/events`.
+- `car.copied`, `lights.yellow`, `siren.next`, `siren.changed` are missing from the list in `core/events`.
 
 Graph degree measures graph connectivity, not runtime frequency, performance or code quality. Verify inferred edges in source. The code layer alone links `scripts/lfr.luau` only to `version.luau` and does not show messages, events or shared state; the deep layer does. Use the map to select impacted tests, not as evidence they pass.
 

@@ -144,6 +144,26 @@ function InHand.tick(t: Thing, dt: number)
     end
 end
 
+-- Which way its own up points now: 1 is up, -1 is down. nil: not there yet.
+function InHand.up(t: Thing): number?
+    local h = t.made
+    if h == nil or not Native.exists(h) then
+        return nil
+    end
+    local ok, _, _, z = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", h, 0, 0, 1)
+    local _, _, w = Native.position(h)
+    return if ok and type(z) == "number" and w ~= nil then z - w else nil
+end
+
+-- The other way up in the right hand: the game took the turns in another order than thought.
+function InHand.turn_over(t: Thing)
+    local h, g = t.made, t.grip
+    if h ~= nil and Native.exists(h) then
+        t.grip = { g[1], g[2], g[3], -g[4], g[5], g[6] }
+        put(t, h)
+    end
+end
+
 -- More than once is fine. One the game makes after this is looked for once more here.
 function InHand.stop(t: Thing)
     if t.asked and t.made == nil then

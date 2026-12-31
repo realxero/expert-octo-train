@@ -15,7 +15,7 @@ local Settings = require("lfr/core/settings")
 local Motion = require("lfr/services/motion")
 local Clips = require("lfr/world/clips")
 
-local Work = {}
+local Work = { HURT = 0.75 } -- same threshold for dispatch and treatment readback
 
 local WALK_AGAIN_S, WALK_MAX_S = 4, 45
 local HOOK_S, WINCH_MPS, WINCH_MIN_S, WINCH_MAX_S = 5, 1.4, 2, 9
@@ -31,6 +31,7 @@ export type Work = {
     motion: Motion.Group,
     ride: Ride.Ride,
     target: string?, -- a car or a person, nil: a fire at the spot
+    model: string?,
     spot: Point,
     step: string,
     time: number,
@@ -50,7 +51,8 @@ local low, high = buffer.create(32), buffer.create(32)
 local hit, hit_at, hit_normal, hit_entity = buffer.create(16), buffer.create(32), buffer.create(32), buffer.create(16)
 
 function Work.new(ride: Ride.Ride, target: string?, spot: Point): Work
-    return { motion = {}, ride = ride, target = target, spot = spot, step = "out", time = 0, walk = 0, walked = 0, round = 0, from = spot, to = spot,
+    local model = if target ~= nil then Native.model(target) else nil
+    return { motion = {}, ride = ride, target = target, model = model, spot = spot, step = "out", time = 0, walk = 0, walked = 0, round = 0, from = spot, to = spot,
         yaw = 0, turned = 0, long = 0, deck = nil, controls = nil }
 end
 
@@ -179,14 +181,13 @@ local function tow(w: Work, dt: number): string?
     local r = w.ride
     local t = r.taken :: Driving.Taken
     local car, worker = w.target, r.crew[1]
-    if car == nil or not Native.exists(car) then
+    if car == nil or not Native.exists(car) or not empty(car) or car == State.now.call.vehicle
+        or car == State.now.kit.car or car == State.now.custody.car then
         return "target_gone"
     end
     if not Native.exists(worker) or Native.is_dead(worker) then return "crew_lost" end
     if w.step == "out" then
-        if not empty(car) then
-            return "target_gone"
-        elseif Ride.get_out(r, worker, dt) then
+        if Ride.get_out(r, worker, dt) then
             go(w, "walk")
         end
     elseif w.step == "walk" then
@@ -339,19 +340,33 @@ local function ems(w: Work, dt: number): string?
             Log.info("services: ems: no way to the patient")
             return "crew_lost"
         end
-    elseif w.step == "treat" and w.time >= TREAT_S then
-        w.round += 1
-        treat(patient)
-        go(w, "look")
-    elseif w.step == "look" and w.time >= CHECK_S then
-        if not Work.down(patient) then
+    elseif (w.step == "treat" and w.time >= TREAT_S) or (w.step == "look" and w.time >= CHECK_S) then
+        -- Recheck after the animation. A moving driver can be on another
+        -- street by now. Never heal them or move them into a seat remotely.
+        local spot = place_of(patient)
+        if spot == nil then return "target_gone" end
+        if between(medic, spot) > 3 or Native.vehicle(medic) ~= nil then
+            w.walk = 0
+            go(w, "walk")
+            return nil
+        end
+        if w.step == "treat" then
+            w.round += 1
+            treat(patient)
+            go(w, "look")
+            return nil
+        end
+        local health, maximum = Work.health(patient)
+        local down = Work.down(patient)
+        Log.info(string.format("services: ems check %d health %s/%s down %s after %.1fs",
+            w.round, tostring(health), tostring(maximum), tostring(down), w.time))
+        if not down and health ~= nil and maximum ~= nil and health >= Work.HURT * maximum then
             return "treated"
         elseif w.round < ROUNDS then
             attend(w, medic, patient)
-        elseif yours(patient) then
-            return "treated" -- nothing more can be done here, and they are not taken from you
-        end
-        if w.round >= ROUNDS then
+        elseif yours(patient) or not down or Native.vehicle(patient) ~= nil then
+            return "treatment_failed"
+        else
             Ride.take(r, patient)
             Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", patient, (r.taken :: Driving.Taken).car, 1)
             go(w, "boarding")
@@ -392,7 +407,9 @@ local function coroner(w: Work, dt: number): string?
         end
     elseif w.step == "examine" and w.time >= EXAMINE_S then
         local car = Native.vehicle(body)
-        if car ~= nil and (not Native.exists(car) or Driving.speed(car) >= 1) then
+        local spot = place_of(body)
+        if spot == nil or between(worker, spot) > 3 then return "target_gone" end
+        if car ~= nil and (not Native.exists(car) or (Driving.measured(car) or math.huge) >= 1) then
             Log.info("services: coroner: vehicle moved during examination")
             return "target_gone"
         end
@@ -497,26 +514,12 @@ end
 
 local DO: { [string]: (Work, number) -> string? } = { tow = tow, ems = ems, coroner = coroner, fire = fire }
 
--- Every tick. What is to be reported when it is over: "work_finished", "treated", "hospital", "target_gone" or "crew_lost".
-function Work.tick(w: Work, dt: number): string?
-    local t = w.ride.taken
-    if w.step == "over" or t == nil then
-        return nil
-    end
-    w.time += dt
-    Motion.tick(w.motion, dt)
-    local what = DO[w.ride.service](w, dt)
-    if what ~= nil then
-        go(w, "over")
-    end
-    return what
-end
-
 -- Broken off: nothing stays hanging on somebody or half on the truck.
 function Work.stop(w: Work)
     Motion.stop(w.motion)
     local thing = w.target
-    if (w.step == "winch" or w.step == "carry") and thing ~= nil and Native.exists(thing) then
+    if (w.step == "winch" or w.step == "carry") and thing ~= nil and Native.exists(thing)
+        and (w.model == nil or Native.model(thing) == w.model) then
         Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", thing, true, true)
         local i = table.find(w.ride.load, thing)
         if i ~= nil then
@@ -525,6 +528,30 @@ function Work.stop(w: Work)
         Native.let_go(thing)
     end
     w.step = "over"
+end
+
+-- Reports confirmed work or a specific failure once, then waits for release.
+function Work.tick(w: Work, dt: number): string?
+    local t = w.ride.taken
+    if w.step == "over" or t == nil then
+        return nil
+    end
+    local entity = w.target
+    if entity ~= nil and w.model ~= nil and Native.exists(entity) and Native.model(entity) ~= w.model then
+        local i = table.find(w.ride.load, entity)
+        if i ~= nil then table.remove(w.ride.load, i) end
+        go(w, "over")
+        return "target_gone"
+    end
+    w.time += dt
+    Motion.tick(w.motion, dt)
+    local what = DO[w.ride.service](w, dt)
+    if what == "target_gone" or what == "crew_lost" or what == "treatment_failed" then
+        Work.stop(w)
+    elseif what ~= nil then
+        go(w, "over")
+    end
+    return what
 end
 
 return Work

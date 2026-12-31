@@ -632,6 +632,9 @@ function Services.new(clock: () -> number, random: () -> number): Engine
             end
         elseif not safety(out, r, s) then return false, "unsafe_scene", out end
         if (what == "blocked" or what == "crew_lost") and (r.stage == "requested" or r.stage == "en_route") then retry(out, r, s, what)
+        elseif what == "treatment_failed" and r.service == "ems" and r.stage == "working" then
+            if observed ~= r.target_id then return false, "wrong_target", out end
+            depart(out, r, "failed", what)
         elseif what == "crew_lost" or what == "target_gone" then depart(out, r, "failed", what)
         elseif standing and what == "gone" and (r.stage == "working" or r.stage == "on_scene")
             and (r.service ~= "police" or s.backup_units == 0) then gone(out, r)

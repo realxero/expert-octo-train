@@ -22,7 +22,6 @@ local Scan = {}
 
 local CAR_M, PEOPLE_M, FIRE_M = 15, 40, 30
 local LONG_M, WIDE_M, HIGH_M = 6.5, 3.0, 3.2 -- fits on the truck, from Florinida FR (GPL-3.0)
-local HURT = 0.75 -- of their health
 local MAX_LISTED = 20 -- of each
 local FIRE_HOLD_S = 4 -- a fire that flickers is still one fire
 local IN_WAY_LOOKS = 3 -- somebody who only crosses the road does not end it
@@ -38,6 +37,7 @@ export type Point = { x: number, y: number, z: number }
 
 local names: { [string]: string } = {} -- handle -> id
 local handles: { [string]: string } = {}
+local models: { [string]: string } = {} -- scene ID -> model when assigned
 local emergency: { [string]: boolean } = {}
 local fits: { [string]: boolean } = {} -- by model
 local count = 0
@@ -67,18 +67,27 @@ function Scan.reset_driver()
 end
 
 local function name(handle: string): string
-    local id = names[handle]
+    local id, model = names[handle], Native.model(handle)
+    if id ~= nil and model ~= nil and models[id] ~= nil and models[id] ~= model then
+        -- A game handle was reused. A crew assigned to the old entity must
+        -- never continue with the replacement, even at the original scene.
+        handles[id], models[id], emergency[handle] = nil, nil, nil
+        id = nil
+    end
     if id == nil then
         count += 1
         id = "thing-" .. count
         names[handle], handles[id] = id, handle
     end
+    if model ~= nil then models[id] = model end
     return id
 end
 
 function Scan.handle(id: string?): string?
-    local h = if id ~= nil then handles[id] else nil
-    return if h ~= nil and Native.exists(h) then h else nil
+    if id == nil then return nil end
+    local h = handles[id]
+    if h == nil or not Native.exists(h) then return nil end
+    return if models[id] == nil or Native.model(h) == models[id] then h else nil
 end
 
 -- Where the fire of that name is, and the car that burns.
@@ -93,6 +102,7 @@ end
 function Scan.forget()
     table.clear(names)
     table.clear(handles)
+    table.clear(models)
     table.clear(emergency)
     table.clear(Scan.held)
     table.clear(Scan.called)
@@ -119,7 +129,7 @@ end
 
 local function speed(entity: string): number
     local ok, v = Native.call("ENTITY::GET_ENTITY_SPEED", "h->f32", entity)
-    return if ok and type(v) == "number" and v == v then v else 0
+    return if ok and type(v) == "number" and v >= 0 and v < math.huge then v else math.huge
 end
 
 local function occupants(car: string): number
@@ -200,7 +210,7 @@ local function people(me: string, at: Point, ours: { [string]: boolean }, vehicl
         if not dead and not hurt then
             local ok, down = Native.call("PED::IS_PED_FATALLY_INJURED", "h->b", ped)
             local now, most = Work.health(ped)
-            hurt = (ok and down == true) or (now ~= nil and most ~= nil and now < most * HURT)
+            hurt = (ok and down == true) or (now ~= nil and most ~= nil and now < most * Work.HURT)
         end
         if not dead and not hurt then
             return
@@ -336,7 +346,8 @@ local function flight(me: string): Scene.Chase?
     local model = Native.model(body)
     local ok_c, is_car = Native.call("VEHICLE::IS_THIS_MODEL_A_CAR", "u64->b", model)
     local places: { Scene.Place } = {}
-    local site = if stop.chase == "vehicle" then Roadwork.place() else nil
+    local pace = if stop.chase == "vehicle" then speed(body) else 0
+    local site = if stop.chase == "vehicle" and pace < math.huge then Roadwork.place() else nil
     if site ~= nil then
         -- one name for "the place ahead": it goes along with the one who runs until something is put there. What makes a place
         -- unfit is measured in services/route, which gives none then. The strip only takes the tires of the one who runs, so
@@ -346,7 +357,7 @@ local function flight(me: string): Scene.Chase?
     end
     return {
         id = c.id, vehicle_id = name(c.car), vehicle_type = if ok_c and is_car == true then "car" else "other",
-        speed = if stop.chase == "vehicle" then math.clamp(speed(body), 0.1, 150) else 0, heading = math.atan2(-fx, fy), time = State.now.clock - c.since,
+        speed = if stop.chase == "vehicle" then math.clamp(pace, 0.1, 150) else 0, heading = math.atan2(-fx, fy), time = State.now.clock - c.since,
         danger = 1, traffic = if traffic >= 12 then 3 elseif traffic >= 6 then 2 elseif traffic >= 2 then 1 else 0, people_nearby = in_way >= IN_WAY_LOOKS,
         hostage = false, child = false, police_near = false, places = places,
     }

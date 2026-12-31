@@ -184,7 +184,9 @@ Native.call = function(name, _, ...)
     elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then
         if a[1] == ME then return true, 0, 1, 0 end
         return true, -math.sin(o.h), math.cos(o.h), 0
-    elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, if o ~= nil then o.speed else 0
+    elseif name == "ENTITY::GET_ENTITY_SPEED" then
+        if world.no_speed and a[1] == world.no_speed then return false end
+        return true, if o ~= nil then o.speed else 0
     elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.ours = true
     elseif name == "ENTITY::SET_ENTITY_VISIBLE" then o.hidden = not a[2]
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" then
@@ -207,7 +209,9 @@ Native.call = function(name, _, ...)
     elseif name == "ENTITY::IS_ENTITY_DEAD" then return true, o ~= nil and o.dead == true
     elseif name == "ENTITY::GET_ENTITY_HEALTH" then return true, if o ~= nil then o.health else 100
     elseif name == "ENTITY::GET_ENTITY_MAX_HEALTH" then return true, 100
-    elseif name == "ENTITY::SET_ENTITY_HEALTH" then o.health = a[2]
+    elseif name == "ENTITY::SET_ENTITY_HEALTH" then
+        if world.no_heal then return world.no_heal == "ignored" end
+        o.health = a[2]
     elseif name == "PED::IS_PED_FATALLY_INJURED" then return true, o ~= nil and o.down == true
     elseif name == "PED::IS_PED_RAGDOLL" then return true, false
     elseif name == "PED::REVIVE_INJURED_PED" then if not world.hopeless then o.down, o.dying = false, false end
@@ -311,7 +315,7 @@ local function fresh()
     reset()
     now.player.ped, now.player.visible = ME, true
     now.duty.on, now.duty.agency, now.kit.car = true, "vcpd", MINE
-    now.stop.driver, now.stop.chase, now.custody.on, now.custody.car = nil, nil, false, nil
+    now.stop.driver, now.stop.chase, now.custody.on, now.custody.car, now.stop.patient = nil, nil, false, nil, nil
     now.backup.units, now.backup.stage = 0, nil
     now.clock += 100
 end
@@ -420,6 +424,8 @@ T.test("services: who cannot be brought back is taken to the hospital, but not t
     ask("ems")
     run_until(over, 150)
     T.equal(ped.car, nil)
+    T.truthy(was("services.incomplete"))
+    clean()
 end)
 
 T.test("services: the coroner only comes for somebody the game says is dead", function()
@@ -937,5 +943,63 @@ T.test("services: a conscious driver who reports symptoms can get help without r
     T.equal(patient.health, 100)
     T.equal(patient.car, car)
     now.stop.driver, now.stop.patient = nil, nil
+    clean()
+end)
+
+T.test("services: a standing patient still hurt after the attempts never counts as treated", function()
+    local successes = 0
+    Events.on("services.treated", function() successes += 1 end)
+    for _, mode in { "ignored", "refused" } do
+        fresh()
+        local h, patient = add(2, 1, 5, { health = 20 })
+        now.stop.driver, now.stop.patient, world.no_heal = h, h, mode
+        ask("ems")
+        run_until(over, 150)
+        T.equal(patient.health, 20)
+        T.equal(patient.car, nil)
+        T.equal(successes, 0)
+        T.truthy(was("services.incomplete"))
+        now.stop.driver, now.stop.patient = nil, nil
+        clean()
+    end
+end)
+
+T.test("services: an unverified stopped car is unsafe for a tow or a seated examination", function()
+    fresh()
+    local car = add(1, 4, 2)
+    world.no_speed = car
+    ask("tow")
+    T.equal(Host.busy(), false)
+    local _, patient = add(2, 4, 2, { car = car, seat = -1, health = 10 })
+    ask("ems")
+    run(3)
+    T.equal(Host.busy(), false)
+    T.equal(patient.health, 10)
+    clean()
+end)
+
+T.test("services: no treatment after a patient handle changes model", function()
+    fresh()
+    local _, patient = add(2, 5, 8, { down = true, health = 5 })
+    ask("ems")
+    run_until(function() return world.clips[vise.joaat("revive")] ~= nil end, 90)
+    patient.model = "0xABC"
+    run_until(over, 90)
+    T.equal(patient.health, 5)
+    T.equal(patient.car, nil)
+    T.truthy(patient.down)
+    clean()
+end)
+
+T.test("services: a newly occupied car comes off the winch and stays with the driver", function()
+    fresh()
+    local handle, vehicle = add(1, 2, 6)
+    ask("tow")
+    run_until(function() return vehicle.on ~= nil end, 90)
+    local _, person = add(2, 2, 6, { car = handle, seat = -1 })
+    run_until(over, 90)
+    T.equal(vehicle.on, nil)
+    T.equal(person.car, handle)
+    T.truthy(was("services.incomplete"))
     clean()
 end)

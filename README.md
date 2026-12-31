@@ -2,13 +2,13 @@
 
 A free police mod for **GTA VI on PC**, in the spirit of LSPDFR, built on [VISE](https://github.com/letilav0/VISE). This is the rewrite: English throughout, small modules, and an in-car computer at its centre.
 
-**Patrol expansion preview.** This branch brings patrol, service requests, interviews and follow-up investigations together for offline testing. Use a separate test save. Keep the previous build and its matching save for rollback. The preview still needs in-game validation.
+**Patrol expansion preview.** This branch brings patrol, service requests, interviews and follow-up investigations together for offline testing. Use a separate test save. The preview still needs in-game validation. See [the test update guide](docs/TEST-UPDATE.md) for backup, verification and rollback.
 
 ## Try a shift
 
 1. Go on duty. Under **Duty**, choose a radio number and the calls you prefer for this department. The number follows you across the HUD, computer and radio. **Ask for a call** favors a new nearby scene of that kind, with other calls available when none fit. Automatic dispatch keeps its full range.
 2. On free patrol, walk up to a pedestrian and select **Talk to a pedestrian** from the main menu. Ask about their welfare, request a first name or offer directions. People can decline or walk away. Voluntary contacts create no police record.
-3. On a call, speak with both people. In eight investigations, follow the clues in **Calls** on the computer, ask the additional questions and compare accounts before deciding what happened.
+3. Open the LFR menu for up to two shortcuts for the current scene. Actions stay in place until you reopen it. Follow the dispatch prompts and check **Calls** in the computer. On a routine incident, make the scene safe and inspect the relevant object or activity before taking statements. Career is under **Duty**.
 4. Request up to two backup units in **Radio**. Use **Hold here** for a unit on foot, **Regroup** to bring the officer back or **Send away** to release just that unit. A posted officer stays out of a pursuit. Use **Services** to request specialist units.
 5. Run an observed plate. In **PLATE** on the computer, ask for a follow-up on a clear result. Return next shift and read the response. A theft report is a lead. Confirm the plate, vehicle model and papers during a stop to send a sighting with an incident number, or refer an unresolved report to detectives on a later shift. A match alone never authorizes an arrest. The board keeps up to six leads and replaces closed ones first.
 
@@ -22,7 +22,9 @@ Source checkouts include an English data-pack SDK in `sdk/README.md` and the off
 
 ## Install
 
-You need game build 1.0.2.1 and VISE 0.9.0 or newer.
+**Existing Test build on Windows.** Close GTA VI. Extract the outer **LeonidaFirstResponder** artifact into a new folder outside the game. Leave the inner ZIP closed beside the two installer files. Run `Install-LFR.cmd` once with Python 3.9 or newer. The updater verifies the package, creates a local backup, updates LFR files and checks the result. See [test update and restore](docs/TEST-UPDATE.md) for a custom VISE location or a read-only check. Use the next steps only for a manual installation.
+
+The target is game build 1.0.2.1. The automated simulations use VISE 0.9.0. VISE 1.2.2 is the intended in-game test version.
 
 1. Remove the old mod first: move `leonida_responder.luau` out of the `scripts` folder. Both use the same keys.
 2. Unpack the zip into the folder that holds `vise.ini`, so that `lfr.luau` ends up in its `scripts` folder and `lfr_lamps.asi`, `lfr_voice.asi` and the folder `lfr_voice` in `plugins`. A new plugin needs a restart of the game. With Larp More Better that is `%LOCALAPPDATA%\larp-more-better\bin`, not the folder with the game's own files.
@@ -62,6 +64,8 @@ LFR menu, page *Test*, on duty: start any playable call a few steps ahead of you
 2. Get out, walk up to the driver, who lowers the window, and press TALK. On a truck the button is outside the driver's door, within reach from the road (new, not tried in the game yet). In the list you ask for the papers, ask what happened, pick the reason for the stop, such as speeding or reckless driving, give a warning, write a citation for that reason or for anything you found, open the sobriety tests and searches, and choose your tone.
 3. *Let the driver go* ends the stop. Alt+R does so at any moment, and so do the end of your shift and driving far away.
 
+Police cars, ambulances and fire trucks are never picked. Most drivers stop, see *Drivers who run or resist*. What somebody did and who they are is made up when you stop them. A car your radar had in red in the last two minutes is stopped for speeding, and you can cite it. Where the radar knows no limit, speeding counts from 85 mph. The offenses, the kinds of drivers and what they say are in [content](content/README.md).
+
 **Arrest.** *Arrest the driver* in the same list opens once you know of something they can be arrested for, such as a suspended license, once you ran it, or reckless driving. The driver gets out. Step up close and press CUFF: you turn to each other and play the arrest of the game's own officers, at arm's length and in about four seconds, or the cuffs are simply on when the game does not play it or *Play the cuffing* in the settings is off. They follow you. Go to a back door of your patrol car and press PUT IN CAR. Behind the driver's side you seat them like the game's officers do: you walk them to the door, open it, keep a hand on their head as they get in, and shut it. At the other door, or when that does not work, you step aside, the door opens, and they climb in with their arms held back. When you sit at the wheel instead, the door opens by itself for them. The marker then shows the nearest station, but any will do: stop there, get out, step up to them and press BOOK: the door opens, they step out and walk toward the station. Only then is the arrest on their record. Alt+R, pressed twice, sets them free; so do the end of your shift, your death and leaving them far behind. Their own car stays where it is and goes back to the game. Tried in the game on 2026-12-27 and 28, all but the cuffing, the way into your car and the walk into the station as they are now.
 
 **Drivers who run or resist.** Most drivers do as you say. By the numbers in `content/pursuits.json` about 1 stop in 30 goes wrong. In the development ZIP only it is about 1 in 4 (`Chase.odds` in `stop/chase.luau`, 1 is normal). It can happen as you pull them over, at the window, as they get out, at the cuffs or on the way to your car. Impaired drivers, those with a suspended license and those with something illegal are more likely to try. Now and then you notice a sign first; *Calm the driver down* in the list can then keep them there. In a chase the marker shows where you saw them last, and you tell dispatch where they go. A moving, driveable car has a planned pursuit of 3–8 minutes before the driver slows to surrender. A disabled car or a full minute stuck at 1 m/s or less can send the driver running on foot earlier. Getting back behind the wheel resumes the original timer. Catching someone or accepting a surrender ends the chase. If you observed an arrestable offense, the arrest goes on from the cuffs. An earlier arrest resumes with its original grounds. Otherwise you can talk to the driver again or end the stop. Alt+R, pressed twice, calls the chase off. Somebody far away whom you have not seen for some seconds has got away. Whoever only resists stops by themselves after a few seconds; CALM DOWN over them can end it sooner. *Drivers may run or resist* in the settings turns all of this off. Not tried in the game yet.
@@ -90,10 +94,12 @@ On duty, open **LFR menu → Services**. Choose **Ambulance** or **Coroner** for
 
 **Tow truck** takes an eligible empty car within 15 m. Your car, police vehicles and unreleased evidence are protected. **Fire engine** checks for fires within 30 m. Medics wait for fire crews, and the coroner waits for medics. **Police helicopter** follows the pursuit or searches above you. **Send all of them away** also cancels any pending casualty search. Patrol backup is separate on Radio.
 
+**Prisoner pickup** sends a transport crew for a cuffed person. Remain close, confirm the handover and wait for the car to leave. If pickup fails, continue with the original arrest. **K-9 unit** can check the outside of a stopped car or track a fleeing driver on foot. A dog alert provides grounds to search. A charge requires evidence.
+
+**Settings → Vehicle search items** shows physical items in car searches when the models load. **Local ID photos** optionally captures a small portrait from the screen on this computer. Poor camera angles can crop the wrong area. Leave this off if you do not want local images.
+
 **Settings → Service animations** controls responder gestures, the pilot's glance and equipment deployment. Treatment, towing and firefighting continue if a clip fails to load. The fire crew uses a hose-handling motion and a nozzle prop. Water spray is not simulated. The development build also offers **Roadblock** and **Tire strip** during vehicle pursuits. These remain experimental and are hidden in the offline ZIP. The strip only affects the pursued vehicle. The new behavior needs in-game validation.
 
-
-Police cars, ambulances and fire trucks are never picked. Most drivers stop, see *Drivers who run or resist*. What somebody did and who they are is made up when you stop them. A car your radar had in red in the last two minutes is stopped for speeding, and you can cite it. Where the radar knows no limit, speeding counts from 85 mph. The offenses, the kinds of drivers and what they say are in [content](content/README.md).
 
 ## Callouts
 
@@ -101,11 +107,13 @@ On your first shift, open the LFR menu and choose **Patrol car** to bring a car,
 
 Reopen **Calls** in the police computer for the location, dispatch message, time left to answer and interviews still needed. If ending duty would cancel a stop, pursuit or accepted call, or release a prisoner, repeat the command within six seconds to confirm.
 
-1. The radio says what happened, where, and how far it is. You have half a minute for your answer.
-2. Taken, the place is on your map with a route. The people are there once you are close, and so is what the call is about: the alligator, two cars that bumped, a bag or another object. The bags are tried in the game; the alligator, and the cars since their fix, are not. It stays until you are far away. Where two crashed cars have no room, only the one that was hit is there.
-3. Get out, walk up to everybody and press TALK. What really happened is drawn anew for each call. A citation opens only when you have heard everybody and there is an offense; otherwise settle it without one. It goes on record under the name on their license.
+The radio offers a location and gives you 30 seconds to answer. Accept with Alt+Y or decline with Alt+N. After accepting, drive to the marker. You can also use **Test** to stage a particular scene. Staged stops and arrests use the same records as patrol.
 
-Eight calls so far: an alligator in a drive-through line, a mixed-up beach bag, a bump in a parking lot, a giant flamingo on the road, a broken sprinkler, gas that was not paid for, a singer who will not stop, and a customer with a mannequin. The last five are new and not tried in the game. They are played at 109 real places. You get no calls during a traffic stop, during an arrest or with a prisoner. Death, the end of your shift, driving off and shots near the people close the call. *Calls from dispatch* on the *Radio* page turns them off. There is no arrest at a call yet. Where there is no free ground for the alligator or the cars, the call goes on without them.
+- The 18 routine calls require a scene action. Keep people away from a live alligator, inspect impact points on damaged cars or identify the correct bag before returning it. If an essential actor or object cannot be created, the call can end without a finding.
+- **Settings → Priority incidents** adds 12 experimental calls to ordinary patrol. Its default is off. Test can stage these calls independently. Store, bank and ATM robberies, shots fired, a drive-by, a knife threat and a hostage scene include live suspects. Bank and ATM scenes use exterior locations. Talk, check witnesses and handle evidence when it is safe. A report by itself cannot prove a charge.
+- The other five cover a missing sedan, a store alarm, a boat ramp dispute, a warrant check and Lane Trouble. For Lane Trouble follow the marked driver until prompted and use the usual stop key. A medical complaint, witnessed bad driving and a test result lead to different outcomes. A warrant offer on patrol requires an eligible active warrant.
+
+The draft connects 30 calls to game actions. Each new route through a scene still needs game testing.
 
 ## Your shift
 
@@ -118,7 +126,7 @@ Eight calls so far: an alligator in a drive-through line, a mixed-up beach bag, 
 - **Gates.** The gates in the yard of a police station open for you on duty and close behind you. Needs the plugin.
 - **Respect.** On duty nobody pulls you out of your car, and after a shot people run instead of fighting you.
 - **Lights.** On duty L3 works the light bar of a police car instead of the horn, and the bar works without the siren. It colours the road and the houses around (*Glow around the car*, on the lights page). The Coast Guard's Granger has no lights in the game at all.
-- **Voices.** On duty dispatch, you and the people you talk to are heard, not only read. **Not tried in the game yet.** All of it is AI speech, made on your PC while you play by a helper program, `lfr_voice.exe`; nothing you do is sent anywhere. Dispatch comes over the radio, in one of two voices for each shift. People are heard from where they stand, a man with a man's voice and a woman with a woman's, and keep their voice. A new line takes about a second or two to make, one you have heard before is there at once. The helper runs on duty only, on two processor threads at low priority, and needs about 700 MB of memory. *Spoken lines* in the settings turns it off. Use *Voice volume* to adjust speech or *Test dispatch voice* while on duty. Captions work even when speech is muted or the models are unavailable. While they speak their mouths move, with the game's own talking faces, not word by word; yours does not. **Not tried in the game yet.**
+- **Voices.** Authored dialogue uses the local helper. **NPC greetings in their own voice** can use the game's short greetings and replies. Mouth movement for generated speech follows the audible intervals. Captions remain available. Read [local voice setup](docs/LOCAL-SPEECH.md) for optional reference voices and model requirements.
 - **Patrol HUD.** The call sign matches dispatch and the computer. The status line shows the current stop stage. In the patrol car, R/B, siren and the amber Advisor show selected commands. LEFT and RIGHT are steady direction symbols. BOTH includes the game's two-sided fallback and does not confirm a moving pattern. When all three are off they share a short row. The radar marks speeding with SPD and shows F and R limits separately when the targets differ. Speech stays visible under the LFR menu and computer.
 - **HUD layout.** Under *Settings*, *Patrol HUD*, move, resize or hide any of the six parts. The default stack adjusts to their sizes. Moving a part gives it a free position. Old saved positions are kept. Use *Put the HUD back* to reset to the new stack. The layout editor shows sample data and keeps live captions below it. Offline tests only so far.
 - **LFR menu.** Arrows, Enter and Backspace, or the D-pad, A and B. While it is open the game does not get those buttons; gas, brake and steering stay yours.
@@ -129,6 +137,8 @@ Eight calls so far: an alligator in a drive-through line, a mixed-up beach bag, 
 Uniform, weapons, the car at the station and the map badges can be switched off in the F4 page. `[*]` in front of a row means on, `[ ]` means off, `[-]` locked in this version. The row changes up to about a second after your click; clicking again in that second changes nothing.
 
 ## Working on it
+
+See [private log diagnostics and MCP](docs/DIAGNOSTICS.md), [the LSPDFR comparison](docs/PATROL-COVERAGE.md) and [the patrol procedure](docs/PATROL-TEST.md).
 
 - `scripts/lfr.luau` loads the modules in `scripts/lib/lfr/` and runs them. `core/types.luau` lists the shared state and who owns each part; `core/events.luau` lists the events.
 - Every line the player reads is in `text/en.luau`, every key in `data/keys.luau`.

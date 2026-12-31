@@ -249,7 +249,9 @@ function Talk.search_prisoner(c: Case, charges: { string })
     end
     Checks.search_prisoner(k, title(c), stage_for(c), function()
         for _, offense in learn_checks(c) do
-            if offense.arrest and #charges < room(c) then
+            -- A test used to make the arrest can also be in the findings
+            -- returned after the prisoner search. Never book it twice.
+            if offense.arrest and table.find(charges, offense.id) == nil and #charges < room(c) then
                 table.insert(charges, offense.id)
                 Log.info("arrest: also for " .. offense.id)
                 notice("arrest.added", { offense = offense.name })

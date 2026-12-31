@@ -69,8 +69,13 @@ local hit, hit_at, hit_normal, hit_entity = buffer.create(16), buffer.create(32)
 function Work.new(ride: Ride.Ride, target: string?, spot: Point): Work
     local model = if target ~= nil and Native.exists(target) then Native.model(target) else nil
     local crew_models: { [string]: string } = {}
-    for _, ped in ride.crew do
+    for i, ped in ride.crew do
         local id = if Native.exists(ped) then Native.model(ped) else nil
+        -- Arrival can start work during Ride's short identity-read grace.
+        -- Keep its original claim. Never learn a replacement on recovery.
+        if ride.spec ~= nil and (ride.service == "ems" or ride.service == "coroner") then
+            id = ride.spec.crew[i]
+        end
         if id ~= nil then crew_models[ped] = id end
     end
     return { motion = {}, crew_models = crew_models, ride = ride, target = target, model = model, attached_to = nil, spot = spot,

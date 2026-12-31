@@ -2,6 +2,7 @@
 -- The services in a stand-in for the game: a tow truck, medics, firefighters, the coroner, a helicopter, a roadblock and a tire strip.
 local T = require("vise_test")
 local State = require("lfr/core/state")
+local Log = require("lfr/core/log")
 local Events = require("lfr/core/events")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
@@ -29,6 +30,16 @@ local function reset()
     things[MINE] = { kind = 1, x = 2, y = -12, z = 4, h = 0, model = "0x1", speed = 0 }
 end
 reset()
+
+-- Keep the last transfer milestone in assertion failures, with the precise
+-- stage and measured spacing when a crew stops short.
+local info = Log.info
+Log.info = function(line)
+    if string.match(line, "^services: ems ") or string.match(line, "^services: coroner ") then
+        if string.find(line, " transfer", 1, true) or string.find(line, " crew ", 1, true) then world.transfer = line end
+    end
+    info(line)
+end
 
 local function handle() made += 1 return T.handle(100 + made) end
 local function add(kind, x, y, more)
@@ -131,7 +142,7 @@ Native.call = function(name, _, ...)
         T.truthy(o ~= nil and o.kind == 2 and o.car == nil)
         T.truthy(buffer.readi32(a[2], 0x28) > 0)
         world.clips[clip] = a[1]
-        world.playing[a[1]] = { dict, clip }
+        world.playing[a[1]] = { dict, clip, now.clock }
     elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then
         local p = world.playing[a[1]]
         return true, world.anim ~= "dropped" and p ~= nil and p[1] == a[2] and p[2] == a[3]
@@ -147,7 +158,15 @@ Native.call = function(name, _, ...)
         if a[2] == 13 then return true, at(a[1]) end
         if a[2] == 11 or a[2] == 12 then
             local x, c, s = if a[2] == 11 then 0.18 else -0.18, math.cos(o.h), math.sin(o.h)
-            return true, o.x + x * c - 0.52 * s, o.y + x * s + 0.52 * c, o.z
+            local z = o.z
+            local playing = world.playing[a[1]]
+            if playing and playing[2] == vise.joaat("pickup_ped1") then
+                -- The crew got out at vehicle height. Their hands go down to
+                -- the road and rise over the course of the pickup.
+                local f = math.clamp((now.clock - playing[3] - 0.85) / 1.65, 0, 1)
+                z = 3.92 + (o.z - 3.92) * f
+            end
+            return true, o.x + x * c - 0.52 * s, o.y + x * s + 0.52 * c, z
         end
         return false
     elseif name == "VEHICLE::_DOES_VEHICLE_HAVE_DOOR" then return true, a[2] == 5
@@ -368,7 +387,7 @@ Native.call = function(name, _, ...)
         buffer.writeu32(coords, 0, tonumber(string.sub(a[2], 11), 16))
         buffer.writeu32(coords, 4, tonumber(string.sub(a[2], 3, 10), 16))
         o.to, o.point, o.stops = nil, { x = buffer.readf32(coords, 0), y = buffer.readf32(coords, 4) }, 1
-    elseif name == "TASK::TASK_STAND_STILL" then o.point = nil
+    elseif name == "TASK::TASK_STAND_STILL" then o.point, o.to = nil, nil
     elseif name == "TASK::TASK_ENTER_VEHICLE" then
         world.entries = (world.entries or 0) + 1
         if world.stall == a[4] then o.pending = a[2]
@@ -615,7 +634,7 @@ T.test("services: who cannot be brought back is taken to the hospital, but not t
     world.hopeless = true
     ask("ems")
     run_until(over, 150)
-    T.equal(ped.car, (of(Units.ems.model)))
+    T.equal(ped.car, (of(Units.ems.model)), world.transfer)
     T.truthy(world.clips[vise.joaat("pickup_ped1")] and world.clips[vise.joaat("putdown_ped1")])
     T.equal(things[ped.car].open, nil)
     clean()
@@ -640,7 +659,7 @@ T.test("services: the coroner only comes for somebody the game says is dead", fu
     run_until(over, 150)
     T.truthy(world.clips[vise.joaat("idle_b")] ~= nil)
     T.equal(count(Units.coroner.crew[1]), 2)
-    T.equal(ped.on, (of(Units.coroner.model)))
+    T.equal(ped.on, (of(Units.coroner.model)), world.transfer)
     T.equal(things[ped.on].open, nil)
     clean()
 end)
@@ -819,7 +838,7 @@ T.test("services: who lies on the ground is found, though the game's list leaves
         run(1.1)
         T.truthy(Host.stage(service) == "services.stage.requesting" or Host.stage(service) == "services.stage.coming")
         run_until(over, 150)
-        T.truthy(if service == "ems" then ped.health == 100 else ped.on ~= nil)
+        T.truthy(if service == "ems" then ped.health == 100 else ped.on ~= nil, world.transfer)
         clean()
     end
     fresh()
@@ -880,7 +899,7 @@ T.test("services: a death ending custody is still found when the ground query mi
     world.no_hits, ped.dead = true, true
     ask("coroner")
     run_until(over, 150)
-    T.truthy(ped.on ~= nil)
+    T.truthy(ped.on ~= nil, world.transfer)
     clean()
 end)
 
@@ -911,7 +930,7 @@ T.test("services: coroner finds an unlisted passenger outside tow range and igno
     local examiner = world.clips[vise.joaat("idle_a")]
     T.truthy(examiner ~= nil)
     T.equal(world.clips[vise.joaat("idle_f")], examiner)
-    T.equal(world.clips[vise.joaat("putdown_ped1")], examiner)
+    T.equal(world.clips[vise.joaat("putdown_ped1")], examiner, world.transfer)
     T.truthy(passenger.on ~= nil)
     T.equal(passenger.car, nil)
     T.equal(Native.in_seat(parked, 1), nil)
@@ -1052,7 +1071,7 @@ T.test("services: a medic in a wrong seat cannot leave with the patient or be wa
     local car, ambulance = of(Units.ems.model)
     world.watch = car
     run_until(over, 150)
-    T.equal(world.forced, 1) -- the patient only
+    T.equal(world.forced, 1, world.transfer) -- the patient only
     T.equal(patient.car, car)
     T.equal(patient.released, 1)
     T.equal(ambulance.driving, nil)
@@ -1078,7 +1097,7 @@ local function departing(service, mode)
         return vehicle ~= nil and vehicle.orders ~= nil
     end, 160)
     local car, vehicle = of(Units[service].model)
-    T.equal(Host.stage(service), "services.stage.there")
+    T.equal(Host.stage(service), "services.stage.there", world.transfer)
     T.truthy(vehicle.ours and load.ours)
     return car, vehicle, handle, load
 end

@@ -36,11 +36,17 @@ The client can request a fresh summary of this one file with an optional integer
 | `lfr_patrol` | All sections, tail and mark coverage. An empty section means no matching samples. |
 | `lfr_stops` | Attempts, verified stops, curb source, elapsed time, retries, task refusals and sampled reasons for rejecting a space. |
 | `lfr_response` | Requests and refusals by service. First camera sighting requires a camera volume test and a clear sightline. Arrival is a separate positive report. The worst time includes waits and retries. Drift is the increase from closest approach in logged stall samples. Road searches include sampled rejections, leads, widths, layouts and outcomes. |
-| `lfr_incidents` | Offers, attendance and disposition counts, priority cases closed, missing targets and observed shots. Closure can include cancellation. |
+| `lfr_incidents` | Offers, attendance and disposition counts, priority cases closed, missing targets and observed shots. Bank counts distinguish report suppression requests and samples of security targeting the officer. Closure can include cancellation. |
 | `lfr_chases` | Mode transitions, reported duration and moving wheel surrenders under three minutes. Check apparent foot transitions while driving against actual play. |
-| `lfr_clips` | Maximum 3D joint error, the sampled clip second, maximum absolute rotation and counts above 30 cm. Older samples may lack an angle. |
+| `lfr_clips` | Maximum 3D joint error, the sampled clip second, maximum absolute rotation and counts above 30 cm. Crew, field, arrest and search counters distinguish observed playback, interrupted actions, equipment failure, misses and fallback scenes. Older samples may lack an angle. |
 | `lfr_voice` | Maximum delay, maximum generation time and count of heard lines delayed at least two seconds. |
 | `lfr_backup` | Starts, missing entities and unconfirmed moves. |
+
+## Checking a motion problem
+
+Use `--section clips` after a patrol. A crew role can have several phases. The last phase start is measured from the start of that role. A missing clip, an interrupted clip and a missing prop are different problems. The worst closest distance is the largest of the minimum measured hand gaps per interaction. A requested transfer can still fail. The separate in-hand count comes from the vehicle exhibit's attachment check.
+
+Use `--section incidents` for the bank. A successful native request cannot confirm that a scripted alarm stayed silent. Only the officer, the spawned suspect and verified security are considered by the perimeter logic.
 
 ## Limits
 

@@ -30,6 +30,22 @@ Keep the existing strict Luau gameplay modules and C++ plugin boundary. `scripts
 - Test unit and integration behavior, deterministic scenarios, fault injection, input, UI scaling, persistence, install/upgrade/rollback, game version compatibility, long patrols and cleanup. Native host simulation and compile success do not replace real-game validation.
 - Export reproducible bug reports: expected/actual, exact steps, versions, build/commit, settings, logs, optional redacted crash dump, frequency, baseline behavior, and minimal repro. Capture evidence before changing code.
 
+### Offline choreography checks
+
+Use the **LFR-Animation-Review** artifact from the same build for a quick check before play. Extract the HTML file anywhere outside the game and open it in a browser. Its eight scenes use LFR's eleven authored clips. The eye tests share an officer clip. The cuffed pose in the prisoner search is a reference. The viewer has no network requests, telemetry, game models or game clips.
+
+To reproduce the viewer in a checkout with the VISE v1.2.2 source available locally, use Python 3.10 or later.
+
+```sh
+python -I -B tests/owned-clips.py <VISE-1.2.2-checkout> build/LFR-Animation-Review.html
+```
+
+The test writes only synthetic choreography in a temporary directory and checks the generated dictionaries and Luau pose samples against the checked-in files. `tools/clip-review.py` composes joint rotations in parent order from the rounded 30 fps inputs to the writer. The viewer uses those positions. It cannot predict streaming, body variation, contact with the environment or the game's own blending.
+
+The CI writer is pinned to VISE `f7af7c8d46e415b46e5e8013a2dcfb96a3d71090`. Keep the VISE 0.9.0 simulation harness and plugin build separate. The older writer pads tracks differently and does not reproduce these binaries. The build checks finite tracks, paired frame counts, joint lengths, head height, the two front-door searches and sudden turns or jumps. Current tolerances include rounding and the slight asymmetry in the authored joint motion. Review a changed trajectory before changing a tolerance.
+
+Use the [local diagnostics](DIAGNOSTICS.md) for playback, contact and fallback measurements during ordinary play. Do not commit or upload game logs.
+
 ## Release and collaboration
 Use main as reviewed integration, with feature/fix/test/docs branches and stable or beta tags. No unsolicited direct pushes to main, release publication, force pushes, destructive operations, or wholesale rewrites. Check current head and existing work before changing files. Never run untrusted binaries. Keep dependencies minimal, document pinned versions/checksums, and test the exact packaged plugin. Stable artifacts should have checksums and a compatibility note; updater and signing design remain pending.
 

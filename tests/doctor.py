@@ -119,6 +119,57 @@ services: spike_strip reports hit: wrong_target after 8.90s
         strip = services["spike_strip"]
         self.assertEqual((strip["road_timeout"], strip["sample_unloaded"], strip["hit"], strip["rejected_reports"]), (1, 1, 1, 1))
 
+    def test_motion_without_raw_dialogue_or_coordinates(self):
+        self.log.write_text("""services: animation stabilize enter_front_rf playing after 0.47s at 1.05m, 8 degrees off
+services: animation stabilize idle_d absent after 0.79s
+services: animation load timeout stabilize exit_front
+services: animation refused hook rf_enter
+services: animation unavailable spray idle_a
+services: spray water effect confirmed
+services: spray prop attachment lost
+services: k9 checked 4 at 1.2m, sniff clip true
+services: transport escort arm playing at 0.32 right 0.27 ahead
+services: animation SECRET clip playing after 0.20s
+stop: exhibit in hand
+stop: exhibit left hand 9 cm, transfer true
+stop: exhibit right hand unread, transfer false
+stop: scene walk_turn interrupted after 2.10 s, officer=true partner=false
+stop: scene eye of our own did not load, the older one instead
+stop: scene eye played to the end
+arrest: animation played to the end, m apart: SECRET
+arrest: seating started 0.67 s late
+arrest: seating seat lost before door shut
+calls: clip small playing after 0.72 s, retry=true
+calls: reach small hand 12 cm lifted=true
+calls: reach small hand 41 cm lifted=false
+calls: clip small interrupted
+calls: clip SECRET did not start
+armed: bank perimeter, officer ignore=true reports=false
+armed: bank suspect report suppression requested
+armed: bank guard targeting officer, clear=true count=1
+""", encoding="utf-8")
+        stats = doctor.summary(self.src)["metrics"]
+        self.assertNotIn("SECRET", json.dumps(stats))
+        self.assertNotIn("0.32", json.dumps(stats))
+        clips = stats["clips"]
+        self.assertEqual(clips["crew_stabilize"], {"playing": 1, "last_start_s": 0.47,
+                         "peak_turn_degrees": 8, "absent": 1, "load_timeout": 1})
+        self.assertEqual(clips["crew_hook"], {"refused": 1})
+        self.assertEqual(clips["crew_spray"], {"unavailable": 1, "water_effect_confirmed": 1, "prop_attachment_lost": 1})
+        self.assertEqual(clips["k9"], {"sniff_seen": 1})
+        self.assertEqual(clips["transport"], {"arm_playing": 1})
+        self.assertEqual(clips["vehicle"], {"in_hand": 1})
+        self.assertEqual(clips["vehicle_left"], {"lift_requested": 1, "worst_closest_cm": 9})
+        self.assertEqual(clips["vehicle_right"], {"left_in_place": 1, "unread": 1})
+        self.assertEqual(clips["scene_walk_turn"], {"interrupted": 1})
+        self.assertEqual(clips["scene_eye"], {"fallback": 1, "complete": 1})
+        self.assertEqual(clips["cuffing"], {"complete": 1})
+        self.assertEqual(clips["seating"], {"started": 1, "max_start_s": 0.67, "interrupted": 1})
+        self.assertEqual(clips["field_small"], {"playing": 1, "max_start_s": 0.72, "retry_worked": 1,
+                         "lift_requested": 1, "left_in_place": 1, "worst_closest_cm": 41, "interrupted": 1})
+        self.assertEqual(stats["incidents"], {"bank_perimeters": 1, "officer_report_request_refused": 1,
+                         "suspect_report_requests": 1, "guard_redirect_samples": 1})
+
     def test_stdio(self):
         init = request(1, "initialize", protocolVersion="2025-11-25", capabilities={}, clientInfo={"name": "t", "version": "1"})
         ready = {"jsonrpc": "2.0", "method": "notifications/initialized"}

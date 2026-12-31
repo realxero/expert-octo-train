@@ -127,6 +127,9 @@ Native.call = function(name, sig, ...)
     elseif name == "ENTITY::DETACH_ENTITY" then
         o.x, o.y, o.z = at(h)
         o.on = nil
+    elseif name == "ENTITY::IS_ENTITY_AN_OBJECT" then return true, o.prop == true
+    elseif name == "ENTITY::IS_ENTITY_ATTACHED" then return true, o.on ~= nil
+    elseif name == "ENTITY::GET_ENTITY_ATTACHED_TO" then return true, o.on
     elseif name == "ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY" then
         return true, o.on == a[2] and host.time >= o.attached_at
     elseif name == "TASK::TASK_STAND_STILL" then o.to = nil

@@ -12,7 +12,7 @@ A free police mod for **GTA VI on PC**, in the spirit of LSPDFR, built on [VISE]
 4. Open **Radio → Request six units** to fill the available patrol slots, or use **Alt+B** for a single unit. Choose **Select backup unit** to hold, regroup or dismiss one car. Open **Services** for specialist crews.
 5. Run an observed plate. In **PLATE** on the computer, ask for a follow-up on a clear result. Return next shift and read the response. A theft report is a lead. Confirm the plate, vehicle model and papers during a stop to send a sighting with an incident number, or refer an unresolved report to detectives on a later shift. A match alone never authorizes an arrest. The board keeps up to six leads and replaces closed ones first.
 
-**Which ZIP to use.** Choose `LeonidaFirstResponder-Offline.zip` for ordinary offline patrol testing. It uses standard pursuit odds and disables the Test page. The separate development ZIP keeps the higher odds and Test page. Restore your previous build and its matching data together to roll back.
+**Choose one build.** For an existing Test install, use the **LeonidaFirstResponder** artifact with the Test page and higher pursuit odds. Each green run contains a full update. You can skip intermediate builds. The **Offline** ZIP is a separate patrol configuration with standard pursuit odds and the Test page disabled. **LFR-Animation-Review** is a standalone HTML viewer. It needs no installation.
 
 **Community packs.** In Settings, open Community packs while off duty. Switch installed fleets or calls on and off. Existing records remain intact. Your saved radio number and call preference override fleet defaults until you choose Restore assignment defaults on the Duty page. Captured cars remain available. Adding new packs requires a source rebuild. See [fleet packs](sdk/FLEET.md) and [callouts](sdk/README.md).
 
@@ -90,6 +90,8 @@ Police cars, ambulances and fire trucks are never picked. Most drivers stop, see
 
 Use **Radio → Select backup unit** to choose a number. **Hold here** keeps an officer on foot at their post. **Regroup** brings them back into the response. **Send selected unit away** releases that unit. **Send backup away** dismisses the whole group, including pending requests. New occupants of a vacant slot get fresh orders. Officers who are free to follow join a pursuit with different following distances. They can leave their cars to cover the last stretch on foot.
 
+**Field actions.** The radio leaves your hand while you inspect a call or pick up evidence. Move close to check a bag or wallet. The repeated eye motion has a separate variant for a driver showing signs. If a walk-and-turn or one-leg test is blocked or interrupted, move to a clear spot and try again. A partial balance test adds no grounds. When you deliberately disable animations, the manual results still work.
+
 **Silent Alarm at the Bank.** The Test menu can stage the call. LFR asks the game to suppress duplicate witness reports about the responding officer and the identified suspect on scene, whoever fires first. It intervenes when identified bank security targets the officer. Guards engaging the suspect keep their orders. The temporary changes end when the scene clears, you leave or you take the prisoner into custody. The bank's own scripts can still intervene. The first shot is the key check in play.
 
 ### Services
@@ -100,7 +102,7 @@ On duty, open **LFR menu → Services**. Choose **Ambulance** or **Coroner** for
 
 **Prisoner pickup** sends a transport crew for a cuffed person. Remain close, confirm the handover and wait for the car to leave. If pickup fails, continue with the original arrest. **K-9 unit** can check the outside of a stopped car or track a fleeing driver on foot. A dog alert provides grounds to search. A charge requires evidence.
 
-**Settings → Vehicle search items** shows physical items in car searches when the models load. **Local ID photos** optionally captures a small portrait from the screen on this computer. Poor camera angles can crop the wrong area. Leave this off if you do not want local images.
+**Settings → Vehicle search items** shows physical items in car searches when the models load. A packet, weapon or drink stays in the car until an actual hand comes within reach. A missed reach leaves it there for inspection. Objects are temporary and inert. **Local ID photos** optionally captures a small portrait from the screen on this computer. Poor camera angles can crop the wrong area. Leave this off if you do not want local images.
 
 **Settings → Service animations** controls role-specific crew actions. Medics can check the casualty and prepare a kit from separate positions. The coroner photographs, examines, lifts and loads a body. The tow operator works at the vehicle before using the winch controls. Firefighters attempt a water effect from an attached nozzle. If an animation or effect is unavailable, crews can still finish their work.
 
@@ -161,13 +163,14 @@ See [private log diagnostics and MCP](docs/DIAGNOSTICS.md), [the LSPDFR comparis
 - `scripts/lfr.luau` loads the modules in `scripts/lib/lfr/` and runs them. `core/types.luau` lists the shared state and who owns each part; `core/events.luau` lists the events.
 - Every line the player reads is in `text/en.luau`, every key in `data/keys.luau`.
 - `plugins-source/lfr_voice` holds the plugin and the helper that speak; who has which voice is in `data/voices.luau`. After a change to what dispatch says, run `tools/voice-words.py`.
-- `tools/scene-clips.py` turns our own scenes (`tools/own-scenes.py`, `tools/own-arrest-scenes.py`) into the clips in `mods/stream/addon`, and `tools/clip-view.py` draws them in Blender as the game would play them. Nothing in them comes from the game's files.
+- The **LFR-Animation-Review** artifact opens in a browser without a network connection. Use the scene selector to inspect the hands, turn the view and scrub by frame. See [offline choreography checks](docs/ENGINEERING.md#offline-choreography-checks).
+- `tools/scene-clips.py` turns our own scenes (`tools/own-scenes.py`, `tools/own-arrest-scenes.py`) into the clips in `mods/stream/addon`, and `tools/clip-view.py` draws their authored poses in Blender. Nothing in them comes from the game's files.
 - `tools/clip-check.py CLIPS vise.log` plays clips on the joints measured in the game and compares them with a recording. The joints match the recording of 2026-12-31.
 - `tools/scene-preview.py vise.log --draw DIR` draws scenes from a log of the old recorder (in the builds up to b9db2c4), and says how far to stand.
 - `tools/blender-scenes.py vise.log --out DIR` builds the same scenes in Blender to scale, with pictures from the front, side and top, and checks the way the driver walks against a car. `--movie` makes videos too.
 - `tools/own-scenes.py DIR` and `tools/own-arrest-scenes.py DIR` write our own sobriety tests, arrest and searches, made from scratch, for `blender-scenes.py` to draw. The second one also says where bodies go into each other or into the car. 
 - `tools/check.sh <VISE folder> <luau-lsp program>` runs the type check and the other offline checks.
-- `vise-mod-test scripts --lib <VISE>/scripts/lib --natives <VISE>/profiles/natives.1.0.2.1.json --tests tests --seconds 300` runs the tests without the game.
+- `vise-mod-test scripts --lib <VISE>/scripts/lib --natives <VISE>/profiles/natives.1.0.2.1.json --tests tests --seconds 600` runs the tests without the game.
 
 ## Licence and credits
 

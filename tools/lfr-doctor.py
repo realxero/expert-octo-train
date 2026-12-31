@@ -30,7 +30,7 @@ PRIORITY = frozenset("store_robbery bank_robbery atm_robbery knife_threat hostag
 CHANGES = frozenset("contact pending cooperating resisting vehicle_fleeing vehicle_slowing vehicle_exiting "
                     "foot_running foot_hiding foot_tired surrendered caught escaped ended".split())
 # No dynamic names, coordinates, plate numbers, statements or log excerpts in results.
-PREFIX = re.compile(r"\b(services|chase|armed|backup|calls|stop|voice|test): (.*)")
+PREFIX = re.compile(r"\b(services|chase|armed|arrest|backup|calls|stop|voice|test): (.*)")
 NUMBER = r"([0-9]{1,6}(?:\.[0-9]{1,3})?)"
 JOINT = re.compile(r"(?:right hand|left hand|head|hips) (-?\d{1,5}) (-?\d{1,5}) (-?\d{1,5})\b")
 CLIP = re.compile(r"clip (own_[a-z_]{1,30}), second " + NUMBER
@@ -57,6 +57,7 @@ STOP_WHY = {
     "in a crossing": "junction", "before a crossing": "junction", "crossing ahead": "junction",
     "at a junction": "junction", "crossing near bay": "junction", "in a turn": "bend", "in a bend": "bend",
     "not known where it is": "position", "speed unknown": "position", "heading unknown": "position",
+    "slowing for the shoulder": "braking", "bay too close for speed": "braking",
     "ground unavailable": "ground", "lane not on road": "edge", "edge unknown": "edge", "no road edge": "edge",
     "narrow or divided": "edge", "shoulder level": "edge", "uneven road edge": "edge", "off pavement": "edge",
     "other side or level": "side", "oncoming side": "side", "angle or side": "side", "edge too steep": "side",
@@ -64,12 +65,16 @@ STOP_WHY = {
     "approach occupancy unknown": "unknown_traffic", "bay occupied": "traffic", "approach occupied": "traffic",
     "traffic in path": "traffic", "not parallel at the shoulder": "alignment", "no progress to the shoulder": "stalled",
 }
+MOTIONS = frozenset("check revive stabilize dress assist reassess examine passenger lift carry unload "
+                    "connect hook spray cover".split())
+GESTURES = frozenset("alligator iguana dance stress fold watch inspect small bag duffle aim kneel".split())
+SCENES = frozenset("eye eye_signs breath walk_turn one_leg person prisoner vehicle".split())
 METRICS = ("services", "incidents", "clips", "voice", "chases", "backup", "stops")
 TOOLS = {
     "lfr_patrol": ("all", "Summarize a local patrol log without text, identifiers, paths or positions."),
     "lfr_response": ("services", "Count requests, refusals, camera sightings, arrival acknowledgments and route failures."),
     "lfr_incidents": ("incidents", "Summarize call transitions and priority incident outcomes."),
-    "lfr_clips": ("clips", "Report peak joint offsets in centimeters and turning angles for LFR authored clips."),
+    "lfr_clips": ("clips", "Report joint offsets, scene playback, service actions and prop contact without entity identifiers."),
     "lfr_chases": ("chases", "Count pursuit transitions, wheel mismatches and early moving surrenders."),
     "lfr_voice": ("voice", "Summarize local speech latency without dialogue."),
     "lfr_backup": ("backup", "Count backup creation failures and unconfirmed moves."),
@@ -234,7 +239,89 @@ def pullover(count, body):
             count["sample_" + category] += 1
 
 
+def choreography(rows, prefix, body):
+    def row(name):
+        return rows.setdefault(name, collections.Counter())
+
+    if prefix == "services":
+        timed = re.fullmatch(r"animation ([a-z_]+) [a-z0-9_]+ (playing|absent) after " + NUMBER
+                             + r"s(?: at " + NUMBER + r"m(?:, " + NUMBER + r" degrees off)?)?", body)
+        failed = re.fullmatch(r"animation (unavailable|load timeout|refused) ([a-z_]+) [a-z0-9_]+", body)
+        prop = re.fullmatch(r"([a-z_]+) (prop attached|prop missing|prop attachment lost|water effect (?:not )?confirmed)", body)
+        sniff = re.fullmatch(r"k9 checked [0-9]+ at " + NUMBER + r"m, sniff clip (true|false)", body)
+        if timed and timed[1] in MOTIONS:
+            count = row("crew_" + timed[1])
+            count[timed[2]] += 1
+            if timed[2] == "playing":
+                peak(count, "last_start_s", float(timed[3]))
+            if timed[5] is not None:
+                peak(count, "peak_turn_degrees", float(timed[5]))
+        elif failed and failed[2] in MOTIONS:
+            row("crew_" + failed[2])[failed[1].replace(" ", "_")] += 1
+        elif prop and prop[1] in MOTIONS:
+            row("crew_" + prop[1])[prop[2].replace(" ", "_")] += 1
+        elif sniff:
+            row("k9")["sniff_seen" if sniff[2] == "true" else "sniff_missing"] += 1
+        elif body.startswith("transport escort arm playing at "):
+            row("transport")["arm_playing"] += 1
+    elif prefix == "calls":
+        contact = re.fullmatch(r"reach (small|bag|duffle) hand (?:([0-9]{1,4}) cm|unread) lifted=(true|false)", body)
+        cue = re.fullmatch(r"clip ([a-z_]+) (?:playing after " + NUMBER + r" s, retry=(true|false)|(interrupted|did not start))", body)
+        if contact:
+            hand_contact(row("field_" + contact[1]), contact)
+        elif cue and cue[1] in GESTURES:
+            count = row("field_" + cue[1])
+            if cue[4]:
+                count[cue[4].replace(" ", "_")] += 1
+            else:
+                count["playing"] += 1
+                peak(count, "max_start_s", float(cue[2]))
+                if cue[3] == "true":
+                    count["retry_worked"] += 1
+    elif prefix == "stop":
+        transfer = re.fullmatch(r"exhibit (left|right) hand (?:([0-9]{1,4}) cm|unread), transfer (true|false)", body)
+        scene = re.fullmatch(r"scene (?:own_)?([a-z_]+) (.*)", body)
+        if transfer:
+            hand_contact(row("vehicle_" + transfer[1]), transfer)
+        elif body in ("exhibit in vehicle", "exhibit in hand", "exhibit attachment failed"):
+            row("vehicle")[body[8:].replace(" ", "_")] += 1
+        elif scene and scene[1] in SCENES:
+            outcome(row("scene_" + scene[1]), scene[2])
+    elif prefix == "arrest":
+        for start, name in (("seating ", "seating"), ("animation ", "cuffing"), ("cuffing ", "cuffing")):
+            if body.startswith(start):
+                outcome(row(name), body[len(start):])
+
+
+def hand_contact(count, match):
+    count["lift_requested" if match[3] == "true" else "left_in_place"] += 1
+    if match[2] is None:
+        count["unread"] += 1
+    else:
+        peak(count, "worst_closest_cm", int(match[2]))
+
+
+def outcome(count, message):
+    started = re.fullmatch(r"(?:playing after |started )" + NUMBER + r" s(?: late)?", message)
+    if started:
+        count["started"] += 1
+        peak(count, "max_start_s", float(started[1]))
+    elif message.endswith("the older one instead"):
+        count["fallback"] += 1
+    elif message.startswith("played to the end"):
+        count["complete"] += 1
+    elif message.startswith(("broke off", "interrupted", "cut short", "seat lost", "seat taken", "without shutting")):
+        count["interrupted"] += 1
+    elif message.startswith(("no safe space", "not possible", "could not reach", "test positions", "bad test positions",
+                             "alignment refused", "walking path blocked", "officer did not", "driver did not")):
+        count["position_failed"] += 1
+    elif message.startswith(("did not", "clips did not", "refused", "seat request refused", "officer clip", "driver clip")):
+        count["start_failed"] += 1
+
+
 def count_line(stats, prefix, body):
+    if prefix in ("services", "stop", "calls", "arrest"):
+        choreography(stats["clips"], prefix, body)
     if prefix == "services":
         service(stats["services"], body)
     elif prefix == "stop":
@@ -291,6 +378,14 @@ def count_line(stats, prefix, body):
         case = re.match(r"([a-z_]+) closed at ([a-z_]+) ", body)
         if case and case[1] in PRIORITY:
             stats["incidents"][case[1] + "_closed"] += 1
+        elif body.startswith("bank perimeter, officer ignore="):
+            stats["incidents"]["bank_perimeters"] += 1
+            if body.endswith("reports=false"):
+                stats["incidents"]["officer_report_request_refused"] += 1
+        elif body == "bank suspect report suppression requested":
+            stats["incidents"]["suspect_report_requests"] += 1
+        elif body.startswith("bank guard targeting officer,"):
+            stats["incidents"]["guard_redirect_samples"] += 1
         elif body == "seen firing":
             stats["incidents"]["observed_shots"] += 1
         elif body.startswith("could not verify removal"):

@@ -14,6 +14,7 @@ local Signal = require("lfr/backup/unit")
 local Ground = require("lfr/calls/ground")
 local Driving = require("lfr/stop/driving")
 local Native = require("lfr/world/native")
+local Towable = require("lfr/services/towable")
 
 local Ride = {}
 
@@ -311,12 +312,7 @@ local function cargo(r: Ride, t: Driving.Taken): boolean
             if Native.seat_state(t.car, thing, 1) ~= "seated" then return false end
         else
             if not attached(thing, t.car) then return false end
-            if r.service == "tow" then
-                for seat = -1, 3 do
-                    local ok, who = Native.call("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", thing, seat)
-                    if not ok or who ~= string.rep("\0", 16) then return false end
-                end
-            end
+            if r.service == "tow" and Towable.occupants(thing) ~= 0 then return false end
         end
     end
     return true

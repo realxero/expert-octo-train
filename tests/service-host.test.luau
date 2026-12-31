@@ -150,12 +150,20 @@ Native.call = function(name, _, ...)
         return true, false
     elseif name == "MISC::GET_MODEL_DIMENSIONS" then
         local w, l = 1, 2.3
+        if a[1] == "0xB1CE" then
+            if world.size_pending then return false end
+            w, l = 0.45, 1.1
+        end
         if a[1] == Units.tow.model then l = 5 elseif a[1] == "0xB16" then l = 6 elseif a[1] == STRIP then w, l = 1.5, 0.3 end
         if a[1] == STRIP and world.strip_y then w, l = l, w end
         for i, v in { -w, -l, -0.6 } do buffer.writef32(a[2], (i - 1) * 4, v) end
         for i, v in { w, l, 1 } do buffer.writef32(a[3], (i - 1) * 4, v) end
-    elseif name == "VEHICLE::IS_THIS_MODEL_A_CAR" then return true, true
+    elseif name == "VEHICLE::IS_THIS_MODEL_A_CAR" then return true, a[1] ~= "0xB1CE" and a[1] ~= "0xC1CE"
+    elseif name == "VEHICLE::IS_THIS_MODEL_A_BIKE" then return true, a[1] == "0xB1CE" or a[1] == "0xC1CE"
+    elseif name == "VEHICLE::IS_THIS_MODEL_A_BICYCLE" then return true, a[1] == "0xC1CE"
+    elseif name == "VEHICLE::GET_VEHICLE_MODEL_NUMBER_OF_SEATS" then return true, if a[1] == "0xB1CE" then 2 else 5
     elseif name == "VEHICLE::GET_PED_IN_VEHICLE_SEAT" then
+        if o and o.model == "0xB1CE" and a[2] > 0 then return false end
         if world.watch == a[1] and world.missed == a[2] then return false end
         return true, Native.in_seat(a[1], a[2]) or string.rep("\0", 16)
     elseif name == "PED::GET_VEHICLE_PED_IS_USING" then return true, Native.vehicle(a[1]) or string.rep("\0", 16)
@@ -436,6 +444,41 @@ T.test("services: the tow truck takes the closest empty car along", function()
     T.truthy(operator ~= nil)
     T.equal(world.clips[vise.joaat("base")], operator)
     T.equal(things[empty].on, truck)
+    clean()
+end)
+
+T.test("tow: a motorcycle with late dimensions uses only its two actual seats and reaches the deck", function()
+    fresh()
+    local h, bike = add(1, 3, 6, { model = "0xB1CE" })
+    world.size_pending = true
+    T.equal(Host.request("tow"), false)
+    world.size_pending = false
+    world.watch, world.missed = h, 0
+    T.equal(Host.request("tow"), false)
+    world.missed = nil
+    local rider = add(2, 3, 6, { car = h, seat = 0 })
+    T.equal(Host.request("tow"), false)
+    things[rider] = nil
+    T.truthy(Host.request("tow"))
+    run_until(function() return bike.on ~= nil end, 75)
+    run_until(over, 80)
+    T.equal(bike.on, (of(Units.tow.model)))
+    T.equal(bike.released, 1)
+    clean()
+end)
+
+T.test("tow: a bicycle is ineligible and a rider returning during a pull interrupts it", function()
+    fresh()
+    add(1, 3, 2, { model = "0xC1CE" })
+    T.equal(Host.request("tow"), false)
+    local h, bike = add(1, 3, 5, { model = "0xB1CE" })
+    T.truthy(Host.request("tow"))
+    run_until(function() return bike.on ~= nil end, 75)
+    local person = add(2, 3, 5, { car = h, seat = -1 })
+    run_until(over, 60)
+    T.equal(bike.on, nil)
+    T.equal(things[person].car, h)
+    T.truthy(was("services.incomplete"))
     clean()
 end)
 

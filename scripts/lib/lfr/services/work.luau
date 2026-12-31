@@ -9,6 +9,7 @@ local Log = require("lfr/core/log")
 local Driving = require("lfr/stop/driving")
 local Ride = require("lfr/services/ride")
 local Native = require("lfr/world/native")
+local Towable = require("lfr/services/towable")
 local Walking = require("lfr/world/walking")
 
 local Settings = require("lfr/core/settings")
@@ -195,12 +196,7 @@ local function heading(entity: string): number?
 end
 
 local function empty(car: string): boolean
-    for seat = -1, 3 do
-        if Native.in_seat(car, seat) ~= nil then
-            return false
-        end
-    end
-    return true
+    return Towable.occupants(car) == 0
 end
 
 -- How high the flatbed is, seen from the truck: the game is asked what is below a point over it.

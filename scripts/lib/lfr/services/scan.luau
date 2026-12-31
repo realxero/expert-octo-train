@@ -14,6 +14,7 @@ local Lying = require("lfr/services/lying")
 local Scene = require("lfr/services/scene")
 local Work = require("lfr/services/work")
 local Native = require("lfr/world/native")
+local Towable = require("lfr/services/towable")
 local Nearby = require("lfr/world/nearby")
 
 local t = Text.t
@@ -120,10 +121,10 @@ local function fits_truck(car: string): boolean
     if model == nil then
         return false
     elseif fits[model] == nil then
-        local ok, is_car = Native.call("VEHICLE::IS_THIS_MODEL_A_CAR", "u64->b", model)
+        if Towable.kind(model) == nil then return false end
         local a, b = Work.size(model)
-        fits[model] = ok and is_car == true and a ~= nil and b ~= nil
-            and b.y - a.y <= LONG_M and b.x - a.x <= WIDE_M and b.z - a.z <= HIGH_M
+        if a == nil or b == nil then return false end -- a late dimension read is not permanent
+        fits[model] = b.y - a.y <= LONG_M and b.x - a.x <= WIDE_M and b.z - a.z <= HIGH_M
     end
     return fits[model]
 end
@@ -131,16 +132,6 @@ end
 local function speed(entity: string): number
     local ok, v = Native.call("ENTITY::GET_ENTITY_SPEED", "h->f32", entity)
     return if ok and type(v) == "number" and v >= 0 and v < math.huge then v else math.huge
-end
-
-local function occupants(car: string): number
-    local n = 0
-    for seat = -1, 3 do
-        if Native.in_seat(car, seat) ~= nil then
-            n += 1
-        end
-    end
-    return n
 end
 
 local function is_emergency(car: string): boolean
@@ -166,7 +157,7 @@ local function cars(me: string, at: Point, ours: { [string]: boolean }): { Scene
             return
         end
         listed[car] = true
-        local n = if held then 0 else occupants(car)
+        local n = if held then 0 else Towable.occupants(car) or 1 -- an unreadable seat blocks collection
         local evidence = not held and ((car == stop_car and not shared.custody.on) or car == shared.call.vehicle)
         table.insert(rows, { cost = far + (if n > 0 or evidence then 1000 else 0), row = {
             id = name(car), player = car == mine or car == shared.kit.car or car == shared.custody.car, police = not held and is_emergency(car),

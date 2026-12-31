@@ -80,6 +80,7 @@ end
 Native.call = function(name, sig, ...)
     local a = { ... }
     local h, o = a[1], actors[a[1]]
+    if name == "VEHICLE::GET_VEHICLE_MODEL_NUMBER_OF_SEATS" then return true, 5 end
     if name == "VEHICLE::GET_PED_IN_VEHICLE_SEAT" then
         if h == PARKED and host.miss == "occupant" then return false end
         if h == PARKED and a[2] == host.seat and host.ghost and host.time < host.ghost then return true, SUBJECT end

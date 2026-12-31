@@ -20,6 +20,7 @@ local Performance = require("lfr/calls/performance")
 local Ground = require("lfr/calls/ground")
 
 local Field = {}
+local FIELD: string = "field"
 local t, shared = Text.t, State.now.call
 type Point = { x: number, y: number, z: number }
 type Move = { ped: string, from: Point, to: Point, done: boolean }
@@ -48,7 +49,7 @@ local function target(j: Job, i: number): string?
 end
 
 local function need(j: Job, message: string)
-    shared.pending.field = t(message)
+    shared.pending[FIELD] = t(message)
     if j.message == message and j.wait > 0 then return end
     j.wait, j.message = 5, message
     Events.emit("notice", { topic = "call.field", id = message, slow = true })
@@ -119,7 +120,7 @@ function Field.stop(j: Job)
     pause(j)
     Performance.stop(j.subject)
     Performance.stop(j.animal)
-    shared.pending.field = nil
+    shared.pending[FIELD] = nil
 end
 
 -- A short retreat, always away from the hazard. Test a small fan of directions
@@ -205,7 +206,7 @@ local function finish(j: Job, p: Prompt.Prompt)
     end
     Performance.stop(j.subject)
     phase(j, "done")
-    shared.pending.field = nil
+    shared.pending[FIELD] = nil
     local detail = j.plan.key .. (if j.case.truth == j.case.call.outcomes[1].id then ".a" else ".b")
     Events.emit("notice", { topic = "call.field", id = detail, slow = true })
     Log.info(string.format("calls: field %s completed in %.1f s", j.case.call.id, j.age))

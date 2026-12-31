@@ -213,7 +213,8 @@ end)
 T.test("no parking on a crossing, even after a timeout", function()
     world(5, { everywhere = true })
     local r, s = run(Driving.take(CAR, DRIVER), 60)
-    T.equal(r, "failed"); T.truthy(s >= 30 and s < 50); T.equal(count(HALT), 0)
+    T.equal(r, "failed"); T.truthy(s >= 55 and s < 60); T.equal(count(HALT), 0)
+    T.equal(count(GO), 0); T.truthy(not car.brake)
     -- it did not get to its place in time and is in a crossing by now: on, and stand behind it
     world(5, { side = 3 })
     local t = Driving.take(CAR, DRIVER)
@@ -556,6 +557,134 @@ T.test("speed after a gap request must be read before selecting a braking distan
     car.v = 15
     T.equal(Driving.pull_over(t, 0.6), nil)
     T.equal(count(GO), 1); T.truthy(car.ahead >= 15 + 15^2 / 8)
+end)
+
+T.test("short lateral moves accept a real side marker and still need the actual move", function()
+    for _, shift in { 0.8, 1.0, 1.2, 1.35 } do
+        world(7, { side = shift, middle = -3, heading = level })
+        local t = Driving.take(CAR, DRIVER)
+        T.truthy(car.goal and car.goal.x > 0.7)
+        T.equal(run(t, 10), "parked")
+        T.near(car.x, shift, 0.2)
+        T.wait(0)
+    end
+    world(6, { side = 0.9 })
+    local t = Driving.take(CAR, DRIVER)
+    car.goal.x = 0 -- missed the turn, still in the original lane
+    run(t, 2.8)
+    T.truthy(not car.brake and t.retries > 0)
+    for _, shift in { -1, 0, 0.4 } do
+        world(5, { side = shift })
+        Driving.take(CAR, DRIVER)
+        T.equal(count(GO), 0)
+    end
+end)
+
+T.test("a marker at the kerb fits a sedan and a truck even when the longer edge scan has no ground read", function()
+    for _, large in { false, true } do
+        world(6, { side = 4.5, road = kerb, truck = large })
+        local t = Driving.take(CAR, DRIVER)
+        T.truthy(car.goal ~= nil)
+        T.near(car.goal.x, if large then 3.0 else 3.4, 0.12)
+        T.equal(run(t, 9), "parked")
+        T.wait(0)
+    end
+end)
+
+T.test("an eight metre opening is used at low speed, never by a car that ignored the slowdown", function()
+    for _, ignored in { false, true } do
+        world(8, { side = 2.8, ignore = ignored, block = function(_, y) return y > car.y + 11 end })
+        local t = Driving.take(CAR, DRIVER)
+        T.equal(run(t, 7), nil)
+        T.equal(count(GO), 0)
+        T.equal(run(t, 2.5), nil)
+        if ignored then
+            T.equal(count(GO), 0)
+            T.equal(count(HALT), 0)
+        else
+            T.truthy(car.at_speed <= 4 and car.ahead <= 8.01 and car.ordered <= 4)
+            T.equal(run(t, 10), "parked")
+            T.near(car.x, 2.8, 0.4)
+        end
+        T.wait(0)
+    end
+end)
+
+-- A curb long enough to brake along but too short to issue a new diagonal.
+local function short_verge()
+    return { ground = level, heading = level, middle = -2, road = function(x) return x > -6 and x < 1.65 end,
+        block = function(_, y) return y > car.y + 9 end }
+end
+
+T.test("after forty seconds without a bay a driver can brake safely along an existing verge", function()
+    world(6, short_verge())
+    local t = Driving.take(CAR, DRIVER)
+    T.equal(run(t, 39.5), nil)
+    T.equal(count(HALT), 0)
+    T.truthy(not car.brake and car.top == 4)
+    T.equal(run(t, 8), "parked")
+    T.equal(count(HALT), 1)
+    T.equal(count(GO), 0)
+    T.truthy(car.brake and car.v == 0 and t.final ~= nil)
+    Driving.release(t, true)
+    T.truthy(not car.brake and not car.halt and car.engine and car.top == 12)
+end)
+
+T.test("the seventh rejected approach starts a last pass that can still park", function()
+    world(4, { side = 3 })
+    local t = Driving.take(CAR, DRIVER)
+    for n = 1, 7 do
+        T.truthy(t.pull)
+        street.block = function() return true end
+        T.equal(Driving.pull_over(t, 0.5), nil)
+        T.equal(t.retries, n)
+        street.block = nil
+        if n < 7 then T.equal(Driving.pull_over(t, 0.6), nil) end
+        T.wait(0)
+    end
+    T.truthy(t.final ~= nil and not car.brake)
+    street = short_verge()
+    T.equal(run(t, 6), "parked")
+    T.equal(count(HALT), 1)
+    T.truthy(car.brake and car.v == 0)
+end)
+
+T.test("no last-pass brake in a lane, at a signal, on blind ground or beside an obstacle", function()
+    for _, hazard in { "lane", "wall", "red", "junction", "foot", "vehicle", "gap", "unknown", "speed", "refused" } do
+        world(4, {})
+        local t = Driving.take(CAR, DRIVER)
+        t.seek.rolls, t.slow = 39.9, true
+        street, car.top = short_verge(), 4
+        if hazard == "lane" then street.road = function() return true end
+        elseif hazard == "wall" then street.wall = 1
+        elseif hazard == "red" then street.red = 15.5
+        elseif hazard == "junction" then street.crossing = 26
+        elseif hazard == "foot" then people[T.handle(13)] = { 0, 21 }
+        elseif hazard == "vehicle" then others[LEAD] = { 0, 21 }
+        elseif hazard == "gap" then street.ground = nil
+        elseif hazard == "unknown" then refuse["PATH::GET_VEHICLE_NODE_PROPERTIES"] = true
+        elseif hazard == "speed" then refuse["ENTITY::GET_ENTITY_SPEED"] = true
+        else refuse[HALT] = true end
+        T.equal(run(t, 0.7), nil)
+        T.truthy(not car.brake and not car.halt, hazard)
+        if hazard ~= "refused" then T.equal(count(HALT), 0, hazard) end
+        T.wait(0)
+    end
+end)
+
+T.test("a new obstruction during a curb brake withdraws it and keeps the stop live", function()
+    world(4, {})
+    local t = Driving.take(CAR, DRIVER)
+    street, t.seek.rolls, car.top = short_verge(), 39.9, 4
+    T.equal(run(t, 0.5), nil)
+    T.truthy(car.halt and not car.brake)
+    people[T.handle(13)] = { 0, car.y + 1.5 }
+    T.equal(run(t, 0.2), nil)
+    T.truthy(not car.halt and not car.brake and t.seek)
+    table.clear(people)
+    street = { side = 3.5 }
+    T.equal(run(t, 12), "parked")
+    T.near(car.x, 3.5, 0.5)
 end)
 
 T.test("a rounded distance still fits but a marker several metres short needs another probe", function()

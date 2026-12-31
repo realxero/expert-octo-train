@@ -32,14 +32,19 @@ local LANES_M, BESIDE_M = 9, 12 -- a road point this close tells where the road 
 type Size = { half: number, inset: number, wheel: number }
 local STANDARD: Size = { half = 2.5, inset = 1.1, wheel = 0.85 }
 local ANGLE = 0.30 -- about 17 degrees of lateral travel, before handing the route to traffic
+local SHORT_M, SHORT_ANGLE = 8, 0.36 -- a short move at walking traffic speed, under 20 degrees
 
 local out, head, flags = buffer.create(32), buffer.create(16), buffer.create(16)
 
-function Roadside.crossing(x: number, y: number, z: number): boolean
+local function junction(x: number, y: number, z: number): boolean?
     buffer.fill(head, 0, 0)
     buffer.fill(flags, 0, 0)
     local ok, found = Native.call("PATH::GET_VEHICLE_NODE_PROPERTIES", "v3,buf,buf->b", x, y, z, head, flags)
-    return ok and found == true and bit32.band(buffer.readu32(flags, 0), CROSSING) ~= 0
+    return if ok and found == true then bit32.band(buffer.readu32(flags, 0), CROSSING) ~= 0 else nil
+end
+
+function Roadside.crossing(x: number, y: number, z: number): boolean
+    return junction(x, y, z) == true
 end
 
 function Roadside.at_red(car: string): boolean
@@ -274,11 +279,68 @@ function Roadside.recheck(car: string, x: number, y: number, z: number, s: Spot,
     return (obstacle(car, x, y, z, s, size, true, list))
 end
 
+-- A straight stop is possible even without a side marker. Require a
+-- continuous right edge under the actual car and its full braking path.
+-- A lane with more road to the right, a divider, a queue or missing
+-- telemetry is never treated as a curb just because the search ran out.
+function Roadside.along_edge(car: string, x: number, y: number, z: number, fx: number, fy: number, distance: number): Spot?
+    local ok, red = Native.call("VEHICLE::IS_VEHICLE_STOPPED_AT_TRAFFIC_LIGHTS", "h->b", car)
+    if not ok or red ~= false or not (distance >= 0 and distance <= 6) then return nil end
+    local far, rx, ry = road(x, y, z, fx, fy)
+    if far ~= nil then
+        local mx, my = buffer.readf32(out, 0), buffer.readf32(out, 4)
+        if rx * fx + ry * fy < 0.985 or (x - mx) * ry - (y - my) * rx < MIDDLE_M then return nil end
+    end
+    local size = dimensions(car)
+    local base = Ground.at(x, y, z)
+    if base == nil then return nil end
+    local count = math.ceil((distance + size.half * 2) / 2)
+    for i = 0, count do
+        local d = (distance + size.half * 2) * i / count - size.half
+        local ax, ay = x + fx * d, y + fy * d
+        local height = Ground.at(ax, ay, base)
+        if height == nil or math.abs(height - base) > 0.22 + math.abs(d) * SLOPE
+            or junction(ax, ay, height) ~= false then return nil end
+        -- All wheels on the surface, space at left and a genuine verge at right.
+        local function on(right: number): boolean?
+            return pavement(ax + fy * right, ay - fx * right, height)
+        end
+        if on(-size.inset - 2) ~= true or on(-size.wheel) ~= true or on(size.wheel) ~= true
+            or on(size.inset + 0.8) ~= false or on(size.inset + 1.8) ~= false then return nil end
+    end
+    local sx, sy = x + fx * distance, y + fy * distance
+    local sz = Ground.at(sx, sy, base)
+    if sz == nil or junction(sx + fx * CLEAR_M, sy + fy * CLEAR_M, sz) ~= false then return nil end
+    local spot = { x = sx, y = sy, z = sz, fx = fx, fy = fy, ahead = distance }
+    if obstacle(car, x, y, z, spot, size, false, traffic(car, size)) ~= nil then return nil end
+    return spot
+end
+
+-- A side marker can describe the curb itself. Move the centre only far
+-- enough inwards to put the outside tyres on asphalt. Never use an unknown
+-- road result as the edge, or nudge around an obstruction.
+local function inset_marker(sx: number, sy: number, sz: number, fx: number, fy: number, size: Size): (number, number)
+    local function on(shift: number): boolean?
+        return pavement(sx + fy * shift, sy - fx * shift, sz)
+    end
+    if on(size.wheel) ~= false or on(-size.inset) ~= true then return sx, sy end
+    local inner, outer = -size.inset, size.wheel
+    for _ = 1, 5 do
+        local d = (inner + outer) * 0.5
+        local present = on(d)
+        if present == nil then return sx, sy end
+        if present then inner = d else outer = d end
+    end
+    local correction = size.inset - inner
+    if correction > size.inset + 0.35 then return sx, sy end
+    return sx - fy * correction, sy + fx * correction
+end
+
 -- The second return names the source of a good bay, or says what failed.
--- An edge found by measurement may be alongside a car already hugging the
--- curb. Only that case can proceed without a substantial move right.
+-- Close markers are useful for a driver already near the curb. Preserve
+-- the broad lane-change approach and the stricter shared siren rule.
 -- The optional third result identifies the car blocking the approach directly ahead.
-function Roadside.look(car: string, x: number, y: number, z: number, fx: number, fy: number, nearest: number, straight: boolean?): (Spot?, string, Lead?)
+function Roadside.look(car: string, x: number, y: number, z: number, fx: number, fy: number, nearest: number, straight: boolean?, slow: boolean?): (Spot?, string, Lead?)
     if Roadside.crossing(x, y, z) then return nil, "in a crossing", nil end
     local start_fx, start_fy = fx, fy
     local far, rx, ry = road(x, y, z, fx, fy)
@@ -295,8 +357,10 @@ function Roadside.look(car: string, x: number, y: number, z: number, fx: number,
     local reason, fallback = "no side marker", ""
     local size = dimensions(car)
     local list = traffic(car, size)
-    for ahead = STEP_M, LAST_M + 1, STEP_M do
-        px, py = px + fx * STEP_M, py + fy * STEP_M
+    local step = if slow then 4 else STEP_M
+    local last = if slow then 28 else LAST_M
+    for ahead = step, last + 1, step do
+        px, py = px + fx * step, py + fy * step
         far, rx, ry = road(px, py, pz, fx, fy)
         local mx: number?, my: number? = nil, nil
         if far ~= nil and rx * fx + ry * fy >= SAME_WAY then
@@ -314,7 +378,7 @@ function Roadside.look(car: string, x: number, y: number, z: number, fx: number,
             crossing = true
             break
         end
-        if best ~= nil or ahead < nearest or ahead > LAST_M then continue end
+        if best ~= nil or ahead < nearest or ahead > last then continue end
         if start_fx * fx + start_fy * fy < 0.90 then
             reason = "in a bend"
             break
@@ -335,12 +399,12 @@ function Roadside.look(car: string, x: number, y: number, z: number, fx: number,
             -- can be several metres back. Keep looking for a farther one.
             -- A f32 coordinate at 19.8 + 16 may read 15.999999 m ahead.
             if along + 0.005 < nearest then return nil, "bay too close for speed" end
-            if measured then
-                if not (along >= 12 and along <= LAST_M and across >= -0.25 and across <= along * ANGLE) then
-                    return nil, "edge too steep"
-                end
-            elseif right < 1.4 or not Roadside.shallow(x, y, start_fx, start_fy, sx, sy) then
-                return nil, "angle or side"
+            local minimum = if slow then SHORT_M else 12
+            local angle = if slow and across <= 4.5 then SHORT_ANGLE else ANGLE
+            local min_right = if measured then -0.25 else 0.75
+            if not (along + 0.005 >= minimum and along <= LAST_M and right >= min_right
+                and across >= min_right and across <= along * angle + 0.005) then
+                return nil, if measured then "edge too steep" else "angle or side"
             end
             if Roadside.crossing(sx, sy, sz) or Roadside.crossing(sx + fx * CLEAR_M, sy + fy * CLEAR_M, sz) then
                 return nil, "crossing near bay"
@@ -363,7 +427,8 @@ function Roadside.look(car: string, x: number, y: number, z: number, fx: number,
             local sx, sy, sz = hint(px, py, pz, fx, fy, directed)
             if sx == nil or (sx == first_x and sy == first_y) then continue end
             first_x, first_y = sx, sy
-            best, reason = consider(sx, sy, sz, false)
+            local bx, by = inset_marker(sx, sy, sz, fx, fy, size)
+            best, reason = consider(bx, by, sz, false)
             if best ~= nil then
                 source = if directed then "heading" else "side"
                 break

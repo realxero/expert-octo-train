@@ -29,11 +29,42 @@ PARTS = [("pelvis", "spine", 0.14), ("spine", "neck", 0.12), ("neck", "head", 0.
 
 
 def keyed(t, keys):
-    """A place that goes from key to key: (time, place), smooth, and it stays before the first and after the last."""
-    for (a, p), (b, q) in zip(keys, keys[1:]):
+    """A place that goes from key to key: (time, place), and it stays before the first and after the last. It goes through the
+    keys in between without a stop, only where it turns back or where two keys are the same it comes to rest."""
+    if t <= keys[0][0]:
+        return keys[0][1]
+    for n, ((a, p), (b, q)) in enumerate(zip(keys, keys[1:])):
         if t < b:
-            return mix(p, q, ease(t, a, b))
+            long, u = b - a, (t - a) / (b - a)
+            before, after = keys[n - 1] if n else None, keys[n + 2] if n + 2 < len(keys) else None
+            out = []
+            for i in range(len(p)):
+                way = (q[i] - p[i]) / long
+                begin = pace((p[i] - before[1][i]) / (a - before[0]), way) if before and a > before[0] else 0.0
+                end = pace(way, (after[1][i] - q[i]) / (after[0] - b)) if after and after[0] > b else 0.0
+                out.append(p[i] + (q[i] - p[i]) * u * u * (3 - 2 * u) + long * u * (1 - u) * (begin * (1 - u) - end * u))
+            return tuple(out)
     return keys[-1][1]
+
+
+def pace(one, two):
+    """How fast to go through a key between two ways: the harmonic mean, so that nothing goes past its key."""
+    return 2 * one * two / (one + two) if one * two > 0 else 0.0
+
+
+HAND_LATE = 0.13  # seconds the left hand is behind the right one in a search
+
+
+def behind(t, hand, whiles):
+    """Nobody moves both hands at the very same moment: while they search, the left one is a little behind."""
+    return t - (HAND_LATE * sum(ease(t, a - 0.2, a + 0.3) - ease(t, b - 0.5, b) for a, b in whiles) if hand == "l" else 0)
+
+
+def pressed(at, t, side, whiles):
+    """A hand that searches presses and lets go again as it goes along, instead of gliding over the clothes."""
+    on = sum(ease(t, a, a + 0.3) - ease(t, b - 0.3, b) for a, b in whiles)
+    off = on * 0.012 * (0.5 + 0.5 * math.sin(t * math.tau * 1.5 + side * 0.9))
+    return (at[0] + side * off * 0.6, at[1] - off * 0.8, at[2])
 
 
 def standing(tall):
@@ -60,6 +91,8 @@ def posed(tall, hips, turn, pitch, hands, feet, elbows=(0.5, -0.6, -0.8), knees=
             want = chest(*want[1])
         pole = world((side * elbows[0], elbows[1], elbows[2]), (0, 0), turn)
         elbow, wrist = bend(shoulder, want, own.UPPER, own.FORE, pole)
+        if math.dist(wrist, want) < 0.07:  # the shoulder comes along that far: scene-clips.py turns the collarbone
+            wrist = want
         x, y, _ = world((side * 0.095, 0.02, 0), hips, turn)
         hip = (x, y, hips[2] - 0.037 * k)
         knee, ankle = bend(hip, feet[s], own.THIGH * k, own.CALF * k, world((side * knees, 1, 0.1), (0, 0), turn))
@@ -339,8 +372,8 @@ def patdown():
             rest = (x + side * 0.26, y + 0.06, -0.09)
             keys = [(0.8, rest), (1.8, near(them[f"{h}_arm"], 0.06, -0.09, 0.0)),
                     (2.6, near(limb("elbow", "hand", 0.2), 0, -0.09, 0.0)), (3.4, near(limb("arm", "elbow", 0.4), 0, -0.09, -0.03)),
-                    (4.0, (side * 0.19, -0.06, 0.33)), (5.0, (side * 0.2, -0.04, 0.08)), (5.7, (side * 0.09, -0.195, 0.02)),
-                    (6.6, (side * 0.2, -0.05, 0.0))]
+                    (4.0, (side * 0.19, -0.06, 0.33)), (5.0, (side * 0.2, -0.04, 0.08)), (5.5, (side * 0.09, -0.195, 0.02)),
+                    (6.2, (side * 0.2, -0.05, 0.0))]
             ready = (x + side * 0.22, y + 0.25, 0.05 - 0.4 * low)
             for leg, out, start in (("r", 1, 8.5), ("l", -1, 13.7)):  # one hand on the outside of the leg, one behind it
                 keys.append((start - 1.1, ready))
@@ -349,7 +382,8 @@ def patdown():
                     q = them[f"{leg}_{joint}"]
                     keys.append((start + wait, (q[0] + off[0], q[1] + off[1], q[2] + dz)))
                 keys.append((start + 3.3, ready))
-            hands[h] = keyed(t, keys + [(18.0, rest)])
+            late = behind(t, h, ((1.9, 6.1), (8.5, 10.6), (13.7, 15.8)))
+            hands[h] = pressed(keyed(late, keys + [(18.0, rest)]), late, side, ((1.9, 6.1), (8.5, 10.6), (13.7, 15.8)))
         you = posed(OFFICER, (x, y - 0.06 * low, -0.60 * low), 0, 0.05 + 0.10 * ease(t, 1.4, 2.0) * (1 - ease(t, 17.0, 18.0)) + 0.62 * low, hands,
                     you_feet[n], (0.7, -0.4, -0.6), 0.55 * low + 0.05, s.miss)
         s.put(t, (you, 0), (them, 0))
@@ -385,7 +419,8 @@ def frisk():
                     q = them[f"{leg}_{joint}"]
                     keys.append((start + wait, (q[0] + off[0], q[1] + off[1], q[2] + dz)))
                 keys.append((start + 2.6, ready))
-            hands[h] = keyed(t, keys + [(13.4, rest)])
+            late = behind(t, h, ((1.7, 3.9), (5.8, 7.5), (10.0, 11.7)))
+            hands[h] = pressed(keyed(late, keys + [(13.4, rest)]), late, side, ((1.7, 3.9), (5.8, 7.5), (10.0, 11.7)))
         bow = ease(t, 2.6, 3.5) - ease(t, 4.0, 4.8)
         you = posed(OFFICER, (x, y - 0.06 * low - 0.05 * bow, -0.60 * low - 0.10 * bow), 0, 0.05 + 0.35 * bow + 0.10 * ease(t, 1.2, 1.8) * (1 - ease(t, 12.8, 13.6)) + 0.62 * low, hands,
                     you_feet[n], (0.9, -0.5, -0.4), 0.55 * low + 0.05, s.miss)

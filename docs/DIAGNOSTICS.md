@@ -54,7 +54,7 @@ The client can request a fresh summary of this one file with an optional integer
 
 ## Reading a response
 
-The request count includes a request which was refused before any vehicle existed. `refused_*` groups known reasons even on older logs. The new `scan_*` counters describe why a tow candidate was skipped. For example, `scan_seats_unreadable` means the operator could not verify every seat. The helper discards unknown reason text. Waiting for a crew, a rejected drive order, an approach stall, a crew read failure and an unfinished transfer have separate counters. One request can contribute to several of them.
+The request count includes a request which was refused before any vehicle existed. `refused_*` groups known reasons even on older logs. The new `scan_*` counters describe why a tow candidate was skipped. A `recheck_*` reading records a brief wait for the original vehicle. Only `recheck_accepted` means dispatch accepted that request afterwards. Check arrival and departure separately. For example, `scan_seats_unreadable` means the operator could not verify every seat. The helper discards unknown reason text. Waiting for a crew, a rejected drive order, an approach stall, a crew read failure and an unfinished transfer have separate counters. One request can contribute to several of them.
 
 A transfer pair, hand contact, verified rear handoff and movement with the load are different events. `deck_confirmed` requires the towed vehicle to be attached at the measured final offset. A verified departure also needs both loads and vehicles to move. The helicopter shares a 45-second approach deadline across attempts. A late sighting or a blocked approach cannot prove the underlying reason.
 

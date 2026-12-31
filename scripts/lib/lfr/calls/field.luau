@@ -9,7 +9,7 @@ local Text = require("lfr/core/text")
 local Native = require("lfr/world/native")
 local Faces = require("lfr/world/faces")
 local Walking = require("lfr/world/walking")
-local InHand = require("lfr/world/in_hand")
+local Clips = require("lfr/world/clips")
 local Plans = require("lfr/data/fieldwork")
 local Prompt = require("lfr/stop/prompt")
 local Plates = require("lfr/stop/plates")
@@ -29,7 +29,7 @@ export type Job = {
     at: number, age: number, timer: number, next: number, wait: number, message: string?,
     phase: string, ticket: number, pressed: boolean, last: Point?, origin: Point?, officer: string?,
     subject: Performance.Cue?, animal: Performance.Cue?, gesture: Performance.Cue?,
-    moves: { Move }, held: string?, lifted: boolean, retries: number, removed: string?, plate_next: number?,
+    moves: { Move }, held: string?, retries: number, removed: string?, plate_next: number?,
 }
 
 local function point(h: string): Point?
@@ -64,7 +64,7 @@ function Field.new(c: Interview.Case, set: Things.Set): Job?
     local p = Plans[c.call.id]
     if p == nil then return nil end
     return { plan = p, case = c, set = set, at = 1, age = 0, timer = 0, next = 0, wait = 0,
-        phase = "loading", ticket = 0, pressed = false, moves = {}, lifted = false, retries = 0 }
+        phase = "loading", ticket = 0, pressed = false, moves = {}, retries = 0 }
 end
 
 -- A delayed or refused creation must never promote the second object to the first.
@@ -92,7 +92,7 @@ local function restore(j: Job)
         Native.place(h, origin.x, origin.y, origin.z)
         Native.call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", h, true, true, false)
     end
-    j.held, j.lifted = nil, false
+    j.held = nil
 end
 
 local function stand(ped: string)
@@ -217,7 +217,8 @@ local function close_enough(j: Job, op: string, me: string, pos: Point, goal: Po
     local min = if not animal then 0 elseif j.plan.animal == "alligator" then 6 else 2.5
     local max = if animal then 18 elseif op == "move" then 7 elseif op == "plate" or op == "pass" or op == "crash"
         or op == "second" then 4.8 else 2.5
-    if j.phase == "acting" then max += 0.8 end
+    if op == "tag" or op == "pair" or op == "collect" or op == "clear" then max = 1.9 end
+    if j.phase == "acting" then max += 0.45 end
     local metres = dist(pos, goal)
     if metres < min then
         need(j, "field.distance")
@@ -249,8 +250,14 @@ local function start(j: Job, me: string, h: string, pos: Point, goal: Point, op:
     local move = op == "cordon" or op == "move"
     local observe = move or op == "watch" or op == "pass"
     local upright = op == "plate" or op == "crash" or op == "second" or op == "quiet"
-    local role = if observe then "watch" elseif upright then "inspect" else "kneel"
-    j.gesture = Performance.start(me, role, if move then 3.5 else 2)
+    local take = op == "tag" or op == "pair"
+    local handled = j.plan.key == "field.unpaid_pump" or j.plan.key == "field.tile_critic"
+        or j.plan.key == "field.sandcastle_charge" or j.plan.key == "field.beach_bag"
+    local role = if observe then "watch" elseif upright then "inspect"
+        elseif take then (if handled then "bag" else "small") else "kneel"
+    local seconds = if move then 3.5 elseif op == "watch" then 3 elseif op == "pass" then 1 else 2.15
+    if not observe then Clips.face(me, goal.x - pos.x, goal.y - pos.y) end
+    j.gesture = Performance.start(me, role, seconds)
     Faces.look(me, h)
     if move or op == "quiet" then Performance.stop(j.subject) end
     if move then
@@ -276,11 +283,7 @@ local function act(j: Job, p: Prompt.Prompt, me: string, h: string, goal: Point,
         return "wait"
     end
     if op == "tag" or op == "pair" then
-        if not j.lifted and j.timer >= 0.75 then
-            -- If the rig has no usable bone the officer can still inspect it in place.
-            j.lifted, j.held = true, h
-            if not InHand.show(me, h) then Log.info("calls: inspecting object in place") end
-        end
+        if j.held == nil and Performance.lift(j.gesture, me, h) then j.held = h end
     elseif op == "plate" and j.timer < 1.5 then
         if j.timer >= (j.plate_next or 0.4) and Plates.of(h) == nil then
             j.plate_next = j.timer + 0.4

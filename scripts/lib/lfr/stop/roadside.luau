@@ -325,6 +325,10 @@ function Roadside.look(car: string, x: number, y: number, z: number, fx: number,
             if mx ~= nil and my ~= nil and (sx - mx) * fy - (sy - my) * fx < MIDDLE_M then
                 return nil, "oncoming side"
             end
+            -- Check the returned place, not just the probe. A side marker
+            -- can be several metres back. Keep looking for a farther one.
+            -- A f32 coordinate at 19.8 + 16 may read 15.999999 m ahead.
+            if along + 0.005 < nearest then return nil, "bay too close for speed" end
             if measured then
                 if not (along >= 12 and along <= LAST_M and across >= -0.25 and across <= along * ANGLE) then
                     return nil, "edge too steep"

@@ -46,7 +46,7 @@ local function get(h) return world.people[h] or world.things[h] end
 Native.exists = function(h) return h == ME or get(h) ~= nil end
 Native.delete = function(h) world.people[h] = nil; world.things[h] = nil end
 Native.is_dead = function(h) return if h == ME then world.dead else world.people[h].dead == true end
-Native.model = function(h) return get(h) and get(h).model end
+Native.model = function(h) return if h == ME then "officer" else get(h) and get(h).model end
 Native.vehicle = function() return world.car end
 Native.position = function(h)
     local o = if h == ME then world.me else get(h)
@@ -67,6 +67,8 @@ Native.call = function(name, _, ...)
     elseif name == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" then world.clips += 1
     elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then return true, true
     elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, 4
+    elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" and a[1] == ME then
+        return true, world.me.x - (world.hand or 1.2), world.me.y, world.ground
     elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then o.held = a[2]; world.held += 1
     elseif name == "ENTITY::DETACH_ENTITY" then o.held = nil
     elseif name == "PED::IS_PED_SHOOTING" then return true, world.shooting == true
@@ -187,7 +189,7 @@ for _, s in Scenes do
 end
 local function title(id) for _, c in Callouts do if c.id == id then return c.title end end return nil end
 local function offer(kind, id)
-    world.stuck, world.walks, world.clips, world.held = false, 0, 0, 0
+    world.hand, world.stuck, world.walks, world.clips, world.held = nil, false, 0, 0, 0
     table.clear(told); table.clear(spoken); table.clear(world.people); table.clear(world.things); prompt = nil
     world.room, world.stand, world.slope, world.tilt, world.taken, world.shooting = nil, nil, false, false, nil, false
     world.wall, world.no_things, world.physics, world.absent, world.collision = false, false, true, nil, true
@@ -1033,6 +1035,19 @@ T.test("calls: wildlife needs distance, a real retreat and a live animal even be
     clean()
 end)
 
+T.test("calls: a missed hand contact leaves both beach bags on the ground", function()
+    T.wait(0)
+    arrive(offer("beach_parking", "lfr.callout.beach_bag"))
+    world.hand = 0
+    fieldwork()
+    T.equal(world.held, 0)
+    for _, o in world.things do T.equal(o.held, nil) end
+    now.duty.on = false
+    Events.emit("duty.changed", { on = false })
+    clean()
+    now.duty.on = true
+end)
+
 T.test("calls: a disappearing prop is not replaced by an unrelated entity with the same handle", function()
     T.wait(0)
     arrive(offer("beach_parking", "lfr.callout.beach_bag"))
@@ -1121,7 +1136,7 @@ local function launch(key, flag)
     world.wall, world.shooting, world.stuck, world.road, world.dead = false, false, false, false, false
     world.car, world.room, world.stand, world.absent, world.taken = nil, nil, nil, nil, nil
     world.never, world.collision, world.no_things, world.ground = false, true, false, 3
-    world.late, world.busy, world.walks, world.held, world.clips = nil, 0, 0, 0, 0
+    world.hand, world.late, world.busy, world.walks, world.held, world.clips = 0.8, nil, 0, 0, 0, 0
     world.slope, world.refuse, world.harmless, world.conflicting = false, flag == "refuse", flag == "box", flag == "conflict"
     world.me = { x = 2, y = 1, z = 4 }
     beat(1.2)
@@ -1200,6 +1215,7 @@ for _, key in { "store_robbery", "bank_robbery", "atm_robbery", "knife_threat", 
             beat(2.6)
             T.truthy(active.file.checked)
             T.equal(get(made.entity).held, nil)
+            if key == "store_robbery" or key == "atm_robbery" then T.truthy(world.held >= 1) end
             if key == "atm_robbery" then near_actor(w); press_id("incident.wallet") end
         end
         near_actor(ped)
@@ -1430,6 +1446,7 @@ local function warrant_visit()
     press_id("wcheck.inspect")
     beat(2.6)
     T.equal(get(file.wallet).held, nil)
+    T.truthy(world.held >= 1)
     near_actor(file.ped)
     press_id("wcheck.show")
     T.equal(IdRadio.holds(), file.who)

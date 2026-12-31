@@ -117,14 +117,23 @@ local function put(t: Thing, h: string)
     t.made = nil
 end
 
--- Temporarily inspect one already owned scene object. Its caller retains
--- ownership and restores its original place, even if the attachment fails.
-function InHand.show(ped: string, h: string): boolean
+-- Measure before changing an LFR scene object. A failed pose or an unreadable
+-- hand must leave the exhibit where it was. The caller restores a lifted item.
+function InHand.show(ped: string, h: string, reach: number): (boolean, number?)
     local bone = bone_of(ped, HANDLE) or bone_of(ped, HAND)
-    if bone == nil then return false end
-    Native.call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", h, false, false, false)
-    return (Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", h, ped, bone,
-        0, 0, 0.02, 0, 0, 0, false, false, false, false, 2))
+    if bone == nil then return false, nil end
+    local a, b, c = Native.position(h)
+    if a == nil or b == nil or c == nil then return false, nil end
+    local ok, x, y, z = Native.call("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "h,i32->v3", ped, bone)
+    if not ok or type(x) ~= "number" or type(y) ~= "number" or type(z) ~= "number" then return false, nil end
+    local gap = math.sqrt((x - a)^2 + (y - b)^2 + (z - c)^2)
+    if not (gap < math.huge) then return false, nil end
+    if gap > reach then return false, gap end
+    if not Native.call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", h, false, false, false) then return false, gap end
+    local attached = Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", h, ped, bone,
+        0, 0, 0.02, 0, 0, 0, false, false, false, false, 2)
+    if not attached then Native.call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", h, true, true, false) end
+    return attached, gap
 end
 
 -- A search exhibit moves from the seat or cargo floor to the officer's hand.

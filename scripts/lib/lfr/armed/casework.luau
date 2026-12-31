@@ -3,7 +3,6 @@
 -- flight, owning a weapon and accepting a task never supply an allegation.
 local Native = require("lfr/world/native")
 local Text = require("lfr/core/text")
-local InHand = require("lfr/world/in_hand")
 local Motion = require("lfr/armed/motion")
 local Cues = require("lfr/armed/cues")
 local Performance = require("lfr/calls/performance")
@@ -88,17 +87,18 @@ local function examine(f: File, me: string, dt: number): string?
     local id = "incident.item." .. key
     if f.phase == "find" then
         Cues.hint(f.c, id)
-        if Cues.ask(f.c, me, id, near(me, h), dt, nil) then
+        if Cues.ask(f.c, me, id, near(me, h) and Motion.distance(me, h) <= 1.9, dt, nil) then
             f.origin = Motion.point(h)
             if f.origin == nil then return "failed" end
             Motion.face(me, h)
-            f.cue = Performance.start(me, "kneel", 2.4)
+            local role = if f.key == "store_robbery" then "duffle" elseif f.key == "atm_robbery" then "small" else "kneel"
+            f.cue = Performance.start(me, role, 2.4)
             change(f, "check")
         end
         return nil
     end
     local p, a = Motion.point(me), f.origin
-    if p == nil or a == nil or (p.x - a.x)^2 + (p.y - a.y)^2 + (p.z - a.z)^2 > 14
+    if p == nil or a == nil or (p.x - a.x)^2 + (p.y - a.y)^2 + (p.z - a.z)^2 > 2.35^2
         or Native.vehicle(me) ~= nil or Motion.down(me) or Motion.shot(me) then
         Casework.stop(f)
         change(f, "find")
@@ -106,9 +106,8 @@ local function examine(f: File, me: string, dt: number): string?
     end
     Performance.tick(f.cue, dt)
     -- Leave the alarmed bank case and possible pyrotechnics on the ground.
-    if f.time >= 0.75 and not f.lifted and (f.key == "store_robbery" or f.key == "atm_robbery") then
-        f.lifted = true
-        InHand.show(me, h)
+    if not f.lifted and (f.key == "store_robbery" or f.key == "atm_robbery") then
+        f.lifted = Performance.lift(f.cue, me, h)
     end
     if f.time < 2.4 then return nil end
     Casework.stop(f)

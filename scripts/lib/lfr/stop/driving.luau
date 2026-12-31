@@ -287,7 +287,6 @@ local function steer(t: Taken, speed: number?): (boolean, string)
     if spot == nil then
         return false, why
     end
-    if spot.ahead < room then return false, "bay too close for speed" end
     local right = Driving.right_of(spot.x, spot.y, x, y, fx, fy)
     t.pull = plan(x, y, fx, fy, spot, false)
     t.seek, t.timer, t.braked = nil, 0, false

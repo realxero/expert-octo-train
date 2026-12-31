@@ -305,6 +305,9 @@ T.test("tow operator works at the edge then reaches for the controls before the 
     T.equal(drive(w, 20), "work_finished")
     T.truthy(played(LEAD, "rf_base"))
     T.equal(p.on, VAN)
+    Work.stop(w)
+    T.equal(p.on, VAN)
+    T.equal(#w.ride.load, 1)
     clean()
 end)
 
@@ -427,4 +430,59 @@ T.test("a vehicle leaving the scene interrupts treatment or a pending tow", func
         T.equal(p.on, nil)
         clean()
     end
+end)
+
+T.test("cancelling the lever never detaches an unrelated attachment", function()
+    local w, p = scene("tow")
+    actors[LEAD].y = -3.65
+    drive(w, 45, "winch")
+    T.equal(w.step, "winch")
+    T.equal(#w.ride.load, 1)
+    T.equal(p.on, nil)
+    p.on, p.attached_at = HELP, host.time
+    Work.stop(w)
+    T.equal(p.on, HELP)
+    T.equal(#w.ride.load, 0)
+    clean()
+end)
+
+T.test("a lost winch connection cannot pull the car back off another owner", function()
+    local w, p = scene("tow")
+    actors[LEAD].y = -3.65
+    drive(w, 45, "winch")
+    for _ = 1, 35 do
+        step()
+        Work.tick(w, DT)
+        if p.on ~= nil then break end
+    end
+    T.equal(p.on, VAN)
+    p.on = HELP
+    T.equal(drive(w, 0.3), "crew_lost")
+    T.equal(p.on, HELP)
+    T.equal(#w.ride.load, 0)
+    clean()
+end)
+
+T.test("a body disappearing during carry leaves no stale handle for the van to release", function()
+    local w, p = scene("coroner")
+    p.dead = true
+    drive(w, 45, "carry")
+    drive(w, 0.8)
+    T.equal(p.on, LEAD)
+    T.equal(#w.ride.load, 1)
+    actors[SUBJECT] = nil
+    T.equal(drive(w, 0.3), "target_gone")
+    T.equal(#w.ride.load, 0)
+    clean()
+end)
+
+T.test("losing the ride interrupts both sprays and releases shared equipment", function()
+    local w = scene("fire")
+    drive(w, 30, "spray")
+    drive(w, 3.7)
+    T.equal(host.jets, 2)
+    w.ride.taken = nil
+    T.equal(drive(w, 0.3), "crew_lost")
+    T.equal(host.stops, 2)
+    clean()
 end)

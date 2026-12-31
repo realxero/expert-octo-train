@@ -33,6 +33,7 @@ export type Work = {
     ride: Ride.Ride,
     target: string?, -- a car or a person, nil: a fire at the spot
     model: string?,
+    attached_to: string?, -- last parent we asked for, never inferred from the work phase
     spot: Point,
     step: string,
     time: number,
@@ -58,13 +59,13 @@ local low, high = buffer.create(32), buffer.create(32)
 local hit, hit_at, hit_normal, hit_entity = buffer.create(16), buffer.create(32), buffer.create(32), buffer.create(16)
 
 function Work.new(ride: Ride.Ride, target: string?, spot: Point): Work
-    local model = if target ~= nil then Native.model(target) else nil
+    local model = if target ~= nil and Native.exists(target) then Native.model(target) else nil
     local crew_models: { [string]: string } = {}
     for _, ped in ride.crew do
         local id = if Native.exists(ped) then Native.model(ped) else nil
         if id ~= nil then crew_models[ped] = id end
     end
-    return { motion = {}, crew_models = crew_models, ride = ride, target = target, model = model, spot = spot,
+    return { motion = {}, crew_models = crew_models, ride = ride, target = target, model = model, attached_to = nil, spot = spot,
         step = "out", time = 0, walk = 0, walked = 0, round = 0, from = spot, to = spot,
         yaw = 0, turned = 0, long = 0, deck = nil, controls = nil, places = {}, posted = {}, again = 0, lead = 0 }
 end
@@ -164,11 +165,16 @@ local function face(ped: string, aim: Point?)
     if x ~= nil and y ~= nil then Clips.face(ped, aim.x - x, aim.y - y) end
 end
 
-local function attach(thing: string, to: string, at: Point, yaw: number, solid: boolean): boolean
-    Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", thing, to, -1, at.x, at.y, at.z, 0, 0, yaw,
-        false, false, false, solid, 2)
-    local ok, on = Native.call("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "h,h->b", thing, to)
+local function attached(thing: string, parent: string): boolean
+    local ok, on = Native.call("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "h,h->b", thing, parent)
     return ok and on == true
+end
+
+local function attach(w: Work, thing: string, to: string, at: Point, yaw: number, solid: boolean): boolean
+    if not Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", thing, to, -1, at.x, at.y, at.z, 0, 0, yaw,
+        false, false, false, solid, 2) then return false end
+    w.attached_to = to
+    return attached(thing, to)
 end
 
 local function heading(entity: string): number?
@@ -349,7 +355,11 @@ local function tow(w: Work, dt: number): string?
         -- first behind the truck, and only then up
         local up = math.max(0, (s - 0.5) * 2)
         local at = { x = w.from.x * (1 - math.min(1, s * 2)), y = w.from.y + (w.to.y - w.from.y) * s, z = w.from.z + (w.to.z - w.from.z) * up }
-        if not attach(car, t.car, at, w.turned + w.yaw * (1 - s), true) then
+        if w.attached_to ~= nil and not attached(car, t.car) then
+            Log.info("services: tow: lost the winch attachment")
+            return "crew_lost"
+        end
+        if not attach(w, car, t.car, at, w.turned + w.yaw * (1 - s), true) then
             Log.info("services: tow: the car does not stay on the winch")
             return "crew_lost"
         elseif s >= 1 then
@@ -612,7 +622,7 @@ local function coroner(w: Work, dt: number): string?
         end
         Ride.take(r, body)
         go(w, "carry")
-        if not attach(body, worker, { x = 0, y = 0.45, z = 0.32 }, 0, true) then
+        if not attach(w, body, worker, { x = 0, y = 0.45, z = 0.32 }, 0, true) then
             Log.info("services: coroner: cannot carry the body")
             return "crew_lost"
         end
@@ -620,8 +630,7 @@ local function coroner(w: Work, dt: number): string?
         van_doors(w, worker, t.car)
         Motion.start(w.motion, worker, "carry", 0.25)
     elseif w.step == "carry" or w.step == "load" then
-        local ok, carried = Native.call("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "h,h->b", body, worker)
-        if not ok or carried ~= true or Native.vehicle(worker) ~= nil then return "crew_lost" end
+        if not attached(body, worker) or Native.vehicle(worker) ~= nil then return "crew_lost" end
         if w.step == "carry" then
             local there, never = to_van(w, worker, t.car, dt)
             if never then return "crew_lost" end
@@ -633,8 +642,8 @@ local function coroner(w: Work, dt: number): string?
         end
         local van = place_of(t.car)
         if van == nil or not nearby(worker, van, 5) then return "crew_lost" end
-        Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", body, true, true)
-        if not attach(body, t.car, { x = -0.38, y = -1.4, z = 0.35 }, 0, true) then
+        if not Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", body, true, true) then return "crew_lost" end
+        if not attach(w, body, t.car, { x = -0.38, y = -1.4, z = 0.35 }, 0, true) then
             return "crew_lost"
         end
         return "work_finished"
@@ -770,33 +779,37 @@ end
 
 local DO: { [string]: (Work, number) -> string? } = { tow = tow, ems = ems, coroner = coroner, fire = fire }
 
--- Broken off: nothing stays hanging on somebody or half on the truck.
+-- On cancellation release only our pending load. A completed load travels
+-- with the ride. Remove a vanished handle before the game can reuse it.
 function Work.stop(w: Work)
     Motion.stop(w.motion)
-    local thing = w.target
-    if (w.step == "winch" or w.step == "carry" or w.step == "load") and thing ~= nil and Native.exists(thing)
-        and (w.model == nil or Native.model(thing) == w.model) then
+    if w.step == "over" then return end
+    local thing, parent = w.target, w.attached_to
+    w.step, w.attached_to = "over", nil
+    if thing == nil then return end
+    local i = table.find(w.ride.load, thing)
+    if i == nil then return end
+    table.remove(w.ride.load, i)
+    if w.model == nil or not Native.exists(thing) or Native.model(thing) ~= w.model then return end
+    -- During the lever animation the car is claimed but not yet attached.
+    -- A body that came loose may now be attached to something else.
+    if parent ~= nil and Native.exists(parent) and attached(thing, parent) then
         Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", thing, true, true)
-        local i = table.find(w.ride.load, thing)
-        if i ~= nil then
-            table.remove(w.ride.load, i)
-        end
-        Native.let_go(thing)
     end
-    w.step = "over"
+    Native.let_go(thing)
 end
 
 -- Reports confirmed work or a specific failure once, then waits for release.
 function Work.tick(w: Work, dt: number): string?
     local t = w.ride.taken
-    if w.step == "over" or t == nil then
-        return nil
+    if w.step == "over" then return nil end
+    if t == nil then
+        Work.stop(w)
+        return "crew_lost"
     end
     local entity = w.target
-    if entity ~= nil and w.model ~= nil and Native.exists(entity) and Native.model(entity) ~= w.model then
-        local i = table.find(w.ride.load, entity)
-        if i ~= nil then table.remove(w.ride.load, i) end
-        go(w, "over")
+    if entity ~= nil and Native.exists(entity) and (w.model == nil or Native.model(entity) ~= w.model) then
+        Work.stop(w)
         return "target_gone"
     end
     for ped, model in w.crew_models do

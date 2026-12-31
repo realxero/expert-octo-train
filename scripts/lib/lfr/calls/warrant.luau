@@ -16,7 +16,6 @@ local Schema = require("lfr/records/schema")
 local Portrait = require("lfr/cad/portrait")
 local Motion = require("lfr/armed/motion")
 local Cues = require("lfr/armed/cues")
-local InHand = require("lfr/world/in_hand")
 
 local Warrant = {}
 local t = Text.t
@@ -127,26 +126,23 @@ function Warrant.tick(w: Check, me: string, dt: number): string?
         end
     elseif w.phase == "wallet" then
         Cues.hint(w.c, "wcheck.inspect")
-        if Cues.ask(w.c, me, "wcheck.inspect", near, dt, nil) then
+        if Cues.ask(w.c, me, "wcheck.inspect", near and Motion.distance(me, h) <= 1.9, dt, nil) then
             w.home = Motion.point(h)
             if w.home == nil then return "failed" end
             Motion.face(me, h)
-            w.cue = Performance.start(me, "kneel", 2.4)
+            w.cue = Performance.start(me, "small", 2.35)
             change(w, "read")
         end
     elseif w.phase == "read" then
         local home, here = w.home, Motion.point(me)
-        if home == nil or here == nil or (home.x - here.x)^2 + (home.y - here.y)^2 + (home.z - here.z)^2 > 13
+        if home == nil or here == nil or (home.x - here.x)^2 + (home.y - here.y)^2 + (home.z - here.z)^2 > 2.35^2
             or Native.vehicle(me) ~= nil or Motion.down(me) or Motion.shot(me) then
             put_back(w)
             change(w, "wallet")
             return nil
         end
         Performance.tick(w.cue, dt)
-        if w.time > 0.7 and not w.lifted then
-            w.lifted = true
-            InHand.show(me, w.wallet)
-        end
+        if not w.lifted then w.lifted = Performance.lift(w.cue, me, w.wallet) end
         if w.time > 2.35 then
             put_back(w)
             change(w, "owner")

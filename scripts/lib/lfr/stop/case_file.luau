@@ -429,12 +429,16 @@ function CaseFile.open_contact(p: Types.Person): Contact?
 end
 
 -- A matching finish is terminal even on refusal. Never submit the same contact a second time.
-function CaseFile.close_contact(c: Contact, citations: { { id: string, fine: number } }, completed: boolean): boolean
+function CaseFile.close_contact(c: Contact, citations: { { id: string, fine: number } }, completed: boolean,
+    charges: { string }?, sources: { [string]: { string } }?): boolean
     local b = book
     if b == nil then
         return false
     end
     local o = Schema.emptyOutcome()
+    if completed and charges ~= nil then
+        for _, id in charges do table.insert(o.charges, id) end
+    end
     for _, x in citations do
         table.insert(o.citations, { id = x.id, fine = x.fine })
     end
@@ -443,15 +447,16 @@ function CaseFile.close_contact(c: Contact, citations: { { id: string, fine: num
         Log.info("records: contact not closed: " .. tostring(if ok then why else saved))
         return false
     end
+    if not completed then return false end
     local p = b.getPerson(c.person)
-    local proof: { [string]: { string } } = {}
+    local proof: { [string]: { string } } = sources or {}
     for _, x in citations do
         proof[x.id] = { "witness", "admission" } -- in every scene with an offense both of them say so
     end
     if p == nil then
         return false
     end
-    to_court({ stop = c.stop, person = p.id, name = p.name, citations = citations, charges = {}, proof = proof, checks = nil })
+    to_court({ stop = c.stop, person = p.id, name = p.name, citations = citations, charges = o.charges, proof = proof, checks = nil })
     return true
 end
 

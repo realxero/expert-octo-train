@@ -90,14 +90,16 @@ function Chase.start()
 end
 
 -- nil: this driver does as you say.
-function Chase.new(taken: Driving.Taken, person: Types.Person, checks: Checks.Checks?): Chase?
+function Chase.new(taken: Driving.Taken, person: Types.Person, checks: Checks.Checks?, fleeing: boolean?): Chase?
     local e = engine
     if e == nil or not Settings.get("runners") then
         return nil
     end
     local risk = if checks ~= nil then Checks.risk(checks) else { impaired = false, illegal_item = false }
     first = true
-    if Chase.sure then
+    if fleeing then
+        certain = 2 -- a reported fleeing driver, independent of the next traffic stop
+    elseif Chase.sure then
         Chase.sure, certain = false, 2
         Log.info("chase: this driver runs, asked for by the test page")
     end

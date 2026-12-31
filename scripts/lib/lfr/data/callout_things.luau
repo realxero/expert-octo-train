@@ -4,11 +4,28 @@
 -- in the game: it never loaded (Nate's log, 2026-12-27).
 --   animal: near the people. The next model is tried when one does not load. object: at the feet of `beside`, m from them (0.7 without). crash: two of these cars, one runs into the back of the other.
 --   only: just when this outcome is the true one, so that what you see fits what they say.
-export type Thing = { kind: "animal" | "object" | "crash", models: { string }, beside: string?, only: string?, m: number?, parked: boolean? }
+export type Thing = { kind: "animal" | "object" | "crash", models: { string }, beside: string?, only: string?, m: number?, parked: boolean?, roadway: boolean? }
 
 local BAG = "0x54D3A6BA1BF1A5F2" -- vise-validate: model-hash; prop_am_beach_bag_01a
 
 local things: { [string]: { Thing } } = {
+    ["lfr.callout.store_robbery"] = {
+        { kind = "object", models = { "0xEA4BEE3A1CE77FE8" }, beside = "subject", m = 1.4 }, -- vise-validate: model-hash; prop_am_bag_player_duffle_gym_02a
+    },
+    ["lfr.callout.bank_robbery"] = {
+        { kind = "object", models = { "0x273074FB26418A13" }, beside = "witness", m = 1.8 }, -- vise-validate: model-hash; prop_am_bag_briefcase_01a
+    },
+    ["lfr.callout.atm_robbery"] = {
+        { kind = "object", models = { "0xBAAA505D66034FD3" }, beside = "witness", m = 1.1 }, -- vise-validate: model-hash; prop_am_wallet_mens_01a
+    },
+    ["lfr.callout.shots_fired"] = {
+        { kind = "object", models = { "0x79B47A828FED0E8D" }, beside = "witness", only = "lfr.callout.shots_fired.outcome.01" }, -- vise-validate: model-hash; prop_am_box_cardboard_firework_empty_01a
+    },
+    ["lfr.callout.drive_by"] = {
+        { kind = "crash", parked = true, roadway = true, models = {
+            "0x3E06C57806FDECD2", "0xF859BABFBA9680C7", "0x334A71C4C0F2E29E", -- vise-validate: model-hash; Asterope, Intruder, Primo
+        } },
+    },
     ["lfr.callout.gator_queue"] = {
         { kind = "animal", models = {
             "0xD824844D21A18524", "0x2BAC3FDB15AB81A9", "0xCC163C23E5B4C53A", -- vise-validate: model-hash; crr_alligator_american_m_00 to 02

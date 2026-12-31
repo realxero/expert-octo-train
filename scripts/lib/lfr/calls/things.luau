@@ -5,6 +5,7 @@
 -- As with people, the game does not say what it made: it is found again by its model, close to where it was asked for.
 -- Afterwards everything stays where it is until you are far away, so nothing vanishes before your eyes.
 local Log = require("lfr/core/log")
+local Roads = require("lfr/backup/roads")
 local Ground = require("lfr/calls/ground")
 local People = require("lfr/calls/people")
 local List = require("lfr/data/callout_things")
@@ -169,6 +170,20 @@ local function try_spot(s: Set, me: string, thing: List.Thing): boolean
         for _, model in thing.models do -- one after the other, until one comes
             table.insert(s.jobs, job(model, x, y, z, 0.4, math.atan2(x - x0, y0 - y)))
         end
+        return true
+    end
+    if thing.roadway then
+        local road = Roads.closest(x, y, street)
+        if road == nil or math.abs(road.z - street) > 3 or flat(x0, y0, road.x, road.y) > 24
+            or not (math.abs(road.heading) <= 7) then return false end
+        local fx, fy = -math.sin(road.heading), math.cos(road.heading)
+        local z = free(s, me, road.x, road.y, street, CAR_FREE_M, true)
+        if z == nil or not Ground.on_road(road.x, road.y, z) then return false end
+        for _, off in { -2.4, 2.4, 5 } do
+            local level = free(s, me, road.x + off * fx, road.y + off * fy, street, CAR_FREE_M, true)
+            if level == nil or math.abs(z - level) > 0.55 then return false end
+        end
+        s.jobs = { job(thing.models[math.random(#thing.models)], road.x, road.y, z, 0.6, road.heading) }
         return true
     end
     local alone = thing.parked == true or s.time > ONE_S

@@ -263,6 +263,16 @@ function Driving.claim(car: string, driver: string, who: string): Taken?
     return t
 end
 
+-- A call can transfer an already claimed pedestrian into the normal custody flow.
+-- left keeps every vehicle operation off the empty handle.
+function Driving.on_foot(driver: string): Taken?
+    local model = Native.model(driver)
+    if model == nil or not Native.exists(driver) or Native.is_dead(driver) or Native.vehicle(driver) ~= nil then return nil end
+    return { car = string.rep("\0", 16), driver = driver, car_model = "", driver_model = model, pull = nil,
+        seek = nil, retries = 0, total = 0, steered = false, braked = false, timer = 0, waits = false,
+        wheel = nil, window = false, left = true, who = "call" }
+end
+
 -- Takes a car for the traffic stop and sends it to the side.
 function Driving.take(car: string, driver: string): Taken?
     local t = Driving.claim(car, driver, "stop")

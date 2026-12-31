@@ -16,6 +16,7 @@ local paths: { [string]: string } = {
     fold = STAND .. "armscrossed@",
     watch = STAND .. "police@guard@",
     inspect = STAND .. "inspect@male_a@average@base",
+    aim = "gameplay@ai_combat@amb_m@shortarm@aggro@standing@aim@idle@stance_lw",
     kneel = "ambient@scenarios@kneel@inspect@ground@male_a@average@base",
 }
 
@@ -27,7 +28,10 @@ export type Cue = {
 function Performance.start(ped: string, role: string, duration: number?): Cue?
     local path = paths[role]
     if path == nil or not Settings.get("call_animation") or not Native.exists(ped) or Native.is_dead(ped) then return nil end
-    if string.sub(path, -1) == "@" then
+    if role == "aim" then
+        local ok, male = Native.call("PED::IS_PED_MALE", "h->b", ped)
+        if ok and male == false then path = string.gsub(path, "@amb_m@", "@amb_f@") end
+    elseif string.sub(path, -1) == "@" then
         local ok, male = Native.call("PED::IS_PED_MALE", "h->b", ped)
         path ..= if ok and male == false then "female_a@average@base" else "male_a@average@base"
     end
@@ -36,7 +40,7 @@ function Performance.start(ped: string, role: string, duration: number?): Cue?
         Log.once("field." .. role, "calls: no clip for " .. role)
         return nil
     end
-    local name = if role == "alligator" or role == "iguana" then "idle_b" else "base"
+    local name = if role == "aim" then "idle_v01" elseif role == "alligator" or role == "iguana" then "idle_b" else "base"
     return { role = role, ped = ped, model = Native.model(ped), dict = dict, name = vise.joaat(name), duration = duration,
         time = 0, sent = nil, checked = false, loaded = true }
 end

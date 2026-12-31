@@ -29,6 +29,7 @@
     "scripts/lib/lfr/armed/armed.luau",
     "scripts/lib/lfr/armed/data.luau",
     "scripts/lib/lfr/armed/intent.luau",
+    "scripts/lib/lfr/armed/kit.luau",
     "scripts/lib/lfr/armed/record.luau",
     "scripts/lib/lfr/armed/types.luau",
     "scripts/lib/lfr/backup/backup.luau",

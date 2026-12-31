@@ -19,7 +19,11 @@ local function reset()
     return Bank.new()
 end
 Nearby.people = function() return { me, guard, other, witness, subject, shopper } end
-Native.exists = function(h) return row[h] ~= nil end
+Native.exists = function(h)
+    local p = row[h]
+    if p and p.miss_exists then p.miss_exists = nil; return false end
+    return p ~= nil
+end
 Native.model = function(h)
     local p = row[h]
     if (p.misses or 0) > 0 then
@@ -54,7 +58,9 @@ Native.call = function(name, sig, h, b)
         if refusal then return false end
         table.insert(ambient, { h, b })
         p.muted = b
-    elseif name == "PED::GET_PED_RELATIONSHIP_GROUP_HASH" then return true, p.group
+    elseif name == "PED::GET_PED_RELATIONSHIP_GROUP_HASH" then
+        if p.miss_group then p.miss_group = nil; return false end
+        return true, p.group
     elseif name == "PED::SET_PED_RELATIONSHIP_GROUP_HASH" then
         if p.refuse then return false end
         if not p.ignored then p.group = b end
@@ -295,5 +301,49 @@ T.test("bank: leaving, cancelling, death and body changes end the handoff immedi
         T.equal(row[me].reactions, false)
         T.equal(row[guard].blocked, false)
         T.equal(row[second].muted, nil)
+    end
+end)
+
+T.test("bank: a guard first visible on the last shot is included before the handoff", function()
+    for _, shooter in { me, subject } do
+        local s = reset()
+        row[guard].x = 44
+        update(s)
+        T.equal(row[guard].group, 2)
+        row[guard].x, row[guard].target, row[shooter].shooting = 6, me, true
+        Bank.tick(s, me, 0, 0, subject, witness, 0.016, model)
+        local a = Bank.handoff(s, 0, 0, "medical")
+        T.truthy(a)
+        T.equal(row[guard].clears, 1)
+        T.equal(row[guard].group, 1)
+        T.equal(Bank.finish(a, nil, 0.016), false)
+        T.equal(row[guard].group, 2)
+        T.equal(row[guard].blocked, false)
+    end
+end)
+
+T.test("bank: reassigned security keeps its new task and group through cleanup", function()
+    local s = reset()
+    update(s)
+    row[guard].group, row[guard].target = 91, me
+    Bank.tick(s, me, 0, 0, subject, witness, 0.02, model)
+    update(s)
+    Bank.stop(s)
+    T.equal(row[guard].clears, nil)
+    T.equal(row[guard].group, 91)
+    T.equal(row[guard].blocked, false) -- release only the event block LFR set
+    T.equal(row[other].blocked, true)
+end)
+
+T.test("bank: one failed existence or group query cannot strand a borrowed guard", function()
+    for _, when in { "active", "cleanup", "group" } do
+        local s = reset()
+        update(s)
+        if when == "active" then row[guard].miss_exists = true; update(s); update(s)
+        elseif when == "cleanup" then row[guard].miss_exists = true
+        else row[guard].miss_group = true end
+        Bank.stop(s)
+        T.equal(row[guard].group, 2)
+        T.equal(row[guard].blocked, false)
     end
 end)

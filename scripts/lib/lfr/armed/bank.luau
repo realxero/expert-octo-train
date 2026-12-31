@@ -37,10 +37,16 @@ local function group(ped: string): number?
     return if ok and type(v) == "number" and v > 0 then v else nil
 end
 
+-- A refused existence query also reads as false. Confirm before dropping
+-- ownership so the officer's group cannot become the next scan's baseline.
+local function present(ped: string): boolean
+    return Native.exists(ped) or Native.exists(ped)
+end
+
 -- Teardown has no later tick. A single empty model read need not strand
 -- an assignment. A positive mismatch always belongs to somebody else.
 local function original(ped: string, expected: string?): boolean
-    if expected == nil or not Native.exists(ped) then return false end
+    if expected == nil or not present(ped) then return false end
     local model = Native.model(ped)
     if model == nil and Native.exists(ped) then model = Native.model(ped) end
     return model == expected
@@ -48,7 +54,9 @@ end
 
 local function release(ped: string, g: Guard)
     if not original(ped, g.model) then return end
-    if g.assigned ~= nil and g.original ~= nil and group(ped) == g.assigned then
+    local current = group(ped)
+    if current == nil and g.assigned ~= nil then current = group(ped) end
+    if g.assigned ~= nil and g.original ~= nil and current == g.assigned then
         Native.call("PED::SET_PED_RELATIONSHIP_GROUP_HASH", "h,u32->", ped, g.original)
     end
     if g.blocked then Native.call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", ped, false) end
@@ -126,10 +134,8 @@ end
 
 -- The game can undo blocking. Reapply only while still on the original
 -- assignment. Never replace a new job, edit a whole group or create cops.
-local function protect(me: string, ped: string, g: Guard)
-    local current = group(ped)
+local function protect(me: string, ped: string, g: Guard, current: number?)
     if g.original == nil then g.original = current end
-    if current ~= nil and current ~= g.original and current ~= g.assigned then return end
     local ours = group(me)
     if current ~= nil and current == g.original and ours ~= nil and current ~= ours
         and current ~= COP and current ~= LAW and ours ~= COP and ours ~= LAW then
@@ -192,7 +198,7 @@ local function guards(s: Scene, me: string, x: number, y: number, z: number, dt:
         end
     end
     for ped, g in s.guards do
-        if not Native.exists(ped) then
+        if not present(ped) then
             s.guards[ped] = nil
             continue
         end
@@ -204,7 +210,11 @@ local function guards(s: Scene, me: string, x: number, y: number, z: number, dt:
             release(ped, g)
             s.guards[ped] = nil
         else
-            if refresh or not g.logged then protect(me, ped, g) end
+            -- Do not clear tasks or reassign someone another job took over.
+            -- Retain the record so a rescan cannot adopt that job as ours.
+            local current = group(ped)
+            if g.original ~= nil and current ~= g.original and current ~= g.assigned then continue end
+            if refresh or not g.logged then protect(me, ped, g, current) end
             cover(me, ped, g, dt)
         end
     end
@@ -242,6 +252,9 @@ function Bank.tick(s: Scene, me: string, x: number, y: number, subject: string?,
     s.recent = math.max(0, s.recent - dt)
     if shooting(me) or (robber ~= nil and shooting(robber)) then
         if not s.fired then witnesses(me, "first_shot") end
+        -- A guard can stream in on the tick that also ends the call.
+        -- Refresh the nearby list once at the start of a burst.
+        if s.recent <= 0 then s.check = 0 end
         s.recent, s.fired = AFTER_SHOT, true
     end
     guards(s, me, x, y, z, dt, subject, witness, true)

@@ -328,6 +328,9 @@ function Handheld.tick(dt: number)
             end
         end
         if clip == BASE and (all_said() or most <= 0) then
+            -- OUTRO can be accepted without displacing the endless BASE.
+            -- End our own loop while we still know which clip is running.
+            stop_clip()
             if not play(ped, OUTRO, OUTRO_S) then put_away("put-away refused"); return end
             go("down")
         end

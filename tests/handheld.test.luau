@@ -40,8 +40,12 @@ Native.call = function(name, _, ...)
     elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" and g.refuse then return false
     elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then g.joined = a[1] == RADIO and a[2] == ME
     elseif name == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" and g.refused == buffer.readu32(a[2], 0x0C) then return false
-    elseif name == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" then g.playing = buffer.readu32(a[2], 0x0C); table.insert(g.played, g.playing)
-    elseif name == "TASK::STOP_ANIM_TASK" then g.playing = nil
+    elseif name == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" then
+        local clip = buffer.readu32(a[2], 0x0C)
+        table.insert(g.played, clip)
+        if clip ~= g.ignored then g.playing = clip end
+    elseif name == "TASK::STOP_ANIM_TASK" then
+        if g.playing == a[3] then g.playing = nil end
     elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then return true, g.playing == a[3]
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, g.mps
     elseif name == "PAD::GET_CONTROL_NORMAL" then return true, g.push end
@@ -172,4 +176,14 @@ T.test("handheld: no clips, no radio, or clips that do not load: nothing happens
     fresh() g.makes = false mine() run(3) clean(); T.equal(g.played, {})
     fresh() g.there = false mine() run(1) T.equal(g.asked, 0) -- the last one: it is not asked for again
     g.there = true mine() T.equal(g.asked, 0)
+end)
+
+T.test("handheld: an accepted but missing holster clip cannot leave the radio loop playing", function()
+    fresh()
+    g.ignored = OUTRO
+    mine()
+    run(9)
+    T.equal(g.played, { INTRO, BASE, OUTRO })
+    T.equal(g.deleted, 1)
+    clean()
 end)

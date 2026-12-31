@@ -160,6 +160,7 @@
     "scripts/lib/lfr/stop/cuffing.luau",
     "scripts/lib/lfr/stop/custody.luau",
     "scripts/lib/lfr/stop/driving.luau",
+    "scripts/lib/lfr/stop/exhibits.luau",
     "scripts/lib/lfr/stop/gaze.luau",
     "scripts/lib/lfr/stop/hands.luau",
     "scripts/lib/lfr/stop/known.luau",

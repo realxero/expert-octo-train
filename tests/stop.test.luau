@@ -109,6 +109,8 @@ Native.call = function(name, _, ...)
     elseif name == "OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then
         local h = things[THING]
         return true, if h and h.model == a[5] and math.abs(h.x - a[1]) < a[4] then THING else nil
+    elseif name == "ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY" then return true, o.on == a[2]
+    elseif name == "ENTITY::DETACH_ENTITY" then o.on = nil
     elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then o.on, o.bone, o.turn, o.up = a[2], a[3], a[7], a[8]
     elseif name == "TASK::_CUFF_PED" then o.pose = true
     elseif name == "TASK::UNCUFF_PED" then o.pose = nil
@@ -1896,6 +1898,31 @@ T.test("acting: for a search they turn away with the hands up and you are right 
         T.near(me.hx * them.hx + me.hy * them.hy, 1, 0.01) -- both look the same way
         T.equal(list, nil); run(12); T.truthy(list); calm(); let_go()
     end
+    game_has(false)
+end)
+
+T.test("acting: a packet really goes from the car to the hand, before the finding", function()
+    game_has(true); out_there("possession_vehicle")
+    things[ME].bones = 1
+    pick("Ask to search the car")
+    T.equal(things[THING], nil)
+    tap("Search the car"); run(1.5)
+    T.truthy(things[THING])
+    T.equal(things[THING].on, CAR)
+    T.equal(things[THING].model, "0xA1360BD78B054A34") -- vise-validate: model-hash
+    run(1.8); T.equal(things[THING].on, ME)
+    T.equal(table.find(told, "check.list"), nil)
+    run(7); calm(); T.truthy(table.find(told, "check.list"))
+    let_go(); game_has(false)
+end)
+
+T.test("acting: stopping a vehicle search removes its object and never gives a weapon", function()
+    game_has(true); out_there("possession_vehicle")
+    pick("Ask to search the car"); tap("Search the car"); run(1.6)
+    T.equal(things[THING].on, CAR)
+    Stop.stop("reload")
+    T.equal(things[THING], nil); T.equal(things[CAR].door, nil)
+    T.equal(count("WEAPON::GIVE_WEAPON_TO_PED"), 0)
     game_has(false)
 end)
 

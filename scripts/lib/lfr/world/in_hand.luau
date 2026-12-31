@@ -18,6 +18,7 @@ local UPRIGHT = -math.pi / 2 -- around y: things here are long on their x
 
 -- made: this one is ours. seen: those of the same kind that were there before. spot: where it was made.
 export type Thing = { model: string, ped: string, time: number, asked: boolean, spot: { x: number, y: number, z: number }?,
+    mount: { car: string, x: number, y: number, z: number }?,
     grip: { number }, tips: { number }?, left: boolean, seen: { [string]: boolean }, made: string?, over: boolean }
 
 local function bone_of(ped: string, name: number): number?
@@ -91,6 +92,12 @@ local function put(t: Thing, h: string)
     t.made = h
     Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
     Native.call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", h, false, false, false)
+    local where = t.mount
+    if where ~= nil then
+        Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->",
+            h, where.car, -1, where.x, where.y, where.z, 0, 0, 0, false, false, false, false, 2)
+        return
+    end
     if t.tips ~= nil then
         pinch(t, h, t.tips)
         return
@@ -108,6 +115,18 @@ local function put(t: Thing, h: string)
     Log.once("in_hand.bone", "stop: no hand to put a thing in")
     Native.delete(h)
     t.made = nil
+end
+
+-- A search exhibit moves from the seat or cargo floor to the officer's hand.
+-- It is one inert object throughout. Never give the officer a weapon or a pickup.
+function InHand.lift(t: Thing): boolean
+    local h = t.made
+    if t.mount == nil or h == nil or not Native.exists(h) or Native.model(h) ~= t.model then return false end
+    if bone_of(t.ped, HANDLE) == nil and bone_of(t.ped, HAND) == nil then return false end
+    t.mount = nil
+    Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", h, true, false)
+    put(t, h)
+    return t.made ~= nil
 end
 
 -- Every tick while it is wanted.
@@ -179,7 +198,9 @@ function InHand.stop(t: Thing)
     end
     forget(t)
     if t.made ~= nil then
-        Native.delete(t.made)
+        if Native.exists(t.made) and Native.model(t.made) == t.model then
+            Native.delete(t.made)
+        end
         t.made = nil
     end
 end

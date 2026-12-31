@@ -10,6 +10,7 @@
 local Log = require("lfr/core/log")
 local Settings = require("lfr/core/settings")
 local Clips = require("lfr/world/clips")
+local Exhibits = require("lfr/stop/exhibits")
 local InHand = require("lfr/world/in_hand")
 local Native = require("lfr/world/native")
 local Steer = require("lfr/world/steer")
@@ -88,6 +89,8 @@ type Scene = {
     swings: boolean, -- it was told to, and nobody looked yet
     mine: Scenes.Clip?, -- what plays now
     theirs: Scenes.Clip?,
+    contents: { string }?,
+    exhibits: Exhibits.Group?,
     thing: InHand.Thing?,
     arm: Steer.Arm?, -- steered to their mouth
     released: boolean, -- you let go of the stick since it began
@@ -107,6 +110,10 @@ local function go(s: Scene, step: string)
 end
 
 local function quiet(s: Scene)
+    if s.exhibits ~= nil then
+        Exhibits.stop(s.exhibits)
+        s.exhibits = nil
+    end
     if s.mine ~= nil then
         Clips.stop(s.me, s.mine.dict, s.mine.clip)
     end
@@ -230,7 +237,7 @@ local function fail(s: Scene, why: string, again: boolean?)
 end
 
 -- outside: the driver stands next to the car. done: once, when it is over, at once if there is nothing to see.
-function Acting.start(name: string, me: string, driver: string, car: string, car_model: string, outside: boolean, done: () -> ())
+function Acting.start(name: string, me: string, driver: string, car: string, car_model: string, outside: boolean, done: () -> (), contents: { string }?)
     Acting.stop()
     local steps = Scenes[name]
     if steps == nil or not Settings.get("check_animation") or Native.vehicle(me) ~= nil then
@@ -241,6 +248,7 @@ function Acting.start(name: string, me: string, driver: string, car: string, car
         done = done, at = 1, step = "loads", time = 0, look = 0, dicts = {}, spot = nil, via = nil, theirs_at = nil, door = nil,
         been = {}, slide = nil, measured = false, told = 0, began = 0, short = false, open = nil, mine = nil, theirs = nil,
         thing = nil, arm = nil, released = false, swings = false, ours = false, righted = false, moved = nil, runs = {}, tries = 0 }
+    if Settings.get("search_props") then s.contents = contents end
     now = s
     local own = Scenes["own_" .. name]
     if own ~= nil and not Acting.spoiled[name] and (if own[1].walk == "driver" then outside else not is_tall(s)) then
@@ -671,6 +679,12 @@ local function play(s: Scene)
         end
     end
     go(s, "plays")
+    if s.contents ~= nil and s.door ~= nil and s.open ~= nil then
+        local wide, back = size(s)
+        if wide ~= nil and back ~= nil then
+            s.exhibits = Exhibits.begin(s.contents, s.me, s.car, s.car_model, s.door, wide, back)
+        end
+    end
     s.began, s.short, s.measured, s.told, s.arm = 0, false, false, 0, nil
     if mine ~= nil then
         s.mine = mine
@@ -755,6 +769,9 @@ function Acting.tick(me: string, dt: number)
         swing(s, step.swing)
     elseif s.swings and s.open ~= nil and s.step == "plays" and s.time >= SWING_S then
         check_door(s, s.open)
+    end
+    if s.exhibits ~= nil and s.step == "plays" then
+        Exhibits.tick(s.exhibits, dt, s.time / step.seconds)
     end
     local thing = s.thing
     if step.upright ~= nil and thing ~= nil and not s.righted and s.step == "plays" and s.time >= step.upright then

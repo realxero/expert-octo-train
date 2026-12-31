@@ -20,6 +20,7 @@ export type Checks = {
     tests: { [string]: Evidence.TestResult }, -- those done
     asked: { [string]: string }, -- the answer for "person" and "vehicle"
     searched: { [string]: boolean },
+    vehicle_items: { string }?, -- descriptions for this authorized scene only
     weapon: boolean, -- you saw one
 }
 -- after: when it has been acted out and the result is known
@@ -205,7 +206,19 @@ local function search(k: Checks, action: string, title: string, arrested: boolea
     k.searched[action] = true
     local scene = if arrested then "prisoner" elseif action == "search_vehicle" then "vehicle" else "person"
     stage.say(if arrested then "search_prisoner" elseif action == "search_vehicle" then "search_vehicle" else "search_person")
+    if action == "search_vehicle" then
+        local labels: { string } = {}
+        for _, item in r.items do
+            if item.check == "carry" or item.check == "substance" or item.check == "container" then
+                table.insert(labels, 1, item.label)
+            else
+                table.insert(labels, item.label)
+            end
+        end
+        k.vehicle_items = labels
+    end
     stage.play(scene, function()
+        k.vehicle_items = nil
         finds(k, r, title)
         after()
     end)

@@ -141,3 +141,5 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+The seat and trunk prop references in `stop/exhibits.luau` were checked by name against [vi-data](https://github.com/ragetools/vi-data) by ragetools. The object placement uses the original hand attachment helper credited above. No model files are included.

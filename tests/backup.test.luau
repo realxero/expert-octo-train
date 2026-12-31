@@ -173,8 +173,10 @@ local function move()
         end
     end
 end
+-- run_until calls run(0.1) repeatedly. Count across those calls as well as longer runs.
+local frames = 0
 local function run(s)
-    for i = 1, math.ceil(s / STEP) do
+    for _ = 1, math.ceil(s / STEP) do
         now.clock += STEP
         world.y += world.vy * STEP
         if world.coming_at <= now.clock then
@@ -184,7 +186,8 @@ local function run(s)
         move()
         Driving.tick(STEP)
         Backup.tick(STEP)
-        if i % 100 == 0 then T.wait(1) end
+        frames += 1
+        if frames % 25 == 0 then T.wait(0) end
     end
 end
 local function run_until(what, most)

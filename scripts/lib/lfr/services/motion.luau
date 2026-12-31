@@ -54,6 +54,9 @@ local actions: { [string]: { Clip } } = {
     spray = { sweep, flank },
     cover = { flank, sweep },
 }
+-- Pickup officers can come from either roster. The female inspection idle_d
+-- lasts much longer than this handover. Its short base has its own duration.
+local female_inspection: { Clip } = { clip("ambient@scenarios@stand@inspect@female_a@average@base", "base", 4) }
 local refs: { [number]: number } = {}
 type Session = {
     ped: string, model: string, role: string, aim: Point?, steps: { Clip }, held: { [number]: boolean },
@@ -224,6 +227,10 @@ function Motion.start(group: Group, ped: string, role: string, delay: number, ai
     end
     local id = Native.model(ped)
     if id == nil then return false end
+    if role == "reassess" or role == "check" then
+        local read, male = Native.call("PED::IS_PED_MALE", "h->b", ped)
+        if read and male == false then action = female_inspection end
+    end
     local held: { [number]: boolean } = {}
     local steps: { Clip } = {}
     for _, c in action do

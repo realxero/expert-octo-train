@@ -45,7 +45,6 @@ local AT_CAR_M, RETURN_S = 5, 30
 local GAP_M = 15 -- behind the car they chase
 local CHASE_S, CHASE_AGAIN_S, CHASE_SLOW_MPS = 1, 5, 2 -- who is stuck is told again
 local BOARD_S, BOARD_AGAIN_S, READBACK_S = 12, 4, 1.5
-local EMPTY = string.rep("\0", 16) -- VISE h returns a 16-byte string, including a null handle
 local RUN, RUN_S = 3.0, 1.5
 
 export type Unit = {
@@ -277,25 +276,6 @@ local function stop_car(u: Unit, t: Driving.Taken, dt: number)
     end
 end
 
--- Native.driver and Native.vehicle intentionally return nil on a failed
--- read too. For a seat change require both raw answers and a free-seat
--- result. Never order an officer into an occupied or unreadable seat.
-local function seat(t: Driving.Taken): string
-    local ok, who = Native.call("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", t.car, -1)
-    local read, vehicle = Native.call("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", t.driver, false)
-    if not ok or not read or type(who) ~= "string" or #who ~= 16
-        or type(vehicle) ~= "string" or #vehicle ~= 16 then return "unknown" end
-    if who == t.driver and vehicle == t.car then return "driving" end
-    if (who ~= EMPTY and who ~= t.driver) or (vehicle ~= EMPTY and vehicle ~= t.car) then
-        return "changed"
-    end
-    if who == EMPTY and vehicle == EMPTY then
-        local checked, free = Native.call("VEHICLE::IS_VEHICLE_SEAT_FREE", "h,i32->b", t.car, -1)
-        if checked and free == true then return "outside" end
-    end
-    return "unknown"
-end
-
 -- true after readback, nil while waiting, false when this unit must be
 -- handed back. Neither refused nor silently ignored orders reset the clock.
 local function change_seat(u: Unit, t: Driving.Taken, dt: number, enter: boolean): boolean?
@@ -303,8 +283,8 @@ local function change_seat(u: Unit, t: Driving.Taken, dt: number, enter: boolean
     u.change_at = began
     local elapsed = u.time - began
     local limit = if enter then BOARD_S else OUT_S
-    local at = seat(t)
-    if at == (if enter then "driving" else "outside") then return true end
+    local at = Native.seat_state(t.car, t.driver, -1)
+    if at == (if enter then "seated" else "outside") then return true end
     if at == "changed" or elapsed >= limit + READBACK_S then
         Log.info(string.format("backup: %s %s stopped after %.1f s, seat %s, fallback %s",
             u.agency.short, u.step, elapsed, at, tostring(u.forced)))
@@ -533,7 +513,7 @@ function Unit.leave(u: Unit)
     end
     quiet(u)
     if Driving.lost(t) == "out" then
-        if seat(t) ~= "outside" then
+        if Native.seat_state(t.car, t.driver, -1) ~= "outside" then
             Driving.give_back(t)
             gone(u)
             return
@@ -625,7 +605,7 @@ function Unit.tick(u: Unit, me: string?, dt: number, queued: boolean?): string?
             elseif back == false then
                 abandon(u, t)
             end
-        elseif seat(t) == "changed" then
+        elseif Native.seat_state(t.car, t.driver, -1) == "changed" then
             abandon(u, t)
         end
         return nil

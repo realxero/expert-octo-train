@@ -28,7 +28,7 @@ local CLEAR_M = 70 -- keep relocations away from the officer and outside the cam
 local WALK_M, FAR_WALK_M = 35, 80 -- it gets no closer: the crew walks this far at once, and further when nothing helps
 local STILL_MPS, HALT_MAX_S = 1, 12
 local SAME_M = 25
-local BOARD_AGAIN_S, BOARD_S = 4, 10
+local BOARD_AGAIN_S, BOARD_S, VERIFY_S = 4, 10, 1.5
 local AWAY_M, AWAY_S = 70, 14
 
 export type Goal = { x: number, y: number, z: number, heading: number }
@@ -43,6 +43,11 @@ export type Ride = {
     taken: Driving.Taken?,
     crew: { string },
     load: { string }, -- what it takes along: a car, a body, a patient
+    models: { [string]: string }, -- claimed loads can outlive Work
+    exits: { [string]: number },
+    boarding: { [string]: boolean }, -- entry ordered, true after the one fallback
+    pending: string?, -- report a loaded ride only once the crew is safely back
+    missing: number,
     goal: Goal?,
     slow: boolean,
     best: number,
@@ -65,6 +70,7 @@ local function prepare(service: string, spec: Units.Unit, aim: () -> Goal?, patr
             return if goal ~= nil then { x = goal.x, y = goal.y, z = goal.z } else nil
         end })
     return { service = service, spec = spec, aim = aim, step = "making", time = 0, check = 0, maker = maker, taken = nil, crew = {}, load = {},
+        models = {}, exits = {}, boarding = {}, pending = nil, missing = 0,
         goal = nil, slow = false, best = math.huge, stuck = 0, still = 0, used = {}, relocated = nil, search = nil, tries = 0, task = 0, from = { x = 0, y = 0 } }
 end
 
@@ -79,7 +85,7 @@ end
 
 local function go(r: Ride, step: string)
     Log.info(string.format("services: %s %s after %.0f s", r.service, step, r.time))
-    r.step, r.time, r.task = step, 0, 0
+    r.step, r.time, r.task, r.missing = step, 0, 0, 0
 end
 
 function Ride.car(r: Ride): string?
@@ -94,8 +100,8 @@ local function order(r: Ride, t: Driving.Taken, goal: Goal)
         if r.slow then SLOW_MPS else r.spec.mps, 1, 0, if r.spec.siren then HURRY else CALM, STOP_RANGE_M, 0.0)
 end
 
-local function halt(t: Driving.Taken)
-    Native.call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", t.car, math.clamp(Driving.speed(t.car) * 1.2, 3, 20), 5, false, false)
+local function halt(t: Driving.Taken, speed: number)
+    Native.call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", t.car, math.clamp(speed * 1.2, 3, 20), 5, false, false)
 end
 
 -- Puts it on a road closer to the scene, when nobody sees it here or there. True when it stands there.
@@ -129,7 +135,7 @@ local function bring_closer(r: Ride, t: Driving.Taken, me: string, s: Roads.Sear
     return false
 end
 
-local function drive(r: Ride, t: Driving.Taken, me: string, dt: number): string?
+local function drive(r: Ride, t: Driving.Taken, me: string, dt: number, v: number): string?
     local x, y, z = Native.position(t.car)
     if x == nil or y == nil or z == nil then
         return nil
@@ -175,7 +181,7 @@ local function drive(r: Ride, t: Driving.Taken, me: string, dt: number): string?
         order(r, t, goal)
         Log.info(string.format("services: %s drives to %.0f, %.0f, %.0f m", r.service, goal.x, goal.y, math.sqrt((x - goal.x) ^ 2 + (y - goal.y) ^ 2)))
     end
-    local left, v = math.sqrt((x - goal.x) ^ 2 + (y - goal.y) ^ 2), Driving.speed(t.car)
+    local left = math.sqrt((x - goal.x) ^ 2 + (y - goal.y) ^ 2)
     if left < r.best - CLOSER_M then
         r.best, r.stuck = left, 0
     else
@@ -186,7 +192,7 @@ local function drive(r: Ride, t: Driving.Taken, me: string, dt: number): string?
     -- If they passed the scene, stop before the next junction sends them round the block.
     local passed = r.best <= WALK_M and left > r.best + 9
     if level and (passed or left <= math.clamp(v * BRAKE_S, BRAKE_MIN_M, BRAKE_MAX_M) or (r.stuck >= STUCK_S and left <= WALK_M)) then
-        halt(t)
+        halt(t, v)
         go(r, "stopping")
     elseif not r.slow and left <= SLOW_M then
         r.slow = true
@@ -195,13 +201,13 @@ local function drive(r: Ride, t: Driving.Taken, me: string, dt: number): string?
         r.tries += 1
         Log.info(string.format("services: %s comes no closer than %.0f m, now %.0f m at %.1f m/s, try %d", r.service, r.best, left, v, r.tries))
         if level and left <= FAR_WALK_M and (left > r.best + WRONG_WAY_M or r.stuck >= DETOUR_S) then
-            halt(t)
+            halt(t, v)
             go(r, "stopping")
             return nil
         end
         if r.tries > MAX_TRIES then
             if level and left <= FAR_WALK_M then
-                halt(t)
+                halt(t, v)
                 go(r, "stopping")
                 return nil
             end
@@ -216,115 +222,193 @@ local function drive(r: Ride, t: Driving.Taken, me: string, dt: number): string?
     return nil
 end
 
--- What it takes along when it leaves.
-function Ride.take(r: Ride, entity: string)
-    Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", entity, true, true)
-    if table.find(r.load, entity) == nil then
-        table.insert(r.load, entity)
-    end
+-- The creator has already identified the crew by model. Never operate on
+-- a new occupant of a recycled handle. Retry a missing model once.
+local function same(h: string, expected: string?): boolean
+    if expected == nil or not Native.exists(h) then return false end
+    local model = Native.model(h)
+    if model == nil and Native.exists(h) then model = Native.model(h) end
+    return model ~= nil and (model == expected or string.upper(model) == string.upper(expected))
 end
 
--- Out of the car. True once they stand there.
-function Ride.get_out(r: Ride, ped: string, dt: number): boolean
-    if Native.vehicle(ped) == nil then
-        return true
-    end
-    r.task -= dt
-    if r.task <= 0 then
-        r.task = 3
-        Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", ped, 0, 0)
-    end
-    return false
-end
-
-local function let_all_go(r: Ride)
+local function original(r: Ride, t: Driving.Taken): boolean
+    if t.left or not same(t.car, t.car_model) or t.driver ~= r.crew[1] or #r.crew ~= #r.spec.crew then return false end
     for i, ped in r.crew do
-        if i > 1 then
-            Native.let_go(ped)
-        end
+        if not same(ped, r.spec.crew[i]) or Native.is_dead(ped) then return false end
     end
-    for _, thing in r.load do
-        Native.let_go(thing)
-    end
+    return true
 end
 
 local function seated(r: Ride, t: Driving.Taken): boolean
-    local all = true
-    for _, ped in r.crew do
-        if Native.exists(ped) and not Native.is_dead(ped) and Native.vehicle(ped) ~= t.car then
-            all = false
-        end
+    for i, ped in r.crew do
+        if Native.seat_state(t.car, ped, i - 2) ~= "seated" then return false end
     end
-    return all
+    return true
 end
 
-local function board(r: Ride, t: Driving.Taken, dt: number)
-    if seated(r, t) then
-        if r.spec.siren then
-            Signal.signal(t.car, false, false)
-        end
-        Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
-        local x, y = Native.position(t.car)
-        r.from = { x = x or 0, y = y or 0 }
-        go(r, "leaving")
-        Driving.release(t) -- watched there until it rolls
-        return
+-- Keep the identity checked by Work, even after its animations end.
+function Ride.take(r: Ride, entity: string, model: string?): boolean
+    if model == nil or not same(entity, model) then return false end
+    if table.find(r.load, entity) == nil then
+        if not Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", entity, true, true) then return false end
+        r.models[entity] = model
+        table.insert(r.load, entity)
     end
-    r.task -= dt
-    local late = r.time >= BOARD_S
-    if r.task > 0 and not late then
-        return
+    return r.models[entity] == model
+end
+
+-- A missed vehicle query is not an exit. Each partner gets their own
+-- cadence. The work or transport step sets the deadline for getting out.
+function Ride.get_out(r: Ride, ped: string, dt: number): boolean
+    local t, index = r.taken, table.find(r.crew, ped)
+    if t == nil or index == nil then return false end
+    local at = Native.seat_state(t.car, ped, index - 2)
+    if at == "outside" then
+        r.exits[ped] = nil
+        return true
     end
-    r.task = BOARD_AGAIN_S
-    for i, ped in r.crew do
-        if Native.exists(ped) and not Native.is_dead(ped) and Native.vehicle(ped) ~= t.car then
-            if late then
-                Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", ped, t.car, i - 2)
-            else
-                Native.call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", ped, t.car, BOARD_S * 1000, i - 2, 2.0, 1)
+    local again = (r.exits[ped] or 0) - dt
+    if at == "seated" and again <= 0 and (Driving.measured(t.car) or math.huge) < STILL_MPS then
+        again = 3
+        Native.call("TASK::TASK_LEAVE_ANY_VEHICLE", "h,i32,i32->", ped, 0, 0)
+    end
+    r.exits[ped] = again
+    return false
+end
+
+local function attached(thing: string, car: string): boolean
+    local ok, on = Native.call("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "h,h->b", thing, car)
+    return ok and on == true
+end
+
+local function cargo(r: Ride, t: Driving.Taken): boolean
+    for _, thing in r.load do
+        if not same(thing, r.models[thing]) then return false end
+        if r.service == "ems" then
+            if Native.seat_state(t.car, thing, 1) ~= "seated" then return false end
+        else
+            if not attached(thing, t.car) then return false end
+            if r.service == "tow" then
+                for seat = -1, 3 do
+                    local ok, who = Native.call("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", thing, seat)
+                    if not ok or who ~= string.rep("\0", 16) then return false end
+                end
             end
         end
     end
+    return true
 end
 
--- Sends it away. More than once is no harm.
-function Ride.leave(r: Ride)
-    if r.step == "gone" or r.step == "boarding" or r.step == "leaving" then
-        return
-    elseif r.taken == nil then
-        if r.maker ~= nil then
-            Maker.cancel(r.maker)
+local function let_all_go(r: Ride, t: Driving.Taken, interrupted: boolean)
+    for i, ped in r.crew do
+        if not same(ped, r.spec.crew[i]) then continue end
+        if interrupted and (r.boarding[ped] ~= nil or r.exits[ped] ~= nil) and not Native.is_dead(ped) then
+            local vehicle = Native.vehicle(ped)
+            if vehicle == nil or vehicle == t.car then
+                Native.call("PED::SET_PED_KEEP_TASK", "h,b->", ped, false)
+                Native.call("TASK::CLEAR_PED_TASKS", "h,b->", ped, true)
+            end
         end
-        go(r, "gone")
-        return
+        if i > 1 then Native.let_go(ped) end
     end
-    go(r, "boarding")
+    for _, thing in r.load do
+        if not same(thing, r.models[thing]) then continue end
+        -- Only detach our own unfinished transfer. Never pull an object
+        -- back off a new owner or eject an ambulance passenger.
+        if interrupted and r.service ~= "ems" and same(t.car, t.car_model) and attached(thing, t.car) then
+            Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", thing, true, true)
+        end
+        Native.let_go(thing)
+    end
+    table.clear(r.load)
+    table.clear(r.models)
+    r.pending = nil
 end
 
 -- Everything goes back to the game at once: no more ticks will come.
 function Ride.drop(r: Ride)
     local t = r.taken
-    if r.step == "gone" then
-        return
-    elseif t == nil then
-        Ride.leave(r)
-        return
-    end
-    if Native.exists(t.car) and r.spec.siren then
-        Signal.signal(t.car, false, false)
-    end
-    if r.step ~= "leaving" then
-        if Native.exists(t.car) then
+    if r.step == "gone" then return end
+    if t == nil then
+        if r.maker ~= nil then Maker.cancel(r.maker) end
+    else
+        local interrupted = r.step ~= "leaving"
+        if interrupted and same(t.car, t.car_model) then
+            if r.spec.siren then Signal.signal(t.car, false, false) end
             Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
+            Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", t.car, false)
         end
-        if Driving.lost(t) == nil then
-            Driving.release(t, true)
-        else
-            Driving.give_back(t)
+        let_all_go(r, t, interrupted)
+        if interrupted then Driving.give_back(t) end
+    end
+    go(r, "gone")
+end
+
+-- Wait for the right seats, not just the right vehicle. Unknown reads
+-- neither authorize a task nor spend a fallback. An accepted native can
+-- still do nothing, so every task is checked again on a later snapshot.
+local function board(r: Ride, t: Driving.Taken, dt: number): string?
+    local ready, ordered = true, false
+    local speed = Driving.measured(t.car)
+    local late = r.time >= BOARD_S
+    r.task -= dt
+    local loaded = cargo(r, t)
+    if loaded then
+        for i, ped in r.crew do
+            local seat = i - 2
+            local at = Native.seat_state(t.car, ped, seat)
+            if at == "seated" then continue end
+            if at == "changed" then
+                Log.info(string.format("services: %s seat %d or crew vehicle changed", r.service, seat))
+                return "crew_lost"
+            end
+            ready = false
+            if at ~= "outside" or speed == nil or speed >= STILL_MPS or r.boarding[ped] == true
+                or r.time >= BOARD_S + VERIFY_S then continue end
+            if late then
+                r.boarding[ped] = true
+                Log.info(string.format("services: %s trying empty seat %d once at %.1fs", r.service, seat, r.time))
+                Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", ped, t.car, seat)
+            elseif r.task <= 0 then
+                ordered, r.boarding[ped] = true, false
+                Native.call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", ped, t.car, BOARD_S * 1000, seat, 2.0, 1)
+            end
         end
     end
-    let_all_go(r)
-    go(r, "gone")
+    if ordered then r.task = BOARD_AGAIN_S end
+    if ready and loaded and speed ~= nil then
+        if r.spec.siren then Signal.signal(t.car, false, false) end
+        Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
+        Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", t.car, false)
+        local x, y = Native.position(t.car)
+        r.from = { x = x or 0, y = y or 0 }
+        local outcome = r.pending
+        r.pending = nil
+        go(r, "leaving")
+        Driving.release(t) -- watched there until it rolls
+        return outcome
+    elseif r.time >= BOARD_S + VERIFY_S then
+        Log.info(string.format("services: %s boarding not confirmed after %.1fs, load %s, speed %s",
+            r.service, r.time, tostring(loaded), tostring(speed)))
+        return "crew_lost"
+    end
+    return nil
+end
+
+-- A completed winch, transfer or lift still needs the crew aboard.
+function Ride.loaded(r: Ride, result: string)
+    r.pending = result
+    go(r, "boarding")
+end
+
+-- Sends it away. More than once is no harm.
+function Ride.leave(r: Ride)
+    if r.step == "gone" or r.step == "leaving" then return end
+    if r.taken == nil or r.pending ~= nil then
+        Ride.drop(r)
+    elseif r.step ~= "boarding" then
+        go(r, "boarding")
+    end
 end
 
 -- "spawned", "arrived", "blocked", "crew_lost" and "gone", once each.
@@ -354,18 +438,20 @@ function Ride.tick(r: Ride, me: string, dt: number): string?
         return nil
     end
     if r.step == "leaving" then
-        local x, y = Native.position(t.car)
-        if r.time >= AWAY_S or not Native.exists(t.car) or x == nil or y == nil or (x - r.from.x) ^ 2 + (y - r.from.y) ^ 2 >= AWAY_M ^ 2 then
-            let_all_go(r)
+        local x, y = nil :: number?, nil :: number?
+        if same(t.car, t.car_model) then x, y = Native.position(t.car) end
+        if r.time >= AWAY_S or x == nil or y == nil or (x - r.from.x) ^ 2 + (y - r.from.y) ^ 2 >= AWAY_M ^ 2 then
+            let_all_go(r, t, false)
             go(r, "gone")
             return "gone"
         end
         return nil
     end
-    local why = Driving.lost(t)
-    if why == "gone" or why == "dead" or (why == "out" and (r.step == "en_route" or r.step == "stopping")) then
-        Log.info(string.format("services: %s crew lost: %s", r.service, why))
-        Ride.drop(r)
+    if not original(r, t) then
+        Log.info("services: " .. r.service .. " crew lost: identity or health")
+        -- While at work the host first stops the animation and detaches any
+        -- unfinished load. Never release the same passenger or load twice.
+        if r.step ~= "there" then Ride.drop(r) end
         return "crew_lost"
     end
     r.check += dt
@@ -373,10 +459,28 @@ function Ride.tick(r: Ride, me: string, dt: number): string?
         return nil
     end
     dt, r.check = r.check, 0
+    if r.step == "boarding" then
+        local result = board(r, t, dt)
+        if result == "crew_lost" then Ride.drop(r) end
+        return result
+    end
+    if r.step ~= "en_route" and r.step ~= "stopping" then return nil end
+    -- Losing a single read is common. Pause orders and give it time to
+    -- recover. Unknown speed must never count as a stopped vehicle.
+    local v = Driving.measured(t.car)
+    local aboard = seated(r, t)
+    if v == nil or not aboard then
+        r.missing += dt
+        if r.missing < VERIFY_S then return nil end
+        Log.info(string.format("services: %s %s unconfirmed for %.1fs, seated %s, speed %s",
+            r.service, r.step, r.missing, tostring(aboard), tostring(v)))
+        return if aboard then "blocked" else "crew_lost"
+    end
+    r.missing = 0
     if r.step == "en_route" then
-        return drive(r, t, me, dt)
+        return drive(r, t, me, dt, v)
     elseif r.step == "stopping" then
-        if Driving.speed(t.car) < STILL_MPS then
+        if v < STILL_MPS then
             local x, y, z = Native.position(t.car)
             local goal = r.goal
             if x == nil or y == nil or z == nil or goal == nil or math.abs(z - goal.z) > 5
@@ -397,10 +501,8 @@ function Ride.tick(r: Ride, me: string, dt: number): string?
         r.task += dt
         if r.task >= 2.5 then
             r.task = 0
-            halt(t)
+            halt(t, v)
         end
-    elseif r.step == "boarding" then
-        board(r, t, dt)
     end
     return nil
 end

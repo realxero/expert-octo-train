@@ -31,7 +31,7 @@ local function scene(service)
     entity(VAN, "0x12", 4, 4)
     local who = entity(SUBJECT, "0x13", 0, 0)
     local crew = if service == "ems" then { HELP, LEAD } elseif service == "fire" then { LEAD, HELP } else { LEAD }
-    local ride = { service = service, taken = { car = VAN }, crew = crew, load = {}, task = 0 }
+    local ride = { service = service, taken = { car = VAN }, crew = crew, load = {}, models = {}, exits = {}, task = 0 }
     local target = if service == "fire" then nil else SUBJECT
     return Work.new(ride, target, { x = 0, y = 0, z = 4 }), who
 end
@@ -65,7 +65,11 @@ end
 Native.call = function(name, sig, ...)
     local a = { ... }
     local h, o = a[1], actors[a[1]]
-    if name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, host.missing ~= h
+    if name == "VEHICLE::GET_PED_IN_VEHICLE_SEAT" then return true, Native.in_seat(h, a[2]) or string.rep("\0", 16)
+    elseif name == "PED::GET_VEHICLE_PED_IS_USING" then return true, Native.vehicle(h) or string.rep("\0", 16)
+    elseif name == "VEHICLE::IS_VEHICLE_SEAT_FREE" then return true, Native.in_seat(h, a[2]) == nil
+    elseif name == "PED::IS_PED_MALE" then return true, o.female ~= true
+    elseif name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, host.missing ~= h
     elseif name == "STREAMING::REQUEST_ANIM_DICT" then
         T.equal(host.loaded[h], nil)
         local tow = vise.joaat("gameplay@interaction_prop@ambient@lever_tow_truck@default@stand@right_side@rh@mid")
@@ -88,7 +92,7 @@ Native.call = function(name, sig, ...)
         if host.drop_first then
             host.drop_first = false
         else
-            host.playing[h] = { dict = dict, clip = clip, at = host.time + 0.12 }
+            host.playing[h] = { dict = dict, clip = clip, at = host.time + 0.12, ms = buffer.readi32(b, 0x28) }
         end
     elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then
         local play = host.playing[h]
@@ -487,5 +491,26 @@ T.test("losing the ride interrupts both sprays and releases shared equipment", f
     w.ride.taken = nil
     T.equal(drive(w, 0.3), "crew_lost")
     T.equal(host.stops, 2)
+    clean()
+end)
+
+T.test("transport officers use their own inspection clip and duration through handover", function()
+    scene("ems")
+    actors[HELP].female = true
+    local group = {}
+    T.truthy(Motion.start(group, HELP, "reassess", 0.25))
+    T.truthy(Motion.start(group, LEAD, "reassess", 0.25))
+    for _ = 1, 11 do
+        step()
+        Motion.tick(group, DT)
+    end
+    local a, b = host.playing[HELP], host.playing[LEAD]
+    T.equal(a.dict, vise.joaat("ambient@scenarios@stand@inspect@female_a@average@base"))
+    T.equal(a.clip, vise.joaat("base"))
+    T.equal(a.ms, 4000)
+    T.equal(b.dict, vise.joaat("ambient@scenarios@stand@inspect@male_a@average@idles@idle_med"))
+    T.equal(b.clip, vise.joaat("idle_d"))
+    T.equal(b.ms, 3333)
+    Motion.stop(group)
     clean()
 end)

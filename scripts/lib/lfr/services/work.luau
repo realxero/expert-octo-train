@@ -284,6 +284,8 @@ local function tow(w: Work, dt: number): string?
     if w.step == "out" then
         if Ride.get_out(r, worker, dt) then
             go(w, "walk")
+        elseif w.time > 15 then
+            return "crew_lost"
         end
     elseif w.step == "walk" then
         local there, never = walk_to(w, worker, car, 3, dt, WALK)
@@ -337,7 +339,7 @@ local function tow(w: Work, dt: number): string?
         w.turned = if math.abs(turn) <= math.pi / 2 then 0 else math.pi
         w.yaw = (turn - w.turned + math.pi) % (2 * math.pi) - math.pi
         w.long = math.clamp(math.sqrt((w.to.x - ox) ^ 2 + (w.to.y - oy) ^ 2) / WINCH_MPS, WINCH_MIN_S, WINCH_MAX_S)
-        Ride.take(r, car)
+        if not Ride.take(r, car, w.model) then return "target_gone" end
         Native.call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", t.car, 1.0, 5, false, false)
         go(w, "winch")
         if panel ~= nil and nearby(worker, panel, 0.8) and Motion.start(w.motion, worker, "hook", 0.18, w.focus) then
@@ -471,14 +473,13 @@ local function ems(w: Work, dt: number): string?
     end
     if w.step == "walk" or w.step == "treat" then assist(w, medic, patient, dt) end
     if w.step == "out" then
-        local out = true
+        local out, lead = true, false
         for _, ped in r.crew do
-            out = Ride.get_out(r, ped, dt) and out
-            if Native.vehicle(ped) ~= nil then
-                r.task = 0 -- the other one gets the order as well
-            end
+            local outside = Ride.get_out(r, ped, dt)
+            if ped == medic then lead = outside end
+            out = outside and out
         end
-        if out or (Native.vehicle(medic) == nil and w.time > 6) then
+        if out or (lead and w.time > 6) then
             go(w, "walk")
         elseif w.time > 15 then
             return "crew_lost"
@@ -521,13 +522,24 @@ local function ems(w: Work, dt: number): string?
         elseif yours(patient) or not down or Native.vehicle(patient) ~= nil then
             return "treatment_failed"
         else
-            Ride.take(r, patient)
-            Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", patient, (r.taken :: Driving.Taken).car, 1)
+            go(w, "ambulance")
+        end
+    elseif w.step == "ambulance" then
+        local car = (r.taken :: Driving.Taken).car
+        if yours(patient) or not Work.down(patient) or not nearby(patient, w.spot, 1.25)
+            or not nearby(medic, w.spot, 2.5) then return "treatment_failed" end
+        local free = Native.seat_state(car, patient, 1)
+        if free == "outside" and (Driving.measured(car) or math.huge) < 1 then
+            if not Ride.take(r, patient, w.model) then return "target_gone" end
+            Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", patient, car, 1)
             go(w, "boarding")
+        elseif free == "changed" or w.time >= 1.5 then
+            Log.info("services: ems patient seat not available: " .. free)
+            return "treatment_failed"
         end
     elseif w.step == "boarding" then
         local car = (r.taken :: Driving.Taken).car
-        if Native.vehicle(patient) == car and Native.in_seat(car, 1) == patient then
+        if Native.seat_state(car, patient, 1) == "seated" then
             return "hospital"
         elseif w.time >= 3 then
             Log.info("services: ems: patient did not board after 3s")
@@ -589,6 +601,8 @@ local function coroner(w: Work, dt: number): string?
     if w.step == "out" then
         if Ride.get_out(r, worker, dt) then
             go(w, "walk")
+        elseif w.time > 15 then
+            return "crew_lost"
         end
     elseif w.step == "walk" then
         local there, never = walk_to(w, worker, body, if Native.vehicle(body) ~= nil then 1.8 else 0.8, dt, WALK)
@@ -620,7 +634,7 @@ local function coroner(w: Work, dt: number): string?
         elseif busy(w, worker, 0, 5.8) then
             return nil
         end
-        Ride.take(r, body)
+        if not Ride.take(r, body, w.model) then return "target_gone" end
         go(w, "carry")
         if not attach(w, body, worker, { x = 0, y = 0.45, z = 0.32 }, 0, true) then
             Log.info("services: coroner: cannot carry the body")
@@ -726,11 +740,7 @@ local function fire(w: Work, dt: number): string?
     if w.step == "out" then
         local out = 0
         for _, ped in r.crew do
-            if Ride.get_out(r, ped, dt) then
-                out += 1
-            else
-                r.task = 0
-            end
+            if Ride.get_out(r, ped, dt) then out += 1 end
         end
         if out == #r.crew or (out > 0 and w.time > 6) then
             go(w, "walk")
@@ -790,6 +800,7 @@ function Work.stop(w: Work)
     local i = table.find(w.ride.load, thing)
     if i == nil then return end
     table.remove(w.ride.load, i)
+    w.ride.models[thing] = nil
     if w.model == nil or not Native.exists(thing) or Native.model(thing) ~= w.model then return end
     -- During the lever animation the car is claimed but not yet attached.
     -- A body that came loose may now be attached to something else.

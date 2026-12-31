@@ -36,7 +36,11 @@ Native.let_go = function(h) w[h].released = true end
 Native.call = function(name, _, ...)
     local a = { ... }
     local h = a[1]
-    if name == "VEHICLE::IS_VEHICLE_SEAT_FREE" then return true, not w.full and w.seats[a[2]] == nil
+    if name == "VEHICLE::GET_PED_IN_VEHICLE_SEAT" then
+        if w.deny_front and a[2] == 0 then return false end
+        return true, w.seats[a[2]] or string.rep("\0", 16)
+    elseif name == "PED::GET_VEHICLE_PED_IS_USING" then return true, Native.vehicle(h) or string.rep("\0", 16)
+    elseif name == "VEHICLE::IS_VEHICLE_SEAT_FREE" then return true, not w.full and w.seats[a[2]] == nil
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, if h == car and w.progress then 3 else 0
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then
         return true, w[h].x + a[2], if w.geometry then a[3] else 0, 3
@@ -56,7 +60,7 @@ Native.call = function(name, _, ...)
         local seat = rider(h)
         if seat ~= nil then w.seats[seat] = nil end
     elseif name == "TASK::TASK_ENTER_VEHICLE" then
-        if h == ped then w.entered = now.clock end
+        if h == ped then w.entered = now.clock else w.escort_entry = true end
         if not w.refused then w.seats[a[4]] = h end
     elseif name == "VEHICLE::SET_VEHICLE_DOOR_OPEN" then
         w.door = a[2]
@@ -119,7 +123,7 @@ Ride.patrol = function(choice, crew, aim)
     T.equal(#crew, 2)
     T.equal(choice.id, "marked")
     T.truthy(aim())
-    return { step = "making", task = 0, crew = { driver, escort } }
+    return { step = "making", task = 0, exits = {}, crew = { driver, escort } }
 end
 Ride.tick = function(r)
     if w.unreachable then return "blocked" end
@@ -330,6 +334,20 @@ T.test("pickup: the escort's vehicle and the passenger seat must agree before de
     T.truthy(not w.drive)
     w.mismatch = false
     beat(2)
+    T.truthy(w.drive)
+    beat(14)
+    retained()
+end)
+
+T.test("pickup: a refused front seat read pauses escort entry without losing custody", function()
+    start(); handover()
+    w.deny_front = true
+    beat(8)
+    T.truthy(w.entered)
+    T.equal(w.escort_entry, nil)
+    T.truthy(not w.drive)
+    w.deny_front = false
+    beat(3)
     T.truthy(w.drive)
     beat(14)
     retained()

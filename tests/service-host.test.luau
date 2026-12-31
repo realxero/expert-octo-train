@@ -68,7 +68,10 @@ Native.place = function(h, x, y, z)
     o.x, o.y, o.z = x, y, z
 end
 Native.freeze = function(h, on) things[h].frozen = on end
-Native.let_go = function(h) if things[h] ~= nil then things[h].ours = false end end
+Native.let_go = function(h)
+    local o = things[h]
+    if o ~= nil then o.ours, o.released = false, (o.released or 0) + 1 end
+end
 local function near(kind)
     local out = {}
     for h, o in things do
@@ -140,8 +143,20 @@ Native.call = function(name, _, ...)
         for i, v in { -w, -l, -0.6 } do buffer.writef32(a[2], (i - 1) * 4, v) end
         for i, v in { w, l, 1 } do buffer.writef32(a[3], (i - 1) * 4, v) end
     elseif name == "VEHICLE::IS_THIS_MODEL_A_CAR" then return true, true
+    elseif name == "VEHICLE::GET_PED_IN_VEHICLE_SEAT" then
+        if world.watch == a[1] and world.missed == a[2] then return false end
+        return true, Native.in_seat(a[1], a[2]) or string.rep("\0", 16)
+    elseif name == "PED::GET_VEHICLE_PED_IS_USING" then return true, Native.vehicle(a[1]) or string.rep("\0", 16)
+    elseif name == "VEHICLE::IS_VEHICLE_SEAT_FREE" then
+        if world.watch == a[1] and world.unknown == a[2] then return false end
+        return true, Native.in_seat(a[1], a[2]) == nil
     elseif name == "PED::SET_PED_INTO_VEHICLE" then
-        if not (world.refuse_patient and a[1] == world.refuse_patient) then o.car, o.seat = a[2], a[3] end
+        if world.watch == a[2] then
+            world.forced = (world.forced or 0) + 1
+            if world.warp == "refused" then return false end
+            if world.warp == "ignored" then return true, nil end
+        end
+        if not (world.refuse_patient and a[1] == world.refuse_patient) then o.car, o.seat, o.pending = a[2], a[3], nil end
     elseif name == "PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING" then
         if world.deck and math.abs(a[1]) < 6 then
             buffer.writef32(a[4], 0, 0); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[4], 8, 13)
@@ -252,8 +267,14 @@ Native.call = function(name, _, ...)
             o.x += (o.goal.x - o.x) * s; o.y += (o.goal.y - o.y) * s
         end
         o.goal = nil; o.speed = 0
-    elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then things[a[2]].goal = { x = 0, y = 5000, v = 12 }
-    elseif name == "TASK::TASK_LEAVE_ANY_VEHICLE" then local c = things[o.car]; o.x, o.y, o.z, o.car = c.x + (if world.split and o.seat == 0 then -2 else 2), c.y, c.z, nil
+        if world.cut_speed then world.no_speed = a[1] end
+    elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then
+        things[a[2]].driving = true
+        things[a[2]].goal = { x = 0, y = 5000, v = 12 }
+    elseif name == "TASK::TASK_LEAVE_ANY_VEHICLE" then
+        world.exits = (world.exits or 0) + 1
+        local c = things[o.car]
+        o.x, o.y, o.z, o.car = c.x + (if world.split and o.seat == 0 then -2 else 2), c.y, c.z, nil
     elseif name == "TASK::TASK_GO_TO_ENTITY" then o.to, o.stops, o.point = a[2], a[4], nil
     elseif name == "TASK::TASK_GO_STRAIGHT_TO_COORD" then
         local coords = buffer.create(8)
@@ -261,7 +282,11 @@ Native.call = function(name, _, ...)
         buffer.writeu32(coords, 4, tonumber(string.sub(a[2], 3, 10), 16))
         o.to, o.point, o.stops = nil, { x = buffer.readf32(coords, 0), y = buffer.readf32(coords, 4) }, 1
     elseif name == "TASK::TASK_STAND_STILL" then o.point = nil
-    elseif name == "TASK::TASK_ENTER_VEHICLE" then o.car, o.seat, o.to = a[2], a[4], nil
+    elseif name == "TASK::TASK_ENTER_VEHICLE" then
+        world.entries = (world.entries or 0) + 1
+        if world.stall == a[4] then o.pending = a[2]
+        else o.car, o.seat, o.to = a[2], if world.wrong == a[4] then 2 else a[4], nil end
+    elseif name == "TASK::CLEAR_PED_TASKS" then o.pending, o.to, o.point = nil, nil, nil
     elseif name == "VEHICLE::SET_VEHICLE_TYRE_BURST" then o.flat = (o.flat or 0) + 1
     elseif name == "VEHICLE::IS_VEHICLE_TYRE_BURST" then return true, o.flat ~= nil
     end
@@ -672,6 +697,147 @@ T.test("services: coroner finds an unlisted passenger outside tow range and igno
     T.equal(world.clips[vise.joaat("putdown_ped1")], examiner)
     T.truthy(passenger.on ~= nil)
     T.equal(other.on, nil)
+    clean()
+end)
+
+T.test("services: a refused speed or seat read pauses arrival until the crew is confirmed stopped", function()
+    fresh()
+    world.cut_speed = true
+    add(1, 3, 6)
+    ask("tow")
+    run_until(function() return world.no_speed ~= nil end, 60)
+    run(0.5)
+    T.equal(world.exits, nil)
+    T.truthy(Host.stage("tow") ~= "services.stage.there")
+    world.watch, world.missed = world.no_speed, -1
+    world.no_speed, world.cut_speed = nil, false
+    run(0.5)
+    T.equal(world.exits, nil)
+    T.truthy(Host.stage("tow") ~= "services.stage.there")
+    world.missed = nil
+    run_until(stage("tow", "services.stage.there"), 5)
+    T.equal(world.made[Units.tow.model], 1)
+    Events.emit("services.dismiss")
+    run_until(over, 30)
+    clean()
+end)
+
+local function loading()
+    fresh()
+    local _, car = add(1, 3, 6)
+    ask("tow")
+    run_until(stage("tow", "services.stage.there"), 60)
+    local truck, flatbed = of(Units.tow.model)
+    local _, tow = of(Units.tow.crew[1])
+    world.watch, world.stall = truck, -1
+    run_until(function() return tow.pending ~= nil end, 70)
+    T.equal(car.on, truck)
+    return truck, flatbed, tow, car
+end
+
+T.test("services: one tow fallback, actual driver readback before departure and no stranded load", function()
+    for _, response in { "refused", "ignored", "accepted" } do
+        local truck, flatbed, tow, car = loading()
+        world.warp = response
+        run_until(function() return world.forced ~= nil end, 13)
+        T.equal(flatbed.driving, nil)
+        T.truthy(world.entries <= 3)
+        run_until(over, 25)
+        T.equal(world.forced, 1)
+        T.equal(tow.pending, nil)
+        T.equal(car.released, 1)
+        if response == "accepted" then
+            T.truthy(flatbed.driving)
+            T.equal(tow.car, truck)
+            T.equal(car.on, truck)
+        else
+            T.equal(flatbed.driving, nil)
+            T.equal(car.on, nil)
+            T.truthy(was("services.incomplete"))
+        end
+        clean()
+    end
+end)
+
+T.test("services: a stranger at the wheel or an unreadable seat cancels a pending tow safely", function()
+    for _, situation in { "occupied", "unreadable" } do
+        local truck, flatbed, tow, car = loading()
+        local other
+        if situation == "occupied" then
+            other = add(2, 3, 6, { car = truck, seat = -1 })
+        else
+            world.unknown = -1
+        end
+        run_until(over, 15)
+        T.equal(world.forced, nil)
+        T.equal(tow.pending, nil)
+        T.equal(world.entries, 1)
+        T.equal(flatbed.driving, nil)
+        T.equal(car.on, nil)
+        if other then
+            T.equal(Native.driver(truck), other)
+            T.equal(things[other].released, nil)
+        end
+        clean()
+    end
+end)
+
+T.test("services: interruption during boarding releases only the still-owned crew and load", function()
+    for _, replaced in { false, true } do
+        local _, flatbed, tow, car = loading()
+        if replaced then
+            tow.model, tow.ours = "replacement", false
+            car.model, car.ours, car.on = "another", false, MINE
+        end
+        Host.stop("reload")
+        Host.stop("reload")
+        T.equal(flatbed.driving, nil)
+        if replaced then
+            T.equal(car.on, MINE)
+            T.equal(car.released, nil)
+            T.equal(tow.released, nil)
+            T.truthy(tow.pending)
+        else
+            T.equal(tow.pending, nil)
+            T.equal(tow.released, 1)
+            T.equal(car.on, nil)
+            T.equal(car.released, 1)
+        end
+        clean()
+    end
+end)
+
+T.test("services: the patient never replaces someone already in the ambulance", function()
+    fresh()
+    local _, patient = add(2, 5, 8, { down = true, health = 5 })
+    world.hopeless = true
+    ask("ems")
+    run_until(stage("ems", "services.stage.there"), 60)
+    world.watch = of(Units.ems.model)
+    local rider = add(2, 5, 8, { car = world.watch, seat = 1 })
+    run_until(over, 150)
+    T.equal(world.forced, nil)
+    T.equal(patient.car, nil)
+    T.equal(Native.in_seat(world.watch, 1), rider)
+    T.equal(things[rider].released, nil)
+    T.truthy(was("services.incomplete"))
+    clean()
+end)
+
+T.test("services: a medic in a wrong seat cannot leave with the patient or be warped twice", function()
+    fresh()
+    local _, patient = add(2, 5, 8, { down = true, health = 5 })
+    world.hopeless, world.wrong = true, 0
+    ask("ems")
+    run_until(stage("ems", "services.stage.there"), 60)
+    local car, ambulance = of(Units.ems.model)
+    world.watch = car
+    run_until(over, 150)
+    T.equal(world.forced, 1) -- the patient only
+    T.equal(patient.car, car)
+    T.equal(patient.released, 1)
+    T.equal(ambulance.driving, nil)
+    T.truthy(was("services.incomplete"))
     clean()
 end)
 

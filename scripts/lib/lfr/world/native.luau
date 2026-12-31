@@ -66,6 +66,27 @@ function Native.driver(vehicle: string): string?
     return Native.in_seat(vehicle, -1)
 end
 
+local EMPTY = string.rep("\0", 16) -- VISE h returns a 16-byte string, including a null handle
+
+-- Native.driver and Native.vehicle both return nil on a refused read.
+-- Before moving anyone, require the two raw handles to agree. Only an
+-- independently confirmed free seat can be offered to a person on foot.
+function Native.seat_state(car: string, ped: string, seat: number): string
+    local ok, who = Native.call("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", car, seat)
+    local read, vehicle = Native.call("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
+    if not ok or not read or type(who) ~= "string" or #who ~= 16
+        or type(vehicle) ~= "string" or #vehicle ~= 16 then return "unknown" end
+    if who == ped and vehicle == car then return "seated" end
+    if (who ~= EMPTY and who ~= ped) or (vehicle ~= EMPTY and vehicle ~= car) then
+        return "changed"
+    end
+    if who == EMPTY and vehicle == EMPTY then
+        local checked, free = Native.call("VEHICLE::IS_VEHICLE_SEAT_FREE", "h,i32->b", car, seat)
+        if checked and free == true then return "outside" end
+    end
+    return "unknown"
+end
+
 function Native.place(entity: string, x: number, y: number, z: number)
     Native.call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", entity, x, y, z, false, false, false, 0)
 end

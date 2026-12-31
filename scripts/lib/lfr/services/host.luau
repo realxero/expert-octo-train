@@ -672,6 +672,10 @@ local function units(me: string, dt: number)
             what = Ride.tick(ride, me, dt)
             if what == nil and s.work ~= nil and ride.step == "there" then
                 what = Work.tick(s.work, dt)
+                if (what == "work_finished" or what == "hospital") and #ride.load > 0 then
+                    Ride.loaded(ride, what)
+                    what = nil -- report only on confirmed departure with the load
+                end
             end
         elseif air ~= nil then
             what = Air.tick(air, me, dt)

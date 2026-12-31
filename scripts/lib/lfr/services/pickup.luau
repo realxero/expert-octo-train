@@ -163,7 +163,7 @@ local function stop_task(j: Job)
     elseif unit ~= nil and same_car(unit) and Native.vehicle(s.driver) == unit.car then
         -- Bookings are never inferred from a seat task. On refusal the officer
         -- still has the original prisoner. Use the existing stuck-prisoner exit.
-        if Driving.speed(unit.car) < 1 then
+        if (Driving.measured(unit.car) or math.huge) < 1 and Native.seat_state(unit.car, s.driver, j.seat) == "seated" then
             Native.call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", s.driver)
         end
     elseif Native.vehicle(s.driver) == nil and (j.stage == "walk" or j.stage == "seat") then
@@ -420,7 +420,7 @@ local function seat(j: Job, t: Driving.Taken, escort: string, dt: number): strin
             end
         else
             j.ready = 0
-            if j.again <= 0 and Native.vehicle(escort) == nil then
+            if j.again <= 0 and Native.seat_state(car, escort, 0) == "outside" then
                 Native.call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", escort, car, 8000, 0, 1.5, 1)
                 j.again = 6
             end
@@ -437,7 +437,7 @@ local function seat(j: Job, t: Driving.Taken, escort: string, dt: number): strin
             release_arm(j)
             j.checked = true
         end
-        if j.again <= 0 and Native.vehicle(ped) == nil and free(car, j.seat) then
+        if j.again <= 0 and Native.seat_state(car, ped, j.seat) == "outside" then
             Native.call("TASK::TASK_ENTER_VEHICLE", "h,h,i32,i32,f32,i32->", ped, car, 8000, j.seat, 1, 1)
             j.again = 5
         end

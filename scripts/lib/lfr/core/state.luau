@@ -12,7 +12,7 @@ local state: Types.State = {
     radar = { on = false, limit = nil, posted = false, front = nil, rear = nil },
     custody = { on = false, car = nil },
     stop = { driver = nil, patient = nil, acting = false, chase = nil },
-    call = { stage = nil, title = nil, talking = false, with = nil, automatic = true, priority = false,
+    call = { acting = nil, stage = nil, title = nil, talking = false, with = nil, automatic = true, priority = false,
         vehicle = nil, token = nil, place = nil, line = nil, deadline = nil, pending = {} },
     backup = { stage = nil, units = 0, officers = {} },
     computer = false,

@@ -447,10 +447,11 @@ local function quiet(u: Unit)
     local t = u.taken
     -- Revoke a pending seat task on our own officer before dismissal.
     -- Otherwise the earlier task could still put them in an occupied car.
+    local getting_out = u.step == "getting_out"
     if t ~= nil and (u.change_at ~= nil or u.step == "returning")
         and Driving.driver_here(t) and not Native.is_dead(t.driver) then
         local vehicle = Native.vehicle(t.driver)
-        if vehicle == nil or (u.step == "getting_out" and vehicle == t.car) then
+        if vehicle == nil or (getting_out and vehicle == t.car) then
             Native.call("PED::SET_PED_KEEP_TASK", "h,b->", t.driver, false)
             Native.call("TASK::CLEAR_PED_TASKS", "h,b->", t.driver, true)
         end

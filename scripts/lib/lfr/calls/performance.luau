@@ -1,5 +1,6 @@
 --!strict
 -- Built-in, local animation names only. See NOTICE.md for vi-data and VISE.
+local State = require("lfr/core/state")
 local Log = require("lfr/core/log")
 local Native = require("lfr/world/native")
 local InHand = require("lfr/world/in_hand")
@@ -32,6 +33,8 @@ export type Cue = {
     poll: number, retry: boolean, missed: boolean, hand: number, closest: number?, lifted: boolean,
 }
 
+local officer: Cue? = nil
+
 function Performance.start(ped: string, role: string, duration: number?): Cue?
     local path = paths[role]
     if path == nil or not Settings.get("call_animation") or not Native.exists(ped) or Native.is_dead(ped) then return nil end
@@ -51,14 +54,19 @@ function Performance.start(ped: string, role: string, duration: number?): Cue?
     end
     local name = if role == "aim" then "idle_v01" elseif role == "alligator" or role == "iguana" then "idle_b"
         elseif role == "small" or role == "bag" then "rf_base" else "base"
-    return { role = role, ped = ped, model = model, dict = dict, name = vise.joaat(name), duration = duration,
+    local c: Cue = { role = role, ped = ped, model = model, dict = dict, name = vise.joaat(name), duration = duration,
         time = 0, sent = nil, checked = false, loaded = true,
         poll = 0, retry = false, missed = false, hand = 0, lifted = false }
+    if State.now.player.ped == ped then
+        officer, State.now.call.acting = c, ped
+    end
+    return c
 end
 
 function Performance.stop(c: Cue?)
     if c == nil or not c.loaded then return end
     c.loaded = false
+    if officer == c then officer, State.now.call.acting = nil, nil end
     if c.sent ~= nil and Native.exists(c.ped) and Native.model(c.ped) == c.model then
         Clips.stop(c.ped, c.dict, c.name)
     end

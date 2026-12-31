@@ -43,7 +43,10 @@ Voice.random = math.random -- and here
 export type Spoken = { over: boolean, spoken: boolean }
 type Span = { from: number, to: number }
 type Piece = { file: string, seconds: number, spans: { Span }? }
-type Line = { ambient: Ambient.Reply?, fallback: string?, id: string, role: string, ped: string?, pieces: { Piece }, count: number?, at: number, late: number, asked: number, made: number?, token: Spoken }
+type Line = {
+    ambient: Ambient.Reply?, fallback: string?, id: string, role: string, ped: string?, model: string?, call_token: number?,
+    pieces: { Piece }, count: number?, at: number, late: number, asked: number, made: number?, token: Spoken,
+}
 
 local waiting: { Line } = {}
 local playing: number? = nil
@@ -151,14 +154,23 @@ local function say(part: string, reply: string?): Spoken?
         Log.info("voice: " .. role .. " only read, " .. (if full then "too many lines wait" else "nobody there to say it"))
         return nil
     end
-    if role == "person" and ambient == nil then
-        Faces.prepare()
+    -- A delayed voice belongs to the actor who gave the statement. Cues
+    -- restores call.with as soon as the speech event returns, and another
+    -- witness may be selected while the first sentence is still being made.
+    local model: string? = nil
+    local call_token: number? = nil
+    if role == "person" and ped ~= nil then
+        model = if ambient ~= nil then ambient.model else Native.model(ped)
+        if model == nil then return nil end
+        if State.now.call.with == ped then call_token = State.now.call.token end
+        if ambient == nil then Faces.prepare() end
     end
     count += 1
     local id = (if role == "person" then "face-" else "") .. session .. "-" .. count
     local token: Spoken = { over = false, spoken = false }
     local request = string.format("say %s %s %d %s", id, voice.id, voice.pace, text)
-    table.insert(waiting, { id = id, role = role, ped = ped, pieces = {}, count = nil, at = 1, late = 0,
+    table.insert(waiting, { id = id, role = role, ped = ped, model = model, call_token = call_token,
+        pieces = {}, count = nil, at = 1, late = 0,
         asked = clock, made = nil, token = token, ambient = ambient, fallback = if ambient then request else nil })
     if ambient == nil then vise.events.emit(ASK, request) end
     return token
@@ -299,10 +311,13 @@ local function place(line: Line): (number?, number?, number?)
     local x, y, z = Ears.listen(Voice.audio)
     if line.role == "dispatcher" or line.role == "crew" then -- the radio is in your ear
         return x, y, z
-    elseif line.ped ~= nil and Native.exists(line.ped) and not Native.is_dead(line.ped) then
-        return Native.position(line.ped)
     end
-    return nil, nil, nil
+    local ped = line.ped
+    if line.call_token ~= nil and line.call_token ~= State.now.call.token then return nil, nil, nil end
+    if ped == nil or not Native.exists(ped) then return nil, nil, nil end
+    if line.model ~= nil and Native.model(ped) ~= line.model then return nil, nil, nil end
+    if Native.is_dead(ped) then return nil, nil, nil end
+    return Native.position(ped)
 end
 
 -- The helper runs on duty only: its voices take memory.
@@ -370,7 +385,8 @@ local function speak(dt: number)
         if Voice.audio.playing(playing) and left > -LOST_S and x ~= nil then
             Voice.audio.move(playing, x, y, z)
             if line.role == "person" and line.ped ~= nil then
-                Faces.talk(line.ped, voiced(line.pieces[line.at], left), dt)
+                local piece = line.pieces[line.at]
+                Faces.talk(line.ped, voiced(piece, left), dt, if piece.spans == nil then piece.seconds else nil)
             end
             return
         end

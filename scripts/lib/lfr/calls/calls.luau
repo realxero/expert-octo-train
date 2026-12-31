@@ -261,7 +261,7 @@ local function clean_up(immediate: boolean?)
     local n = now
     now = nil -- first, so that nothing below can end it twice
     shared.stage, shared.title, shared.with, shared.priority = nil, nil, nil, false
-    shared.vehicle = nil
+    shared.vehicle, shared.acting = nil, nil
     shared.token, shared.place, shared.line, shared.deadline = nil, nil, nil, nil
     table.clear(shared.pending)
     Interview.close()

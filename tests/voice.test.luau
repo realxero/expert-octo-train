@@ -79,7 +79,7 @@ local function fresh()
     stopped, no_sound, dumb = 0, false, false
     face.there, face.loaded = true, true
     table.clear(face.moves)
-    State.now.stop.driver, State.now.call.with = HIM, nil
+    State.now.stop.driver, State.now.call.with, State.now.call.token = HIM, nil, nil
     off_duty() on_duty()
     table.clear(words)
 end
@@ -459,4 +459,89 @@ T.test("voice: fresh and cached lines can carry speech spans, with no new facial
     answer(asked[1].id .. " 1 1 0102.wav 5000 2000-500,800-6000")
     run(0.3)
     T.equal({ #heard, face.moves[1].clip }, { 1, LONG })
+end)
+
+T.test("voice: a delayed statement stays with the first witness until that call ends", function()
+    fresh()
+    State.now.call.token, State.now.call.with = 27, HER
+    local v = say("I saw the car turn.")
+    State.now.call.with = HIM
+    lasts(1, 6000)
+    run(0.3)
+    T.equal({ heard[1].x, face.moves[1].ped }, { at[HER], HER })
+    State.now.call.token, State.now.call.with = nil, nil
+    run(0.1)
+    T.truthy(v[1].spoken and v[1].over)
+    T.equal(stopped, 1)
+    run(4)
+    T.equal(#face.moves, 1)
+end)
+
+T.test("voice: a witness from an earlier scene cannot answer on the next call", function()
+    fresh()
+    State.now.call.token, State.now.call.with = 31, HER
+    local v = say("You: What happened?\nI heard the crash.")
+    State.now.call.with, State.now.call.token = nil, 32
+    made(1)
+    made(2)
+    run(0.15)
+    T.equal({ #heard, heard[1].x }, { 1, at[ME] })
+    on[1] = nil
+    run(0.8)
+    T.truthy(v[1].spoken and v[1].over and v[2].over and not v[2].spoken)
+    T.equal({ #heard, #face.moves }, { 1, 0 })
+end)
+
+T.test("voice: synthetic speech drops a changed model before or during playback", function()
+    for _, active in { false, true } do
+        fresh()
+        local v = say("Driver: It wasn't mine.")
+        lasts(1, 6000)
+        if active then run(0.25) end
+        model = "replacement"
+        run(4.5)
+        local n = if active then 1 else 0
+        T.equal({ #heard, stopped, #face.moves }, { n, n, n })
+        T.truthy(v[1].over)
+        T.equal(v[1].spoken, active)
+    end
+end)
+
+T.test("voice: dispatch and a traffic stop need no witness token", function()
+    fresh()
+    State.now.call.token = 41
+    local v = say("Dispatch: Copy.\nDriver: Yes.")
+    State.now.call.token = nil
+    made(1)
+    made(2)
+    run(0.2)
+    on[1] = nil
+    run(0.5)
+    T.truthy(v[1].spoken and v[2].spoken)
+    T.equal({ #heard, heard[1].x, face.moves[1].ped }, { 2, 100, HIM })
+end)
+
+T.test("voice: a short measured burst cannot start a mouth cycle across a pause", function()
+    fresh()
+    say("Driver: Oh. Give me a minute. Okay.")
+    answer(asked[1].id .. " 1 1 0102.wav 5200 0-750,1700-3200,4000-4800")
+    run(1.5)
+    T.equal({ #heard, #face.moves }, { 1, 0 })
+    run(0.5)
+    T.equal({ #face.moves, face.moves[1].clip }, { 1, SHORT })
+    run(3)
+    T.equal(#face.moves, 1)
+end)
+
+T.test("voice: no extra cycle on a short tail, but legacy one-second replies still move", function()
+    fresh()
+    say("Driver: I'll look for it.")
+    lasts(1, 4500)
+    run(4.4)
+    T.equal({ #face.moves, face.moves[1].clip }, { 1, LONG })
+    fresh()
+    say("Driver: Sure.")
+    made(1)
+    run(0.2)
+    T.equal({ #face.moves, face.moves[1].clip }, { 1, SHORT })
 end)

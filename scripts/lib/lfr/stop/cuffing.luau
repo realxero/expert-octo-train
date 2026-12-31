@@ -46,6 +46,34 @@ local CUFFED_DICT, CUFFED = 0xF672DE2B, 0x71C21326 -- gameplay@locomotion@male_t
 local BOTH_ARMS = 0x16F1D420 -- botharms_filter
 local ARMS_BLEND = 0.2
 
+export type Intent = { neutral: boolean, push: number }
+
+function Cuffing.intent(): Intent
+    return { neutral = false, push = 0 }
+end
+
+-- Read the physical controls too. During a scene the movement actions
+-- themselves are disabled, as they are in stop/acting.
+function Cuffing.move_input(): number
+    local most = math.max(math.abs(vise.input.pad_axis("LX")), math.abs(vise.input.pad_axis("LY")))
+    for _, key in { "W", "A", "S", "D" } do
+        if vise.input.is_down(key) then return 1 end
+    end
+    for _, control in { 0x4D8FB4C1, 0xFDA83190 } do
+        local ok, v = Native.call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", 0, control)
+        if ok and type(v) == "number" then most = math.max(most, math.abs(v)) end
+    end
+    return most
+end
+
+-- A key held while walking up and a little stick drift do not count.
+function Cuffing.leaving(intent: Intent, dt: number): boolean
+    local value = Cuffing.move_input()
+    intent.neutral = intent.neutral or value < 0.4
+    intent.push = if intent.neutral and value >= 0.7 then intent.push + dt else 0
+    return intent.push >= 0.15
+end
+
 export type Pair = {
     ped: string,
     me: string?, -- once it has begun
@@ -54,12 +82,16 @@ export type Pair = {
     look: number,
     placed: number,
     held: boolean, -- the clips are asked for
+    start: Clips.Start,
+    intent: Intent,
+    cancelled: boolean, -- they moved away before contact
     apart: { string }, -- how far apart the two are while it plays, for the log
 }
 
 -- Asks for the clips, so that they are there when the cuffs go on.
 function Cuffing.new(ped: string): Pair
-    local p: Pair = { ped = ped, me = nil, step = "ready", time = 0, look = 0, placed = 0, held = false, apart = {} }
+    local p: Pair = { ped = ped, me = nil, step = "ready", time = 0, look = 0, placed = 0, held = false, apart = {},
+        start = Clips.start(), intent = Cuffing.intent(), cancelled = false }
     if Settings.get("arrest_animation") then
         local ok, there = Native.call("STREAMING::DOES_ANIM_DICT_EXIST", "u32->b", Clips.DICT)
         p.held = ok and there == true and Native.call("STREAMING::REQUEST_ANIM_DICT", "u32->", Clips.DICT)
@@ -101,7 +133,7 @@ end
 
 -- False when there is no animation to play.
 function Cuffing.start(p: Pair, me: string): boolean
-    if p.step ~= "ready" or not p.held then
+    if p.step ~= "ready" or not p.held or not Settings.get("arrest_animation") then
         Cuffing.stop(p)
         return false
     end
@@ -145,6 +177,10 @@ local function place(p: Pair, me: string): boolean
     end
     local dx, dy = u - x, v - y
     local far = math.sqrt(dx * dx + dy * dy)
+    if far > 2.35 then
+        p.cancelled = true
+        return false
+    end
     local fx: number?, fy: number? = nil, nil
     if far > 0.05 then
         dx, dy = dx / far, dy / far
@@ -176,24 +212,21 @@ local function off_place(p: Pair, me: string): (number, number)
 end
 
 -- The clips for the arms and for the way into the car (stop/seating), from the cuffs on to the end of the arrest.
-local arms_held = false
+local arms_held: { [number]: boolean } = {}
 
 function Cuffing.load_arms()
-    if not arms_held then
-        arms_held = true
-        for _, dict in { DICT, CUFFED_DICT, Clips.DICT } do
-            Native.call("STREAMING::REQUEST_ANIM_DICT", "u32->", dict)
+    for _, dict in { DICT, CUFFED_DICT, Clips.DICT } do
+        if not arms_held[dict] and Native.call("STREAMING::REQUEST_ANIM_DICT", "u32->", dict) then
+            arms_held[dict] = true
         end
     end
 end
 
 function Cuffing.drop_arms()
-    if arms_held then
-        arms_held = false
-        for _, dict in { DICT, CUFFED_DICT, Clips.DICT } do
-            Native.call("STREAMING::REMOVE_ANIM_DICT", "u32->", dict)
-        end
+    for dict in arms_held do
+        Native.call("STREAMING::REMOVE_ANIM_DICT", "u32->", dict)
     end
+    table.clear(arms_held)
 end
 
 -- A clip on the arms alone, over whatever the rest of the body does, until it is stopped.
@@ -221,6 +254,11 @@ end
 -- Your right hand on their arm.
 function Cuffing.hold(me: string): boolean
     return arms(me, DICT, OFFICER, HOLD_PHASE, 0, ONE_ARM)
+end
+
+function Cuffing.holding(me: string): boolean
+    local ok, on = Native.call("ENTITY::IS_ENTITY_PLAYING_ANIM", "h,u32,u32,i32->b", me, DICT, OFFICER, 1)
+    return ok and on == true
 end
 
 function Cuffing.let_go(me: string)
@@ -256,7 +294,12 @@ function Cuffing.tick(p: Pair, now: string, dt: number): boolean
     end
     p.time += dt
     if me ~= now or Native.vehicle(me) ~= nil or Native.vehicle(p.ped) ~= nil then
+        p.cancelled = me ~= now or p.step ~= "plays"
         return over(p, "not possible here")
+    end
+    if Cuffing.leaving(p.intent, dt) then
+        p.cancelled = not p.start.ready
+        return over(p, "cut short by walking")
     end
     Cuffing.hold_controls()
     if p.placed > 0 then
@@ -270,6 +313,9 @@ function Cuffing.tick(p: Pair, now: string, dt: number): boolean
             end
             go(p, "placed")
         elseif not loaded and p.time >= LOAD_S then
+            local x, y = Native.position(me)
+            local u, v = Native.position(p.ped)
+            p.cancelled = x == nil or y == nil or u == nil or v == nil or (x - u)^2 + (y - v)^2 > 2.35^2
             return over(p, "did not load")
         end
     elseif p.step == "placed" then -- from the next tick on: a turn made as the clip starts did not stick
@@ -290,6 +336,17 @@ function Cuffing.tick(p: Pair, now: string, dt: number): boolean
             go(p, "placed")
         end
     elseif p.step == "plays" then
+        if not p.start.ready then
+            local result = Clips.check(p.start, me, p.ped, dt)
+            if result == "waiting" then
+                p.time = 0
+                return false
+            elseif result ~= "ready" then
+                return over(p, result)
+            elseif p.start.elapsed > 0 then
+                Log.info(string.format("arrest: cuffing started %.2f s late", p.start.elapsed))
+            end
+        end
         if p.time >= LENGTH_S then
             return over(p, "played to the end")
         elseif p.time >= p.look and p.time < LENGTH_S - LOOK_S then

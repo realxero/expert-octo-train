@@ -106,6 +106,16 @@ jobs:
           ref: ${{ env.VISE_REF }}
           path: .vise
           persist-credentials: false
+      # Only the clip compiler uses 1.2.2. The simulation harness and plugin SDK stay pinned.
+      - uses: actions/checkout@v4
+        with:
+          repository: letilav0/VISE
+          ref: f7af7c8d46e415b46e5e8013a2dcfb96a3d71090 # v1.2.2
+          path: .vise-clips
+          sparse-checkout: scripts/stream-anim
+          persist-credentials: false
+      - name: Rebuild and measure the original LFR animations
+        run: python3 -I -B tests/owned-clips.py .vise-clips
       - name: Get the type checker
         run: |
           curl -fsSL -o lsp.zip "https://github.com/JohnnyMorganz/luau-lsp/releases/download/$LUAU_LSP/luau-lsp-linux-x86_64.zip"

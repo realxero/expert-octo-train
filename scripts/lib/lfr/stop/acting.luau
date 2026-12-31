@@ -30,8 +30,7 @@ local LOOK_S = 0.5
 local NEAR_M = 0.4 -- close enough to a door
 local FAR_M = 6 -- from the driver: too far to walk there by itself
 local HANDS_S = 2.7 -- until the hands are up
-local MOVE_LR, MOVE_UD, MOVED = 0x4D8FB4C1, 0xFDA83190, 0.5 -- your stick or keys for walking, pushed well over: a resting stick is not quite still
-local WALK_KEYS = { "W", "A", "S", "D" }
+local MOVED = 0.5 -- ignore a resting stick
 -- The doors on each side, the first one the car has, and where you stand for it, metres ahead of the middle. In the game on
 -- 2026-12-27 door 1 was the left one at the back and door 2 the right one in front, not as in the older games.
 type Door = { id: number, y: number }
@@ -746,16 +745,7 @@ end
 -- Walking away always wins. What you held already when it began does not count. Your controls are off meanwhile, so the keys and
 -- the stick are asked as well.
 local function you_walk(s: Scene): boolean
-    local most = math.max(math.abs(vise.input.pad_axis("LX")), math.abs(vise.input.pad_axis("LY")))
-    for _, key in WALK_KEYS do
-        most = if vise.input.is_down(key) then 1 else most
-    end
-    for _, control in { MOVE_LR, MOVE_UD } do
-        local ok, v = Native.call("PAD::GET_CONTROL_NORMAL", "i32,u32->f32", 0, control)
-        if ok and type(v) == "number" then
-            most = math.max(most, math.abs(v))
-        end
-    end
+    local most = Cuffing.move_input()
     s.released = s.released or most < MOVED
     return s.released and most >= MOVED
 end

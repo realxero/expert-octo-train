@@ -41,6 +41,31 @@ function ArrestClips.plays(ped: string, clip: number): boolean
     return ok and on == true
 end
 
+-- Sending both tasks together does not prove either clip has started.
+-- Give a streaming delay a short grace period, but never draw out a scene
+-- with one actor moving on their own. Advance the scene clock only once
+-- both parts have actually been seen playing.
+export type Start = { elapsed: number, alone: number, ready: boolean }
+
+function ArrestClips.start(): Start
+    return { elapsed = 0, alone = 0, ready = false }
+end
+
+function ArrestClips.check(start: Start, me: string, ped: string, dt: number): string
+    if start.ready then return "ready" end
+    local mine = ArrestClips.plays(me, ArrestClips.OFFICER)
+    local theirs = ArrestClips.plays(ped, ArrestClips.PRISONER)
+    if mine and theirs then
+        start.ready = true
+        return "ready"
+    end
+    start.elapsed += dt
+    if mine or theirs then start.alone += dt end
+    if start.alone >= 0.25 then return "one clip did not start" end
+    if start.elapsed >= 0.65 then return "clips did not start" end
+    return "waiting"
+end
+
 function ArrestClips.loaded(): boolean
     local ok, loaded = Native.call("STREAMING::HAS_ANIM_DICT_LOADED", "u32->b", ArrestClips.DICT)
     return ok and loaded == true

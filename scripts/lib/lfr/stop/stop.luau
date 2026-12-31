@@ -615,6 +615,9 @@ local function turn(s: Current, ch: Chase.Chase, what: string)
     local c = s.custody
     if what == "flees" then
         runs(s, ch, Chase.mode(ch) or "foot")
+    elseif what == "drives_again" then
+        s.runs, State.now.stop.chase = "vehicle", "vehicle"
+        tell("chase.drives_again", { name = who_is(s) })
     elseif what == "bails" then
         s.runs, State.now.stop.chase = "foot", "foot"
         Chase.radio(ch, "bailing_out")

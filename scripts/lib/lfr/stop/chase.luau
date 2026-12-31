@@ -430,6 +430,8 @@ function Chase.tick(c: Chase, me: string, dt: number): string?
             return "complies"
         elseif before == "pending" and mode ~= nil then
             return "flees"
+        elseif state == "vehicle_fleeing" and string.sub(before, 1, 5) == "foot_" then
+            return "drives_again"
         elseif state == "foot_running" then
             return "bails"
         end

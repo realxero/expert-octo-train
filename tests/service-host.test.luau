@@ -225,7 +225,11 @@ Native.call = function(name, _, ...)
     elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then things[a[2]].goal = { x = 0, y = 5000, v = 12 }
     elseif name == "TASK::TASK_LEAVE_ANY_VEHICLE" then local c = things[o.car]; o.x, o.y, o.z, o.car = c.x + 2, c.y, c.z, nil
     elseif name == "TASK::TASK_GO_TO_ENTITY" then o.to, o.stops, o.point = a[2], a[4], nil
-    elseif name == "TASK::TASK_GO_STRAIGHT_TO_COORD" then o.to, o.point, o.stops = nil, { x = 6, y = 12 }, 1
+    elseif name == "TASK::TASK_GO_STRAIGHT_TO_COORD" then
+        local coords = buffer.create(8)
+        buffer.writeu32(coords, 0, tonumber(string.sub(a[2], 11), 16))
+        buffer.writeu32(coords, 4, tonumber(string.sub(a[2], 3, 10), 16))
+        o.to, o.point, o.stops = nil, { x = buffer.readf32(coords, 0), y = buffer.readf32(coords, 4) }, 1
     elseif name == "TASK::TASK_STAND_STILL" then o.point = nil
     elseif name == "TASK::TASK_ENTER_VEHICLE" then o.car, o.seat, o.to = a[2], a[4], nil
     elseif name == "VEHICLE::SET_VEHICLE_TYRE_BURST" then o.flat = (o.flat or 0) + 1
@@ -332,7 +336,9 @@ T.test("services: the tow truck takes the closest empty car along", function()
     T.truthy(math.abs(car.offset.x) < 0.01 and math.abs(car.offset.y + 2.25) < 0.01)
     T.truthy(math.abs(car.offset.z - (0.7 + 0.6 + 0.03)) < 0.01)
     run_until(over, 60)
-    T.truthy(world.clips[vise.joaat("rf_base")] ~= nil)
+    local operator = world.clips[vise.joaat("rf_base")]
+    T.truthy(operator ~= nil)
+    T.equal(world.clips[vise.joaat("base")], operator)
     T.equal(things[empty].on, truck)
     clean()
 end)
@@ -437,7 +443,7 @@ T.test("services: firefighters put a fire out, and the medics wait for them", fu
     ask("fire")
     run_until(function() return not world.fire end, 90)
     T.truthy(world.clips[vise.joaat("idle_a")] or world.clips[vise.joaat("idle_f")])
-    T.equal(count(vise.mm3_64("prop_am_ped_gardenhose_wand_anim_01a")), 0)
+    T.equal(count("0x" .. string.upper(string.sub(vise.mm3_64("prop_am_ped_gardenhose_wand_anim_01a"), 3))), 0)
     run_until(function() return Host.stage("fire") == nil end, 60)
     run_until(function() return ped.health == 100 end, 120)
     run_until(over, 60)
@@ -792,7 +798,7 @@ T.test("service motion: switching off or cancelling clears only the crew motion 
         fresh()
         world.fire = true
         ask("fire")
-        run_until(function() return count(vise.mm3_64("prop_am_ped_gardenhose_wand_anim_01a")) > 0 end, 90)
+        run_until(function() return count("0x" .. string.upper(string.sub(vise.mm3_64("prop_am_ped_gardenhose_wand_anim_01a"), 3))) > 0 end, 90)
         run(0.3)
         if how == "setting" then Settings.set("service_animation", false)
         elseif how == "dismiss" then Host.dismiss()
@@ -800,7 +806,7 @@ T.test("service motion: switching off or cancelling clears only the crew motion 
         run(0.2)
         T.equal(next(world.playing), nil)
         T.equal(next(world.loaded), nil)
-        T.equal(count(vise.mm3_64("prop_am_ped_gardenhose_wand_anim_01a")), 0)
+        T.equal(count("0x" .. string.upper(string.sub(vise.mm3_64("prop_am_ped_gardenhose_wand_anim_01a"), 3))), 0)
         if how == "setting" then
             run_until(over, 90)
             T.equal(world.fire, false)

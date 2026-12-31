@@ -661,6 +661,7 @@ local lines: { [string]: string } = {
 
     ["chase.car"] = "The driver takes off! Follow the marker. {backup} calls for backup, {key} pressed twice calls the chase off.",
     ["chase.foot"] = "{name} runs! Go after them on foot and get right up to them. {backup} calls for backup.",
+    ["chase.drives_again"] = "{name} is back behind the wheel.",
     ["chase.bails"] = "{name} is out of the car and runs. Get out and go after them on foot.",
     ["chase.no_arrest"] = "The pursuit is over. No arrest was made. Speak to {name} or end the stop.",
     ["chase.caught"] = "{name} gives up and is under arrest. Charges: {charges}.",

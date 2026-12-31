@@ -308,7 +308,8 @@ T.test("queued timeout and external patrol reservation prevent additional entiti
     -- requested because one road intervention is already active.
     T.equal(e.request("spike_strip", s), nil)
     s.fires = {{id = "flame"}}
-    local fire = ask(e, "fire", s)
+    local fire, response = ask(e, "fire", s)
+    T.equal(action(response, "result").result, "queued_capacity")
     T.truthy(view(e, fire).queued) -- entity budget is full despite one free request slot
     s.people = {person("patient", true, false)}
     s.target_id = "patient"

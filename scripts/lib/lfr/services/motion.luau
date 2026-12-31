@@ -17,11 +17,12 @@ local actions: { [string]: Clip } = {
     revive = clip("gameplay@interaction_ped@revive@buddy", "revive", 3.5),
     examine = clip("ambient@scenarios@kneel@inspect@ground@male_a@average@idles@idle_lo", "idle_b", 6.7),
     check = clip("ambient@scenarios@stand@inspect@male_a@average@base", "base", 4),
+    connect = clip("ambient@scenarios@kneel@inspect@ground@male_a@average@base", "base", 4),
     hook = clip("gameplay@interaction_prop@ambient@lever_tow_truck@default@stand@right_side@rh@mid", "rf_base", 3.9),
     spray = clip("ambient@scenarios@stand@hose@driveway@male_a@average@idles@idle_lo", "idle_a", 7.233),
     cover = clip("ambient@scenarios@stand@hose@driveway@male_a@average@idles@idle_med", "idle_f", 4.967),
 }
-local NOZZLE = vise.mm3_64("prop_am_ped_gardenhose_wand_anim_01a")
+local NOZZLE = "0x" .. string.upper(string.sub(vise.mm3_64("prop_am_ped_gardenhose_wand_anim_01a"), 3))
 local refs: { [number]: number } = {}
 
 type Session = {
@@ -91,7 +92,13 @@ local function advance(s: Session, dt: number): boolean
             return false
         end
     end
-    if s.prop ~= nil then InHand.tick(s.prop, dt) end
+    local prop = s.prop
+    if prop ~= nil and not prop.over then
+        InHand.tick(prop, dt)
+        if prop.over then
+            Log.info("services: " .. s.role .. (if prop.made ~= nil then " nozzle acquired" else " nozzle missing"))
+        end
+    end
     return true
 end
 

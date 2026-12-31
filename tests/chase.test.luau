@@ -355,6 +355,8 @@ T.test("bailing out: returning to the wheel resumes the vehicle pursuit", functi
     things[CAR].v = 28
     run(1)
     T.equal(State.now.stop.chase, "vehicle")
+    T.truthy(has("chase.drives_again"))
+    T.equal(things[CAR].brake, false)
     key(); key(); run(8)
     T.equal(over, "called_off")
     clean()

@@ -1503,3 +1503,23 @@ T.test("warrant: replacement while the suspect is in custody invalidates that bo
     T.truthy(was("wcheck.invalid"))
     clean()
 end)
+
+T.test("calls: a corrected getaway or lane-report car is held only by the handbrake", function()
+    local props = require("lfr/calls/things")
+    for _, key in { "drive_by", "late_night_swerve" } do
+        local set = props.new("lfr.callout." .. key, "test", { list = {} })
+        local h, model = T.handle(401), set.list[1].models[1]
+        local car = { kind = "car", model = model, x = 0, y = 1, z = 1, tilted = true, frozen = false }
+        world.things[h] = car
+        world.ground, world.slope = 3, false
+        set.step = "crash"
+        set.jobs = { { ground = 3, low = -0.6, spot = { heading = 1 } } }
+        set.made = { { entity = h, model = model, vehicle = true } }
+        props.tick(set, ME, 0.1)
+        T.equal(set.step, "done")
+        T.near(car.z, 3.6, 0.01)
+        T.truthy(car.visible and not car.tilted and car.brake)
+        T.equal(car.frozen, false)
+        world.things[h] = nil
+    end
+end)

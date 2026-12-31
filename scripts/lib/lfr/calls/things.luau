@@ -523,8 +523,14 @@ end
 local function alone(s: Set)
     if s.list[s.at].parked then
         local car = s.made[#s.made]
-        lift(car, s.jobs[1])
+        local fixed = lift(car, s.jobs[1])
         Native.call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", car.entity, true)
+        if fixed and s.list[s.at].roadway then
+            -- Collision props stay posed after lift. A driver in Lane Trouble
+            -- or the drive-by has to be able to take this vehicle away.
+            Native.freeze(car.entity, false)
+            Native.call("PHYSICS::ACTIVATE_PHYSICS", "h->", car.entity)
+        end
         visible(car.entity, true)
         next_thing(s)
         return

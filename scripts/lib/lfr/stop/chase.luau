@@ -25,8 +25,8 @@ local t = Text.t
 local Chase = {}
 
 Chase.random = math.random :: () -> number -- the tests put theirs here
--- The pursuit tests inject a multiplier. Player builds use the unmodified content probabilities.
-Chase.odds = 1
+-- TEST BUILD ONLY, put back to 1 before this goes anywhere else: about 1 stop in 4 goes wrong instead of 1 in 30.
+Chase.odds = 6
 Chase.clock = function(): number return State.now.clock end
 
 local CHECK_S = 0.2

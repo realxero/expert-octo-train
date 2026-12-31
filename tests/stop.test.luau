@@ -1646,13 +1646,14 @@ end)
 
 T.test("acting: the arm is steered until the tester is at their mouth, and only while the clip holds it out", function()
     game_has(true); out_there("sober"); local me, them = things[ME], things[DRIVER]; me.bones, them.bones = 0.1, 0.1
-    local real, by, asked = Native.call, { 0, 0, 0 }, 0
+    local real, by, asked, late = Native.call, { 0, 0, 0 }, 0, {}
     local tip: { number } = {}
     -- the hand goes where it is told, but 0.1 m next to it, and the thing is with the hand
     Native.call = function(name, sig, ...)
         local a = { ... }
         if name == "PED::SET_IK_TARGET" then
-            asked += 1; T.equal(a[1], ME); T.equal(a[2], 4); T.equal(a[3], DRIVER); by = { a[5] + 0.1, a[6] - 0.1, 0 }
+            asked += 1; T.equal(a[1], ME); T.equal(a[2], 4); T.equal(a[3], DRIVER); table.insert(late, { a[5] + 0.1, a[6] - 0.1, 0 })
+            by = late[math.max(1, #late - 5)] -- half a second later, as slow as it may be in the game
             return true, nil
         elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" and a[1] == ME then
             return true, them.x + 0.2, them.y - 0.2, 0.4 -- where the clip has the hand

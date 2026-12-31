@@ -231,7 +231,7 @@ end
 Stop.start()
 
 T.test("odds: raised, somebody runs who would not have, and only that draw changes", function()
-    T.equal(TEST_ODDS, 1)
+    T.equal(TEST_ODDS, 6) -- 1 before this leaves the test build
     for _, odds in { 1, 6 } do
         Chase.odds = odds
         world(); local i = 0

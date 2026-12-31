@@ -658,6 +658,8 @@ local lines: { [string]: string } = {
     ["way.w"] = "west",
     ["way.nw"] = "northwest",
 
+    ["menu.recorder"] = "Test: record the sobriety test animations",
+    ["menu.recorder.help"] = "On foot, on open and level ground, no stop going on. Takes two minutes and writes to the log. Once more ends it",
     ["recorder.begin"] = "Recording the animations. Leave the keys alone for two minutes.",
     ["recorder.done"] = "The animations are recorded. You can close the game now.",
     ["recorder.failed"] = "The recording did not work here. Try another open place.",

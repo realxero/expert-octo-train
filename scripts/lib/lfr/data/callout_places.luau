@@ -122,6 +122,27 @@ local list: { Place } = {
     { kind = "clothing_store", name = "the Nifty Threads", x = -2682.7, y = -6111.7 },
     { kind = "clothing_store", name = "Au Courant", x = -1204.2, y = -1749.7 },
     { kind = "clothing_store", name = "the Gabriel Wexler store", x = 1846.0, y = 599.7 },
+    -- Bank exteriors and ATM landmarks from VISE's POI index, build 1.0.2.1.
+    { kind = "bank", name = "Druthers State Bank", x = -1393.4, y = 2803.1 },
+    { kind = "bank", name = "Fleeca in Downtown", x = -722.7, y = -179.6 },
+    { kind = "bank", name = "Fleeca in Key Lento", x = -2685.3, y = -6152.2 },
+    { kind = "bank", name = "Fleeca in Ocean Beach", x = 1679.6, y = 57.4 },
+    { kind = "bank", name = "Fleeca in Ocean Beach", x = 1796.3, y = 507.1 },
+    { kind = "bank", name = "Fleeca in Peacock Bay", x = -1263.5, y = -1698.5 },
+    { kind = "bank", name = "Fleeca in Tequesta", x = -942.8, y = -1104.8 },
+    { kind = "bank", name = "Fleeca in VCIA", x = -1726.4, y = -487.0 },
+    { kind = "bank", name = "Fleeca in Washington Beach", x = 1500.1, y = 1811.9 },
+    { kind = "bank", name = "Gibson Brothers Bank", x = -6933.6, y = 269.8 },
+    { kind = "bank", name = "Lombank in Bayside", x = -346.7, y = 1613.9 },
+    { kind = "bank", name = "Lombank in Downtown", x = -585.5, y = -309.5 },
+    { kind = "bank", name = "Lombank in Ocean Beach", x = 1410.4, y = 354.2 },
+    { kind = "bank", name = "Lombank in Ocean Beach", x = 1655.3, y = 32.9 },
+    { kind = "bank", name = "Lombank in Ocean Beach", x = 1745.4, y = 1317.1 },
+    { kind = "bank", name = "Lombank in Peacock Bay", x = -1317.5, y = -1802.9 },
+    { kind = "atm", name = "the casino ATM", x = -2414.0, y = 462.0 },
+    { kind = "atm", name = "the Megamart ATM", x = -1276.4, y = -694.1 },
+    { kind = "atm", name = "the Xero Gas ATM", x = -712.1, y = 1161.3 },
+    { kind = "atm", name = "the ATM in Port Gellhorn", x = -6356.5, y = 3522.6 },
 }
 
 return list

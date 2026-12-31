@@ -1175,6 +1175,81 @@
         "warning",
         "citation"
       ]
+    },
+    {
+      "id": "lfr.offense.armed_robbery",
+      "name": "Armed robbery",
+      "severity": "felony",
+      "fine_range": {
+        "min": 500,
+        "max": 5000,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Identified taking of another person's property by threat",
+        "Identified weapon and connection to the taking",
+        "Recovery or witness identification"
+      ],
+      "statute": {
+        "section": "",
+        "url": "",
+        "verification_status": "fictional_gameplay_only"
+      },
+      "category": "violent",
+      "enforcement": [
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.reckless_discharge",
+      "name": "Reckless discharge of a firearm",
+      "severity": "felony",
+      "fine_range": {
+        "min": 500,
+        "max": 5000,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "An identified shooter",
+        "Discharge heard and seen or supported by a witness",
+        "Danger to another person and no apparent justification"
+      ],
+      "statute": {
+        "section": "",
+        "url": "",
+        "verification_status": "fictional_gameplay_only"
+      },
+      "category": "weapons",
+      "enforcement": [
+        "arrest"
+      ]
+    },
+    {
+      "id": "lfr.offense.unlawful_restraint",
+      "name": "Unlawful restraint",
+      "severity": "felony",
+      "fine_range": {
+        "min": 500,
+        "max": 5000,
+        "currency": "LFR_USD"
+      },
+      "arrest_allowed": true,
+      "evidence_needed": [
+        "Identified restricted person",
+        "Threat or force preventing release",
+        "No consent or other justification"
+      ],
+      "statute": {
+        "section": "",
+        "url": "",
+        "verification_status": "fictional_gameplay_only"
+      },
+      "category": "violent",
+      "enforcement": [
+        "arrest"
+      ]
     }
   ]
 }

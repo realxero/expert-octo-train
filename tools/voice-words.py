@@ -6,6 +6,8 @@ a scene speak with another model, which reads plain text. Run from the repositor
     python3 -I tools/voice-words.py --make <folder> make it again. The folder holds the npm package misaki-js 0.2.0
                                                     (Apache-2.0), and Node.js has to be there
 
+    python3 -I tools/voice-words.py --make --offline <output>   reuse the existing dictionary with reviewed pronunciations
+
 A word that is missing is spelled letter by letter, like a plate.
 """
 import collections
@@ -95,12 +97,29 @@ def make(folder):
         return WORD.sub(lambda m: rows.get(key(m.group(0)), "?"), text)
 
     rows |= {text: sound for text, sound in whole.items() if by_words(text) != sound}
-    LIST.write_text("# Made by tools/voice-words.py with misaki-js (Apache-2.0, see NOTICE.md). A word or a whole sentence, a tab, its sound.\n"
+    write(rows, LIST)
+
+
+def write(rows, target):
+    # Preserve existing pronunciation choices, including whole-sentence exceptions.
+    local = read("dispatch-pronunciation.json")
+    tokens = {line[0] for line in LIST.with_name("tokens.txt").read_text(encoding="utf-8").splitlines() if line}
+    for word, sound in local.items():
+        if not WORD.fullmatch(word) or not sound or not set(sound) <= tokens:
+            sys.exit(f"dispatch: unsupported pronunciation for {word}")
+    rows.update(local)
+    missing = sorted(word for word in wanted() if not rows.get(word))
+    if missing:
+        sys.exit(f"dispatch: missing {', '.join(missing)}")
+    target.write_text("# Made by tools/voice-words.py with misaki-js (Apache-2.0, see NOTICE.md) and local pronunciations. A word or sentence, a tab, its sound.\n"
                     + "".join(f"{w}\t{s}\n" for w, s in sorted(rows.items())), encoding="utf-8", newline="\n")
-    print(len(want), "words,", len(rows) - len(want), "sentences")
+    print("dispatch:", len(rows), "pronunciations")
 
 
 def main():
+    if sys.argv[1:3] == ["--make", "--offline"] and len(sys.argv) == 4:
+        write(have(), pathlib.Path(sys.argv[3]))
+        return
     if sys.argv[1:2] == ["--make"] and len(sys.argv) == 3:
         make(sys.argv[2])
     elif sys.argv[1:] != ["--check"]:

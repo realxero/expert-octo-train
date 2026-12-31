@@ -49,6 +49,8 @@ python3 -I tests/offline-package.py || fail=1
 
 echo "== Words dispatch says"
 python3 -I tools/voice-words.py --check || fail=1
+python3 -I tools/voice-words.py --make --offline "$tmp/words.txt" || fail=1
+cmp "$tmp/words.txt" plugins-source/lfr_voice/words.txt || fail=1
 
 if [ "$fail" -ne 0 ]; then echo "Checks FAILED"; exit 1; fi
 echo "All checks passed"

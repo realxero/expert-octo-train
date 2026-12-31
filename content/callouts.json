@@ -1190,6 +1190,300 @@
           ]
         }
       ]
+    },
+    {
+      "id": "lfr.callout.store_robbery",
+      "title": "Hold-Up at the Register",
+      "priority": "high",
+      "location_type": "gas_station",
+      "dispatch_line": "Store robbery reported. Clerk outside with a possible armed suspect.",
+      "setup": "Get the clerk clear, check a dropped till bag and identify who demanded the cash.",
+      "people_involved": [
+        {
+          "id": "subject",
+          "role": "suspect",
+          "personality_id": "lfr.personality.nervous"
+        },
+        {
+          "id": "witness",
+          "role": "clerk",
+          "personality_id": "lfr.personality.reserved"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.store_robbery.outcome.01",
+          "description": "The scene was resolved without booking. No charge based on a report alone.",
+          "record_updates": []
+        },
+        {
+          "id": "lfr.callout.store_robbery.outcome.02",
+          "description": "The identified person was booked on evidence gathered at the scene.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "arrest",
+              "offense_ids": [
+                "lfr.offense.armed_robbery"
+              ],
+              "note": "Allegation at booking. Refer the observed conduct and statements to court.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.shots_fired",
+      "title": "Shots Across the Block",
+      "priority": "high",
+      "location_type": "residential",
+      "dispatch_line": "Multiple reports of shots fired. A witness is still outside.",
+      "setup": "Find the shooter, separate the witness and check whether the officer saw a shot or a witness identifies the shooter.",
+      "people_involved": [
+        {
+          "id": "subject",
+          "role": "suspect",
+          "personality_id": "lfr.personality.nervous"
+        },
+        {
+          "id": "witness",
+          "role": "witness",
+          "personality_id": "lfr.personality.reserved"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.shots_fired.outcome.01",
+          "description": "The scene was resolved without booking. No charge based on a report alone.",
+          "record_updates": []
+        },
+        {
+          "id": "lfr.callout.shots_fired.outcome.02",
+          "description": "The identified person was booked on evidence gathered at the scene.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "arrest",
+              "offense_ids": [
+                "lfr.offense.reckless_discharge"
+              ],
+              "note": "Allegation at booking. Refer the observed conduct and statements to court.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.bank_robbery",
+      "title": "Silent Alarm at the Bank",
+      "priority": "high",
+      "location_type": "bank",
+      "dispatch_line": "Bank robbery alarm. Teller reports a weapon at the exit.",
+      "setup": "Respond to the exterior, isolate the alarmed cash bag and confirm its owner with the teller.",
+      "people_involved": [
+        {
+          "id": "subject",
+          "role": "suspect",
+          "personality_id": "lfr.personality.nervous"
+        },
+        {
+          "id": "witness",
+          "role": "teller",
+          "personality_id": "lfr.personality.reserved"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.bank_robbery.outcome.01",
+          "description": "The scene was resolved without booking. No charge based on a report alone.",
+          "record_updates": []
+        },
+        {
+          "id": "lfr.callout.bank_robbery.outcome.02",
+          "description": "The identified person was booked on evidence gathered at the scene.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "arrest",
+              "offense_ids": [
+                "lfr.offense.armed_robbery"
+              ],
+              "note": "Allegation at booking. Refer the observed conduct and statements to court.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.atm_robbery",
+      "title": "Cashpoint Ambush",
+      "priority": "high",
+      "location_type": "atm",
+      "dispatch_line": "Possible robbery at an ATM. Caller is still at the machine.",
+      "setup": "Check a dropped wallet, separate a customer from an armed person and establish whether the customer was robbed.",
+      "people_involved": [
+        {
+          "id": "subject",
+          "role": "suspect",
+          "personality_id": "lfr.personality.nervous"
+        },
+        {
+          "id": "witness",
+          "role": "customer",
+          "personality_id": "lfr.personality.reserved"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.atm_robbery.outcome.01",
+          "description": "The scene was resolved without booking. No charge based on a report alone.",
+          "record_updates": []
+        },
+        {
+          "id": "lfr.callout.atm_robbery.outcome.02",
+          "description": "The identified person was booked on evidence gathered at the scene.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "arrest",
+              "offense_ids": [
+                "lfr.offense.armed_robbery"
+              ],
+              "note": "Allegation at booking. Refer the observed conduct and statements to court.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.drive_by",
+      "title": "Shots from a Moving Car",
+      "priority": "high",
+      "location_type": "arterial",
+      "dispatch_line": "Shots fired from a moving car. Witness reports one driver.",
+      "setup": "Protect the witness, follow the actual vehicle and secure the same driver. Require a positive identification.",
+      "people_involved": [
+        {
+          "id": "subject",
+          "role": "suspect",
+          "personality_id": "lfr.personality.nervous"
+        },
+        {
+          "id": "witness",
+          "role": "witness",
+          "personality_id": "lfr.personality.reserved"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.drive_by.outcome.01",
+          "description": "The scene was resolved without booking. No charge based on a report alone.",
+          "record_updates": []
+        },
+        {
+          "id": "lfr.callout.drive_by.outcome.02",
+          "description": "The identified person was booked on evidence gathered at the scene.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "arrest",
+              "offense_ids": [
+                "lfr.offense.reckless_discharge"
+              ],
+              "note": "Allegation at booking. Refer the observed conduct and statements to court.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.knife_threat",
+      "title": "Blade at Closing Time",
+      "priority": "high",
+      "location_type": "bar",
+      "dispatch_line": "Caller reports a person with a knife outside a bar.",
+      "setup": "Keep the bystander out of reach, de-escalate and identify an actual threat before arrest.",
+      "people_involved": [
+        {
+          "id": "subject",
+          "role": "suspect",
+          "personality_id": "lfr.personality.nervous"
+        },
+        {
+          "id": "witness",
+          "role": "witness",
+          "personality_id": "lfr.personality.reserved"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.knife_threat.outcome.01",
+          "description": "The scene was resolved without booking. No charge based on a report alone.",
+          "record_updates": []
+        },
+        {
+          "id": "lfr.callout.knife_threat.outcome.02",
+          "description": "The identified person was booked on evidence gathered at the scene.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "arrest",
+              "offense_ids": [
+                "lfr.offense.assault"
+              ],
+              "note": "Allegation at booking. Refer the observed conduct and statements to court.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lfr.callout.hostage",
+      "title": "Trapped Outside the Store",
+      "priority": "high",
+      "location_type": "shopping_center",
+      "dispatch_line": "Possible hostage outside a store. One person cannot leave.",
+      "setup": "Negotiate for a civilian to get clear, verify the separation and hear the released civilian before arrest.",
+      "people_involved": [
+        {
+          "id": "subject",
+          "role": "suspect",
+          "personality_id": "lfr.personality.nervous"
+        },
+        {
+          "id": "witness",
+          "role": "hostage",
+          "personality_id": "lfr.personality.reserved"
+        }
+      ],
+      "outcomes": [
+        {
+          "id": "lfr.callout.hostage.outcome.01",
+          "description": "The scene was resolved without booking. No charge based on a report alone.",
+          "record_updates": []
+        },
+        {
+          "id": "lfr.callout.hostage.outcome.02",
+          "description": "The identified person was booked on evidence gathered at the scene.",
+          "record_updates": [
+            {
+              "person_id": "subject",
+              "disposition": "arrest",
+              "offense_ids": [
+                "lfr.offense.unlawful_restraint"
+              ],
+              "note": "Allegation at booking. Refer the observed conduct and statements to court.",
+              "conviction": false
+            }
+          ]
+        }
+      ]
     }
   ]
 }

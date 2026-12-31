@@ -9,6 +9,7 @@ Use a recent Python 3 interpreter. No packages are required.
 ```sh
 python -I tools/lfr-doctor.py --log "<private log>"
 python -I tools/lfr-doctor.py --log "<private log>" --section services --mark 2
+python -I tools/lfr-doctor.py --log "<private log>" --section stops
 ```
 
 A mark means the number shown by **Test → Mark this moment in the log**. It looks at the latest matching mark in the last 16 MiB, with up to 64 KiB before and 16 KiB after it. Multiple events can overlap. The unfiltered report includes the whole tail. An absent mark returns an error. A log rotated to a different file requires restarting the helper.
@@ -33,7 +34,8 @@ The client can request a fresh summary of this one file with an optional integer
 | Tool | How to read it |
 | --- | --- |
 | `lfr_patrol` | All sections, tail and mark coverage. An empty section means no matching samples. |
-| `lfr_response` | Requests and refusals by service. First camera sighting requires a camera volume test and a clear sightline. Arrival is a separate positive report. The worst time includes waits and retries. Drift is the increase from closest approach in logged stall samples. |
+| `lfr_stops` | Attempts, verified stops, curb source, elapsed time, retries, task refusals and sampled reasons for rejecting a space. |
+| `lfr_response` | Requests and refusals by service. First camera sighting requires a camera volume test and a clear sightline. Arrival is a separate positive report. The worst time includes waits and retries. Drift is the increase from closest approach in logged stall samples. Road searches include sampled rejections, leads, widths, layouts and outcomes. |
 | `lfr_incidents` | Offers, attendance and disposition counts, priority cases closed, missing targets and observed shots. Closure can include cancellation. |
 | `lfr_chases` | Mode transitions, reported duration and moving wheel surrenders under three minutes. Check apparent foot transitions while driving against actual play. |
 | `lfr_clips` | Maximum 3D joint error, the sampled clip second, maximum absolute rotation and counts above 30 cm. Older samples may lack an angle. |
@@ -42,6 +44,6 @@ The client can request a fresh summary of this one file with an optional integer
 
 ## Limits
 
-A sighting can be a vehicle only partly on screen. Markers and log entries do not establish that a player saw an animation, heard the right line or received help. Logs from older builds have fewer fields. Incomplete lines, lines over 8192 bytes and unknown events can be ignored. Counts describe the selected window. They do not reconstruct removed requests or groups of events across log rotation. Never put raw logs, save files, screenshots, local configuration or private voice references on GitHub.
+A rejection sample reflects a rate-limited log entry. Several checks can happen between entries. A sighting can be a vehicle only partly on screen. Markers and log entries do not establish that a player saw an animation, heard the right line or received help. Logs from older builds have fewer fields. Incomplete lines, lines over 8192 bytes and unknown events can be ignored. Counts describe the selected window. They do not reconstruct removed requests or groups of events across log rotation. Never put raw logs, save files, screenshots, local configuration or private voice references on GitHub.
 
 Run `python -I -B tests/doctor.py` to exercise the command line, protocol and privacy filters on synthetic data.

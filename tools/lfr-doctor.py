@@ -21,7 +21,8 @@ MAX_LINE = 8192
 MAX_RPC = 65536
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 SERVICES = frozenset("tow ems coroner fire helicopter roadblock spike_strip police supervisor transport".split())
-REPORTS = frozenset("spawned arrived ready gone treated hospital work_finished blocked crew_lost target_gone".split())
+REPORTS = frozenset("spawned arrived ready gone treated hospital work_finished blocked crew_lost target_gone "
+                    "hit avoided stopped turned_around never_came".split())
 CLIPS = frozenset("own_breath_you own_breath_them own_eye_you own_eye_them own_eye_drunk_them own_frisk_you "
                   "own_front_you own_front_right_you own_patdown_you own_patdown_them own_trunk_you".split())
 PHASES = frozenset("accepted offered declined expired resolved cancelled on_scene en_route".split())
@@ -37,7 +38,33 @@ CLIP = re.compile(r"clip (own_[a-z_]{1,30}), second " + NUMBER
 TRANSITION = re.compile(r"([a-z_]+) -> ([a-z_]+), " + NUMBER + r" s in, they do " + NUMBER
                         + r" m/s, " + NUMBER + r" m away, seen (true|false), damage " + NUMBER
                         + r", at the wheel (true|false)")
-METRICS = ("services", "incidents", "clips", "voice", "chases", "backup")
+# The reason is matched locally. Only fixed categories leave the process.
+ROAD_SAMPLE = re.compile(r"check ([0-9]{1,4}) at " + NUMBER + r" m, " + NUMBER + r" m/s, " + NUMBER + r" s: (.{1,48})")
+LAYOUT = re.compile(r"in place after ([0-9]{1,4}) probes, " + NUMBER + r" m ahead, road " + NUMBER + r" m wide, ([012]) cars")
+BAY = re.compile(r"bay (heading|side|measured edge), " + NUMBER + r" m ahead, -?" + NUMBER
+                 + r" m right, attempt ([0-9]{1,3}) at " + NUMBER + r" s, task (true|false)")
+PARKED = re.compile(r"parked after " + NUMBER + r" s, " + NUMBER + r" m off, ([0-9]{1,3}) retries")
+ROAD_WHY = {
+    "traffic": "traffic", "a crossing": "crossing", "a bend": "bend", "road turns away": "bend",
+    "bridge or unsupported verge": "support", "overhead or unloaded": "support", "not loaded there": "unloaded",
+    "a slope": "level", "uneven road": "level", "not level": "level",
+    "too narrow": "width", "road narrows": "width", "unknown width": "width", "no measured edges": "width",
+    "no escape lane": "gap", "no direction": "route", "not on a road": "route", "off pavement": "route",
+    "no road further on": "route", "the road is lost": "route", "road too long": "route",
+}
+STOP_WHY = {
+    "no side marker": "missing_marker", "at a red light": "red_light",
+    "in a crossing": "junction", "before a crossing": "junction", "crossing ahead": "junction",
+    "at a junction": "junction", "crossing near bay": "junction", "in a turn": "bend", "in a bend": "bend",
+    "not known where it is": "position", "speed unknown": "position", "heading unknown": "position",
+    "ground unavailable": "ground", "lane not on road": "edge", "edge unknown": "edge", "no road edge": "edge",
+    "narrow or divided": "edge", "shoulder level": "edge", "uneven road edge": "edge", "off pavement": "edge",
+    "other side or level": "side", "oncoming side": "side", "angle or side": "side", "edge too steep": "side",
+    "sight unknown": "sight", "outer edge hidden": "sight", "bay occupancy unknown": "unknown_traffic",
+    "approach occupancy unknown": "unknown_traffic", "bay occupied": "traffic", "approach occupied": "traffic",
+    "traffic in path": "traffic", "not parallel at the shoulder": "alignment", "no progress to the shoulder": "stalled",
+}
+METRICS = ("services", "incidents", "clips", "voice", "chases", "backup", "stops")
 TOOLS = {
     "lfr_patrol": ("all", "Summarize a local patrol log without text, identifiers, paths or positions."),
     "lfr_response": ("services", "Count requests, refusals, camera sightings, arrival acknowledgments and route failures."),
@@ -46,6 +73,7 @@ TOOLS = {
     "lfr_chases": ("chases", "Count pursuit transitions, wheel mismatches and early moving surrenders."),
     "lfr_voice": ("voice", "Summarize local speech latency without dialogue."),
     "lfr_backup": ("backup", "Count backup creation failures and unconfirmed moves."),
+    "lfr_stops": ("stops", "Count pullovers, sampled shoulder rejections, refusals and measured parking results."),
 }
 
 
@@ -96,6 +124,28 @@ def service(rows, body):
     if name.rstrip(":") not in SERVICES:
         return
     count = row(name.rstrip(":"))
+    if name.rstrip(":") in ("roadblock", "spike_strip"):
+        sample = ROAD_SAMPLE.fullmatch(detail)
+        layout = LAYOUT.fullmatch(detail)
+        if sample:
+            category = ROAD_WHY.get(sample[5])
+            if category:
+                count["sample_" + category] += 1
+                peak(count, "max_probes", int(sample[1]))
+            return
+        if layout:
+            peak(count, "max_probes", int(layout[1]))
+            for key, value in (("min_lead_m", float(layout[2])), ("min_road_width_m", float(layout[3]))):
+                count[key] = min(count.get(key, value), value)
+            if layout[4] in ("1", "2"):
+                count["one_car" if layout[4] == "1" else "two_cars"] += 1
+            return
+        if detail in ("searching_road", "road_timeout"):
+            count[detail] += 1
+            return
+        if detail == "lost its lead before setup finished":
+            count["lost_lead"] += 1
+            return
     event = re.fullmatch(r"reports (\w+): (\w+)(?: after " + NUMBER + "s)?", detail)
     view = re.fullmatch(r"in view after " + NUMBER + "s", detail)
     recovery = re.fullmatch(r"move readback " + NUMBER + "m off at " + NUMBER + "s", detail)
@@ -130,10 +180,67 @@ def service(rows, body):
         count[detail] += 1
 
 
+def pullover(count, body):
+    if re.fullmatch(r"taken at " + NUMBER + r" m/s(?:, at a red light)?", body):
+        count["started"] += 1
+        return
+    bay = BAY.fullmatch(body)
+    parked = PARKED.fullmatch(body)
+    if bay:
+        key = {"heading": "bay_heading", "side": "bay_side", "measured edge": "bay_measured_edge"}[bay[1]]
+        count[key] += 1
+        if bay[6] == "false":
+            count["task_refused"] += 1
+        peak(count, "max_bay_wait_s", float(bay[5]))
+        return
+    if parked:
+        count["parked"] += 1
+        peak(count, "max_park_s", float(parked[1]))
+        peak(count, "max_offset_m", float(parked[2]))
+        peak(count, "max_retries", int(parked[3]))
+        return
+    initial = re.fullmatch(r"no place here \((.{1,128})\), it drives on first: (true|false)", body)
+    seeking = re.fullmatch(r"still seeking after " + NUMBER + r" s, (.{1,128})", body)
+    timeout = re.fullmatch(r"no shoulder in " + NUMBER + r" s, last reason (.{1,128})", body)
+    released = re.fullmatch(r"releasing after ([0-9]{1,3}) retries in " + NUMBER + r" s, (.{1,128})", body)
+    if initial:
+        reason = initial[1]
+        if initial[2] == "false":
+            count["wander_refused"] += 1
+    elif seeking:
+        reason = seeking[2]
+        peak(count, "max_search_s", float(seeking[1]))
+    elif timeout:
+        count["search_timeouts"] += 1
+        peak(count, "max_search_s", float(timeout[1]))
+        # The last reason is a repeat of the previous sample.
+        return
+    elif released:
+        count["retries_exhausted"] += 1
+        peak(count, "max_retries", int(released[1]))
+        peak(count, "max_search_s", float(released[2]))
+        reason = released[3]
+    else:
+        return
+    categories = set()
+    for cause in reason.split(" / ", 1):
+        if cause in STOP_WHY:
+            categories.add(STOP_WHY[cause])
+        elif re.fullmatch(r"missed approach, -?" + NUMBER + r" ahead and " + NUMBER + r" across", cause):
+            categories.add("alignment")
+    if categories:
+        count["rejection_samples"] += 1
+        for category in categories:
+            count["sample_" + category] += 1
+
+
 def count_line(stats, prefix, body):
     if prefix == "services":
         service(stats["services"], body)
     elif prefix == "stop":
+        if not body.startswith("clip "):
+            pullover(stats["stops"], body)
+            return
         match = CLIP.fullmatch(body)
         if match and match[1] in CLIPS:
             count = stats["clips"].setdefault(match[1], collections.Counter())

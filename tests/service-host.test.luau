@@ -649,7 +649,10 @@ T.test("services: coroner finds an unlisted passenger outside tow range and igno
     local _, other = add(2, 0, 0, { fallen = true, car = moving, dead = true })
     ask("coroner")
     run_until(over, 150)
-    T.truthy(world.clips[vise.joaat("base")] ~= nil)
+    local examiner = world.clips[vise.joaat("idle_a")]
+    T.truthy(examiner ~= nil)
+    T.equal(world.clips[vise.joaat("idle_f")], examiner)
+    T.equal(world.clips[vise.joaat("putdown_ped1")], examiner)
     T.truthy(passenger.on ~= nil)
     T.equal(other.on, nil)
     clean()

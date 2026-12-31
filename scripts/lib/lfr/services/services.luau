@@ -237,6 +237,9 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         if r.service == "police" then release(out, r)
         else emit(out, r, "leave") end
         if why == "road_timeout" then
+            -- The immediate notice already explains the cause. Cleanup will
+            -- report cancellation without announcing the same timeout twice.
+            r.reason = nil
             emit(out, r, "result").result = why
         elseif onSite and outcome == "failed" then
             emit(out, r, "result").result = "work_failed"

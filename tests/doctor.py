@@ -76,6 +76,49 @@ class Doctor(unittest.TestCase):
         self.assertEqual(stats["voice"]["max_generation_s"], 0.6)
         self.assertEqual(stats["backup"]["move_unconfirmed"], 1)
 
+    def test_pullovers_and_road_equipment(self):
+        self.log.write_text("""stop: taken at 12.0 m/s, at a red light
+stop: no place here (other side or level / bay occupied), it drives on first: true
+stop: still seeking after 4.0 s, approach occupied / traffic in path
+stop: bay measured edge, 28.5 m ahead, -0.2 m right, attempt 2 at 5.5 s, task true
+stop: parked after 8.2 s, 0.3 m off, 1 retries
+stop: bay heading, 25.0 m ahead, 1.6 m right, attempt 1 at 0.1 s, task false
+stop: releasing after 4 retries in 17.9 s, missed approach, -5.5 ahead and 1.4 across
+stop: no shoulder in 45.1 s, last reason no side marker / no road edge
+stop: no place here (SECRET), it drives on first: true
+stop: still seeking after 9.2 s, SECRET
+stop: bay SECRET, 725125 m ahead, 1.2 m right, attempt 1 at 1.4 s, task true
+services: roadblock: searching_road
+services: roadblock check 1 at 149 m, 21.1 m/s, 0.0 s: a crossing
+services: roadblock check 9 at 70 m, 15.5 m/s, 4.1 s: traffic
+services: roadblock check 999 at 999 m, 10.0 m/s, 0.1 s: SECRET
+services: roadblock in place after 11 probes, 57 m ahead, road 6.00 m wide, 1 cars
+services: roadblock in place after 2 probes, 127 m ahead, road 14.00 m wide, 2 cars
+services: roadblock reports ready: ok after 8.30s
+services: spike_strip: road_timeout
+services: spike_strip check 3 at 82 m, 29.0 m/s, 1.1 s: not loaded there
+services: spike_strip reports hit: ok after 13.10s
+services: spike_strip reports hit: wrong_target after 8.90s
+""", encoding="utf-8")
+        data = doctor.summary(self.src)
+        self.assertNotIn("SECRET", json.dumps(data))
+        self.assertNotIn("725125", json.dumps(data))
+        stops = data["metrics"]["stops"]
+        self.assertEqual((stops["started"], stops["parked"], stops["max_park_s"], stops["max_offset_m"]), (1, 1, 8.2, 0.3))
+        self.assertEqual((stops["bay_measured_edge"], stops["bay_heading"], stops["task_refused"]), (1, 1, 1))
+        self.assertEqual((stops["search_timeouts"], stops["retries_exhausted"], stops["max_retries"]), (1, 1, 4))
+        self.assertEqual((stops["rejection_samples"], stops["sample_side"], stops["sample_traffic"], stops["sample_alignment"]),
+                         (3, 1, 2, 1))
+        self.assertEqual(doctor.summary(self.src, "stops")["metrics"], {"stops": stops})
+        services = data["metrics"]["services"]
+        block = services["roadblock"]
+        self.assertEqual((block["searching_road"], block["sample_crossing"], block["sample_traffic"], block["max_probes"]),
+                         (1, 1, 1, 11))
+        self.assertEqual((block["min_lead_m"], block["min_road_width_m"], block["one_car"], block["two_cars"]), (57, 6, 1, 1))
+        self.assertEqual(block["ready_worst_s"], 8.3)
+        strip = services["spike_strip"]
+        self.assertEqual((strip["road_timeout"], strip["sample_unloaded"], strip["hit"], strip["rejected_reports"]), (1, 1, 1, 1))
+
     def test_stdio(self):
         init = request(1, "initialize", protocolVersion="2025-11-25", capabilities={}, clientInfo={"name": "t", "version": "1"})
         ready = {"jsonrpc": "2.0", "method": "notifications/initialized"}
@@ -95,6 +138,7 @@ class Doctor(unittest.TestCase):
         self.assertEqual(replies[0]["error"]["code"], -32002)
         self.assertEqual(replies[1]["result"]["protocolVersion"], "2025-11-25")
         self.assertTrue(all(x["annotations"]["readOnlyHint"] for x in replies[2]["result"]["tools"]))
+        self.assertIn("lfr_stops", {x["name"] for x in replies[2]["result"]["tools"]})
         stats = json.loads(replies[3]["result"]["content"][0]["text"])
         self.assertEqual(list(stats["metrics"]), ["clips"])
         self.assertTrue(stats["mark_window"])

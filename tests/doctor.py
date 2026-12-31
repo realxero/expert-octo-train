@@ -119,6 +119,25 @@ services: spike_strip reports hit: wrong_target after 8.90s
         strip = services["spike_strip"]
         self.assertEqual((strip["road_timeout"], strip["sample_unloaded"], strip["hit"], strip["rejected_reports"]), (1, 1, 1, 1))
 
+    def test_parking_recovery_reports_orders_and_confirmed_stops_separately(self):
+        self.log.write_text("""stop: slower shoulder search after 8.1 s
+stop: final shoulder search after 40.1 s, 0 retries, SECRET
+stop: curb brake at 4.0 m/s, 4.0 m ahead after 40.1 s
+stop: no place here (curb changed during brake), it drives on first: true
+stop: bay side, 8.0 m ahead, 1.0 m right, attempt 2 at 42.0 s, task true
+stop: parked after 44.3 s, 0.1 m off, 1 retries
+stop: recovery parked in bay
+stop: final shoulder search after 13.6 s, 7 retries, traffic in path
+stop: curb brake at 4.0 m/s, 4.0 m ahead after 14.2 s
+stop: recovery parked by curb brake
+stop: recovery parked by SECRET
+""", encoding="utf-8")
+        stats = doctor.summary(self.src, "stops")["metrics"]["stops"]
+        self.assertNotIn("SECRET", json.dumps(stats))
+        self.assertEqual((stats["slower_search"], stats["last_pass"], stats["max_last_pass_start_s"]), (1, 2, 40.1))
+        self.assertEqual((stats["short_approach"], stats["small_lateral_move"], stats["sample_edge"]), (1, 1, 1))
+        self.assertEqual((stats["curb_brake"], stats["parked_by_brake"], stats["parked_in_recovery_bay"]), (2, 1, 1))
+
     def test_motion_without_raw_dialogue_or_coordinates(self):
         self.log.write_text("""services: animation stabilize enter_front_rf playing after 0.47s at 1.05m, 8 degrees off
 services: animation stabilize idle_d absent after 0.79s

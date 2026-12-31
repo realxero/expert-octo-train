@@ -285,7 +285,7 @@ end
 -- diagonal ahead. Brake along that edge and confirm the real resting
 -- position through the same checks as an ordinary pull-over.
 local function brake_alongside(t: Taken, x: number, y: number, z: number, fx: number, fy: number, speed: number): boolean
-    if t.final == nil or not (speed >= 0.5 and speed <= SLOW_MPS + 0.5) or Driving.lost(t) ~= nil then return false end
+    if not (speed >= 0.5 and speed <= SLOW_MPS + 0.5) or Driving.lost(t) ~= nil then return false end
     local distance = math.max(1, speed * 0.5 + speed * speed / (2 * BRAKE))
     local bay = Roadside.along_edge(t.car, x, y, z, fx, fy, distance)
     if bay == nil or not halt(t, distance) then return false end
@@ -519,7 +519,7 @@ function Driving.pull_over(t: Taken, dt: number): string?
     if v > PULL_MPS and left + ARRIVED_M < v * v / (2 * BRAKE) then
         return reconsider(t, string.format("too fast for bay, %.1f m/s, %.1f m left", v, left))
     end
-    local near = math.abs(left) <= ARRIVED_M
+    local near = math.abs(left) <= ARRIVED_M or (p.inline == true and left > 0 and left <= s.ahead + 0.15)
     if p.held and (not near or sideways > p.tolerance or v > STILL_MPS or (t.timer >= 1 and v >= 0.5)
         or math.abs(z - s.z) > 2) then
         return reconsider(t, "displaced from the siren bay")
@@ -529,7 +529,9 @@ function Driving.pull_over(t: Taken, dt: number): string?
     local coasting = not t.braked and left <= 0.55 and left >= -1 and sideways <= math.min(0.55, p.tolerance)
         and v > STILL_MPS and v <= 4.5 and math.abs(z - s.z) <= 2
     if p.probe <= 0 or p.stopped >= SETTLE_S or coasting then
-        p.probe = PROBE_S
+        -- The braking path is short. Recheck it at 10 Hz even if the
+        -- original target and the current position are almost identical.
+        p.probe = if p.inline then 0.1 else PROBE_S
         local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", t.car)
         if not ok or type(fx) ~= "number" or type(fy) ~= "number" then
             return reconsider(t, "heading unknown")
@@ -556,6 +558,7 @@ function Driving.pull_over(t: Taken, dt: number): string?
             end
             Log.info(string.format("stop: parked after %.1f s, %.1f m off, %d retries", t.total, sideways, t.retries))
             Driving.lock(t)
+            if t.slow then Log.info(if p.inline then "stop: recovery parked by curb brake" else "stop: recovery parked in bay") end
             t.seek, t.timer = nil, 0
             return "parked"
         end

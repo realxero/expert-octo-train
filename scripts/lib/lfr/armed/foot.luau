@@ -15,7 +15,8 @@ local Kit = require("lfr/armed/kit")
 local Cues = require("lfr/armed/cues")
 
 local Foot = {}
-local engine = Armed.new(function() return State.now.clock end, math.random)
+Foot.random = function(): number return math.random() end
+local engine = Armed.new(function() return State.now.clock end, function() return Foot.random() end)
 local profiles: { [string]: { string } } = {
     store_robbery = { "store_robbery", "counter", "gas_station" },
     -- Exterior retail confrontations share the counter decision tree. Their

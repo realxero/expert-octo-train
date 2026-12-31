@@ -636,6 +636,8 @@ end)
 
 T.test("calls: every object lies on the ground, as far from its person as it should be", function()
     for id, list in Things do
+        -- Priority props have their own dispatch and custody coverage below.
+        if require("lfr/data/incidents")[id] ~= nil then continue end
         for _, thing in list do
             if thing.kind == "object" and thing.only == nil then
                 local kind
@@ -1041,5 +1043,259 @@ T.test("calls: a disappearing prop is not replaced by an unrelated entity with t
     T.truthy(was("field.missing"))
     T.equal(world.held, 0)
     T.equal(was("call.cited"), false)
+    clean()
+end)
+
+-- Integrated dispatch, actual decision engine, in-world goals, custody prompts and case filing.
+-- Only the game calls, cuff clip and the station entrance are simulated.
+local Priority = require("lfr/calls/priority")
+local Foot = require("lfr/armed/foot")
+local Cuffing = require("lfr/stop/cuffing")
+local Stations = require("lfr/duty/places")
+local WalkIn = require("lfr/stop/walk_in")
+local active, arsenal, closed, bookings = nil, {}, {}, {}
+Events.on("case.closed", function(e) table.insert(closed, e) end)
+Events.on("stop.booked", function(e) table.insert(bookings, e) end)
+
+local function priority_world()
+    local actual = Native.call
+    Native.call = function(name, sig, ...)
+        local a = { ... }
+        local ped = a[1]
+        if name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, 0, 1, 0
+        elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY" then return true, not world.wall
+        elseif name == "WEAPON::HAS_PED_GOT_WEAPON" then return true, arsenal[ped] == a[2]
+        elseif name == "VISE::_GIVE_ITEM_TO_PED" then
+            if ped == ME then error("player inventory") end
+            if not world.refuse then arsenal[ped] = a[2] end
+            return true, 1
+        elseif name == "WEAPON::_GET_CURRENT_PED_WEAPON_GUID" then return true, arsenal[ped] ~= nil
+        elseif name == "WEAPON::_GET_WEAPONTYPE_OF_PED_WEAPON_GUID" then return true, arsenal[ped]
+        elseif name == "WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON" then return true, 14
+        elseif name == "WEAPON::GET_PED_AMMO_BY_TYPE" then return true, 6
+        elseif name == "WEAPON::SET_AMMO_IN_CLIP" then return true, a[3] <= 6
+        elseif name == "WEAPON::MAKE_PED_DROP_WEAPON" or name == "WEAPON::_REMOVE_WEAPON_FROM_PED_BY_GUID" then
+            arsenal[ped] = nil
+            return true, nil
+        elseif name == "TASK::TASK_COMBAT_PED" then
+            error("no combat during a surrender")
+        end
+        return actual(name, sig, ...)
+    end
+    local new = Priority.new
+    Priority.new = function(...)
+        active = new(...)
+        if active ~= nil then
+            active.harmless = world.harmless == true
+            active.conflicting = world.conflicting == true
+        end
+        return active
+    end
+    Foot.random = function() return 0 end
+    Stations.nearest = function() return nil, 1 end
+    Cuffing.start = function() return false end -- no synchronized clip available
+    WalkIn.begin = function() return false end
+end
+
+local function beat(s)
+    for _ = 1, math.ceil((s or 0.1) * 10) do
+        run(0.1)
+        T.wait(0)
+    end
+end
+
+local function launch(key, flag)
+    T.wait(0)
+    if now.call.stage == "offered" then Events.emit("key.decline") end
+    Events.emit("call.availability", false)
+    table.clear(Places); table.clear(told); table.clear(spoken); table.clear(world.people); table.clear(world.things)
+    table.clear(arsenal); table.clear(closed); table.clear(bookings)
+    active, prompt, list, over = nil, nil, nil, nil
+    world.wall, world.shooting, world.stuck, world.road, world.dead = false, false, false, false, false
+    world.car, world.room, world.stand, world.absent, world.taken = nil, nil, nil, nil, nil
+    world.never, world.collision, world.no_things, world.ground = false, true, false, 3
+    world.late, world.busy, world.walks, world.held, world.clips = nil, 0, 0, 0, 0
+    world.slope, world.refuse, world.harmless, world.conflicting = false, flag == "refuse", flag == "box", flag == "conflict"
+    world.me = { x = 2, y = 1, z = 4 }
+    beat(1.2)
+    Events.emit("call.test", "lfr.callout." .. key)
+    T.equal(now.call.stage, "offered")
+    Events.emit("key.accept")
+    T.equal(now.call.stage, "en_route")
+    T.truthy(now.call.priority)
+    beat(4)
+    local _, one = anybody()
+    T.truthy(one)
+    world.me = { x = one.x + 8, y = one.y, z = 4 }
+    beat(2)
+    T.equal(now.call.stage, "on_scene")
+    T.equal(routes, 0)
+    T.equal(#closed, 0)
+end
+
+local function near_actor(h)
+    local o = get(h)
+    world.me = { x = o.x + 0.8, y = o.y, z = 4 }
+    beat(0.4)
+end
+
+local function press_id(id)
+    T.truthy(prompt and not prompt.gone, id)
+    T.equal(prompt.text, Text.t(id))
+    prompt.press()
+    beat(0.2)
+end
+
+local function comply()
+    local g = active.g
+    local ped, w = g.list[1].ped, g.list[2].ped
+    T.truthy(arsenal[ped] ~= nil)
+    T.equal(arsenal[w], nil)
+    press_id("incident.orders")
+    T.truthy(list)
+    local choice = if active.def.key == "hostage" then "offer_deal" else "order_drop_weapon"
+    local i = nil
+    for at, row in list.rows do if row.text == Text.t("incident.order." .. choice) then i = at end end
+    T.truthy(i)
+    pick(i)
+    beat(if choice == "offer_deal" then 6 else 3)
+    T.equal(arsenal[ped], nil)
+    T.truthy(was("incident.approach"))
+    near_actor(ped)
+    press_id("incident.detain")
+    T.equal(active.phase, "evidence")
+    return ped, w
+end
+
+T.test("priority: opt-in by default, refusal never arms a witness or charges a suspect", function()
+    priority_world()
+    T.equal(Settings.get("priority_calls"), false)
+    launch("store_robbery", "refuse")
+    beat(6)
+    T.truthy(was("incident.unavailable"))
+    T.equal(#closed, 0)
+    T.equal(next(arsenal), nil)
+    T.equal(now.call.priority, false)
+    clean()
+end)
+
+for _, key in { "store_robbery", "bank_robbery", "atm_robbery", "knife_threat", "hostage", "shots_fired" } do
+    T.test("priority: " .. key .. " follows one summoned subject through a supported booking", function()
+        launch(key)
+        local ped, w = comply()
+        if key == "hostage" then T.truthy(active.file.separated and was("incident.separated")) end
+        near_actor(w)
+        press_id("incident.ask." .. key)
+        if active.set ~= nil then
+            local made = active.set.made[1]
+            near_actor(made.entity)
+            press_id("incident.item." .. key)
+            beat(2.6)
+            T.truthy(active.file.checked)
+            T.equal(get(made.entity).held, nil)
+            if key == "atm_robbery" then near_actor(w); press_id("incident.wallet") end
+        end
+        near_actor(ped)
+        press_id("incident.review")
+        T.equal(list.rows[1].text, Text.t("incident.order.arrest"))
+        pick(1)
+        beat(2.2)
+        T.equal(now.custody.on, true)
+        T.equal(active.custody.taken.driver, ped)
+        T.equal(#closed, 0)
+        press_id("arrest.cuff")
+        beat(0.6)
+        T.equal(#closed, 0)
+        press_id("arrest.book")
+        beat(1.5)
+        T.truthy(was("incident.booked"))
+        T.equal(#closed, 1)
+        T.equal(#bookings, 1)
+        T.equal(closed[1].charges, { active.def.offense })
+        T.truthy(table.find(closed[1].proof[active.def.offense], "witness"))
+        T.equal(bookings[1].stop, closed[1].stop)
+        T.equal(over.stop, closed[1].stop)
+        T.equal(over.result, "resolved")
+        local recent = CaseFile.book().recent(1)[1].history[1]
+        T.equal(recent.status, "completed")
+        T.equal(recent.outcome.charges, { active.def.offense })
+        T.equal(recent.vehicle_id, nil)
+        T.equal(now.custody.on, false)
+        T.equal(now.call.priority, false)
+        clean()
+    end)
+end
+
+T.test("priority: a disputed ATM report does not turn a found wallet into robbery", function()
+    launch("atm_robbery", "conflict")
+    local ped, w = comply()
+    near_actor(w)
+    press_id("incident.ask.atm_robbery")
+    near_actor(active.set.made[1].entity)
+    press_id("incident.item.atm_robbery")
+    beat(2.5)
+    near_actor(w)
+    press_id("incident.wallet")
+    near_actor(ped)
+    press_id("incident.review")
+    T.equal(#list.rows, 1)
+    T.equal(list.rows[1].text, Text.t("incident.order.release"))
+    pick(1)
+    beat()
+    T.equal(over.result, "resolved")
+    T.equal(#closed, 0)
+    T.equal(#bookings, 0)
+    clean()
+end)
+
+T.test("priority: firework carton and two statements, neither person armed", function()
+    launch("shots_fired", "box")
+    T.equal(next(arsenal), nil)
+    local f = active.file
+    near_actor(f.witness)
+    press_id("incident.ask.fireworks")
+    near_actor(active.set.made[1].entity)
+    press_id("incident.item.fireworks")
+    beat(2.6)
+    near_actor(f.ped)
+    press_id("incident.other")
+    T.equal(over.result, "resolved")
+    T.equal(#closed, 0)
+    T.equal(#bookings, 0)
+    clean()
+end)
+
+T.test("priority: withdrawn choices and a lost subject cannot open another case", function()
+    launch("bank_robbery")
+    press_id("incident.orders")
+    local late = list.opts.on_select
+    world.wall = true
+    beat()
+    T.equal(list, nil)
+    late(1)
+    beat()
+    T.equal(active.foot.calls, 0)
+    world.people[active.g.list[1].ped].model = "reused"
+    beat(0.25)
+    T.truthy(was("incident.lost"))
+    T.equal(#closed, 0)
+    T.equal(now.call.priority, false)
+    T.equal(now.call.talking, false)
+    T.equal(routes, 0)
+    T.equal(marks(), 0)
+end)
+
+T.test("priority: call-off during active orders clears tasks, inventory and controls once", function()
+    launch("knife_threat")
+    press_id("incident.orders")
+    local late = list.opts.on_select
+    Events.emit("key.decline")
+    Events.emit("key.decline")
+    beat()
+    late(1)
+    T.equal(next(arsenal), nil)
+    T.equal(over.result, "abandoned")
+    T.equal(now.call.priority, false)
+    T.equal(#closed, 0)
     clean()
 end)

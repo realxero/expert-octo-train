@@ -32,12 +32,26 @@ local function discard(topic: string)
     end
 end
 
+-- The game's boxes refuse a text with a line break in it, so several lines become sentences in a row.
+local function one_line(text: string): string
+    local lines: { string } = {}
+    for line in string.gmatch(text, "%C+") do
+        table.insert(lines, line)
+    end
+    for i = 1, #lines - 1 do
+        if string.find(lines[i], "[%.!%?:,]$") == nil then
+            lines[i] ..= "."
+        end
+    end
+    return table.concat(lines, " ")
+end
+
 local function show(topic: string, title: string, body: string, gap_s: number?)
     discard(topic)
     if #waiting >= MAX_WAITING then
         table.remove(waiting, 1)
     end
-    table.insert(waiting, { topic = topic, title = title, body = body, gap = gap_s or GAP_S })
+    table.insert(waiting, { topic = topic, title = one_line(title), body = one_line(body), gap = gap_s or GAP_S })
 end
 
 function Notices.start()

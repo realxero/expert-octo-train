@@ -138,6 +138,8 @@ FINGER = [[(0.010, 0.040, -0.017), (0.055, 0, 0), (0.034, 0, 0)], [(0.013, 0.029
 TIP = 0.024
 
 
+# Hands that lie on something are flatter than hands that hang: how much of the loose bend is left, thumb first
+FLAT = [[(x, y, z * 0.6, w) if k else (x, y, z, w) for k, (x, y, z, w) in enumerate(f)] for f in LOOSE]
 GRIP = [(0.2, 0.35, 0.3)] + [(0.55, 0.6, 0.45)] * 4  # how much further than loose the fingers bend around the tester
 
 
@@ -242,9 +244,14 @@ class Body:
         for side, sign in (("l", -1), ("r", 1)):
             own = (lambda f: f) if sign > 0 else mirror
             clavicle = f"{side}_clavicle"
-            self.put(clavicle, "spine6", times(chest, own(RIGHT["clavicle"])))
-            root = self.reach(clavicle, f"{side}_upperarm")
             wrist, elbow = j[f"{side}_hand"], j[f"{side}_elbow"]
+            calm = times(chest, own(RIGHT["clavicle"]))
+            self.put(clavicle, "spine6", calm)
+            # a far reach takes the shoulder along: the more the arm is stretched, the more the collarbone turns to the hand
+            far = math.dist(self.reach(clavicle, f"{side}_upperarm"), wrist) / ((0.308 + 0.266) * k)
+            along = SHOULDER * soft((far - 0.75) / 0.35)
+            self.put(clavicle, "spine6", frame(add(calm[0], unit(add(wrist, self.at[clavicle], -1)), along), calm[1]))
+            root = self.reach(clavicle, f"{side}_upperarm")
             upper, fore, middle, got = limb(root, wrist, 0.308 * k, 0.266 * k, elbow, False)
             self.put(f"{side}_upperarm", clavicle, upper)
             self.put(f"{side}_forearm", f"{side}_upperarm", fore)
@@ -327,6 +334,79 @@ def smooth(values, reach):
     return out
 
 
+FREE = {"own_patdown", "own_eye", "own_eye_drunk", "own_breath"}  # here the driver's hands touch nothing
+SHOULDER = 0.35  # how far a collarbone follows a stretched arm
+# How much of the small movements below each scene takes: (you, them). Little where a hand has to stay on somebody or at a mouth.
+LIFE = {"own_patdown": (1.0, 0.35), "own_frisk": (0.7, 0.25), "own_front": (0.6, 0), "own_trunk": (0.9, 0), "own_eye": (0.6, 0.5),
+        "own_eye_drunk": (0.6, 0.3), "own_breath": (0.35, 0.15), "own_cuff": (0.4, 0.2)}
+
+
+def soft(p):
+    p = max(0.0, min(1.0, p))
+    return p * p * (3 - 2 * p)
+
+
+def wander(t, seed):
+    """Slow and never quite the same twice, between -1 and 1."""
+    return 0.5 * math.sin(t * 0.83 + seed) + 0.3 * math.sin(t * 1.37 + 2.1 * seed) + 0.2 * math.sin(t * 2.23 + 3.7 * seed)
+
+
+def alive(name, who, moments):
+    """What nobody who stands and works leaves out: the weight goes over the foot that stays down, the shoulders turn and sink
+    towards the hand that reaches, a little ahead of it, and nobody is ever quite still. Hands and feet stay where they are,
+    arms and legs are worked out again later. It begins and ends with nothing, so the place somebody stands at is the same."""
+    much = LIFE.get(name, (0, 0))["yt".index(who)]
+    if not much or len(moments) < 2 * FPS:
+        return moments
+    seed, end, k = 1.3 if who == "y" else 4.1, moments[-1][0], SCALE[who]
+    lifts, reach, dips = [], [], []
+    for _, j, _, turn in moments:
+        c, s = math.cos(turn), math.sin(turn)
+        lifts.append(max(-1.0, min(1.0, (j["r_foot"][2] - j["l_foot"][2]) / 0.05)))
+        off = {h: add(j[f"{h}_hand"], j[f"{h}_arm"], -1) for h in "lr"}
+        ahead = {h: -s * v[0] + c * v[1] for h, v in off.items()}
+        reach.append(max(-1.0, min(1.0, (ahead["r"] - ahead["l"]) / 0.4)))
+        dips.append(max(-1.0, min(1.0, (off["l"][2] - off["r"][2]) / 0.4)))
+    for _ in range(2):
+        lifts, reach, dips = smooth(lifts, 5), smooth(reach, 7), smooth(dips, 7)
+    out = []
+    for n, (t, j, at, turn) in enumerate(moments):
+        on = much * soft(t / 1.2) * soft((end - t) / 1.2)
+        c, s = math.cos(turn), math.sin(turn)
+        soon = min(n + 3, len(moments) - 1)
+        side = on * (-0.028 * lifts[soon] + 0.009 * wander(t, seed))
+        ahead = on * 0.006 * wander(t, seed + 1.7)
+        j = dict(j)
+        move = [c * side - s * ahead, s * side + c * ahead, -0.004 * on]
+        for h in "lr":  # not further from a foot than the leg is long
+            hip, foot = add(j[f"{h}_leg"], move), j[f"{h}_foot"]
+            flat, leg = math.hypot(hip[0] - foot[0], hip[1] - foot[1]), (0.458 + 0.436) * k * 0.995
+            if flat < leg:
+                move[2] = min(move[2], move[2] + foot[2] + math.sqrt(leg ** 2 - flat ** 2) - hip[2])
+        move[2] = max(move[2], -0.03)
+        for part in ("pelvis", "spine", "neck", "head", "l_arm", "r_arm", "l_leg", "r_leg"):
+            j[part] = add(j[part], move)
+        for h, sign in (("l", -1), ("r", 1)):  # a hand that hangs, or is held out in the air, goes along with the body
+            off = add(j[f"{h}_hand"], j["pelvis"], -1)
+            own = (c * off[0] + s * off[1] - sign * 0.26, c * off[1] - s * off[0] - 0.05, off[2] + 0.15)
+            free = 1.0 if name in FREE and who == "t" else soft(1.5 - math.hypot(*own) / 0.12)
+            sag = 0.012 * wander(t * 0.7, seed + sign) - 0.018 * (0.5 - 0.5 * math.cos(t * math.tau / 7)) * (name == "own_patdown" and who == "t")
+            j[f"{h}_hand"] = add(j[f"{h}_hand"], (move[0] + free * on * 0.012 * wander(t, seed + 4 + sign), move[1] + on * 0.010 * wander(t, seed + 6 + sign), on * sag / max(much, 0.3)), free)
+        breath = on * 0.005 * math.sin(t * math.tau * 0.27 + seed)
+        yaw = on * (0.16 * reach[soon] + 0.03 * wander(t, seed + 0.6))
+        roll = on * (0.09 * dips[soon] + 0.012 * wander(t, seed + 2.9))
+        middle = tuple((a + b) / 2 for a, b in zip(j["l_arm"], j["r_arm"]))
+        up = unit(add(middle, j["pelvis"], -1))
+        across = unit(add(j["r_arm"], j["l_arm"], -1))
+        front = cross(up, across)
+        half = math.dist(j["l_arm"], j["r_arm"]) / 2
+        turned = unit(add(add(across, front, math.tan(yaw)), up, -math.tan(roll)))
+        middle = add(middle, front, breath)
+        j["l_arm"], j["r_arm"] = add(middle, turned, -half), add(middle, turned, half)
+        out.append((t, j, at, turn))
+    return out
+
+
 # Which way a palm faces while the hand is at work, and where the fingers point if that matters.
 def palms_of(name, who, t, j, other):
     if (name == "own_patdown" and 1.4 < t < 17 or name == "own_frisk" and 1.2 < t < 13) and who == "y" and other:
@@ -351,6 +431,10 @@ def palms_of(name, who, t, j, other):
 
 
 def gaze_of(name, who, t, j, other):
+    if who == "t" and name in ("own_patdown", "own_frisk") and other:
+        # they look ahead, and now and then a little to the side on which somebody is busy
+        busy = max(-1.0, min(1.0, (other["head"][0] - j["head"][0]) / 0.3))
+        return add(j["head"], (0.55 * busy + 0.16 * wander(t, 5.3), 2.0, -0.12 + 0.10 * wander(t, 0.4)))
     if who == "t":
         return add(other["head"], (0, 0, 0)) if name in ("own_eye", "own_eye_drunk", "own_breath") and other else None
     if name in ("own_eye", "own_eye_drunk", "own_breath", "own_one_leg", "own_walk"):
@@ -361,6 +445,8 @@ def gaze_of(name, who, t, j, other):
 
 def convert(name, moments, others, who):
     """Tracks for one of the two, and how they move over the ground."""
+    moments = alive(name, who, [tuple(m) for m in moments])
+    others = alive(name, "t" if who == "y" else "y", [tuple(m) for m in others]) if others else others
     turns = [moments[0][3]]
     for m in moments[1:]:
         turns.append(turns[-1] + angle(m[3], turns[-1]))
@@ -400,7 +486,7 @@ def convert(name, moments, others, who):
                 q = [-v for v in q]
             keys.append([round(v, 5) for v in q])
     # nothing jerks when a hand begins to lie on something, or when the eyes go to something right below
-    for part, reach in (("l_hand", 4), ("r_hand", 4), ("head", 10), ("neck0", 10), ("neck1", 10), ("neck2", 10)):
+    for part, reach in (("l_hand", 6), ("r_hand", 6), ("head", 10), ("neck0", 10), ("neck1", 10), ("neck2", 10)):
         for _ in range(2):
             parts = [smooth([q[i] for q in tracks[part]], reach) for i in range(4)]
             tracks[part] = [[round(v, 5) for v in unit(q)] for q in zip(*parts)]
@@ -413,8 +499,9 @@ def convert(name, moments, others, who):
     out = [{"bone": "skel_root", "kind": "boneTranslation", "keyframes": [[round(a, 4), round(b, 4), round(z, 4)] for (a, b), z in zip(way, up)]},
            {"bone": "skel_root", "kind": "boneRotation", "keyframes": [[0, 0, round(math.sin((g[3] - turn) / 2), 5), round(math.cos((g[3] - turn) / 2), 5)] for g in ground]}]
     out += [{"bone": "skel_" + part, "kind": "boneRotation", "keyframes": keys} for part, keys in sorted(tracks.items())]
+    resting = FLAT if who == "y" and name in ("own_patdown", "own_frisk") else LOOSE
     for side, sign in (("r", 1), ("l", -1)):
-        for f, joints in enumerate((pinched() if name == "own_eye" else around() if name == "own_breath" else LOOSE) if who == "y" and side == "r" else LOOSE):
+        for f, joints in enumerate((pinched() if name == "own_eye" else around() if name == "own_breath" else resting) if who == "y" and side == "r" else resting):
             for k, (x, y, z, w) in enumerate(joints):
                 q = unit((x * sign, y * sign, z, w))
                 out.append({"bone": f"skel_{side}_finger{f}{k}", "kind": "boneRotation", "keyframes": [[round(v, 5) for v in q]]})

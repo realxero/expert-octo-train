@@ -12,7 +12,7 @@ export type Data = {
 local data: Data = {
     ["schema_version"] = 1,
     ["limits"] = {["active"]=3,["queue"]=10,["vehicles"]=5,["people"]=8,["attempts"]=3,["patrol_units"]=2,["road_cooldown_s"]=45,["max_scene_items"]=64},
-    ["timeouts"] = {["requested"]=75,["en_route"]=90,["on_scene"]=15,["queue_idle"]=180,["done"]=5,["leaving"]=30,["setting_up"]=3,["ready"]=25,["passed"]=5},
+    ["timeouts"] = {["requested"]=75,["en_route"]=150,["on_scene"]=15,["queue_idle"]=180,["done"]=5,["leaving"]=30,["setting_up"]=3,["ready"]=25,["passed"]=5},
     ["road"] = {["setup_s"]=3,["safety_margin_s"]=1,["min_width"]=5,["min_lanes"]=2,["max_traffic"]=2,["fuel_s"]=180},
     ["services"] = {["police"]={["label"]="Patrol backup",["priority"]=3,["vehicles"]=0,["people"]=0,["work_s"]=0},["supervisor"]={["label"]="Supervisor",["priority"]=4,["vehicles"]=1,["people"]=1,["work_s"]=0},["k9"]={["label"]="K9 support",["priority"]=5,["vehicles"]=1,["people"]=2,["work_s"]=180},["helicopter"]={["label"]="Air support",["priority"]=4,["vehicles"]=1,["people"]=2,["work_s"]=180},["tow"]={["label"]="Tow service",["priority"]=7,["vehicles"]=1,["people"]=1,["work_s"]=150},["ems"]={["label"]="Medical assistance",["priority"]=1,["vehicles"]=1,["people"]=2,["work_s"]=210},["fire"]={["label"]="Fire rescue",["priority"]=0,["vehicles"]=1,["people"]=3,["work_s"]=240},["coroner"]={["label"]="Coroner transport",["priority"]=2,["vehicles"]=1,["people"]=2,["work_s"]=180},["roadblock"]={["label"]="Roadblock support",["priority"]=4,["vehicles"]=2,["people"]=2},["spike_strip"]={["label"]="Tire strip support",["priority"]=4,["vehicles"]=1,["people"]=1}},
     ["lines"] = {

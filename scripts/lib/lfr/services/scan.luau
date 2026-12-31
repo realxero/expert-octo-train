@@ -10,6 +10,7 @@ local Target = require("lfr/stop/target")
 local Ground = require("lfr/calls/ground")
 local Roadwork = require("lfr/services/roadwork")
 local Route = require("lfr/services/route")
+local Lying = require("lfr/services/lying")
 local Scene = require("lfr/services/scene")
 local Work = require("lfr/services/work")
 local Native = require("lfr/world/native")
@@ -21,7 +22,7 @@ local Scan = {}
 
 local CAR_M, PEOPLE_M, FIRE_M = 15, 40, 30
 local LONG_M, WIDE_M, HIGH_M = 6.5, 3.0, 3.2 -- fits on the truck, from Florinida FR (GPL-3.0)
-local HURT = 0.5 -- of their health
+local HURT = 0.75 -- of their health
 local MAX_LISTED = 20 -- of each
 local FIRE_HOLD_S = 4 -- a fire that flickers is still one fire
 local IN_WAY_LOOKS = 3 -- somebody who only crosses the road does not end it
@@ -30,6 +31,8 @@ local NEAR_RUNNER_M, IN_FRONT_M, IN_WAY_M = 30, 15, 12
 
 -- What a crew works on stays on the list as it was, until the crew says it is done.
 Scan.held = {} :: { [string]: string } -- handle -> service
+-- What somebody was asked for stays on the list as it is now, however far you walk from it.
+Scan.called = {} :: { [string]: string }
 
 export type Point = { x: number, y: number, z: number }
 
@@ -72,6 +75,7 @@ function Scan.forget()
     table.clear(handles)
     table.clear(emergency)
     table.clear(Scan.held)
+    table.clear(Scan.called)
     fire, chase = nil, nil
 end
 
@@ -143,9 +147,14 @@ local function cars(me: string, at: Point, ours: { [string]: boolean }): { Scene
             add(car, 0, true)
         end
     end
+    for car, service in Scan.called do
+        if service == "tow" and Native.exists(car) then
+            add(car, 0, false)
+        end
+    end
     for _, car in Nearby.vehicles(me) do
         local far = far_from(at, car)
-        if far <= CAR_M and not ours[car] and (Work.burns(car) or (speed(car) < 1 and fits_truck(car))) then
+        if far <= FIRE_M and not ours[car] and (Work.burns(car) or (far <= CAR_M and speed(car) < 1 and fits_truck(car))) then
             add(car, far, false)
         end
     end
@@ -190,9 +199,16 @@ local function people(me: string, at: Point, ours: { [string]: boolean }, vehicl
             add(ped, 0, service)
         end
     end
-    for _, ped in Nearby.people(me) do
+    for ped, service in Scan.called do
+        if (service == "ems" or service == "coroner") and Native.exists(ped) then
+            add(ped, 0, nil)
+        end
+    end
+    local around = Nearby.people(me)
+    table.move(Lying.known(), 1, #Lying.known(), #around + 1, around)
+    for _, ped in around do
         local far = far_from(at, ped)
-        if far <= PEOPLE_M and not ours[ped] then
+        if far <= PEOPLE_M and ped ~= me and not ours[ped] then
             add(ped, far, nil)
         end
     end

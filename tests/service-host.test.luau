@@ -19,7 +19,7 @@ local world, things, told, spoken, blips
 local made = 0
 
 local function reset()
-    world = { x = 0, y = 0, z = 4, dead = false, wall = false, hopeless = false, blocked = false, bridge = false, no_attach = false, shy = false, stands = nil, no_roads = 0, made = {} }
+    world = { x = 0, y = 0, z = 4, dead = false, wall = false, hopeless = false, blocked = false, bridge = false, no_attach = false, shy = false, stands = nil, no_roads = 0, made = {}, freeway = nil, sweeps = {} }
     things, told, spoken, blips = {}, {}, {}, {}
     things[MINE] = { kind = 1, x = 2, y = -12, z = 4, h = 0, model = "0x1", speed = 0 }
 end
@@ -59,7 +59,7 @@ local function near(kind)
     local out = {}
     for h, o in things do
         local x, y = at(h)
-        if o.kind == kind and not (world.shy and kind == 2 and (o.car ~= nil or (o.born or 0) > now.clock - 0.3)) and (x - world.x) ^ 2 + (y - world.y) ^ 2 < 50 ^ 2 then table.insert(out, h) end
+        if o.kind == kind and not (kind == 2 and o.fallen) and not (world.shy and kind == 2 and (o.car ~= nil or (o.born or 0) > now.clock - 0.3)) and (x - world.x) ^ 2 + (y - world.y) ^ 2 < 50 ^ 2 then table.insert(out, h) end
     end
     return out
 end
@@ -105,14 +105,38 @@ Native.call = function(name, _, ...)
         for i, v in { w, l, 1 } do buffer.writef32(a[3], (i - 1) * 4, v) end
     elseif name == "VEHICLE::IS_THIS_MODEL_A_CAR" then return true, true
     elseif name == "PED::SET_PED_INTO_VEHICLE" then o.car, o.seat = a[2], a[3]
-    elseif name == "PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING" then -- one long road to the north, at x = 0
+    elseif name == "PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING" then
+        if world.freeway ~= nil and math.abs(a[1] - world.freeway) < 40 and a[3] == 4 then -- it runs next to the road, the other way
+            buffer.writef32(a[4], 0, world.freeway); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[4], 8, 4)
+            buffer.writef32(a[5], 0, world.freeway_heading)
+            return true, true
+        end
+        -- one long road to the north, at x = 0
         if world.no_roads > 0 then world.no_roads -= 1 return true, false end
         buffer.writef32(a[4], 0, 0); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[4], 8, 4); buffer.writef32(a[5], 0, 0)
         return true, true
     elseif name == "PATH::GET_POSITION_BY_SIDE_OF_ROAD" then
         buffer.writef32(a[5], 0, a[1] + 3); buffer.writef32(a[5], 4, a[2]); buffer.writef32(a[5], 8, a[3])
         return true, true
-    elseif name == "PATH::GET_VEHICLE_NODE_PROPERTIES" then return true, false
+    elseif name == "PATH::GET_VEHICLE_NODE_PROPERTIES" then
+        if world.freeway == nil then return true, false end
+        buffer.writeu32(a[5], 0, if math.abs(a[1] - world.freeway) < 10 then 0x40 else 0)
+        return true, true
+    elseif name == "SHAPETEST::START_SHAPE_TEST_CAPSULE" then
+        table.insert(world.sweeps, { x = a[1], y1 = math.min(a[2], a[5]), y2 = math.max(a[2], a[5]), r = a[7], asked = 0 })
+        return true, 1000 + #world.sweeps
+    elseif name == "SHAPETEST::GET_SHAPE_TEST_RESULT" and a[1] > 1000 then
+        local s = world.sweeps[a[1] - 1000]
+        s.asked += 1
+        if s.asked == 1 then return true, 1 end
+        for h, one in things do
+            if one.kind == 2 and one.car == nil and math.abs(one.x - s.x) <= s.r and one.y >= s.y1 - s.r and one.y <= s.y2 + s.r then
+                buffer.writeu8(a[2], 0, 1)
+                buffer.writestring(a[5], 0, h)
+            end
+        end
+        return true, 2
+    elseif name == "ENTITY::IS_ENTITY_A_PED" then return true, o ~= nil and o.kind == 2
     elseif name == "PATH::IS_POINT_ON_ROAD" then return true, math.abs(a[1]) <= 7
     elseif name == "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then
         buffer.writef32(a[4], 0, if world.bridge and math.abs(a[1]) > 10 then -20 else 4)
@@ -354,7 +378,8 @@ T.test("services: the coroner only comes for somebody the game says is dead", fu
     fresh()
     local _, ped = add(2, 5, 8, { dying = true })
     ask("coroner")
-    T.truthy(was("services.no.body"))
+    run(0.5)
+    T.truthy(was("services.no.only_hurt"))
     ped.dead = true
     ask("coroner")
     run_until(over, 150)
@@ -369,6 +394,7 @@ T.test("services: firefighters put a fire out, and the medics wait for them", fu
     world.fire = true
     local _, ped = add(2, 5, 8, { down = true, health = 5 })
     ask("ems")
+    run(0.5)
     T.equal(Host.stage("ems"), "services.stage.waiting")
     ask("fire")
     run_until(function() return not world.fire end, 90)
@@ -437,6 +463,72 @@ T.test("services: with no road in the usual reach a start further away is looked
     T.equal(world.made[Units.tow.model], 1)
     run_until(over, 90)
     clean()
+end)
+
+T.test("services: who lies on the ground is found, though the game's list leaves them out", function()
+    for service, more in { ems = { dying = true, down = true, health = 0 }, coroner = { dying = true, dead = true, health = 0 } } do
+        fresh()
+        local _, ped = add(2, 1, 1, more)
+        ped.fallen = true
+        ask(service)
+        run(0.5)
+        T.equal(Host.stage(service), "services.stage.coming")
+        run_until(over, 150)
+        T.truthy(if service == "ems" then ped.health == 100 else ped.on ~= nil)
+        clean()
+    end
+    fresh()
+    local _, ped = add(2, 1, 1, { dying = true, dead = true, health = 0 })
+    ped.fallen = true
+    ask("ems")
+    run(0.5)
+    T.truthy(was("services.no.only_dead"))
+    T.equal(Host.busy(), false)
+end)
+
+T.test("services: a unit starts on the road that leads to you, not on a freeway next to it", function()
+    for _, heading in { 0, math.pi / 2, -math.pi / 2 } do
+        fresh()
+        world.freeway, world.freeway_heading = 144, heading
+        world.x = 14
+        add(1, 3, 6)
+        ask("tow")
+        run_until(function()
+            local truck, o = of(Units.tow.model)
+            return truck ~= nil and o.goal ~= nil
+        end, 20)
+        local _, o = of(Units.tow.model)
+        T.truthy(math.abs(o.x) < 5 and o.y < -60)
+        run_until(over, 120)
+        T.equal(world.made[Units.tow.model], 1)
+        clean()
+    end
+end)
+
+T.test("services: the tow truck still comes when you walk away from the car", function()
+    fresh()
+    local _, car = add(1, 3, 6)
+    ask("tow")
+    run(5)
+    world.x = -30
+    run_until(function() return car.on ~= nil end, 90)
+    run_until(over, 60)
+    clean()
+end)
+
+T.test("services: a second try says nothing, so nobody is on the way after nobody was free", function()
+    fresh()
+    add(1, 3, 6)
+    ask("tow")
+    run_until(function() return of(Units.tow.model) ~= nil end, 10)
+    run(5)
+    local lines = #spoken
+    local truck = of(Units.tow.model)
+    things[truck] = nil
+    run_until(function() return world.made[Units.tow.model] == 2 end, 10)
+    run(6)
+    T.equal(#spoken, lines)
+    run_until(over, 120)
 end)
 
 T.test("services: the helicopter follows whoever runs, says what it sees, and flies away", function()

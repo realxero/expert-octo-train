@@ -42,7 +42,9 @@ type Point = { x: number, y: number, z: number }
 
 -- preset, parts: of a car that is no police car, instead of the patrol car's. where: "air" stays over you, for the caller to
 -- place, once the crew sits in it. more: who else comes, next to the driver and behind.
-export type Extra = { more: { string }?, plain: { preset: number?, parts: { number } }?, where: string? }
+export type Extra = { more: { string }?, plain: { preset: number?, parts: { number } }?, where: string?,
+    scene: (() -> Point?)?, -- where it is wanted, if that is not where you are
+}
 
 export type Maker = {
     step: string,
@@ -328,7 +330,8 @@ local function land(m: Maker, me: string, car: string): Driving.Taken?
     end
     Native.freeze(car, false)
     local taken = hand_over(m, car)
-    Log.info(string.format("backup: starts at %.0f, %.0f, cost %.0f, %d places", spot.x, spot.y, place.cost, if s ~= nil then #s.found else 0))
+    Log.info(string.format("backup: starts at %.0f, %.0f, cost %.0f, %d places, %d of them on the way there", spot.x, spot.y, place.cost,
+        if s ~= nil then #s.found else 0, if s ~= nil then s.traced else 0))
     return taken
 end
 
@@ -443,7 +446,8 @@ function Maker.tick(m: Maker, me: string, dt: number): Driving.Taken?
         if s == nil then
             local x, y, z = Native.position(me)
             if x ~= nil and y ~= nil and z ~= nil then
-                m.search = Roads.search(x, y, z, m.wide)
+                local scene = m.extra.scene
+                m.search = Roads.search(x, y, z, m.wide, (if scene ~= nil then scene() else nil) or { x = x, y = y, z = z })
                 m.searches += 1
             end
         elseif Roads.step(s, me) then

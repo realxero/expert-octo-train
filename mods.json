@@ -133,6 +133,7 @@
     "scripts/lib/lfr/services/ride.luau",
     "scripts/lib/lfr/services/road.luau",
     "scripts/lib/lfr/services/roadwork.luau",
+    "scripts/lib/lfr/services/lying.luau",
     "scripts/lib/lfr/services/route.luau",
     "scripts/lib/lfr/services/scan.luau",
     "scripts/lib/lfr/services/scene.luau",

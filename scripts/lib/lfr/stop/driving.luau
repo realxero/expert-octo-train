@@ -57,9 +57,14 @@ export type Taken = {
     who: string, -- whom it was taken for: "stop" or "yield"
 }
 
+-- Missing telemetry is never evidence of a stationary car.
+function Driving.measured(entity: string): number?
+    local ok, v = Native.call("ENTITY::GET_ENTITY_SPEED", "h->f32", entity)
+    return if ok and type(v) == "number" and v >= 0 and v < math.huge then v else nil
+end
+
 function Driving.speed(car: string): number
-    local ok, v = Native.call("ENTITY::GET_ENTITY_SPEED", "h->f32", car)
-    return if ok and type(v) == "number" then v else 0
+    return Driving.measured(car) or 0
 end
 
 -- Right of the heading (fx, fy) is (fy, -fx).
@@ -199,6 +204,12 @@ end
 -- Brakes from whatever speed, within a length that fits it.
 function Driving.halt(t: Taken)
     halt(t, math.clamp(Driving.speed(t.car) * 1.6, 5, 45))
+end
+
+-- A driver still rolling after a halt order can let off the accelerator.
+-- Never lock the wheels or kill the engine to manufacture a surrender.
+function Driving.coast(t: Taken)
+    if Driving.lost(t) == nil then settle(t) end
 end
 
 -- Sends the driver to that point.

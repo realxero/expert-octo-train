@@ -43,7 +43,8 @@ local HELD_S = 0.2 -- so long you have to be that close
 local GIVES_UP_S = 1 -- with the hands up, or in a car that stands
 local SHOUT_S = 1 -- they had this long to hear you
 local STRUGGLE_M = 5
-local ROLL_MAX_S = 12 -- to come to a stop after giving up
+local COAST_S = 4 -- the driver's original halt order did not slow the car
+local END_LOST_S, END_INVALID_S = 7, 5
 local START_S, DIRECTION_S = 3, 20
 local WAYS = { "way.n", "way.ne", "way.e", "way.se", "way.s", "way.sw", "way.w", "way.nw" }
 
@@ -62,7 +63,8 @@ export type Chase = {
     seen: boolean,
     afoot: number, -- how long they have been running on foot
     held: number,
-    ending: string?, -- it is over as soon as their car stands
+    ending: string?, -- decision to stop, still waiting for the actual speed
+    roll: number?, unseen: number?, unread: number?,
     direction: number, -- until you say on the radio where they go
     way: string?,
     told: boolean, -- that they run
@@ -227,7 +229,8 @@ local function sense(c: Chase, me: string, dt: number): Pursuit.Frame?
     end
     local driving = at_wheel(c)
     local body = if driving then car else ped
-    local v = speed(body)
+    local v = Driving.measured(body)
+    if v == nil then return nil end
     local lights = State.now.lights
     c.signalled = c.signalled or lights.flashing or lights.siren
     local visible, observed = sees(me, body, far)
@@ -360,14 +363,37 @@ local function tell_moment(c: Chase, me: string)
     end
 end
 
--- Their car comes to a stop before it is over.
+-- A deadline is intent. Only a real stop can hand this person to custody.
+-- Keep the original clock, light/siren orders, cancellation and loss of sight.
 local function roll_out(c: Chase, me: string, dt: number): string?
     c.time += dt
-    if at_wheel(c) and speed(c.taken.car) >= STILL_MPS and c.time < ROLL_MAX_S then
-        act(c, me, "stop", false)
-        return nil
+    local t = c.taken
+    local driving = at_wheel(c)
+    local body = if driving then t.car else t.driver
+    local far, v = between(me, t.driver), Driving.measured(body)
+    if far == nil or v == nil or (not driving and Native.vehicle(t.driver) ~= nil) then
+        c.unread = (c.unread or 0) + dt
+        return if (c.unread or 0) >= END_INVALID_S then "away" else nil
     end
-    return c.ending
+    c.unread = 0
+    c.seen = sees(me, body, far)
+    c.unseen = if c.seen then 0 else (c.unseen or 0) + dt
+    if (c.unseen or 0) >= END_LOST_S and (far >= 90 or v < STILL_MPS) then return "away" end
+    if v < STILL_MPS and c.seen then
+        if not driving then stand(t.driver) end
+        Log.info(string.format("chase: end %s after %.1fs at %.1f m/s wheel %s", tostring(c.ending), c.time, v, tostring(driving)))
+        return c.ending
+    end
+    if driving then
+        local elapsed = c.time - (c.roll or c.time)
+        if elapsed >= COAST_S and c.since >= HALT_AGAIN_S then Driving.coast(t) end
+        act(c, me, "stop", false)
+        tell_way(c, dt, true)
+    elseif c.since >= HALT_AGAIN_S then
+        c.since = 0
+        stand(t.driver)
+    end
+    return nil
 end
 
 -- Every tick while the driver lives. What happened, once each: "flees", "bails" out of the car and runs, "resists", "complies"
@@ -396,24 +422,27 @@ function Chase.tick(c: Chase, me: string, dt: number): string?
     local before, state = c.last, s.state
     c.last = state
     if s.terminal then
-        Log.info("chase: " .. c.case.summary())
-        if frame ~= nil then
-            Log.info(string.format("chase: end %s after %.1fs at %.1f m/s wheel %s", tostring(s.outcome),
-                c.time, frame.driver_speed, tostring(frame.driver_confirmed)))
-        end
         local seen = frame ~= nil and frame.visible
         if s.outcome == "caught" or s.outcome == "surrendered"
             or (seen and (s.outcome == "chase_timeout" or s.outcome == "state_timeout")) then
             local how = if s.outcome == "caught" then "caught" else "surrendered"
-            if at_wheel(c) and speed(c.taken.car) >= STILL_MPS then
-                c.ending, c.time = how, 0
-                Driving.halt(c.taken)
+            if frame == nil or (inside ~= nil and (not frame.driver_confirmed or frame.driver_speed >= STILL_MPS))
+                or (how == "surrendered" and frame.driver_speed >= STILL_MPS) then
+                c.ending, c.roll, c.since = how, c.time, 0
+                if at_wheel(c) then Driving.halt(c.taken) end
+                Log.info("chase: waiting for a verified stop before accepting surrender")
                 return nil
             end
+            Log.info("chase: " .. c.case.summary())
+            Log.info(string.format("chase: end %s after %.1fs at %.1f m/s wheel %s", how, c.time, frame.driver_speed, tostring(frame.driver_confirmed)))
             if inside == nil then
                 stand(ped)
             end
             return how
+        end
+        Log.info("chase: " .. c.case.summary())
+        if frame ~= nil then
+            Log.info(string.format("chase: end %s after %.1fs at %.1f m/s wheel %s", tostring(s.outcome), c.time, frame.driver_speed, tostring(frame.driver_confirmed)))
         end
         return "away"
     end

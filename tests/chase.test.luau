@@ -393,10 +393,51 @@ T.test("boxed in: nobody gives up right away, they leave the car, run, and give 
     T.truthy(has("chase.caught")); to_booking()
 end)
 
-T.test("a car that never stops rolling still ends in the arrest", function()
+T.test("a refused halt can still coast to a verified stop before custody", function()
     plan("flee", 1); world(); things[CAR].rolls = true; key(); run(245)
     T.truthy(has("chase.caught")); T.truthy(things[DRIVER].seat == nil)
+    T.truthy(things[CAR].v < 1)
     to_booking()
+end)
+
+local function still_driving()
+    plan("flee", 1); world()
+    things[CAR].rolls = true
+    refuse["TASK::TASK_VEHICLE_TEMP_ACTION"] = true
+    key(); run(245)
+    T.truthy(things[CAR].v > 15)
+    T.equal(things[DRIVER].seat, CAR)
+    T.equal(State.now.stop.chase, "vehicle")
+    T.truthy(not has("chase.caught") and not has("arrest.begin"))
+    T.equal(#bookings, 0)
+end
+
+T.test("pursuit: a car that ignores every order is never booked at speed even after the deadline", function()
+    still_driving()
+    things[CAR].stuck = true
+    run(3)
+    T.equal(over, "surrendered")
+    T.truthy(has("chase.caught"))
+    T.equal(things[CAR].v, 0)
+    to_booking()
+end)
+
+T.test("pursuit: a driver still rolling out of sight is lost, not surrendered", function()
+    still_driving()
+    follow, sight = false, false
+    run(15)
+    T.equal(over, "lost")
+    T.truthy(not has("chase.caught") and not has("arrest.begin"))
+    clean()
+end)
+
+T.test("pursuit: a refused speed reading cannot prove a stop", function()
+    still_driving()
+    refuse["ENTITY::GET_ENTITY_SPEED"] = true
+    run(8)
+    T.equal(over, "lost")
+    T.truthy(not has("chase.caught") and not has("arrest.begin"))
+    clean()
 end)
 
 T.test("step out: they get out and run, tire, and stand with their hands up", function()

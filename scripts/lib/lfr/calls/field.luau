@@ -242,7 +242,10 @@ end
 
 local function start(j: Job, me: string, h: string, pos: Point, goal: Point, op: string): string
     phase(j, "acting")
-    j.officer, j.origin, j.last = me, goal, pos
+    j.officer, j.origin = me, goal
+    -- The entire crossing must stay opposite the first observation. Starting
+    -- the second check must not overwrite that reference with our new feet.
+    if op ~= "pass" then j.last = pos end
     local move = op == "cordon" or op == "move"
     local observe = move or op == "watch" or op == "pass"
     local upright = op == "plate" or op == "crash" or op == "second" or op == "quiet"

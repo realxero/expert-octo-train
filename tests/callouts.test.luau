@@ -244,8 +244,15 @@ local function fake(seed)
     }
     return {store=store,raw=function() return disk end,writes=function() return writes end,fault=fault}
 end
-local function load(store,clock,random,data)
-    local d=Dispatch.new(store,clock,random,data or DATA)
+-- Pick explicit IDs for small scheduler pools. A location can now host
+-- several calls, including a priority call and an ordinary one.
+local function firstN(n)
+    local ids = {}
+    for i=1,n do ids[DATA.callouts[i].id] = true end
+    return function(id) return ids[id] == true end
+end
+local function load(store,clock,random,data,allowed)
+    local d=Dispatch.new(store,clock,random,data or DATA,allowed)
     local n=0
     while d.status()=="loading" do
         n=n+1; T.truthy(n<200,"bounded loader")
@@ -254,11 +261,11 @@ local function load(store,clock,random,data)
     T.wait(0)
     return d
 end
-local function rig(seed,random)
+local function rig(seed,random,allowed)
     local f=fake(seed)
     local time=100
     local roll=0
-    local d=load(f.store,function() return time end,random or function() return roll end)
+    local d=load(f.store,function() return time end,random or function() return roll end,nil,allowed)
     T.equal(d.status(),"ready")
     return d,f,function(n) time=n end,function(n) roll=n end
 end
@@ -388,7 +395,7 @@ T.test("callouts: lifecycle cleanup at every live state and only once",function(
 end)
 
 T.test("callouts: scheduler gates on duty, priority weight, gap and locations; no repeat",function()
-    local d,f,time,roll=rig()
+    local d,f,time,roll=rig(nil,nil,firstN(4))
     local all=ctx()
     all.on_duty=false
     T.equal(d.tick(all),nil); T.equal(f.writes(),0)
@@ -410,10 +417,10 @@ T.test("callouts: scheduler gates on duty, priority weight, gap and locations; n
     T.truthy(d.decline(third.token))
     -- Same candidate pair, low weighted 1 vs high weighted 5.
     local low=DATA.callouts[1]; local high=DATA.callouts[4]
-    local a,_,set,r=rig()
+    local a,_,set,r=rig(nil,nil,firstN(4))
     local pair=ctx({[low.location_type]=true,[high.location_type]=true})
     a.tick(pair); set(145); r(0.2); T.equal(a.tick(pair).callout_id,high.id)
-    local b,_,set2,r2=rig(); r2(0.99); b.tick(pair); set2(219); T.equal(b.tick(pair),nil)
+    local b,_,set2,r2=rig(nil,nil,firstN(4)); r2(0.99); b.tick(pair); set2(219); T.equal(b.tick(pair),nil)
     set2(220); r2(0.1); T.equal(b.tick(pair).callout_id,low.id)
     local unsupported=ctx({}); T.equal(b.startById(low.id,unsupported),nil)
     local idle=rig(); local no,reason=idle.startById(low.id,unsupported); T.equal(no,nil); T.equal(reason,"location_unavailable")
@@ -541,7 +548,7 @@ T.test("callouts: 1, 2 and 3 feasible locations rotate for 60000 seconds and aft
     for pool=1,3 do
         local f=fake()
         local t=100
-        local function reopen() return load(f.store,function() return t end,function() return 0 end) end
+        local function reopen() return load(f.store,function() return t end,function() return 0 end,nil,firstN(pool)) end
         local d=reopen()
         local types,allowed,counts={}, {}, {}
         for k=1,pool do
@@ -594,17 +601,17 @@ end)
 T.test("callouts: oldest recent fallback uses newest occurrence and empty location retry",function()
     local a,b,c=DATA.callouts[1],DATA.callouts[2],DATA.callouts[3]
     local raw="1\n"..b.id.."\tdeclined\t\n"..a.id.."\tdeclined\t\n"..b.id.."\tdeclined\t"
-    local d,_,time=rig(raw)
+    local d,_,time=rig(raw,nil,firstN(3))
     local pair=ctx({[a.location_type]=true,[b.location_type]=true})
     d.tick(pair); time(145); T.equal(d.tick(pair).callout_id,a.id)
-    local reset,_,resetTime=rig()
+    local reset,_,resetTime=rig(nil,nil,firstN(3))
     resetTime(60000); local first=start(reset,a)
     resetTime(1); local terminal,clockError=reset.accept(first)
     T.equal(terminal.state,"cancelled"); T.equal(clockError,"clock_reset")
     local single=ctx({[a.location_type]=true})
     reset.tick(single); resetTime(46); T.equal(reset.tick(single),nil)
     resetTime(301); T.equal(reset.tick(single).callout_id,a.id)
-    local idle,_,set=rig()
+    local idle,_,set=rig(nil,nil,firstN(3))
     idle.tick(ctx({})); set(145); local e,err=idle.tick(ctx({}))
     T.equal(e,nil); T.equal(err,"no_eligible_callout")
     set(160); T.equal(idle.tick(ctx({[c.location_type]=true})).callout_id,c.id)
@@ -685,7 +692,7 @@ T.test("callouts: every offense name renders in every offense template; overflow
         T.truthy(d.radio("dispatcher","on_duty",values)) -- unused long offense cannot silence a line
         T.wait(0)
     end
-    T.equal(combinations,90); T.truthy(longest>=70)
+    T.equal(combinations,2*#DATA.offenses); T.truthy(longest>=70)
     local group="officer/arrest"
     local lines={
         {id="long",speaker="officer",situation="arrest",text_en="Dispatch, {unit}: {offense}"},

@@ -602,7 +602,7 @@ T.test("calls: a shot near the people makes them run and ends the call", functio
     world.car = nil
     local _, one = anybody()
     world.me = { x = one.x + 0.5, y = one.y, z = 4 }
-    run(0.6)
+    run(4)
     T.truthy(prompt ~= nil and not prompt.gone)
     world.shooting = true
     run(0.1)
@@ -679,7 +679,8 @@ T.test("calls: no invented impact or incident report without a real car", functi
     for _, wrong in { "wall", "no_things" } do
         local place = offer("shopping_center")
         world[wrong] = true
-        arrive(place)
+        Events.emit("key.accept")
+        world.me = { x = place.x + 20, y = place.y, z = 4 }
         run(50)
         T.equal(#things("car"), 0)
         T.truthy(was("field.missing"))

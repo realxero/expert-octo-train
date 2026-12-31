@@ -30,7 +30,7 @@ local bridge: any = MenuBridge.new()
 
 -- state: only for ON/OFF rows. last: the row as it was last made
 type Row = { id: string, help: string, label: () -> string, state: (() -> boolean)?, last: any?, encoded: string? }
-type Page = { id: string, title: string, help: string, rows: { Row }, clicks: any }
+type Page = { id: string, title: string, help: string, rows: { Row }, clicks: any, header: string }
 
 local pages: { Page } = {}
 local next_poll, retry = 0.0, 0.0
@@ -116,8 +116,7 @@ local function document(): (string, string?)
             end
         end
         -- Only static punctuation is joined here. The bridge escapes every value.
-        local header = MenuBridge.encode_json({ id = page.id, title = page.title, description = page.help })
-        table.insert(menus, string.sub(header, 1, -2) .. ',"items":[' .. table.concat(items, ",") .. ']}')
+        table.insert(menus, page.header .. table.concat(items, ",") .. ']}')
     end
     return '{"menus":[' .. table.concat(menus, ",") .. ']}', wrong
 end
@@ -163,7 +162,9 @@ local function on_click(page: Page, id: string, act: () -> ())
 end
 
 local function add_page(id: string, title: string, help: string): Page
-    local page: Page = { id = id, title = title, help = help, rows = {}, clicks = bridge:add_menu(id, title, help) }
+    local header = MenuBridge.encode_json({ id = id, title = title, description = help })
+    local page: Page = { id = id, title = title, help = help, rows = {}, clicks = bridge:add_menu(id, title, help),
+        header = string.sub(header, 1, -2) .. ',"items":[' }
     table.insert(pages, page)
     return page
 end

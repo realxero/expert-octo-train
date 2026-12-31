@@ -175,6 +175,30 @@ armed: bank witnesses SECRET unread
                          "suspect_report_requests": 1, "guard_redirect_samples": 1, "guard_clears_observed": 1,
                          "witness_probe_first_shot_true": 1, "witness_probe_ending_unread": 1})
 
+    def test_crew_and_load_must_move(self):
+        self.log.write_text("""services: tow departure order 1 accepted false after 0.0s
+services: tow departure order 2 accepted true after 2.6s
+services: tow departing 4.7m, load 4.4m at 8.4m/s after 3.3s
+services: tow: operator out of reach during controls after 16.1s, 7.7m away
+services: ems departure stalled 3.8m, load 0.0m at 0.0m/s after 8.1s
+services: ems departure lost after 2.1s, crew true, load false, positions false, speed nil
+services: coroner: exit still seated after 3.1s
+services: coroner: passenger exit refused
+services: coroner: passenger and seat clear after 1.2s
+services: coroner seat unknown during walk at 0.1s
+stop: opening a gap at 8.0 m/s behind 7.6, cruise 4.6: true
+stop: opening a gap at 6.1 m/s behind 8.0, cruise 3.1: false
+stop: opening a gap at 6.1 m/s behind SECRET, cruise 3.1: true
+""", encoding="utf-8")
+        stats = doctor.summary(self.src)["metrics"]
+        self.assertEqual(stats["stops"], {"gap_requested": 1, "gap_refused": 1})
+        self.assertEqual(stats["services"]["tow"], {"departure_orders": 2, "departure_orders_refused": 1,
+                         "load_moving": 1, "departure_worst_s": 3.3, "operator_out_of_reach": 1})
+        self.assertEqual(stats["services"]["ems"], {"load_stalled": 1, "load_unverified": 1,
+                         "departure_worst_s": 8.1})
+        self.assertEqual(stats["services"]["coroner"], {"exit_unconfirmed": 2, "exit_confirmed": 1,
+                         "exit_worst_s": 1.2, "seat_unverified": 1})
+
     def test_stdio(self):
         init = request(1, "initialize", protocolVersion="2025-11-25", capabilities={}, clientInfo={"name": "t", "version": "1"})
         ready = {"jsonrpc": "2.0", "method": "notifications/initialized"}

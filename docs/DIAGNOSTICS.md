@@ -34,7 +34,7 @@ The client can request a fresh summary of this one file with an optional integer
 | Tool | How to read it |
 | --- | --- |
 | `lfr_patrol` | All sections, tail and mark coverage. An empty section means no matching samples. |
-| `lfr_stops` | Attempts, verified stops, curb source, elapsed time, retries, task refusals and sampled reasons for rejecting a space. |
+| `lfr_stops` | Attempts, verified stops, curb source, requests to open a gap in traffic, elapsed time, retries, task refusals and sampled reasons for rejecting a space. |
 | `lfr_response` | Requests and refusals by service. First camera sighting requires a camera volume test and a clear sightline. Arrival is a separate positive report. The worst time includes waits and retries. Drift is the increase from closest approach in logged stall samples. Road searches include sampled rejections, leads, widths, layouts and outcomes. |
 | `lfr_incidents` | Offers, attendance and disposition counts, priority cases closed, missing targets and observed shots. Bank counts distinguish report suppression requests and samples of security targeting the officer. Closure can include cancellation. |
 | `lfr_chases` | Mode transitions, reported duration and moving wheel surrenders under three minutes. Check apparent foot transitions while driving against actual play. |
@@ -45,6 +45,8 @@ The client can request a fresh summary of this one file with an optional integer
 ## Checking a motion problem
 
 Use `--section clips` after a patrol. A crew role can have several phases. The last phase start is measured from the start of that role. A missing clip, an interrupted clip and a missing prop are different problems. The worst closest distance is the largest of the minimum measured hand gaps per interaction. A requested transfer can still fail. The separate in-hand count comes from the vehicle exhibit's attachment check.
+
+For an ambulance, coroner or tow truck, the services section counts accepted and refused departure orders separately from movement. `load_moving` requires two readings showing the original load moving with the vehicle. `load_stalled` and `load_unverified` distinguish a timeout from lost readback. A passenger exit needs a vacant seat and a person outside the vehicle.
 
 Use `--section incidents` for the bank. The first observed shot and cleanup each sample whether the game reports active witnesses for the officer. These counters cannot identify a caller or confirm that a scripted alarm stayed silent. Guard redirects count sampled task requests. The separate clear observation checks the target on a later tick. Only the officer, the spawned suspect and verified security are considered by the perimeter logic.
 

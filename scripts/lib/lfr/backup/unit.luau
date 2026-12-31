@@ -162,14 +162,15 @@ local function choose_goal(u: Unit, t: Driving.Taken, me: string, mine: number)
     local goal: Roads.Spot? = Roads.scene(x, y, z, if mine < DRIVING_MPS then State.now.kit.car else nil, u.place)
     if mine < DRIVING_MPS then
         if goal ~= nil then goal = Roads.reserve(t.car, goal, false) end
-        if goal == nil then
-            -- Wait for a free curb rather than converging on the player.
-            u.goal, u.since_order = nil, 0
-            return
-        end
     else
         Roads.release(t.car)
         if goal == nil then goal = { x = x, y = y, z = z, heading = 0 } end
+    end
+    if goal == nil then
+        -- Wait for a free curb instead of converging on the player.
+        Roads.release(t.car)
+        u.goal, u.since_order = nil, 0
+        return
     end
     u.goal, u.anchor = goal, { x = x, y = y }
     u.slow, u.best, u.stuck = false, math.huge, 0

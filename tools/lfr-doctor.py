@@ -151,6 +151,36 @@ def service(rows, body):
         if detail == "lost its lead before setup finished":
             count["lost_lead"] += 1
             return
+    if name.rstrip(":") in ("ems", "tow", "coroner"):
+        order = re.fullmatch(r"departure order ([1-3]) accepted (true|false) after " + NUMBER + "s", detail)
+        moved = re.fullmatch(r"(departing|departure stalled) " + NUMBER + "m, load " + NUMBER +
+                             "m at " + NUMBER + "m/s after " + NUMBER + "s", detail)
+        if order:
+            count["departure_orders"] += 1
+            if order[2] == "false":
+                count["departure_orders_refused"] += 1
+            return
+        if moved:
+            count["load_moving" if moved[1] == "departing" else "load_stalled"] += 1
+            peak(count, "departure_worst_s", float(moved[5]))
+            return
+        if detail.startswith("departure lost after "):
+            count["load_unverified"] += 1
+            return
+        if detail.startswith("operator out of reach during "):
+            count["operator_out_of_reach"] += 1
+            return
+        if detail.startswith("seat changed during ") or detail.startswith("seat unknown during "):
+            count["seat_unverified"] += 1
+            return
+        if detail == "passenger exit refused" or detail.startswith("exit still "):
+            count["exit_unconfirmed"] += 1
+            return
+        exit_time = re.fullmatch("passenger and seat clear after " + NUMBER + "s", detail)
+        if exit_time:
+            count["exit_confirmed"] += 1
+            peak(count, "exit_worst_s", float(exit_time[1]))
+            return
     event = re.fullmatch(r"reports (\w+): (\w+)(?: after " + NUMBER + "s)?", detail)
     view = re.fullmatch(r"in view after " + NUMBER + "s", detail)
     recovery = re.fullmatch(r"move readback " + NUMBER + "m off at " + NUMBER + "s", detail)
@@ -186,6 +216,11 @@ def service(rows, body):
 
 
 def pullover(count, body):
+    gap = re.fullmatch("opening a gap at " + NUMBER + " m/s behind " + NUMBER + ", cruise " + NUMBER +
+                       ": (true|false)", body)
+    if gap:
+        count["gap_requested" if gap[4] == "true" else "gap_refused"] += 1
+        return
     if re.fullmatch(r"taken at " + NUMBER + r" m/s(?:, at a red light)?", body):
         count["started"] += 1
         return

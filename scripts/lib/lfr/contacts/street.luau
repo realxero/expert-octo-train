@@ -1,0 +1,221 @@
+--!strict
+-- A voluntary conversation with an ordinary passer-by. We never claim a person, stop them from walking,
+-- create a record, or infer anything about their identity or conduct from a refusal.
+local Types = require("lfr/core/types")
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Text = require("lfr/core/text")
+local Native = require("lfr/world/native")
+local Nearby = require("lfr/world/nearby")
+local Places = require("lfr/duty/places")
+local Agencies = require("lfr/data/agencies")
+local Models = require("lfr/data/people_models")
+local Names = require("lfr/data/names")
+local GameUI = require("game_ui")
+
+local Street = { name = "street", start = nil :: any, tick = nil :: any, stop = nil :: any }
+Street.random = math.random :: () -> number
+
+local t, now = Text.t, State.now
+local TALK_M, LEAVE_M, TIME_S, AGAIN_S = 3, 5, 20, 8
+local WAYS = { "way.n", "way.ne", "way.e", "way.se", "way.s", "way.sw", "way.w", "way.nw" }
+local NO_CAR = string.rep("\0", 16)
+local civilian: { [string]: boolean } = {}
+for _, model in Models do civilian[model] = true end
+
+type Guest = {
+    me: string, ped: string, model: string, left: number, wait: number, check: number,
+    open: boolean, ticket: number, choice: number?, asked: { [number]: boolean },
+}
+local guest: Guest? = nil
+local running, requested, cooldown = false, false, 0.0
+
+local function notice(id: string)
+    Events.emit("notice", { topic = "street", id = id })
+end
+
+-- Data-only callbacks. The actor is checked again from the tick before each answer.
+local function finish(shutdown: boolean)
+    local g = guest
+    requested, guest = false, nil
+    if g == nil then return end
+    if now.call.with == g.ped then
+        now.call.with, now.call.talking = nil, false
+    end
+    if g.open and not shutdown then
+        g.open = false
+        GameUI.close_menu()
+    end
+end
+
+local function on_foot(ped: string): boolean
+    local ok, car = Native.call("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
+    if not ok or (car ~= nil and car ~= NO_CAR) then return false end
+    local alive, dead = Native.call("PED::IS_PED_DEAD_OR_DYING", "h,b->b", ped, true)
+    local quiet, shooting = Native.call("PED::IS_PED_SHOOTING", "h->b", ped)
+    return alive and dead == false and quiet and shooting == false
+end
+
+local function free(me: string): boolean
+    return now.duty.on and now.player.visible and not now.computer and not now.custody.on and now.stop.driver == nil
+        and now.stop.chase == nil and not now.stop.acting and now.call.stage == nil and Native.exists(me) and on_foot(me)
+end
+
+local function distance(me: string, ped: string): number
+    local x, y, z = Native.position(me)
+    local a, b, c = Native.position(ped)
+    if x == nil or y == nil or z == nil or a == nil or b == nil or c == nil then return math.huge end
+    local d = math.sqrt((x - a)^2 + (y - b)^2 + (z - c)^2)
+    return if d >= 0 then d else math.huge
+end
+
+-- Same model pool as the callouts. A failed cop, mission, life or sight query never means permission.
+local function willing_candidate(me: string, ped: string): boolean
+    local ok, cop = Native.call("PED::_IS_PED_A_COP", "h->b", ped)
+    if not ok or cop ~= false then return false end
+    local known, mission = Native.call("ENTITY::IS_ENTITY_A_MISSION_ENTITY", "h->b", ped)
+    if not known or mission ~= false or not on_foot(ped) then return false end
+    local clear, visible = Native.call("ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY", "h,h,b,b->b", me, ped, true, false)
+    return clear and visible == true
+end
+
+local function nearest(me: string): Guest?
+    local found: Guest? = nil
+    local best = TALK_M
+    for _, ped in Nearby.people(me) do
+        if ped == me or not Native.exists(ped) then continue end
+        local d = distance(me, ped)
+        if d > best then continue end
+        local model = Native.model(ped)
+        if model ~= nil and civilian[model] and willing_candidate(me, ped) then
+            best = d
+            local candidate: Guest = { me = me, ped = ped, model = model, left = TIME_S, wait = 0.25, check = 0.2,
+                open = false, ticket = 0, choice = nil, asked = {} }
+            found = candidate
+        end
+    end
+    return found
+end
+
+local function say(question: string, response: string)
+    Events.emit("speech", { title = t("street.person"), body = t("talk.you", { line = question }) .. "\n" .. response })
+end
+
+local function respond(g: Guest, choice: number)
+    if choice == 1 then
+        say(t("street.welfare"), t(if Street.random() < 0.5 then "street.fine" else "street.heat"))
+    elseif choice == 2 then
+        local r = Street.random()
+        local name = Names.first[math.min(#Names.first, math.floor(Street.random() * #Names.first) + 1)]
+        say(t("street.ask_name"), if r < 0.3 then t("street.private") else t("street.name", { name = name }))
+    elseif choice == 3 then
+        local x, y = Native.position(g.me)
+        if x == nil or y == nil then finish(false); return end
+        local place, m = Places.nearest(x, y)
+        if place == nil then finish(false); return end
+        local agency = Agencies.get(place.agency)
+        if agency == nil then finish(false); return end
+        local angle = math.atan2(place.x - x, place.y - y)
+        local way = WAYS[math.floor(angle / (math.pi / 4) + 0.5) % 8 + 1]
+        local line = if m < 81 then t("street.station.near", { agency = agency.name })
+            else t("street.station", { agency = agency.name, way = t(way), miles = string.format("%.1f", m / 1609) })
+        say(line, t("street.thanks"))
+    end
+    g.asked[choice] = true
+    g.wait = 0.4
+end
+
+local function show(g: Guest)
+    local rows: { any } = {
+        { text = t("street.welfare"), enabled = not g.asked[1] },
+        { text = t("street.ask_name"), enabled = not g.asked[2] },
+        { text = t("street.directions"), enabled = not g.asked[3] },
+        { text = t("street.leave"), enabled = true },
+    }
+    g.ticket += 1
+    local ticket = g.ticket
+    local function choose(i: number)
+        if guest == g and g.open and ticket == g.ticket and rows[i] ~= nil and rows[i].enabled then
+            g.open, g.choice = false, i
+        end
+    end
+    local first = 1
+    while not rows[first].enabled do first += 1 end
+    local ok = GameUI.menu(rows, { highlight = first, on_select = choose, on_cancel = function() choose(4) end })
+    if ok then
+        g.open = true
+    else
+        finish(false)
+        notice("street.unavailable")
+    end
+end
+
+function Street.start()
+    running = true
+    Events.on("contact.request", function()
+        if running and guest == nil then requested = true end
+    end)
+    Events.on("duty.changed", function()
+        finish(false)
+    end)
+    Events.on("stop.stage", function(stage: any)
+        if stage ~= nil then finish(false) end
+    end)
+    Events.on("module.failed", function(name: any)
+        if name == Street.name then
+            running = false
+            finish(false)
+        end
+    end)
+end
+
+function Street.tick(dt: number)
+    cooldown = math.max(0, cooldown - dt)
+    local me, g = now.player.ped, guest
+    if requested then
+        requested = false
+        if me == nil or not free(me) or now.call.talking then notice("street.busy"); return end
+        if cooldown > 0 then notice("street.wait"); return end
+        g = nearest(me)
+        if g == nil then notice("street.none"); return end
+        guest = g
+        now.call.talking, now.call.with = true, g.ped
+        cooldown = AGAIN_S
+        if Street.random() < 0.2 then
+            say(t("street.greet"), t("street.decline"))
+            finish(false)
+        end
+        return
+    end
+    if g == nil then return end
+    g.left -= dt
+    local choice = g.choice
+    if choice == 4 or g.left <= 0 or me == nil or me ~= g.me or not now.duty.on or not now.player.visible or now.call.stage ~= nil
+        or now.custody.on or now.stop.driver ~= nil or now.call.with ~= g.ped then
+        finish(false)
+        return
+    end
+    g.check -= dt
+    g.wait -= dt
+    -- While the menu stands, sample the world five times per second. Always recheck on actions and reopens.
+    if choice == nil and g.check > 0 and (g.open or g.wait > 0) then return end
+    g.check = 0.2
+    if not free(me) or not Native.exists(g.ped) or Native.model(g.ped) ~= g.model
+        or distance(me, g.ped) > LEAVE_M or not willing_candidate(me, g.ped) then
+        finish(false)
+        return
+    end
+    if choice ~= nil then
+        g.choice = nil
+        respond(g, choice)
+    elseif not g.open and g.wait <= 0 then
+        show(g)
+    end
+end
+
+function Street.stop(reason: string)
+    running = false
+    finish(reason == "shutdown")
+end
+
+return Street :: typeof(Street) & Types.Module

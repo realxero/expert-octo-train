@@ -22,13 +22,26 @@
 --   speech              { title: string, body: string }: what somebody says, as it is.
 --                       voice/voice adds voices: { [number]: Spoken }, for each line of body that somebody is heard saying
 --   stop.stage          "pulling_over", "parked", "chase", "arrest", "transport" or nil: how far the traffic stop is
---   stop.ended          { warned: boolean, citations: { { id: string, fine: number } } }: you let a driver go
---   stop.booked         { charges: { string } }: the driver was arrested and is at the station
+--   stop.ended          { stop: string?, warned: boolean, citations: { { id: string, fine: number } }, reason: boolean, improper: boolean, arrested: { string }? }:
+--                       you let a driver go. reason: you knew of an offense. improper: you searched without a right to. arrested: they were
+--                       under arrest, for these charges
+--   stop.booked         { stop: string?, warrant: boolean, charges: { string }, improper: boolean }: the driver was arrested and is at the station
+--   chase.over          "caught", "surrendered", "lost" or "called_off"
 --   case.closed         CaseFile.Closed: citations or an arrest went on record and go to court
+--   call.over           { stop: string?, id: string, result: string, fits: boolean? }: a call ended "resolved", "missed", "cancelled", "declined" or
+--                       "abandoned". fits: did your decision fit what happened, nil = nobody can say
+--   court.filed         the id of a new case
+--   court.decided       Docket.Verdict
+--   court.history       persisted verdicts on load. Only credit a known profile and a previously unseen case.
 --   call.request        the player asks dispatch for a call now
+--   call.availability   boolean: available for automatic offers when free, or busy until the next check-in
 --   backup.request      somebody wants another unit: the menu, the key or a chase
+--   contact.request     offer a voluntary conversation while on foot
+--   backup.command      { token: number, order: string } for one unit ("hold", "regroup", "dismiss")
 --   backup.dismiss      all units can go
 --   backup.stage        { stage: string?, units: number }: State.now.backup changed
+--   services.request    the id of a service in content/services.json: the player asks for a tow truck, an ambulance and so on
+--   services.dismiss    all of those can go
 --   radio.run           "plate" or "name": the player asks dispatch to run it
 --   radio.wait          how many seconds the player keeps the radio in hand for an answer
 --   setting.changed     { id: string, value: boolean }

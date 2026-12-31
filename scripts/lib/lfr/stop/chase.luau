@@ -154,16 +154,17 @@ local function speed(entity: string): number
     return Driving.speed(entity)
 end
 
-local function sees(me: string, them: string, far: number): boolean
+-- A nearby target can keep the encounter alive when sight cannot be checked. That alone is no evidence.
+local function sees(me: string, them: string, far: number): (boolean, boolean)
     if far > SEE_M then
-        return false
+        return false, false
     end
     local mine = Native.vehicle(me) or me
     local ok, clear = Native.call("ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY", "h,h,b,b->b", mine, them, true, false)
     if not ok then
-        return far <= BLIND_M
+        return far <= BLIND_M, false
     end
-    return clear == true
+    return clear == true, clear == true
 end
 
 -- 0 whole, 1 a wreck. VISE's notes have the engine's health from 0 to 1; any other number says nothing.
@@ -217,23 +218,24 @@ local function sense(c: Chase, me: string, dt: number): Pursuit.Frame?
     local v = speed(body)
     local lights = State.now.lights
     c.signalled = c.signalled or lights.flashing or lights.siren
-    c.seen = sees(me, body, far)
+    local visible, observed = sees(me, body, far)
+    c.seen = visible
     local state = c.case.status()
     local on_foot = string.sub(state.state, 1, 5) == "foot_"
     c.afoot = if on_foot then c.afoot + dt else 0
     c.held = if c.afoot >= AWAY_S and Native.vehicle(ped) == nil and grabbed(c, me, far) then c.held + dt else 0
-    local moves = c.seen and v > RUNS_MPS
+    local moves = observed and v > RUNS_MPS
     local knows = c.parked or c.signalled
     return {
         distance = far, driver_speed = v, officer_speed = speed(Native.vehicle(me) or me), visible = c.seen,
         damage = if driving then damage(car) else 0, in_vehicle = driving or Native.vehicle(ped) == car, -- the game may not name the driver for a moment
         caught = c.held > HELD_S,
         surrendered = c.seen and state.action == "surrender" and c.action == "surrender" and c.since >= GIVES_UP_S and v < STILL_MPS,
-        flight_observed = moves,
+        flight_observed = driving and moves,
         obstruction_observed = if on_foot then moves and c.afoot >= SHOUT_S
-            else c.seen and far <= STRUGGLE_M and state.resistance ~= nil and state.resistance ~= "refusing_exit",
+            else observed and far <= STRUGGLE_M and state.resistance ~= nil and state.resistance ~= "refusing_exit",
         lawful_order = true, aware = knows, vehicle_eluding_context = knows, lawful_duty = State.now.duty.on,
-        identity_confirmed = c.seen, -- it is still the one you stopped, see Driving.lost
+        identity_confirmed = observed, -- it is still the one you stopped, see Driving.lost
     }
 end
 

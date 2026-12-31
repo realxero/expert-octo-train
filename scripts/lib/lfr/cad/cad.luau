@@ -10,6 +10,7 @@ local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Text = require("lfr/core/text")
 local Agencies = require("lfr/data/agencies")
+local Assignment = require("lfr/duty/assignment")
 local Native = require("lfr/world/native")
 local Input = require("lfr/ui/panel_input")
 local Panel = require("lfr/ui/panel")
@@ -111,7 +112,7 @@ local function prepare()
     first = math.min(first, math.max(1, #rows - Screen.ROWS + 1))
     local agency = Agencies.get(now.duty.agency)
     shown = Screen.commands(view_w, view_h, { tab = tab, view = view, inside = inside, at = at, first = first,
-        unit = t("call.unit", { agency = if agency ~= nil then agency.short else "LFR" }), clock = game_clock() })
+        unit = Assignment.unit(agency), clock = game_clock() })
 end
 
 local function close(why: string?)

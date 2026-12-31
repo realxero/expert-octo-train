@@ -16,6 +16,7 @@ local Notices = require("lfr/ui/notices")
 local Panel = require("lfr/ui/panel")
 local Cad = require("lfr/cad/cad")
 local Screen = require("lfr/cad/screen")
+local Pages = require("lfr/cad/pages")
 
 local t = Text.t
 local CAR, THEIRS = T.handle(2), T.handle(77)
@@ -111,6 +112,31 @@ T.test("cad: it opens in your standing patrol car, with the clock, and the key c
     T.equal(is_open(), false); T.equal(now.computer, false); T.equal(Cad.has_buttons(), false)
 end)
 
+T.test("cad: the first frame keeps captions below the computer and clears the patrol stack", function()
+    fresh()
+    w, h = 1440, 1080
+    now.lights.car = CAR
+    Panel.draw(screen) -- report the new size, then draw at that size before accepting speech
+    run(0.2)
+    Panel.draw(screen)
+    T.truthy(sees("ADVISOR"))
+    run(0.2)
+    T.truthy(now.subtitles)
+    Events.emit("speech", { title = "Radio", body = "Dispatch: Traffic is clear." })
+    run(0.2)
+    Events.emit("key.computer", {})
+    run(0.05) -- Panel.tick ran before Cad.tick opened the computer
+    T.truthy(is_open() and now.computer)
+    local count = #boxes
+    Panel.draw(screen)
+    T.truthy(#boxes > count and sees("Traffic is clear.") and not sees("ADVISOR"))
+    for i = count + 1, #boxes do
+        T.truthy(boxes[i][2] >= 870 * Screen.scale(w, h))
+    end
+    now.lights.car = nil
+    press()
+end)
+
 T.test("cad: not on foot, in another car, while driving or off duty, and it says why", function()
     for id, how in {
         ["cad.not_in_car"] = function() car = nil end,
@@ -159,6 +185,51 @@ T.test("cad: a call can be asked for and taken on the first page", function()
     T.equal(got, { "call.request", "key.accept" })
 end)
 
+T.test("cad: a live offer shows the location, dispatch and time, then interview progress", function()
+    T.wait(0)
+    fresh()
+    local call = now.call
+    call.stage, call.title, call.token = "offered", "New call", 100
+    call.place, call.line, call.deadline = "the car park", "Two drivers need assistance.", now.clock + 5.9
+    press()
+    T.truthy(sees(t("call.where", { place = call.place })))
+    T.truthy(sees(t("call.dispatch", { line = call.line })))
+    T.truthy(row_is(t("panel.radio.accept"), t("cad.call.seconds", { seconds = 6 })))
+    T.wait(0)
+    local function accept_row()
+        for _, row in Pages.view("calls").rows do
+            if row.label == t("panel.radio.accept") then return row end
+        end
+    end
+    local old = accept_row()
+    T.truthy(old.enabled)
+    call.token = 101
+    old.act()
+    T.equal(got, {}) -- an old screen cannot accept a replacement offer
+    call.deadline = now.clock + 2.9
+    run(0.4)
+    T.truthy(row_is(t("panel.radio.accept"), t("cad.call.seconds", { seconds = 3 })))
+    call.deadline = now.clock
+    T.equal(accept_row().enabled, false)
+    T.wait(0)
+    call.stage, call.deadline, call.pending = "on_scene", nil, { driver = "Driver", caller = "Caller" }
+    run(0.4)
+    T.truthy(sees(t("cad.call.pending", { people = "Caller, Driver" })))
+    T.equal(sees(t("cad.call.seconds", { seconds = 3 })), false)
+    T.wait(0)
+    table.clear(call.pending)
+    run(0.4)
+    T.truthy(sees(t("cad.call.heard")))
+    call.stage, call.title, call.token, call.place, call.line = nil, nil, nil, nil, nil
+    call.automatic = false
+    T.wait(0)
+    run(0.4)
+    T.truthy(row_is(t("cad.unit.status"), t("panel.radio.busy")))
+    T.equal(sees(t("cad.call.heard")), false)
+    call.automatic = true
+    press()
+end)
+
 T.test("cad: during a stop it opens on the plate, which is run by you and comes back after a moment", function()
     fresh()
     local c = stopped("Ana Test")
@@ -193,6 +264,29 @@ T.test("cad: a name needs the license in your hand, and their file shows only af
     T.truthy(sees(t("cad.stop.latest")) and row_is(t("cad.stop.latest"), t("cad.now")))
     key("BACK")
     T.truthy(sees(t("cad.open_file")))
+    CaseFile.close(c, true)
+end)
+
+T.test("cad: the return and the file use the same confirmation and lose it on a different warrant", function()
+    T.wait(0)
+    fresh()
+    local c = met("Ana Test")
+    c.papers = true
+    local b, id = CaseFile.book(), CaseFile.current().person
+    b.setWarrant(id, { status = "active", reference = "A" })
+    go_to(3); key("RETURN"); run(1.5)
+    T.truthy(sees(t("cad.alert.confirmed")) and row_is(t("cad.warrant"), t("cad.active")))
+    T.equal(sees(t("cad.alert.warrant")), false)
+    for _ = 1, 10 do key("DOWN") end
+    key("RETURN")
+    T.truthy(sees(t("cad.alert.confirmed")))
+    b.setWarrant(id, { status = "active", reference = "B" }); run(0.4)
+    T.truthy(sees(t("cad.alert.warrant")) and row_is(t("cad.warrant"), t("cad.possible")))
+    key("BACK")
+    T.truthy(sees(t("cad.alert.warrant")) and row_is(t("cad.warrant"), t("cad.possible")))
+    b.setWarrant(id, { status = "cleared", reference = "B" }); run(0.4)
+    T.truthy(row_is(t("cad.warrant"), t("cad.none")))
+    T.equal(sees(t("cad.alert.warrant")) or sees(t("cad.alert.confirmed")), false)
     CaseFile.close(c, true)
 end)
 

@@ -4,6 +4,7 @@
 local Content = require("lfr/court/content")
 local Codec = require("lfr/court/codec")
 local Court = {}
+Court.MAX_WAITING = 4 -- overflow held by the host until a hearing frees a slot
 
 export type Finding = { offense_id: string, evidence: string, source: string, improper: boolean, conviction: boolean? }
 export type ChargeInput = { id: string, evidence: {Finding}, fine: number? }
@@ -23,15 +24,17 @@ export type View = {
     id: string, person_id: string, source: string, filed_day: number, court_day: number,
     prior_convictions: number, improper_search: boolean, ready: boolean, charges: {ViewCharge},
 }
-export type Filing = { case: View, filed_line: Content.Line, date_line: Content.Line }
+export type Filing = { waiting: boolean, case: View, filed_line: Content.Line, date_line: Content.Line }
 export type RestoreReport = { accepted: number, rejected: {number}, invalid_keys: boolean }
 export type Engine = {
-    file: (Input) -> (Filing?, string?),
+    file: (Input, boolean?) -> (Filing?, string?),
+    promote: () -> View?,
+    pending: () -> {[string]: string},
     poll: () -> (Result?, string?),
     ack: (string) -> (boolean, string?),
     list: () -> {View},
-    save: () -> {string},
-    restore: (any) -> (RestoreReport?, string?),
+    save: (boolean?) -> {string},
+    restore: (any, {any}?) -> (RestoreReport?, string?),
 }
 type Clock = () -> number
 type Random = () -> number
@@ -217,6 +220,7 @@ function Court.new(clock: Clock, random: Random, data: any, offenses: any): (Eng
     if loaded == nil then return nil, err end
     local model: Content.Model = loaded
     local cases: {Codec.Case} = {}
+    local waiting: {Codec.Case} = {}
     local delivered: string? = nil
     local engine = {}
 
@@ -226,12 +230,15 @@ function Court.new(clock: Clock, random: Random, data: any, offenses: any): (Eng
         return math.floor(value)
     end
 
-    function engine.file(input: Input): (Filing?, string?)
-        if #cases >= Codec.MAX_CASES then return nil, "court_full" end
+    -- The regular API still refuses a full court. The office can also keep a bounded waiting list.
+    function engine.file(input: Input, allow_wait: boolean?): (Filing?, string?)
+        local wait: boolean = #cases >= Codec.MAX_CASES or #waiting > 0
+        if wait and (not allow_wait or #waiting >= Court.MAX_WAITING) then return nil, "court_full" end
         if type(input) ~= "table" or not Codec.id(input.id, "c") or not Codec.id(input.person_id, "p")
             or (input.source ~= "citation" and input.source ~= "arrest") or type(input.improper_search) ~= "boolean"
             or not Content.integer(input.prior_convictions, 0, Codec.MAX_PRIORS) then return nil, "invalid_case" end
         for _, c in ipairs(cases) do if c.id == input.id then return nil, "duplicate_case" end end
+        for _, c in ipairs(waiting) do if c.id == input.id then return nil, "duplicate_case" end end
         local count = Content.array(input.charges, Codec.MAX_CHARGES)
         if count == nil or count == 0 then return nil, "invalid_charges" end
         local seen: {[string]: boolean} = {}
@@ -264,9 +271,30 @@ function Court.new(clock: Clock, random: Random, data: any, offenses: any): (Eng
         local c: Codec.Case = {id = input.id, person_id = input.person_id, source = input.source,
             filed_day = now, court_day = now + delay, seed = seed, priors = input.prior_convictions,
             improper = input.improper_search, ready = false, charges = charges}
+        table.insert(if wait then waiting else cases, c)
+        local result: Filing = {waiting = #waiting > 0, case = view(model, c), filed_line = Content.line(model, "filed", seed),
+            date_line = Content.line(model, "court_date", seed)}
+        return result, nil
+    end
+
+    -- Move, never refile: keep the ID, evidence, fine and random seed, and start the delay on admission.
+    function engine.promote(): View?
+        local c = waiting[1]
+        if c == nil or #cases >= Codec.MAX_CASES then return nil end
+        local now = day()
+        local delay = c.court_day - c.filed_day
+        if now == nil or now > Codec.MAX_DAY - delay then return nil end
+        table.remove(waiting, 1)
+        c.filed_day, c.court_day = now, now + delay
         table.insert(cases, c)
-        return {case = view(model, c), filed_line = Content.line(model, "filed", seed),
-            date_line = Content.line(model, "court_date", seed)}, nil
+        return view(model, c)
+    end
+
+    function engine.pending(): {[string]: string}
+        local people: {[string]: string} = {}
+        for _, c in cases do people[c.id] = c.person_id end
+        for _, c in waiting do people[c.id] = c.person_id end
+        return people
     end
 
     -- Latch all due rows (40 max); evaluate only one case per call. Backward
@@ -312,16 +340,16 @@ function Court.new(clock: Clock, random: Random, data: any, offenses: any): (Eng
         return out
     end
 
-    function engine.save(): {string}
+    function engine.save(held: boolean?): {string}
         local out: {string} = {}
-        for _, c in ipairs(cases) do table.insert(out, Codec.encode(model, c)) end
+        for _, c in ipairs(if held then waiting else cases) do table.insert(out, Codec.encode(model, c)) end
         return out
     end
 
     -- Restore only into an empty engine. Each slot is validated independently,
     -- including checksum, version, canonical form and known offense codes.
-    function engine.restore(rows: any): (RestoreReport?, string?)
-        if #cases ~= 0 then return nil, "court_not_empty" end
+    function engine.restore(rows: any, held: {any}?): (RestoreReport?, string?)
+        if #cases ~= 0 or #waiting ~= 0 then return nil, "court_not_empty" end
         if type(rows) ~= "table" then return nil, "invalid_save" end
         local report: RestoreReport = {accepted = 0, rejected = {}, invalid_keys = false}
         local seen: {[string]: boolean} = {}
@@ -342,6 +370,20 @@ function Court.new(clock: Clock, random: Random, data: any, offenses: any): (Eng
                 seen[c.id] = true
                 table.insert(cases, c)
                 report.accepted += 1
+            end
+        end
+        if held ~= nil then
+            for i = 1, Court.MAX_WAITING do
+                if held[i] ~= nil then
+                    local c = Codec.decode(model, held[i])
+                    if c == nil or c.ready or seen[c.id] then
+                        table.insert(report.rejected, Codec.MAX_CASES + i)
+                    else
+                        seen[c.id] = true
+                        table.insert(waiting, c)
+                        report.accepted += 1
+                    end
+                end
             end
         end
         return report, nil

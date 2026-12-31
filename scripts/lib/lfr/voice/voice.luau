@@ -9,6 +9,7 @@ local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Settings = require("lfr/core/settings")
+local Store = require("lfr/core/store")
 local Text = require("lfr/core/text")
 local Cast = require("lfr/data/voices")
 local Ears = require("lfr/world/ears")
@@ -24,6 +25,8 @@ local FOLDER = "lfr/voices/made/"
 local START_S, MAX_STARTS = 3, 30 -- the helper is asked to start this often until it answers: its voices take a while to load
 local GAP_S = 0.25 -- between two lines, and between two sentences
 local MAX_WAITING = 6 -- as many lines as the HUD keeps
+local VOLUME = "voice_volume"
+local SAMPLE_GAP_S = 2.5 -- give a text-only sample time to be read too
 local MAX_KNOWN = 40
 local MAX_FAILS = 3 -- files that do not play, for example without a sound device
 local LATE_S = 8 -- a line whose next sentence takes longer than this is given up
@@ -51,6 +54,9 @@ local dispatcher: Cast.Voice = Cast.dispatcher[1]
 local clock = 0.0
 local session = ""
 local count = 0
+local volume = 100
+local sample: Spoken? = nil
+local next_sample = 0.0
 
 local chosen: { { ped: string, voice: Cast.Voice } } = {} -- who speaks in which voice, the newest one last
 
@@ -108,12 +114,18 @@ local function speaker(part: string): (string, string, string?)
     elseif radio ~= nil then
         return "dispatcher", radio, nil
     end
+    local crew = starts_with(part, "call.crew")
+    if crew ~= nil then
+        return "crew", crew, nil
+    end
     return "person", starts_with(part, "talk.driver") or part, State.now.call.with or State.now.stop.driver
 end
 
 local function voice_for(role: string, ped: string?): Cast.Voice?
     if role == "dispatcher" then
         return dispatcher
+    elseif role == "crew" then -- over the radio too, so it is the one who has no shift
+        return if dispatcher == Cast.dispatcher[1] then Cast.dispatcher[2] else Cast.dispatcher[1]
     elseif ped == nil or not Native.exists(ped) then
         return nil
     end
@@ -165,8 +177,52 @@ local function hush()
     end
 end
 
+local function valid_volume(n: any): boolean
+    return type(n) == "number" and n >= 0 and n <= 100 and n % 10 == 0
+end
+
+function Voice.volume(): number
+    return volume
+end
+
+function Voice.set_volume(percent: number)
+    if not valid_volume(percent) or volume == percent then
+        return
+    end
+    volume = percent
+    Store.set(VOLUME, percent)
+    if percent == 0 then
+        -- An interrupted line still needs its reading time, just like a line without audio.
+        local active = waiting[1]
+        if active ~= nil then
+            active.token.spoken = false
+        end
+        hush()
+    end
+end
+
+function Voice.sample_label(): string
+    if #waiting > 0 or clock < next_sample then
+        return t("voice.busy")
+    elseif not Settings.get("voices") or volume == 0 or given_up or fails >= MAX_FAILS then
+        return t("voice.text_only")
+    end
+    return t(if ready then "voice.play" else "voice.loading")
+end
+
+-- Use the same caption and audio path as a dispatch return. Never start a helper or queue behind live traffic for a test.
+function Voice.sample()
+    if not State.now.duty.on or #waiting > 0 or clock < next_sample then
+        return
+    end
+    next_sample = clock + SAMPLE_GAP_S
+    local e: any = { preview = true, title = t("voice.sample"), body = t("call.dispatch", { line = t("lookup.say.sample") }) }
+    Events.emit("speech", e)
+    sample = if e.voices ~= nil then e.voices[1] else nil
+end
+
 local function answered(word: any)
-    if type(word) ~= "string" then
+    if not wanted or given_up or type(word) ~= "string" then
         return
     elseif word == "ready" then
         if not ready then
@@ -204,7 +260,7 @@ end
 -- Where a line is heard from. nil: whoever says it is gone.
 local function place(line: Line): (number?, number?, number?)
     local x, y, z = Ears.listen(Voice.audio)
-    if line.role == "dispatcher" then -- the radio is in your ear
+    if line.role == "dispatcher" or line.role == "crew" then -- the radio is in your ear
         return x, y, z
     elseif line.ped ~= nil and Native.exists(line.ped) and not Native.is_dead(line.ped) then
         return Native.position(line.ped)
@@ -242,12 +298,17 @@ local function look_after_helper(dt: number)
 end
 
 function Voice.start()
+    local saved = Store.get(VOLUME)
+    volume = if valid_volume(saved) then saved else 100
     session = string.format("%x", math.random(1, 0xFFFFFF)) -- answers to an earlier run of this script are not ours
     vise.events.on(ANSWER, answered)
     -- before ui/panel, which reads who is still speaking
     Events.on("speech", function(e: any)
-        if not ready or fails >= MAX_FAILS or not Settings.get("voices") then
+        if not ready or volume == 0 or fails >= MAX_FAILS or not Settings.get("voices") then
             return
+        end
+        if sample ~= nil and not sample.over then
+            hush() -- an incoming line takes priority over the sample
         end
         e.voices = {}
         for i, part in string.split(e.body, "\n") do
@@ -297,7 +358,9 @@ local function speak(dt: number)
     elseif left > 0 then
         return
     end
-    local ok, id = pcall(Voice.audio.play_at, piece.file, x, y, z, if line.role == "dispatcher" then RADIO else PERSON)
+    local sound = if line.role == "dispatcher" or line.role == "crew" then RADIO else PERSON
+    local options = { volume = sound.volume * volume / 100, near = sound.near, far = sound.far }
+    local ok, id = pcall(Voice.audio.play_at, piece.file, x, y, z, options)
     if not ok or type(id) ~= "number" then
         fails += 1
         Log.info("voice: could not play " .. piece.file
@@ -322,6 +385,7 @@ end
 
 function Voice.stop(reason: string)
     hush()
+    sample, next_sample = nil, 0
     if reason ~= "shutdown" then
         Faces.drop()
     end

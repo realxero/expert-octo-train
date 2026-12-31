@@ -2,6 +2,9 @@
 -- What stands in our own menu, and what each row does. A row asks with the same events as the F4 menu and the keys, and
 -- shows what the module that owns the thing says.
 local State = require("lfr/core/state")
+local Services = require("lfr/services/host")
+local Backup = require("lfr/backup/backup")
+local Assignment = require("lfr/duty/assignment")
 local Events = require("lfr/core/events")
 local Keybinds = require("lfr/core/keybinds")
 local Settings = require("lfr/core/settings")
@@ -10,8 +13,11 @@ local List = require("lfr/data/settings")
 local Keys = require("lfr/data/keys")
 local Arrow = require("lfr/duty/arrow")
 local Garage = require("lfr/duty/garage")
+local Career = require("lfr/career/office")
+local CareerData = require("lfr/career/data")
 local Siren = require("lfr/duty/siren")
 local Lookup = require("lfr/stop/lookup")
+local Voice = require("lfr/voice/voice")
 local Menu = require("lfr/ui/kit/menu")
 local KitPages = require("lfr/ui/kit/pages")
 
@@ -38,6 +44,7 @@ local Rows = {}
 local SIDES = { [0] = "arrow.off", "arrow.left", "arrow.right", "arrow.both" }
 local BACKUP: { [string]: string } = { requested = "backup.stage.requested", en_route = "backup.stage.en_route", on_scene = "backup.stage.on_scene" }
 local actions: { [string]: Action } = {}
+local updates: { [Menu.Page]: () -> () } = {} -- pages that say something new each time
 
 local function keys(id: string): { [string]: string }
     local key, pad = Keybinds.label(id, false), Keybinds.label(id, true)
@@ -79,6 +86,27 @@ local function setting(page: Menu.Page, id: string)
     })
 end
 
+local function voice_controls(page: Menu.Page)
+    local levels: { string } = {}
+    for n = 0, 100, 10 do
+        table.insert(levels, tostring(n) .. "%")
+    end
+    row(page, "voice.volume", "choice", t("voice.volume"), t("voice.volume.help"), {
+        value = function() return Voice.volume() / 10 + 1 end,
+        act = function(i: any)
+            if type(i) == "number" then
+                Voice.set_volume((i - 1) * 10)
+            end
+        end,
+    })
+    page.rows[#page.rows].options = levels
+    row(page, "voice.sample", "button", t("voice.sample"), t("voice.sample.help"), {
+        enabled = on_duty,
+        text = function() return Voice.sample_label() end,
+        act = function() Voice.sample() end,
+    })
+end
+
 local function fill_duty(page: Menu.Page)
     row(page, "duty", "switch", t("key.duty"), t("menu.duty.help"), {
         value = function() return State.now.duty.on end,
@@ -86,6 +114,22 @@ local function fill_duty(page: Menu.Page)
     })
     row(page, "travel", "button", t("menu.travel"), t("menu.travel.help"), { act = emit("station.travel"), closes = true })
     row(page, "station_here", "button", t("menu.station_here"), t("menu.station_here.help"), { act = emit("station.move_here") })
+    local function preference(field: string, label: string, help: string)
+        local shown: string? = nil
+        row(page, "patrol." .. field, "choice", label, help, {
+            enabled = function()
+                shown = State.now.duty.agency
+                return State.now.duty.on and Assignment.editable(shown)
+            end,
+            value = function() return Assignment.current(State.now.duty.agency, field) end,
+            act = function(i: any)
+                if State.now.duty.on and shown == State.now.duty.agency then Assignment.set(shown, field, i) end
+            end,
+        })
+        page.rows[#page.rows].options = Assignment.options(field)
+    end
+    preference("number", t("patrol.id"), t("patrol.id.help"))
+    preference("beat", t("patrol.beat"), t("patrol.beat.help"))
 end
 
 local function fill_car(page: Menu.Page)
@@ -135,10 +179,41 @@ local function fill_stop(page: Menu.Page)
     })
 end
 
+-- Capture the unit that was displayed. A later occupant of this slot must not inherit its orders.
+local function unit_controls(page: Menu.Page, slot: number)
+    local function order(name: string, label: string, help: string)
+        local token: number? = nil
+        row(page, "unit." .. tostring(slot) .. "." .. name, "button", label, help, {
+            enabled = function()
+                local u = Backup.view(slot)
+                token = nil
+                if not State.now.duty.on or u == nil then return false end
+                if name ~= "dismiss" and (not u.ready or u.held ~= (name == "regroup")) then return false end
+                token = u.token
+                return true
+            end,
+            text = function()
+                local u = Backup.view(slot)
+                if u == nil then return "" end
+                return u.agency .. " " .. (if u.held then t("unit.held") else t(BACKUP[u.stage]))
+            end,
+            act = function()
+                local target = token
+                token = nil
+                if target ~= nil then Events.emit("backup.command", { token = target, order = name }) end
+            end,
+        })
+    end
+    local n = { slot = slot }
+    order("hold", t("unit.hold", n), t("unit.hold.help"))
+    order("regroup", t("unit.regroup", n), t("unit.regroup.help"))
+    order("dismiss", t("unit.dismiss", n), t("unit.dismiss.help"))
+end
+
 local function fill_radio(page: Menu.Page)
     local call = State.now.call
     row(page, "call_request", "button", t("panel.radio.request"), t("panel.radio.request.help"), {
-        enabled = function(facts: Facts) return State.now.duty.on and facts.stage == nil and call.stage == nil and Settings.get("callouts") end,
+        enabled = function(facts: Facts) return State.now.duty.on and facts.stage == nil and call.stage == nil and not State.now.custody.on and Settings.get("callouts") end,
         act = emit("call.request"), closes = true,
     })
     row(page, "call_accept", "button", t("panel.radio.accept"), t("panel.radio.accept.help", keys("accept")), {
@@ -153,6 +228,15 @@ local function fill_radio(page: Menu.Page)
     row(page, "radio_name", "button", t("panel.radio.name"), t("panel.radio.name.help"), {
         enabled = function() return Lookup.holds() ~= nil and Lookup.busy() == nil end, act = function() Events.emit("radio.run", "name") end, closes = true,
     })
+    local function status(id: string, help: string, on: boolean)
+        row(page, id, "button", t(id), t(help), {
+            enabled = function() return State.now.duty.on and Settings.get("callouts") end,
+            text = function() return if call.automatic == on then t("panel.radio.current") else "" end,
+            act = function() Events.emit("call.availability", on) end,
+        })
+    end
+    status("panel.radio.available", "panel.radio.available.help", true)
+    status("panel.radio.busy", "panel.radio.busy.help", false)
     setting(page, "callouts")
     local backup = State.now.backup
     row(page, "backup_request", "button", t("panel.radio.backup"), t("panel.radio.backup.help", keys("backup")), {
@@ -162,11 +246,97 @@ local function fill_radio(page: Menu.Page)
     row(page, "backup_dismiss", "button", t("panel.radio.dismiss"), t("panel.radio.dismiss.help"), {
         enabled = function() return backup.units > 0 end, act = emit("backup.dismiss"), closes = true,
     })
+    unit_controls(page, 1)
+    unit_controls(page, 2)
+end
+
+-- What can be sent for besides patrol cars.
+local function fill_services(page: Menu.Page)
+    local function service(id: string, label: string, help: string, chase: boolean)
+        row(page, "service_" .. id, "button", label, help, {
+            text = function()
+                local stage = Services.stage(id)
+                return if stage ~= nil then t(stage) else ""
+            end,
+            enabled = function() return State.now.duty.on and (not chase or State.now.stop.chase == "vehicle" or Services.stage(id) ~= nil) end,
+            act = function() Events.emit("services.request", id) end, closes = true,
+        })
+    end
+    service("tow", t("services.tow"), t("services.tow.help"), false)
+    service("ems", t("services.ems"), t("services.ems.help"), false)
+    service("fire", t("services.fire"), t("services.fire.help"), false)
+    service("coroner", t("services.coroner"), t("services.coroner.help"), false)
+    service("helicopter", t("services.helicopter"), t("services.helicopter.help"), false)
+    service("roadblock", t("services.roadblock"), t("services.roadblock.help"), true)
+    service("spike_strip", t("services.spike_strip"), t("services.spike_strip.help"), true)
+    row(page, "services_dismiss", "button", t("services.dismiss"), t("services.dismiss.help"), {
+        enabled = function() return Services.busy() end, act = emit("services.dismiss"), closes = true,
+    })
+end
+
+-- The career. Its rows are for reading, so their text is made again while you look at them.
+local function fill_career(page: Menu.Page, pages: Menu.Pages)
+    local function info(on: Menu.Page, id: string, label: string, help: string): Menu.Row
+        local r: Menu.Row = { id = id, kind = "info", label = label, help = help, value = "" }
+        table.insert(on.rows, r)
+        return r
+    end
+    local rank = info(page, "career_rank", t("panel.career.rank"), "")
+    local xp = info(page, "career_xp", t("panel.career.xp"), "")
+    local shift = info(page, "career_shift", t("panel.career.shift"), t("panel.career.shift.help"))
+    local report: Menu.Page = { title = t("panel.career.last"), rows = {} }
+    local awards: Menu.Page = { title = t("panel.career.awards"), rows = {} }
+    pages.career_last, pages.career_awards = report, awards
+    table.insert(page.rows, { id = "career_last", kind = "folder", page = "career_last", label = report.title, help = t("panel.career.last.help") })
+    local folder: Menu.Row = { id = "career_awards", kind = "folder", page = "career_awards", label = awards.title, help = t("panel.career.awards.help") }
+    table.insert(page.rows, folder)
+    setting(page, "career")
+    updates[page] = function()
+        local book, status = Career.book(), Career.status()
+        rank.value, rank.help = t("panel.career.loading"), t("panel.career.rank.help")
+        xp.value, xp.help, shift.value, folder.value = "", "", t("panel.career.shift.off"), nil
+        if book == nil then
+            if status == "unreadable" then
+                rank.value, rank.help = t("panel.career.unreadable"), t("panel.career.unreadable.help")
+            end
+            return
+        end
+        if book.title ~= nil then
+            rank.value = string.upper(book.title)
+            xp.value = if book.next_xp ~= nil then string.format("%d / %d", book.xp or 0, book.next_xp) else tostring(book.xp)
+            xp.help = if book.next_title ~= nil then t("panel.career.xp.help", { title = book.next_title }) else t("panel.career.xp.top")
+        else
+            rank.value, rank.help = t("panel.career.sandbox"), t("panel.career.sandbox.help")
+        end
+        if book.on then
+            shift.value = t("panel.career.shift.time", { minutes = math.floor(book.seconds / 60) })
+        end
+        folder.value = t("panel.career.awards.count", { count = book.count, all = #CareerData.commendations })
+    end
+    updates[report] = function()
+        table.clear(report.rows)
+        for i, line in Career.last() do
+            info(report, "career_line_" .. i, line, line)
+        end
+        if #report.rows == 0 then
+            info(report, "career_line_0", t("panel.career.last.none"), "")
+        end
+    end
+    for _, a in CareerData.commendations do
+        info(awards, a.id, a.title, a.text_en)
+    end
+    updates[awards] = function()
+        local book = Career.book()
+        for _, r in awards.rows do
+            r.value = if book ~= nil and book.awards[r.id] then t("panel.career.earned") else "--"
+        end
+    end
 end
 
 -- reset_hud: puts the parts of the HUD back where they were at first.
 function Rows.pages(reset_hud: () -> ()): Menu.Pages
     table.clear(actions)
+    table.clear(updates)
     local pages: Menu.Pages = {}
     local root: Menu.Page = { title = t("panel.root"), rows = {} }
     pages.root = root
@@ -182,6 +352,7 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
     fill_stop(add("stop_page", t("panel.stop"), t("panel.stop.help")))
     local radio = add("radio_page", t("panel.radio"), t("panel.radio.help"))
     fill_radio(radio)
+    fill_services(add("services_page", t("panel.services"), t("panel.services.help")))
     row(root, "computer", "button", t("key.computer"), t("panel.computer.help", keys("computer")), {
         enabled = function(facts: Facts) return State.now.duty.on and facts.vehicle end, act = emit("key.computer"), closes = true,
     })
@@ -198,12 +369,24 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
             act = function() Keybinds.next_key(id) end,
         })
     end
-    local elsewhere: { [string]: boolean } = { patrol_car = true, any_car = true, glow = true, callouts = true }
+    local elsewhere: { [string]: boolean } = { patrol_car = true, any_car = true, glow = true, callouts = true, career = true }
     for _, s in List do
         if not elsewhere[s.id] then
             setting(options, s.id)
+            if s.id == "voices" then
+                voice_controls(options)
+            end
         end
     end
+    fill_career(add("career_page", t("panel.career"), t("panel.career.help")), pages)
+    row(root, "street_contact", "button", t("panel.contact"), t("panel.contact.help"), {
+        enabled = function(facts: Facts)
+            local now = State.now
+            return now.duty.on and not facts.vehicle and facts.stage == nil and not now.custody.on
+                and not now.call.talking and now.call.stage == nil and now.stop.driver == nil
+        end,
+        act = emit("contact.request"), closes = true,
+    })
     -- the pages for the parts of the HUD come with the kit
     for id, page in KitPages.make() do
         if id == "hud" or string.sub(id, 1, 4) == "hud." then
@@ -216,6 +399,10 @@ end
 
 -- What is true now for the rows of one page, as the kit wants it.
 function Rows.values(page: Menu.Page, facts: Facts): Menu.Values
+    local update = updates[page]
+    if update ~= nil then
+        update()
+    end
     local values: Menu.Values = {}
     for _, r in page.rows do
         local action = actions[r.id]

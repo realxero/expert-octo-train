@@ -5,12 +5,12 @@ local Menu = require("lfr/ui/kit/menu")
 local Hud = require("lfr/ui/kit/hud")
 local Pages = require("lfr/ui/kit/pages")
 local Kit = {}
-export type State = {menu: Menu.State, hud: Hud.Config, menuCommands: {Paint.Command}, hudCommands: {Paint.Command}, width: number, height: number,
+export type State = {menu: Menu.State, hud: Hud.Config, menuCommands: {Paint.Command}, hudCommands: {Paint.Command}, captionCommands: {Paint.Command}, mode: string, width: number, height: number,
     layout: Menu.Layout?, bounds: {[string]: Paint.Box}, placementDirty: boolean, blocking: boolean}
 
 function Kit.new(pages: Menu.Pages?, root: string?): State
     return {menu = Menu.new(pages or Pages.make(), root or "root"), hud = Hud.defaults(),
-        menuCommands = {}, hudCommands = {}, width = 0, height = 0, layout = nil, bounds = {}, placementDirty = true, blocking = false}
+        menuCommands = {}, hudCommands = {}, captionCommands = {}, mode = "full", width = 0, height = 0, layout = nil, bounds = {}, placementDirty = true, blocking = false}
 end
 
 function Kit.close(state: State)
@@ -50,7 +50,7 @@ function Kit.resize(state: State, w: number, h: number)
     state.width, state.height = w, h
     state.layout = Menu.layout(w, h)
     state.placementDirty = true
-    state.menuCommands, state.hudCommands = {}, {}
+    state.menuCommands, state.hudCommands, state.captionCommands = {}, {}, {}
     if not state.layout then Kit.close(state) end
 end
 
@@ -89,9 +89,10 @@ function Kit.input(state: State, action: string, external: Menu.Values): Menu.In
     return intent
 end
 
-local function refreshBounds(state: State)
-    if state.placementDirty then
-        state.bounds = Hud.bounds(state.hud, state.width, state.height)
+local function refreshBounds(state: State, mode: string)
+    if state.placementDirty or state.mode ~= mode then
+        state.mode = mode
+        state.bounds = Hud.bounds(state.hud, state.width, state.height, mode)
         state.placementDirty = false
     end
 end
@@ -106,11 +107,13 @@ function Kit.prepareMenu(state: State, external: Menu.Values)
         local page = state.menu.stack[#state.menu.stack].page
         local part = string.match(page, "^hud%.([%w_]+)$")
         if page == "hud" or (part and state.hud[part]) then
-            refreshBounds(state)
             local s = layout.scale
             local x = layout.x+layout.width+Theme.previewGap*s
-            local panel = Paint.box(x, layout.y, state.width-layout.x-x, state.height-2*layout.y)
-            Hud.preview(state.hud, state.width, state.height, state.bounds, panel, part, commands, s)
+            local reserved = 0
+            if #state.captionCommands > 0 then reserved = (Theme.captionHeight + Theme.previewGap)*s end
+            local panel = Paint.box(x, layout.y, state.width-layout.x-x, state.height-2*layout.y-reserved)
+            local sample = Hud.bounds(state.hud, state.width, state.height)
+            Hud.preview(state.hud, state.width, state.height, sample, panel, part, commands, s)
         end
     end
     state.menuCommands = commands
@@ -118,22 +121,25 @@ end
 
 -- Host calls when snapshot or widget settings change; geometry is cached.
 function Kit.prepareHud(state: State, snapshot: Hud.Snapshot?)
-    refreshBounds(state)
+    refreshBounds(state, Hud.mode(state.hud, snapshot))
+    local captions: {Paint.Command} = {}
     local commands: {Paint.Command} = {}
-    Hud.prepare(state.hud, state.width, state.height, snapshot, commands, state.bounds)
+    Hud.prepare(state.hud, state.width, state.height, snapshot, commands, state.bounds, false, captions)
+    state.captionCommands = captions
     state.hudCommands = commands
 end
 
 -- Only replay cached commands. A mismatched viewport or missing text API is
 -- a failed draw; host must close and release any menu input lease on failure.
-function Kit.draw(state: State, ui: any): boolean
+function Kit.draw(state: State, ui: any, computer: boolean?): boolean
     if not Paint.supported(ui) then return false end
     local w, h = ui.viewport_size()
     if w ~= state.width or h ~= state.height or Paint.scale(w, h) <= 0 then return false end
-    -- Menu pages include their prepared sample preview when editing the HUD.
+    -- CAD can open after this tick's HUD preparation. Pick a cached list at draw time.
+    if computer then return Paint.draw(ui, state.captionCommands) end
     if state.menu.opened then
         if #state.menuCommands == 0 then return false end
-        return Paint.draw(ui, state.menuCommands)
+        return Paint.draw(ui, state.menuCommands) and Paint.draw(ui, state.captionCommands)
     end
     return Paint.draw(ui, state.hudCommands)
 end

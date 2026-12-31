@@ -62,18 +62,28 @@ local function clean()
 end
 
 T.test("recorder: every take is played and written down, and nothing is left", function()
-    world(); press(); run(145)
+    world(); press(); run(115)
     T.equal(notices[1], "recorder.begin"); T.equal(notices[2], "recorder.done"); clean()
     for _, take in Recorder.takes do T.equal(has("rec: take " .. take.name .. " near"), 1, take.name) end
-    T.truthy(has("rec: y1 ") > 900 and has("rec: y1 ") == has("rec: t2 ") and has("rec: p ") > 200)
-    T.equal(has("rec: j y SKEL_"), 38); T.equal(has("rec: j t SKEL_"), 38); T.equal(has("rec: size | "), 1); T.equal(has("rec: j t PH_R_Hand"), 1) -- not the neck
-    T.truthy(has("joints not there: SKEL_Neck") == 2 and arm > 100)
+    T.truthy(has("rec: y1 ") > 700 and has("rec: y1 ") == has("rec: t2 ") and has("rec: p ") > 200)
+    T.equal(has("rec: j y SKEL_"), 96); T.equal(has("rec: j t SKEL_"), 96); T.equal(has("rec: size | "), 2) -- standing and in the pose
+    T.truthy(has("joints not there: SKEL_Neck") == 2 and arm > 100 and has("rec: mouth off") > 50)
+end)
+
+T.test("recorder: our own clips take both along their path, and are left out where the game does not have them", function()
+    world(); press(); run(40) -- until the cuffing
+    while has("rec: take own_cuff") == 0 do run(0.1) end
+    T.equal(clips[ME], vise.joaat("own_cuff_you")); T.equal(clips[THEM], vise.joaat("own_cuff_them"))
+    T.near(peds[ME].y - 200, -1, 0.01); run(5); T.near(peds[ME].y - 200, -0.52, 0.01)
+    T.near(math.abs(peds[THEM].h), 0, 0.05); Recorder.stop(); clean() -- turned away by now
+    world(); lacks = vise.joaat("lfr_own_cuff_them"); press(); run(105)
+    T.equal(has("left out: own_cuff"), 1); T.equal(has("rec: take own_cuff"), 0); T.equal(has("rec: take own_trunk"), 1); T.equal(notices[2], "recorder.done"); clean()
 end)
 
 T.test("recorder: places are seen from the start, right, ahead and up", function()
     world(); peds[ME].h = math.pi / 2 -- you look along -x
     press(); run(2.5)
-    T.truthy(has("| 0 0 0 0 |") > 0); T.truthy(has("| 0 1300 0 ") > 0, "they are ahead of you"); Recorder.stop()
+    T.truthy(has("| 0 0 0 0 |") > 0); T.truthy(has("| 0 900 0 ") > 0, "they are ahead of you"); Recorder.stop()
 end)
 
 T.test("recorder: it does not begin or go on where it cannot work", function()

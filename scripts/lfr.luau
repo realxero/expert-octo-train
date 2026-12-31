@@ -11,8 +11,15 @@ local resumed = State.restore(kept) -- before the modules load, they may look at
 if type(kept) == "table" then
     Store.restore(kept.unsaved) -- and at the saved data, which the old version may not have written yet
 end
+local CareerOffice = require("lfr/career/office")
+local CourtOffice = require("lfr/court/office")
+if type(kept) == "table" then
+    CourtOffice.restore(kept.filings)
+end
 vise.hot.keep(function(): any
     local out = State.keep()
+    CareerOffice.checkpoint()
+    out.filings = CourtOffice.keep()
     out.unsaved = Store.keep()
     return out
 end)
@@ -34,6 +41,7 @@ end)
 Runner.add(require("lfr/world/player"))
 Runner.add(require("lfr/core/device"))
 Runner.add(require("lfr/ui/notices"))
+Runner.add(require("lfr/duty/assignment"))
 Runner.add(require("lfr/duty/duty"))
 Runner.add(require("lfr/duty/officers"))
 Runner.add(require("lfr/duty/bystanders"))
@@ -57,8 +65,11 @@ Runner.add(require("lfr/stop/radar"))
 Runner.add(require("lfr/stop/stop"))
 Runner.add(require("lfr/stop/lookup"))
 Runner.add(require("lfr/calls/calls"))
+Runner.add(require("lfr/contacts/street"))
 Runner.add(require("lfr/backup/backup"))
-Runner.add(require("lfr/court/office")) -- after the stop and the calls, whose cases it gets
+Runner.add(require("lfr/services/host"))
+Runner.add(CourtOffice) -- after the stop and the calls, whose cases it gets
+Runner.add(CareerOffice) -- after all that counts toward a shift
 Runner.add(require("lfr/stop/recorder"))
 Runner.add(require("lfr/ui/f4_menu"))
 Runner.add(Panel)

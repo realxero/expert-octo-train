@@ -3,6 +3,9 @@
 --
 --   load -> car -> find_car -> fit -> crew -> find_crew -> seat -> road -> land -> ready
 --
+-- The other services (services/ride, air, roadwork) are made here too: with more people, without any, with their own parts,
+-- and not all of them are put on a road. One is made at a time: they are told apart by what is new around you.
+--
 -- The game does not say what it made: a car and a person can only be found in its lists of what is around you, which end at
 -- about 50 m. So both are made in the air over you, as the patrol car is (duty/car), and put on the road once they are complete.
 -- In a chase you are out of that reach before they come (seen in game, 2026-12-28). So they are made ahead of you then, a
@@ -13,6 +16,8 @@ local Driving = require("lfr/stop/driving")
 local Fitting = require("lfr/duty/fitting")
 local RealCars = require("lfr/duty/real_cars")
 local Roads = require("lfr/backup/roads")
+local Parts = require("lfr/world/car_parts")
+local State = require("lfr/core/state")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
 
@@ -28,17 +33,25 @@ local BELOW_M, AROUND_M = 10, 20 -- where they are looked for, as they fall
 local CLEAR_M = 60 -- it is not put down closer to you than this
 local MAX_SEARCHES = 3
 local SEAT_AGAIN_S, SEAT_S = 0.5, 4
+local PRESET_S, PARTS_S = 0.4, 1.2 -- as in duty/fitting
 local LAND_S = 5 -- for the ground to be there
 local MAX_LANDINGS = 3
 local ABOVE_M = 3
 
 type Point = { x: number, y: number, z: number }
 
+-- preset, parts: of a car that is no police car, instead of the patrol car's. where: "air" stays over you, for the caller to
+-- place, once the crew sits in it. more: who else comes, next to the driver and behind.
+export type Extra = { more: { string }?, plain: { preset: number?, parts: { number } }?, where: string? }
+
 export type Maker = {
     step: string,
     time: number, -- in this step
     choice: Types.Choice,
-    officer: string, -- the model
+    officer: string?, -- the model of the one it makes now, nil: nobody
+    extra: Extra,
+    models: { string },
+    crew: { string }, -- who sits in it, the driver first
     car: string?,
     ped: string?,
     fit: Fitting.Fit?,
@@ -48,6 +61,7 @@ export type Maker = {
     last: Point?, -- where you were a tick ago
     vx: number, vy: number, -- how fast you are
     searches: number,
+    wide: boolean, -- there was nothing in the usual reach
     passed: boolean, -- you came close to a place it could start from
     at: Point,
     again: number,
@@ -62,12 +76,29 @@ local function plain(model: string): string
     return "0x" .. string.upper(string.sub(model, 3))
 end
 
-function Maker.new(choice: Types.Choice, officer: string): Maker
-    Native.call("STREAMING::REQUEST_MODEL", "u64->", choice.model)
-    Native.call("STREAMING::REQUEST_MODEL", "u64->", officer)
-    return { step = "load", time = 0, choice = choice, officer = officer, car = nil, ped = nil, fit = nil, known = {},
-        asked = 0, spots = {}, last = nil, vx = 0, vy = 0, searches = 0, passed = false,
+-- Which one is being made, and when it was last looked after.
+local current: Maker? = nil
+local current_at = 0.0
+local LOST_S = 3
+
+function Maker.new(choice: Types.Choice, officer: string?, extra: Extra?): Maker
+    local all = { choice.model }
+    if officer ~= nil and table.find(all, officer) == nil then
+        table.insert(all, officer)
+    end
+    local others: { string } = if extra ~= nil and extra.more ~= nil then extra.more else {}
+    for _, model in others do
+        if table.find(all, model) == nil then
+            table.insert(all, model)
+        end
+    end
+    local m: Maker = { models = all, step = "load", time = 0, choice = choice, officer = officer, extra = extra or {}, crew = {}, car = nil, ped = nil, fit = nil, known = {},
+        asked = 0, spots = {}, last = nil, vx = 0, vy = 0, searches = 0, wide = false, passed = false,
         at = { x = 0, y = 0, z = 0 }, again = 0, search = nil, landing = 1, why = nil }
+    for _, model in m.models do
+        Native.call("STREAMING::REQUEST_MODEL", "u64->", model)
+    end
+    return m
 end
 
 local function go(m: Maker, step: string)
@@ -75,8 +106,11 @@ local function go(m: Maker, step: string)
 end
 
 local function unload(m: Maker)
-    for _, model in { m.choice.model, m.officer } do
+    for _, model in m.models do
         Native.call("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", model)
+    end
+    if current == m then
+        current = nil
     end
 end
 
@@ -90,10 +124,14 @@ function Maker.cancel(m: Maker)
     if m.ped ~= nil then
         Native.delete(m.ped)
     end
+    for _, ped in m.crew do
+        Native.delete(ped)
+    end
     if m.car ~= nil then
         Native.delete(m.car)
     end
     m.ped, m.car = nil, nil
+    table.clear(m.crew)
 end
 
 local function fail(m: Maker, why: string)
@@ -169,7 +207,8 @@ end
 -- Of the ones it was asked for the first that is there. again: the step that asks once more.
 local function find(m: Maker, me: string, model: string, list: { string }, again: string): string?
     for _, h in list do
-        if not m.known[h] and Native.model(h) == plain(model) then
+        -- the driver has the model of the one next to them, and must not be taken for the new one (seen in game, 2026-12-30)
+        if not m.known[h] and table.find(m.crew, h) == nil and Native.model(h) == plain(model) then
             local x, y, z = Native.position(h)
             for _, p in m.spots do
                 if x ~= nil and y ~= nil and z ~= nil and (x - p.x) ^ 2 + (y - p.y) ^ 2 <= FOUND_M ^ 2 and math.abs(z - p.z) <= HEIGHT_M then
@@ -194,8 +233,45 @@ local function find(m: Maker, me: string, model: string, list: { string }, again
     return nil
 end
 
-local function sit(car: string, ped: string)
-    Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", ped, car, -1)
+local function sit(m: Maker, car: string, ped: string)
+    Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", ped, car, #m.crew - 1)
+end
+
+local function fit(m: Maker, dt: number): boolean
+    local plain = m.extra.plain
+    if plain == nil then
+        return m.fit ~= nil and Fitting.tick(m.fit, dt)
+    end
+    local car = m.car :: string
+    if m.again == 0 and m.time > PRESET_S then
+        m.again = 1
+        if plain.preset ~= nil then
+            Native.call("VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH", "h,u32->", car, plain.preset)
+        end
+    elseif m.again == 1 and m.time > PRESET_S * 2 then
+        m.again = 2
+        local livery = Parts.livery(car)
+        if livery ~= nil and #plain.parts > 0 and table.find(plain.parts, livery) == nil then
+            Parts.remove(car, livery) -- there is room for one
+        end
+        for _, part in plain.parts do
+            Parts.add(car, part)
+        end
+    end
+    return m.time > PRESET_S * 2 + PARTS_S
+end
+
+-- It is complete: the caller has it from here.
+local function hand_over(m: Maker, car: string): Driving.Taken?
+    local driver = m.crew[1]
+    local taken = if driver ~= nil then Driving.claim(car, driver, "backup") else nil
+    if driver ~= nil and taken == nil then
+        fail(m, "it cannot be told apart")
+        return nil
+    end
+    unload(m)
+    go(m, "ready")
+    return taken
 end
 
 local function solid(car: string, spot: Roads.Spot): boolean
@@ -215,15 +291,19 @@ local function too_close(me: string, spot: Roads.Spot): boolean
     return x ~= nil and y ~= nil and (x - spot.x) ^ 2 + (y - spot.y) ^ 2 < CLEAR_M ^ 2
 end
 
-local function land(m: Maker, me: string, car: string, ped: string): Driving.Taken?
+local function land(m: Maker, me: string, car: string): Driving.Taken?
     local s = m.search
     local place = if s ~= nil then s.found[m.landing] else nil
     if place == nil or m.landing > MAX_LANDINGS then
         if m.passed and m.searches < MAX_SEARCHES then
             m.search, m.landing, m.passed = nil, 1, false
             go(m, "road")
+        elseif not m.wide then
+            Log.info("backup: no start close by, looking further: " .. if s ~= nil then Roads.why(s) else "")
+            m.search, m.landing, m.passed, m.wide = nil, 1, false, true
+            go(m, "road")
         else
-            fail(m, "no road for it")
+            fail(m, "no road for it: " .. if s ~= nil then Roads.why(s) else "")
         end
         return nil
     end
@@ -247,13 +327,7 @@ local function land(m: Maker, me: string, car: string, ped: string): Driving.Tak
         return nil
     end
     Native.freeze(car, false)
-    local taken = Driving.claim(car, ped, "backup")
-    if taken == nil then
-        fail(m, "it cannot be told apart")
-        return nil
-    end
-    unload(m)
-    go(m, "ready")
+    local taken = hand_over(m, car)
     Log.info(string.format("backup: starts at %.0f, %.0f, cost %.0f, %d places", spot.x, spot.y, place.cost, if s ~= nil then #s.found else 0))
     return taken
 end
@@ -263,6 +337,11 @@ function Maker.tick(m: Maker, me: string, dt: number): Driving.Taken?
     if m.step == "failed" or m.step == "ready" then
         return nil
     end
+    local other = current
+    if other ~= nil and other ~= m and State.now.clock - current_at < LOST_S then
+        return nil
+    end
+    current, current_at = m, State.now.clock
     m.time += dt
     local px, py, pz = Native.position(me)
     if px ~= nil and py ~= nil and pz ~= nil then
@@ -277,12 +356,23 @@ function Maker.tick(m: Maker, me: string, dt: number): Driving.Taken?
         fail(m, "it is gone again")
         return nil
     end
+    for _, one in m.crew do
+        if not Native.exists(one) or Native.is_dead(one) then
+            fail(m, "one of them is gone again")
+            return nil
+        end
+    end
     if m.step == "load" then
-        if loaded(m.choice.model) and loaded(m.officer) then
+        local missing: { string } = {}
+        for _, model in m.models do
+            if not loaded(model) then
+                table.insert(missing, model)
+            end
+        end
+        if #missing == 0 then
             go(m, "car")
         elseif m.time > LOAD_S then
-            fail(m, string.format("not loaded: car %s, officer %s", if loaded(m.choice.model) then "is" else m.choice.model,
-                if loaded(m.officer) then "is" else m.officer))
+            fail(m, "not loaded: " .. table.concat(missing, " "))
         end
     elseif m.step == "car" then
         if over(m, me) and ask(m, me, "VISE::_CREATE_VEHICLE", m.choice.model, Nearby.vehicles(me)) then
@@ -294,15 +384,20 @@ function Maker.tick(m: Maker, me: string, dt: number): Driving.Taken?
             m.car = found
             Native.freeze(found, true)
             RealCars.mine(found)
-            m.fit = Fitting.new(found, m.choice)
+            m.fit = if m.extra.plain == nil then Fitting.new(found, m.choice) else nil
             go(m, "fit")
         end
     elseif car == nil then
         fail(m, "it has no car")
     elseif m.step == "fit" then
-        if m.fit ~= nil and Fitting.tick(m.fit, dt) or m.time > FIT_MAX_S then
+        if fit(m, dt) or m.time > FIT_MAX_S then
+            if m.officer == nil then
+                return hand_over(m, car)
+            end
             go(m, "crew")
         end
+    elseif m.officer == nil then
+        return nil
     elseif m.step == "crew" then
         if over(m, me) then
             Native.place(car, m.at.x, m.at.y, m.at.z) -- you may have driven on
@@ -316,21 +411,31 @@ function Maker.tick(m: Maker, me: string, dt: number): Driving.Taken?
             m.ped = found
             Native.call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", found, true) -- they can come unseen, see calls/people
             Native.call("ENTITY::SET_ENTITY_ALPHA", "h,i32,b->", found, 255, false)
-            sit(car, found) -- in this very tick, before they fall
+            sit(m, car, found) -- in this very tick, before they fall
             go(m, "seat")
         end
-    elseif ped == nil then
-        fail(m, "it has no officer")
     elseif m.step == "seat" then
-        if Native.driver(car) == ped then
-            go(m, "road")
+        if ped == nil then
+            fail(m, "it has no officer")
+        elseif (if #m.crew == 0 then Native.driver(car) else Native.in_seat(car, #m.crew - 1)) == ped then
+            table.insert(m.crew, ped)
+            m.ped = nil
+            local next_one = if m.extra.more ~= nil then m.extra.more[#m.crew] else nil
+            if next_one ~= nil then
+                m.officer = next_one
+                go(m, "crew")
+            elseif m.extra.where == "air" then
+                return hand_over(m, car)
+            else
+                go(m, "road")
+            end
         elseif m.time > SEAT_S then
             fail(m, "the officer does not sit in it")
         else
             m.again += dt
             if m.again >= SEAT_AGAIN_S then
                 m.again = 0
-                sit(car, ped)
+                sit(m, car, ped)
             end
         end
     elseif m.step == "road" then
@@ -338,14 +443,14 @@ function Maker.tick(m: Maker, me: string, dt: number): Driving.Taken?
         if s == nil then
             local x, y, z = Native.position(me)
             if x ~= nil and y ~= nil and z ~= nil then
-                m.search = Roads.search(x, y, z)
+                m.search = Roads.search(x, y, z, m.wide)
                 m.searches += 1
             end
         elseif Roads.step(s, me) then
             go(m, "land")
         end
     elseif m.step == "land" then
-        return land(m, me, car, ped)
+        return land(m, me, car)
     end
     return nil
 end

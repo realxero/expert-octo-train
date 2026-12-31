@@ -1,0 +1,532 @@
+--!nonstrict
+-- The services in a stand-in for the game: a tow truck, medics, firefighters, the coroner, a helicopter, a roadblock and a tire strip.
+local T = require("vise_test")
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Native = require("lfr/world/native")
+local Nearby = require("lfr/world/nearby")
+local Parts = require("lfr/world/car_parts")
+local Units = require("lfr/data/service_units")
+local Driving = require("lfr/stop/driving")
+local GameUI = require("game_ui")
+local Host = require("lfr/services/host")
+
+local ME, MINE = T.handle(1), T.handle(2)
+local STRIP = "0x4CBAC5C3F119EDA8"
+local now = State.now
+local STEP = 0.05
+local world, things, told, spoken, blips
+local made = 0
+
+local function reset()
+    world = { x = 0, y = 0, z = 4, dead = false, wall = false, hopeless = false, blocked = false, bridge = false, no_attach = false, shy = false, stands = nil, no_roads = 0, made = {} }
+    things, told, spoken, blips = {}, {}, {}, {}
+    things[MINE] = { kind = 1, x = 2, y = -12, z = 4, h = 0, model = "0x1", speed = 0 }
+end
+reset()
+
+local function handle() made += 1 return T.handle(100 + made) end
+local function add(kind, x, y, more)
+    local h = handle()
+    local o = { kind = kind, x = x, y = y, z = 4, h = 0, model = if kind == 2 then "0x22" else "0x33", speed = 0, health = 100 }
+    for k, v in more or {} do o[k] = v end
+    things[h] = o
+    return h, o
+end
+local function at(h)
+    if h == ME then return world.x, world.y, world.z end
+    local o = things[h]
+    if o == nil then return nil, nil, nil end
+    if o.on ~= nil then return at(o.on) end
+    if o.car ~= nil and things[o.car] ~= nil then return at(o.car) end
+    return o.x, o.y, o.z
+end
+Native.exists = function(h) return h == ME or things[h] ~= nil end
+Native.delete = function(h) things[h] = nil end
+Native.is_dead = function(h) return if h == ME then world.dead else things[h] ~= nil and (things[h].dead == true or things[h].dying == true) end
+Native.model = function(h) return things[h] and things[h].model end
+Native.vehicle = function(h) return if h == ME then world.car else things[h] and things[h].car end
+Native.in_seat = function(h, seat)
+    for ped, o in things do if o.car == h and (o.seat or -1) == seat then return ped end end
+    return nil
+end
+Native.driver = function(h) return Native.in_seat(h, -1) end
+Native.position = at
+Native.place = function(h, x, y, z) local o = things[h]; o.x, o.y, o.z = x, y, z end
+Native.freeze = function(h, on) things[h].frozen = on end
+Native.let_go = function(h) if things[h] ~= nil then things[h].ours = false end end
+local function near(kind)
+    local out = {}
+    for h, o in things do
+        local x, y = at(h)
+        if o.kind == kind and not (world.shy and kind == 2 and (o.car ~= nil or (o.born or 0) > now.clock - 0.3)) and (x - world.x) ^ 2 + (y - world.y) ^ 2 < 50 ^ 2 then table.insert(out, h) end
+    end
+    return out
+end
+Nearby.people = function() return near(2) end
+Nearby.vehicles = function() return near(1) end
+Parts.all = function() return {} end
+Parts.livery = function() return nil end
+Parts.missing_lights = function() return {} end
+Parts.is_emergency = function() return false end
+Parts.add = function(car, part) local o = things[car]; o.parts = o.parts or {}; table.insert(o.parts, part) end
+
+local function create(kind, a)
+    made += 1
+    world.made[a[1]] = (world.made[a[1]] or 0) + 1
+    things[T.handle(100 + made)] = { kind = kind, x = a[2], y = a[3], z = a[4], h = 0, model = a[1], speed = 0, health = 100, born = now.clock }
+    return true, 1
+end
+Native.call = function(name, _, ...)
+    local a = { ... }
+    local o = things[a[1]]
+    if name == "STREAMING::HAS_MODEL_LOADED" then return true, true
+    elseif name == "VISE::_CREATE_VEHICLE" then return create(1, a)
+    elseif name == "VISE::_CREATE_PED" then return create(2, a)
+    elseif name == "VISE::_CREATE_OBJECT" then return create(3, a)
+    elseif name == "OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then
+        for h, o in things do
+            if o.kind == 3 and not o.frozen and (o.x - a[1]) ^ 2 + (o.y - a[2]) ^ 2 + (o.z - a[3]) ^ 2 < a[4] ^ 2 then return true, h end
+        end
+        return true, nil
+    elseif name == "VEHICLE::GET_CLOSEST_VEHICLE" then return true, nil
+    elseif name == "PED::GET_CLOSEST_PED" then -- it also gives those who sit in a car
+        for h, one in things do
+            if world.shy and one.kind == 2 and one.car ~= nil and one.car ~= MINE then
+                buffer.writestring(a[7], 0, h)
+                return true, true
+            end
+        end
+        return true, false
+    elseif name == "MISC::GET_MODEL_DIMENSIONS" then
+        local w, l = 1, 2.3
+        if a[1] == Units.tow.model then l = 5 elseif a[1] == "0xB16" then l = 6 elseif a[1] == STRIP then w, l = 1.5, 0.3 end
+        for i, v in { -w, -l, -0.6 } do buffer.writef32(a[2], (i - 1) * 4, v) end
+        for i, v in { w, l, 1 } do buffer.writef32(a[3], (i - 1) * 4, v) end
+    elseif name == "VEHICLE::IS_THIS_MODEL_A_CAR" then return true, true
+    elseif name == "PED::SET_PED_INTO_VEHICLE" then o.car, o.seat = a[2], a[3]
+    elseif name == "PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING" then -- one long road to the north, at x = 0
+        if world.no_roads > 0 then world.no_roads -= 1 return true, false end
+        buffer.writef32(a[4], 0, 0); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[4], 8, 4); buffer.writef32(a[5], 0, 0)
+        return true, true
+    elseif name == "PATH::GET_POSITION_BY_SIDE_OF_ROAD" then
+        buffer.writef32(a[5], 0, a[1] + 3); buffer.writef32(a[5], 4, a[2]); buffer.writef32(a[5], 8, a[3])
+        return true, true
+    elseif name == "PATH::GET_VEHICLE_NODE_PROPERTIES" then return true, false
+    elseif name == "PATH::IS_POINT_ON_ROAD" then return true, math.abs(a[1]) <= 7
+    elseif name == "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then
+        buffer.writef32(a[4], 0, if world.bridge and math.abs(a[1]) > 10 then -20 else 4)
+        return true, true
+    elseif name == "CAMERA::IS_SPHERE_VISIBLE" then return true, false
+    elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, false
+    elseif name == "ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY" then return true, true
+    elseif name == "ENTITY::SET_ENTITY_HEADING" then o.h = a[2]
+    elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, -math.sin(o.h), math.cos(o.h), 0
+    elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, if o ~= nil then o.speed else 0
+    elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.ours = true
+    elseif name == "ENTITY::SET_ENTITY_VISIBLE" then o.hidden = not a[2]
+    elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" then
+        return true, a[2] - o.x, a[3] - o.y, a[4] - o.z -- all of it points north here
+    elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then return true, a[2] + o.x, a[3] + o.y, a[4] + o.z
+    elseif name == "SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE" then
+        world.ray = { x = a[1], y = a[2] }
+        return true, 1
+    elseif name == "SHAPETEST::GET_SHAPE_TEST_RESULT" then
+        local truck = nil
+        for h, o in things do if o.model == Units.tow.model then truck = h end end
+        buffer.writeu8(a[2], 0, 1)
+        for i, v in { world.ray.x, world.ray.y, things[truck].z + 0.7 } do buffer.writef32(a[3], (i - 1) * 4, v) end
+        buffer.writestring(a[5], 0, truck)
+        return true, 2
+    elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then
+        if not world.no_attach then o.on, o.offset = a[2], { x = a[4], y = a[5], z = a[6] } end
+    elseif name == "ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY" then return true, o.on == a[2]
+    elseif name == "ENTITY::DETACH_ENTITY" then o.x, o.y, o.z = at(a[1]); o.on = nil
+    elseif name == "ENTITY::IS_ENTITY_DEAD" then return true, o ~= nil and o.dead == true
+    elseif name == "ENTITY::GET_ENTITY_HEALTH" then return true, if o ~= nil then o.health else 100
+    elseif name == "ENTITY::GET_ENTITY_MAX_HEALTH" then return true, 100
+    elseif name == "ENTITY::SET_ENTITY_HEALTH" then o.health = a[2]
+    elseif name == "PED::IS_PED_FATALLY_INJURED" then return true, o ~= nil and o.down == true
+    elseif name == "PED::IS_PED_RAGDOLL" then return true, false
+    elseif name == "PED::REVIVE_INJURED_PED" then if not world.hopeless then o.down, o.dying = false, false end
+    elseif name == "FIRE::GET_NUMBER_OF_FIRES_IN_RANGE" then return true, if world.fire then 3 else 0
+    elseif name == "FIRE::GET_CLOSEST_FIRE_POS" then
+        buffer.writef32(a[1], 0, 6); buffer.writef32(a[1], 4, 12); buffer.writef32(a[1], 8, 4)
+        return true, true
+    elseif name == "FIRE::STOP_FIRE_IN_RANGE" then world.fire = false
+    elseif name == "FIRE::IS_ENTITY_ON_FIRE" then return true, o ~= nil and o.burns == true
+    elseif name == "TASK::TASK_HELI_CHASE" then o.flies, o.offset = a[2], { a[3], a[4], a[5] }
+    elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY" then return true, not world.blocked
+    elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then things[a[2]].goal = { x = a[3], y = a[4], v = a[6] }
+    elseif name == "VEHICLE::BRING_VEHICLE_TO_HALT" then -- it rolls on for that long
+        if o.goal ~= nil then
+            local d = math.sqrt((o.goal.x - o.x) ^ 2 + (o.goal.y - o.y) ^ 2)
+            local s = math.min(1, a[2] / math.max(d, 0.01))
+            o.x += (o.goal.x - o.x) * s; o.y += (o.goal.y - o.y) * s
+        end
+        o.goal = nil; o.speed = 0
+    elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then things[a[2]].goal = { x = 0, y = 5000, v = 12 }
+    elseif name == "TASK::TASK_LEAVE_ANY_VEHICLE" then local c = things[o.car]; o.x, o.y, o.z, o.car = c.x + 2, c.y, c.z, nil
+    elseif name == "TASK::TASK_GO_TO_ENTITY" then o.to, o.stops, o.point = a[2], a[4], nil
+    elseif name == "TASK::TASK_GO_STRAIGHT_TO_COORD" then o.to, o.point, o.stops = nil, { x = 6, y = 12 }, 1
+    elseif name == "TASK::TASK_STAND_STILL" then o.point = nil
+    elseif name == "TASK::TASK_ENTER_VEHICLE" then o.car, o.seat, o.to = a[2], a[4], nil
+    elseif name == "VEHICLE::SET_VEHICLE_TYRE_BURST" then o.flat = (o.flat or 0) + 1
+    elseif name == "VEHICLE::IS_VEHICLE_TYRE_BURST" then return true, o.flat ~= nil
+    end
+    return true, nil
+end
+GameUI.map = { sprite = function() return 1 end, style = function() return 1 end }
+GameUI.blip = function() table.insert(blips, true) return #blips end
+GameUI.remove_blip = function(id) blips[id] = false return true end
+Events.on("notice", function(e) table.insert(told, e.id) end)
+Events.on("speech", function(e) table.insert(spoken, e.body) end)
+
+local function step_to(o, gx, gy, mps)
+    local d = math.sqrt((gx - o.x) ^ 2 + (gy - o.y) ^ 2)
+    local s = math.min(d, mps * STEP)
+    if d > 0 then o.x += (gx - o.x) / d * s; o.y += (gy - o.y) / d * s end
+end
+local function move()
+    for h, o in things do
+        if o.kind == 1 and o.goal ~= nil and world.stands ~= nil and o.y ~= nil and world.stands(o) then o.speed = 0
+        elseif o.kind == 1 and o.goal ~= nil and not world.wall then
+            o.speed = o.goal.v
+            step_to(o, o.goal.x, o.goal.y, o.goal.v)
+        elseif o.kind == 2 and o.car == nil then
+            if o.to ~= nil then
+                local x, y = at(o.to)
+                if x ~= nil and (x - o.x) ^ 2 + (y - o.y) ^ 2 > o.stops ^ 2 then step_to(o, x, y, 2) end
+            elseif o.point ~= nil then step_to(o, o.point.x, o.point.y, 2) end
+        elseif o.kind == 2 and o.flies ~= nil then
+            local x, y, z = at(o.flies)
+            local heli = things[o.car]
+            step_to(heli, x + o.offset[1], y + o.offset[2], 40)
+            heli.z = z + o.offset[3]
+        end
+    end
+end
+local ticks = 0
+local function run(s)
+    for _ = 1, math.ceil(s / STEP) do
+        now.clock += STEP
+        move()
+        Driving.tick(STEP)
+        Host.tick(STEP)
+        ticks += 1
+        if ticks % 20 == 0 then T.wait(1) end
+    end
+end
+local function run_until(what, most)
+    local s = 0
+    while not what() do
+        if s > most then error("it did not happen in " .. most .. " s") end
+        run(0.1); s += 0.1
+    end
+end
+local function of(model)
+    for h, o in things do if o.model == model then return h, o end end
+    return nil, nil
+end
+local function count(model) local n = 0 for _, o in things do if o.model == model then n += 1 end end return n end
+local function stage(service, id) return function() return Host.stage(service) == id end end
+local function over() return not Host.busy() end
+local function was(id) return table.find(told, id) ~= nil end
+local function heard(part) return string.find(table.concat(spoken, "\n"), part, 1, true) ~= nil end
+-- nobody of ours is left that the game may not take back, and no marker
+local function clean()
+    for h, o in things do T.truthy(h == MINE or not o.ours) end
+    for _, b in blips do T.equal(b, false) end
+end
+local function fresh()
+    Host.stop("reload"); Driving.stop()
+    reset()
+    now.player.ped, now.player.visible = ME, true
+    now.duty.on, now.duty.agency, now.kit.car = true, "vcpd", MINE
+    now.stop.driver, now.stop.chase, now.custody.on, now.custody.car = nil, nil, false, nil
+    now.backup.units, now.backup.stage = 0, nil
+    now.clock += 100
+end
+local function ask(service) Events.emit("services.request", service) end
+local function runs()
+    local car = add(1, 0, 30, { speed = 20, goal = { x = 0, y = 9000, v = 20 } })
+    local ped = add(2, 0, 30, { car = car, seat = -1 })
+    now.stop.driver, now.stop.chase = ped, "vehicle"
+    return car, ped
+end
+
+Host.start()
+
+T.test("services: the tow truck takes the closest empty car along", function()
+    fresh()
+    local empty, car = add(1, 3, 6)
+    local taken = add(1, 3, 3)
+    add(2, 3, 3, { car = taken, seat = -1 })
+    ask("tow")
+    T.equal(Host.stage("tow"), "services.stage.coming")
+    T.truthy(#spoken > 0)
+    run_until(stage("tow", "services.stage.there"), 60)
+    local truck, o = of(Units.tow.model)
+    T.truthy(o.y > car.y + 5) -- ahead of it
+    run_until(function() return car.on == truck end, 60)
+    run_until(stage("tow", "services.stage.leaving"), 60)
+    T.truthy(math.abs(car.offset.x) < 0.01 and math.abs(car.offset.y + 2.25) < 0.01)
+    T.truthy(math.abs(car.offset.z - (0.7 + 0.6 + 0.03)) < 0.01)
+    run_until(over, 60)
+    T.equal(things[empty].on, truck)
+    clean()
+end)
+
+T.test("services: no tow truck for a car with somebody in it, a big one, your own or that of a driver you stopped", function()
+    fresh()
+    ask("tow")
+    T.truthy(was("services.no.car"))
+    now.clock += 1
+    local car = add(1, 3, 6)
+    local driver, d = add(2, 3, 6, { car = car, seat = -1 })
+    ask("tow")
+    T.truthy(was("services.no.occupied"))
+    now.stop.driver = driver
+    ask("tow")
+    d.car = nil -- out for a test
+    ask("tow")
+    T.equal(Host.busy(), false)
+    T.equal(count(Units.tow.model), 0)
+    now.custody.on = true
+    ask("tow")
+    T.truthy(Host.busy())
+    fresh()
+    add(1, 3, 6, { model = "0xB16" })
+    ask("tow")
+    T.equal(Host.busy(), false)
+    now.duty.on = false
+    ask("tow")
+    T.truthy(was("car.off_duty"))
+end)
+
+T.test("services: the car drives off before the truck is there, and one that does not hold is left", function()
+    fresh()
+    local h = add(1, 3, 6)
+    ask("tow")
+    run(12)
+    things[h] = nil
+    run_until(over, 60)
+    clean()
+    fresh()
+    local _, car = add(1, 3, 6)
+    world.no_attach = true
+    ask("tow")
+    run_until(over, 120)
+    T.equal(car.on, nil)
+    clean()
+end)
+
+T.test("services: medics treat somebody who is hurt, and leave", function()
+    fresh()
+    local _, ped = add(2, 5, 8, { down = true, dying = true, health = 5 })
+    ask("ems")
+    run_until(stage("ems", "services.stage.there"), 60)
+    T.equal(count(Units.ems.crew[1]), 2)
+    run_until(function() return ped.health == 100 end, 60)
+    T.equal(ped.down, false)
+    run_until(over, 60)
+    T.equal(ped.car, nil)
+    clean()
+end)
+
+T.test("services: who cannot be brought back is taken to the hospital, but not the one you stopped", function()
+    fresh()
+    local h, ped = add(2, 5, 8, { down = true, health = 5 })
+    world.hopeless = true
+    ask("ems")
+    run_until(over, 150)
+    T.equal(ped.car, (of(Units.ems.model)))
+    clean()
+    fresh()
+    h, ped = add(2, 5, 8, { down = true, health = 5 })
+    world.hopeless, now.stop.driver = true, h
+    ask("ems")
+    run_until(over, 150)
+    T.equal(ped.car, nil)
+end)
+
+T.test("services: the coroner only comes for somebody the game says is dead", function()
+    fresh()
+    local _, ped = add(2, 5, 8, { dying = true })
+    ask("coroner")
+    T.truthy(was("services.no.body"))
+    ped.dead = true
+    ask("coroner")
+    run_until(over, 150)
+    T.equal(ped.on, (of(Units.coroner.model)))
+    clean()
+end)
+
+T.test("services: firefighters put a fire out, and the medics wait for them", function()
+    fresh()
+    ask("fire")
+    T.truthy(was("services.no.fire"))
+    world.fire = true
+    local _, ped = add(2, 5, 8, { down = true, health = 5 })
+    ask("ems")
+    T.equal(Host.stage("ems"), "services.stage.waiting")
+    ask("fire")
+    run_until(function() return not world.fire end, 90)
+    run_until(function() return Host.stage("fire") == nil end, 60)
+    run_until(function() return ped.health == 100 end, 120)
+    run_until(over, 60)
+    clean()
+end)
+
+T.test("services: the driver is not taken for the one next to them, who looks the same", function()
+    for service, target in { ems = function() add(2, 5, 8, { down = true, dying = true, health = 5 }) end, fire = function() world.fire = true end } do
+        fresh()
+        world.shy = true
+        target()
+        ask(service)
+        run_until(stage(service, "services.stage.there"), 40)
+        T.equal(count(Units[service].model), 1)
+        T.equal(count(Units[service].crew[1]), 2)
+        run_until(over, 90)
+        clean()
+    end
+end)
+
+T.test("services: firefighters still come when the burning car is gone, or the fire went out by itself", function()
+    for _, gone in { "car", "fire" } do
+        fresh()
+        world.fire = true
+        local car = add(1, 6, 12, { burns = gone == "car" })
+        ask("fire")
+        run(2)
+        things[car] = nil
+        if gone == "fire" then world.fire = false end
+        run_until(stage("fire", "services.stage.there"), 40)
+        T.equal(count(Units.fire.model), 1)
+        run_until(over, 90)
+        clean()
+    end
+end)
+
+T.test("services: a truck that does not get on is put on another road closer by", function()
+    fresh()
+    world.fire = true
+    local from = nil
+    world.stands = function(o)
+        if o.model ~= Units.fire.model then return false end
+        from = from or o.y
+        return math.abs(o.y - from) < 1
+    end
+    ask("fire")
+    run_until(stage("fire", "services.stage.there"), 60)
+    T.equal(count(Units.fire.model), 1)
+    run_until(over, 90)
+    clean()
+end)
+
+T.test("services: with no road in the usual reach a start further away is looked for", function()
+    fresh()
+    add(1, 3, 6)
+    ask("tow")
+    run_until(function()
+        local truck = of(Units.tow.model)
+        return truck ~= nil and Native.driver(truck) ~= nil
+    end, 10)
+    world.no_roads = 50 -- each place is asked for twice
+    run_until(stage("tow", "services.stage.there"), 60)
+    T.equal(world.made[Units.tow.model], 1)
+    run_until(over, 90)
+    clean()
+end)
+
+T.test("services: the helicopter follows whoever runs, says what it sees, and flies away", function()
+    fresh()
+    local car, ped = runs()
+    ask("helicopter")
+    run_until(stage("helicopter", "services.stage.there"), 90)
+    run(3)
+    local _, pilot = of(Units.helicopter.crew[1])
+    T.equal(pilot.flies, ped)
+    T.truthy(heard("We have a visual from up here."))
+    world.blocked = true
+    run(4)
+    T.truthy(heard("Lost sight of them."))
+    T.equal(pilot.flies, ME)
+    now.stop.chase, now.stop.driver = nil, nil
+    run_until(over, 40)
+    clean()
+    fresh()
+    ask("helicopter") -- without a chase it comes to you
+    run_until(stage("helicopter", "services.stage.there"), 90)
+    Events.emit("services.dismiss")
+    run_until(over, 40)
+    clean()
+end)
+
+T.test("services: the strip bursts the tires of the one who runs, once, and is cleared away", function()
+    fresh()
+    local car = runs()
+    world.x, world.y = 0, 20
+    things[MINE].goal = { x = 0, y = 9000, v = 20 }
+    run(1)
+    ask("spike_strip")
+    run_until(stage("spike_strip", "services.stage.ready"), 20)
+    T.equal(count(STRIP), 3)
+    local _, strip = of(STRIP)
+    T.equal(strip.hidden, false)
+    T.truthy(strip.y - things[car].y > 100)
+    run_until(function() return things[car].flat ~= nil end, 20)
+    T.equal(things[car].flat, 2)
+    T.equal(things[MINE].flat, nil)
+    run_until(over, 40)
+    run(2)
+    T.equal(count(STRIP), 0)
+end)
+
+T.test("services: the roadblock leaves a gap, and none is put on a bridge or without a chase", function()
+    fresh()
+    ask("roadblock")
+    T.truthy(was("services.no.chase"))
+    local car = runs()
+    run(1)
+    ask("roadblock")
+    local before = 0
+    for _, o in things do before += if o.kind == 1 then 1 else 0 end
+    T.equal(before, 2)
+    run_until(stage("roadblock", "services.stage.ready"), 40)
+    local across = {}
+    for h, o in things do if o.kind == 1 and h ~= MINE and h ~= car then table.insert(across, o.x); T.equal(o.hidden, false) end end
+    T.equal(#across, 2)
+    T.truthy(math.abs(across[1] - across[2]) >= 7.6)
+    run_until(over, 60)
+    T.equal(things[car].flat, nil)
+    fresh()
+    world.bridge = true
+    runs()
+    run(1)
+    ask("roadblock")
+    T.truthy(was("services.no.place"))
+end)
+
+T.test("services: sent away, off duty, dead or reloaded at any moment nothing is left behind", function()
+    for _, service in { "tow", "ems", "helicopter" } do
+        for _, how in { "dismiss", "duty", "dead", "reload" } do
+            for _, after in { 0.5, 4, 14, 26 } do
+                fresh()
+                add(1, 3, 6)
+                add(2, 5, 8, { down = true, health = 5 })
+                ask(service)
+                run(after)
+                if how == "dismiss" then Events.emit("services.dismiss")
+                elseif how == "duty" then now.duty.on = false
+                elseif how == "dead" then world.dead = true
+                else Host.stop("reload") end
+                run(if how == "dismiss" then 32 else 1)
+                T.equal(Host.busy(), false)
+                if how ~= "reload" then Driving.stop() end
+                Driving.stop()
+                clean()
+            end
+        end
+    end
+end)

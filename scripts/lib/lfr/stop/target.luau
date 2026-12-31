@@ -52,6 +52,12 @@ local function emergency(car: string, model: string): boolean
     return SERVICE[model] == true or (CIVILIAN[model] ~= true and Parts.is_emergency(car))
 end
 
+-- A police car, an ambulance or the like.
+function Target.emergency(car: string): boolean
+    local model = Native.model(car)
+    return model == nil or emergency(car, model)
+end
+
 -- ours: we hold it already, so that it counts as a mission's car means nothing
 function Target.allowed(car: string, driver: string, ours: boolean?): boolean
     local model, body = Native.model(car), Native.model(driver)

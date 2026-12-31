@@ -3,6 +3,7 @@
 -- Not GameUI.hint: that one is a dark panel over the lower part of the screen (seen in game, 2026-12-23).
 local Types = require("lfr/core/types")
 local State = require("lfr/core/state")
+local Store = require("lfr/core/store")
 local Events = require("lfr/core/events")
 local Keybinds = require("lfr/core/keybinds")
 local Log = require("lfr/core/log")
@@ -20,14 +21,19 @@ local MAX_WAITING = 5
 
 local waiting: { { topic: string, title: string, body: string, gap: number } } = {}
 local gap = 0.0
+local warned = false
 
 -- A new message replaces a waiting one on the same topic, so quick on-off-on does not queue up old news.
-local function show(topic: string, title: string, body: string, gap_s: number?)
+local function discard(topic: string)
     for i = #waiting, 1, -1 do
         if waiting[i].topic == topic then
             table.remove(waiting, i)
         end
     end
+end
+
+local function show(topic: string, title: string, body: string, gap_s: number?)
+    discard(topic)
     if #waiting >= MAX_WAITING then
         table.remove(waiting, 1)
     end
@@ -37,6 +43,7 @@ end
 function Notices.start()
     Events.on("duty.changed", function(e: any)
         if not e.on then
+            discard("call.availability")
             show("duty", t("duty.off.title"), t("duty.off.body"))
         elseif e.agency ~= nil then
             show("duty", t("duty.on.title"), t("duty.on.body", { agency = e.agency.name }))
@@ -44,11 +51,20 @@ function Notices.start()
             show("duty", t("duty.on.title"), t("duty.on.body_no_agency"))
         end
     end)
+    Events.on("setting.changed", function(e: any)
+        if e.id == "callouts" and not e.value then discard("call.availability") end
+    end)
     Events.on("duty.refused", function(why: any)
         show("duty", t("duty.refused.title"), t(why))
     end)
     Events.on("notice", function(e: any)
         show(e.topic, t("mod.name"), t(e.id, e.values), if e.slow then SLOW_GAP_S else nil)
+        if e.id == "duty.confirm" then
+            -- The decision expires, so it must precede ordinary tips.
+            local last = table.remove(waiting)
+            if last ~= nil then table.insert(waiting, 1, last) end
+            gap = 0
+        end
     end)
     Events.on("speech", function(e: any)
         if not State.now.subtitles then
@@ -65,7 +81,16 @@ end
 
 function Notices.tick(dt: number)
     gap = math.max(0, gap - dt)
-    if gap > 0 or #waiting == 0 or not State.now.player.visible or State.now.player.ped == nil then
+    if gap > 0 or not State.now.player.visible or State.now.player.ped == nil then
+        return
+    end
+    -- Check the queue just before display. Never show a stale success or enqueue a warning every retry.
+    local interrupted = Store.interrupted()
+    if interrupted ~= warned and (#waiting == 0 or waiting[1].topic ~= "duty") then
+        warned = interrupted
+        table.insert(waiting, 1, { topic = "storage", title = t("mod.name"),
+            body = t(if interrupted then "save.interrupted" else "save.recovered"), gap = SLOW_GAP_S })
+    elseif #waiting == 0 then
         return
     end
     local n = table.remove(waiting, 1)

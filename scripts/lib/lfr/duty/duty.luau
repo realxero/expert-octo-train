@@ -6,6 +6,7 @@ local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Settings = require("lfr/core/settings")
+local Text = require("lfr/core/text")
 local Agencies = require("lfr/data/agencies")
 local Places = require("lfr/duty/places")
 local Native = require("lfr/world/native")
@@ -16,6 +17,7 @@ local PROTECT_S = 0.3 -- the game resets the wanted limit and the police bit by 
 local DEFAULT_WANTED_CAP = 5
 local CLEAR_MIN_S = 0.5 -- old stars get at least this long to go away...
 local CLEAR_MAX_S = 3 -- ...and at most this long
+local CONFIRM_S = 6
 
 local duty = State.now.duty
 local next_protect = 0.0
@@ -25,6 +27,8 @@ local ignored: string? = nil -- the ped the police ignore because of us
 local after = 0.0 -- seconds after the shift in which another body still gets its normal life back
 local freed: string? = nil
 local AFTER_S = 15
+type Confirmation = { left: number, officer: string, driver: string?, prisoner: boolean, chase: boolean, call: boolean, token: number? }
+local pending: Confirmation? = nil
 
 -- Switches the wanted system off for one ped. Clearing the stars alone is not enough: a police station gives a new one
 -- for trespassing right away, and it blinks (seen in game, 2026-12-23). The game sets nothing back by itself, so
@@ -168,7 +172,55 @@ local function go_off()
     Events.emit("duty.changed", { on = false, agency = nil, station = false })
 end
 
+local function on_call(): boolean
+    local stage = State.now.call.stage
+    return stage == "en_route" or stage == "on_scene"
+end
+
+local function same_work(q: Confirmation): boolean
+    local now = State.now
+    return now.player.ped == q.officer and now.stop.driver == q.driver and now.custody.on == q.prisoner
+        and (now.stop.chase ~= nil) == q.chase and on_call() == q.call and (not q.call or now.call.token == q.token)
+end
+
+-- Only a player request comes through here. Removal and the modules' emergency cleanup do not wait for a second press.
+local function confirmed(): boolean
+    local now = State.now
+    local ped, stop, prisoner, call = now.player.ped, now.stop, now.custody.on, on_call()
+    if not prisoner and stop.driver == nil and stop.chase == nil and not call then
+        return true
+    elseif ped == nil or Native.is_dead(ped) then
+        return true
+    end
+    local q = pending
+    if q ~= nil and same_work(q) then
+        return q.left < CONFIRM_S -- duplicate input in one tick is still only one press
+    end
+    local effects: { string } = {}
+    if prisoner then
+        table.insert(effects, Text.t("duty.confirm.prisoner"))
+    end
+    if stop.chase ~= nil then
+        table.insert(effects, Text.t("duty.confirm.chase"))
+    elseif stop.driver ~= nil and not prisoner then
+        table.insert(effects, Text.t("duty.confirm.stop"))
+    end
+    if call then
+        table.insert(effects, Text.t("duty.confirm.call"))
+    end
+    local choice: Confirmation = { left = CONFIRM_S, officer = ped, driver = stop.driver, prisoner = now.custody.on,
+        chase = stop.chase ~= nil, call = call, token = now.call.token }
+    pending = choice
+    Events.emit("notice", { topic = "duty", id = "duty.confirm", slow = true,
+        values = { effect = table.concat(effects, " "), seconds = CONFIRM_S } })
+    return false
+end
+
 local function toggle(at: string?)
+    if duty.on and not confirmed() then
+        return
+    end
+    pending = nil
     if duty.on then
         go_off()
     else
@@ -177,6 +229,11 @@ local function toggle(at: string?)
 end
 
 function Duty.start()
+    Events.on("stop.stage", function(stage: any)
+        if stage == nil or stage == "pulling_over" then
+            pending = nil -- the same driver can be stopped again
+        end
+    end)
     Events.on("key.duty", function()
         toggle(nil)
     end)
@@ -192,6 +249,13 @@ function Duty.start()
 end
 
 function Duty.tick(dt: number)
+    local q = pending
+    if q ~= nil then
+        q.left -= dt
+        if q.left <= 0 or not duty.on or not State.now.player.visible or not same_work(q) then
+            pending = nil
+        end
+    end
     local ped = State.now.player.ped
     if not duty.on then
         -- the officer's body goes a moment after the shift: the one you come back to is freed as the player, too
@@ -222,6 +286,7 @@ function Duty.tick(dt: number)
 end
 
 function Duty.stop(reason: string)
+    pending = nil
     -- "reload": the next version stays on duty. "shutdown": the game no longer takes calls.
     if reason == "removed" and duty.on then
         duty.on = false

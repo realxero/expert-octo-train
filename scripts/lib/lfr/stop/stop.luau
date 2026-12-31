@@ -47,7 +47,6 @@ local SPEEDING_MPH = 85 -- too fast on any road there is; for a car the radar ha
 local SPEEDING = "lfr.offense.speeding"
 local PACE_MPH = 10 -- so far above the limit you see it yourself, without the radar
 local TALK_M = 5
-local RESIST = "lfr.offense.resist_nonviolent" -- for somebody who ran, when nothing else could be made out
 local WALK_BACK_S = 60 -- to get to somebody who gave up far from you
 local ORDER_M = 15 -- they hear you shout, with your gun drawn
 local GUN = 4 -- the game's kinds of weapons: anything that shoots
@@ -109,10 +108,10 @@ local ARRESTED: { [string]: string } = {
 }
 
 -- at_once: no more ticks will come to see the car off. by_you: you let the driver go, nothing else ended it
-local function finish(why: string, values: { [string]: any }?, at_once: boolean?, by_you: boolean?)
+local function finish(why: string, values: { [string]: any }?, at_once: boolean?, by_you: boolean?): (string?, boolean)
     local s = now
     if s == nil then
-        return
+        return nil, false
     end
     now = nil -- first, so that nothing below can end it twice
     State.now.stop.driver, State.now.stop.chase = nil, nil
@@ -138,7 +137,7 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
     end
     Yield.resume()
     Talk.close()
-    CaseFile.close(s.case, by_you == true)
+    local stop, warrant = CaseFile.close(s.case, by_you == true)
     if s.case.met and s.case.checks ~= nil then
         Log.info("stop: checks " .. Checks.summary(s.case.checks))
     end
@@ -146,6 +145,11 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
         pcall(GameUI.remove_blip, s.marker)
     end
     tell(why, values)
+    return stop, warrant
+end
+
+local function improper(case: Talk.Case): boolean
+    return case.checks ~= nil and Checks.improper(case.checks)
 end
 
 local function let_go()
@@ -154,16 +158,18 @@ local function let_go()
         return
     end
     local case = s.case
+    local stop: string? = nil
     if not case.warned and #case.cited == 0 then
-        finish("stop.let_go", nil, nil, true)
+        stop = finish("stop.let_go", nil, nil, true)
     else
         local sum = 0
         for _, c in case.cited do
             sum += c.fine
         end
-        finish("stop.done", { warning = t(if case.warned then "stop.yes" else "stop.no"), count = #case.cited, sum = sum }, nil, true)
+        stop = finish("stop.done", { warning = t(if case.warned then "stop.yes" else "stop.no"), count = #case.cited, sum = sum }, nil, true)
     end
-    Events.emit("stop.ended", { warned = case.warned, citations = case.cited })
+    Events.emit("stop.ended", { stop = stop, warned = case.warned, citations = case.cited, improper = improper(case),
+        reason = case.reason ~= nil or case.chosen ~= nil or #case.found > 0, arrested = if s.custody ~= nil then s.custody.charges else nil })
 end
 
 local function who_is(s: Current): string
@@ -307,11 +313,6 @@ local function begin(me: string)
         who.checks = Checks.new(who.person.personality)
     end
     case.checks = who.checks
-    local returned = who.returned
-    if returned ~= nil and returned.car == taken.car then -- you ran the plate before
-        Talk.checked(case, "plate", { returned.registration, returned.insurance })
-        case.reason = case.reason or case.found[1]
-    end
     now = { taken = taken, case = case, parked = false, marker = nil, prompt = Prompt.new(), outside = nil, custody = nil, sure = 0,
         check = CHECK_S, mark = 0, away = 0, armed = false, calm = 0, aimed = 0, hinted = false, seeks = false, at_gun = false,
         chase = Chase.new(taken, who.person, who.checks), runs = nil, resists = false, approached = false, out_again = false, hands = false }
@@ -352,6 +353,7 @@ local function call_off(s: Current, ch: Chase.Chase)
     if s.sure > 0 then
         Chase.radio(ch, "called_off")
         finish("chase.called_off", { name = who_is(s) })
+        Events.emit("chase.over", "called_off")
     else
         s.sure = SURE_S
         tell("chase.sure", { key = Keybinds.label("stop", State.now.pad) })
@@ -449,14 +451,19 @@ end
 
 local function booked(s: Current, c: Custody.Custody)
     s.case.charges, s.case.booked = c.charges, true
-    finish("arrest.booked", { name = c.name, charges = names_of(c.charges, s.case.wanted) }, nil, true)
-    Events.emit("stop.booked", { charges = c.charges })
+    local stop, warrant = finish("arrest.booked", { name = c.name, charges = names_of(c.charges, Talk.wanted(s.case)) }, nil, true)
+    Events.emit("stop.booked", { stop = stop, warrant = warrant, charges = c.charges, improper = improper(s.case) })
 end
 
 local function hold_prisoner(s: Current, c: Custody.Custody, me: string, dt: number)
     s.sure = math.max(0, s.sure - dt)
     if Acting.is_on() then -- you search them
         Prompt.drop(c.prompt)
+        return
+    end
+    -- Recheck a warrant-only arrest before Custody can hand the driver over at the station.
+    if #c.charges == 0 and (c.step == "booking" or s.check == CHECK_S) and not Talk.wanted(s.case) and not Custody.moving(c) then
+        finish("arrest.warrant_changed")
         return
     end
     local result = Custody.tick(c, me, distance(me, s.taken.driver) or math.huge, dt)
@@ -562,7 +569,7 @@ local function runs(s: Current, ch: Chase.Chase, mode: string)
         { name = who_is(s), key = Keybinds.label("stop", pad), backup = Keybinds.label("backup", pad) })
 end
 
--- They are yours, however it went: under arrest, or on with the arrest there was.
+-- Surrender ends the chase. Only findings or an existing arrest justify taking custody.
 local function captured(s: Current, ch: Chase.Chase, how: string)
     s.runs, s.resists, s.parked, s.sure, s.away = nil, false, true, 0, LEFT_S - WALK_BACK_S
     s.chase, State.now.stop.chase = nil, nil
@@ -576,8 +583,18 @@ local function captured(s: Current, ch: Chase.Chase, how: string)
     local c = s.custody
     local charges = if c ~= nil then c.charges else {}
     Talk.charge(s.case, charges, ids)
-    if #charges == 0 then
-        Talk.charge(s.case, charges, { RESIST })
+    if c == nil and #charges == 0 then
+        -- Keep the roadside options open, including dismissal. A driver on foot may be far from the original car.
+        Hands.drop()
+        s.at_gun, s.mark = false, 0
+        if Native.vehicle(s.taken.driver) == nil then
+            local outside = Outside.fallen(s.taken)
+            outside.stands = true
+            s.outside, s.case.out = outside, true
+        end
+        parked(s)
+        tell("chase.no_arrest", { name = who_is(s) })
+        return
     end
     if c ~= nil then
         Custody.resume(c)
@@ -587,7 +604,7 @@ local function captured(s: Current, ch: Chase.Chase, how: string)
     end
     s.hands = how == "surrendered" and (c == nil or not c.cuffed)
     s.mark = 0
-    tell(if how == "caught" then "chase.held" else "chase.caught", { name = who_is(s), charges = names_of(charges) })
+    tell(if how == "caught" then "chase.held" else "chase.caught", { name = who_is(s), charges = names_of(charges, Talk.wanted(s.case)) })
 end
 
 -- What the driver just did, see Chase.tick.
@@ -613,9 +630,11 @@ local function turn(s: Current, ch: Chase.Chase, what: string)
         tell(if Native.vehicle(s.taken.driver) == s.taken.car then "chase.refuses" else "chase.resists", { name = who_is(s) })
     elseif what == "surrendered" or what == "caught" then
         captured(s, ch, what)
+        Events.emit("chase.over", what)
     elseif s.runs ~= nil then
         Chase.radio(ch, "lost")
         finish("chase.lost", { name = who_is(s) })
+        Events.emit("chase.over", "lost")
     elseif s.resists then -- "complies", or nobody knows any more: the stop goes on
         s.resists = false
         Calm.stop(s.prompt)

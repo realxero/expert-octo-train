@@ -55,6 +55,7 @@ local function new(backend: Backend, clock: () -> number, log: (string) -> ())
     local waiting: { [string]: Entry } = {} -- value nil = remove the key
     local order: { string } = {} -- keys waiting, oldest first
     local wait_s = 0.0
+    local unsaved = false -- a failed write has not yet been followed by a fully drained queue
     local refused = false -- the wait is for a write that failed
 
     function Store.get(key: string): any
@@ -82,6 +83,10 @@ local function new(backend: Backend, clock: () -> number, log: (string) -> ())
         return #order
     end
 
+    function Store.interrupted(): boolean
+        return unsaved and #order > 0
+    end
+
     -- What was not written yet, for the next version of the script. `seen`: this version had read a value for the key. When
     -- the file could not be read VISE gives nothing and refuses every write, and what we have is made from the defaults.
     -- A read that fails counts as not seen, so the next version keeps what is in the file.
@@ -89,7 +94,7 @@ local function new(backend: Backend, clock: () -> number, log: (string) -> ())
         local out = {}
         for _, key in order do
             local ok, there = pcall(backend.get, key)
-            table.insert(out, { key = key, value = copy(waiting[key].value), seen = ok and there ~= nil })
+            table.insert(out, { key = key, value = copy(waiting[key].value), seen = ok and there ~= nil, interrupted = if unsaved then true else nil })
         end
         return out
     end
@@ -109,12 +114,14 @@ local function new(backend: Backend, clock: () -> number, log: (string) -> ())
                     log("store: '" .. w.key .. "' stays as it is in the file, the version before could not read it")
                 else
                     Store.set(w.key, w.value)
+                    unsaved = unsaved or w.interrupted == true
                 end
             end
         end
     end
 
     local function requeue(key: string, entry: Entry, detail: any): number
+        unsaved = true
         entry.failures += 1
         table.insert(order, key)
         local delay = math.min(RETRY_MAX_S, RETRY_BASE_S * 2 ^ math.min(entry.failures - 1, 8))
@@ -159,6 +166,9 @@ local function new(backend: Backend, clock: () -> number, log: (string) -> ())
             waiting[key] = nil
         else
             table.insert(order, key)
+        end
+        if #order == 0 then
+            unsaved = false
         end
         return if unchanged then "unchanged" else "saved", 0
     end
@@ -214,6 +224,7 @@ return {
     tick = default.tick,
     flush = default.flush,
     pending_count = default.pending_count,
+    interrupted = default.interrupted,
     keep = default.keep,
     restore = default.restore,
     new = new,

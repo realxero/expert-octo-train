@@ -122,6 +122,12 @@ Native.call = function(name, _, ...)
     elseif name == "TASK::TASK_LEAVE_ANY_VEHICLE" then
         if not world.refuses_out then local c = things[o.car]; o.x, o.y, o.z, o.car = c.x + 2, c.y, c.z, nil end
     elseif name == "PED::_WARP_PED_OUT_OF_VEHICLE" then local c = things[o.car]; o.x, o.y, o.z, o.car = c.x + 2, c.y, c.z, nil
+    elseif name == "TASK::TASK_STAND_STILL" then
+        if world.refuse_hold then return false end
+        if not world.ignore_hold then o.to, o.holding = nil, true end
+    elseif name == "TASK::CLEAR_PED_TASKS" then
+        if world.refuse_clear then return false end
+        o.to, o.holding = nil, false
     elseif name == "TASK::TASK_GO_TO_ENTITY" then o.to, o.stops = a[2], a[4]
     elseif name == "TASK::TASK_TURN_PED_TO_FACE_ENTITY" then o.faces = a[2]
     elseif name == "TASK::TASK_ENTER_VEHICLE" then o.car, o.to = a[2], nil
@@ -580,6 +586,133 @@ T.test("backup: where the car cannot get to you the officer walks the rest", fun
     world.no_way = false
     run(60)
     clean()
+end)
+
+local function order(token, name)
+    Events.emit("backup.command", { token = token, order = name })
+end
+
+T.test("backup: hold a post during a chase, then regroup on foot", function()
+    T.wait(0)
+    arrived()
+    T.wait(0)
+    local cop = units("ped")[1].o
+    local first = Backup.view(1)
+    T.truthy(first.ready); T.equal(first.held, false)
+    T.equal(first.stage, "on_scene"); T.equal(Backup.view(2), nil)
+    local x, y = cop.x, cop.y
+    order(first.token, "hold")
+    T.truthy(cop.holding); T.truthy(Backup.view(1).held)
+    T.equal(#now.backup.officers, 0)
+    runs("foot"); run(4)
+    runs("vehicle"); run(4)
+    T.equal(cop.car, nil); T.equal(cop.to, nil)
+    T.equal(cop.x, x); T.equal(cop.y, y); T.equal(marks(), 1)
+    over()
+    world.car = MINE
+    run(45)
+    T.equal(now.backup.units, 1)
+    world.car, world.y = nil, y + 30
+    order(first.token, "regroup")
+    run(1)
+    T.equal(Backup.view(1).held, false); T.equal(cop.holding, false)
+    T.equal(#now.backup.officers, 1); T.equal(cop.to, ME)
+    T.equal(marks(), 0)
+    run(20)
+    T.truthy(math.abs(cop.y - world.y) < 5)
+    Backup.dismiss(); run(60); clean()
+end)
+
+T.test("backup: dismiss one patrol without changing the other, never retarget a stale command", function()
+    T.wait(0)
+    arrived()
+    T.wait(0)
+    local first = Backup.view(1)
+    T.truthy(Backup.request())
+    local second = Backup.view(2)
+    T.equal(second.stage, "requested"); T.equal(second.ready, false)
+    order(second.token, "hold")
+    T.equal(Backup.view(2).held, false)
+    for _ = 1, 60 do
+        T.wait(0)
+        run(1)
+        if Backup.view(2).ready then break end
+    end
+    T.truthy(Backup.view(2).ready)
+    order(second.token, "hold")
+    order(first.token, "dismiss")
+    T.equal(now.backup.units, 1); T.equal(Backup.view(1), nil)
+    T.truthy(Backup.view(2).held); T.equal(Backup.view(2).token, second.token)
+    run(40)
+    T.truthy(Backup.request())
+    local nextUnit = Backup.view(1)
+    T.truthy(nextUnit.token ~= first.token)
+    order(first.token, "dismiss")
+    order(second.token, "go")
+    Events.emit("backup.command", nil)
+    T.equal(now.backup.units, 2); T.truthy(Backup.view(2).held)
+    order(nextUnit.token, "dismiss") -- still loading
+    T.equal(Backup.view(1), nil)
+    order(second.token, "dismiss")
+    run(60); clean()
+end)
+
+T.test("backup: a refused hold or regroup does not claim success, and a broken hold is reported", function()
+    T.wait(0)
+    arrived()
+    T.wait(0)
+    local token = Backup.view(1).token
+    world.refuse_hold = true
+    order(token, "hold")
+    T.truthy(was("backup.order_failed")); T.equal(Backup.view(1).held, false)
+    world.refuse_hold = false
+    order(token, "hold")
+    world.refuse_clear = true
+    order(token, "regroup")
+    T.truthy(Backup.view(1).held)
+    world.refuse_clear = false
+    order(token, "regroup")
+    world.y = 30
+    run(1)
+    world.ignore_hold = true
+    table.clear(told)
+    order(token, "hold")
+    run(4)
+    T.truthy(was("backup.order_failed")); T.equal(Backup.view(1).held, false)
+    Backup.stop("reload"); clean()
+end)
+
+T.test("backup: hold releases on distance, removal and loss without touching replacements", function()
+    for _, reason in { "away", "reload", "car", "officer", "off_duty" } do
+        T.wait(0)
+        arrived()
+        T.wait(0)
+        local cop, car = units("ped")[1].o, units("car")[1].o
+        local token = Backup.view(1).token
+        order(token, "hold")
+        run(1)
+        if reason == "away" then
+            world.y = 400; run(60)
+        elseif reason == "reload" then
+            Backup.stop("reload")
+        elseif reason == "car" then
+            car.model, car.ours = "another car", false
+            run(1)
+            T.truthy(car.lights); T.truthy(car.brake)
+        elseif reason == "officer" then
+            cop.model, cop.ours = "another officer", false
+            run(1)
+            T.truthy(cop.holding) -- no task was cleared on the replacement
+        else
+            now.duty.on = false
+            Events.emit("duty.changed", { on = false })
+            run(60)
+        end
+        if reason ~= "officer" then T.equal(cop.holding, false) end
+        T.equal(Backup.view(1), nil)
+        clean()
+        T.wait(0)
+    end
 end)
 
 T.test("backup: without a stop nobody speaks of one", function()

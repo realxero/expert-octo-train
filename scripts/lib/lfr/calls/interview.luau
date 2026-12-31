@@ -23,7 +23,9 @@ export type Case = {
     truth: string, -- the outcome that fits what happened
     offense: string?, -- what it proves, nil = nothing
     people: { [string]: Types.Person },
-    heard: { [string]: boolean },
+    variant: number, -- both witnesses tell the same version, even if you ask again
+    opened: { [string]: boolean },
+    heard: { [string]: boolean }, -- complete statements, including any follow-up
     shown: { [string]: boolean }, -- whose license you have seen
 }
 -- What you decide: "cite" or "clear".
@@ -33,6 +35,8 @@ local case: Case? = nil
 local slot = ""
 local done: Done? = nil
 local open = false
+local generation = 0 -- one callback per live list, never one from the last person
+local present: (() -> boolean)? = nil
 local wait: number? = nil
 local at = 1
 
@@ -51,7 +55,8 @@ function Interview.new_case(call: Content.Callout, scene: Content.Scene, random:
         who.personality = p.personality_id
         people[p.id] = who
     end
-    return { call = call, scene = scene, truth = truth.id, offense = cited_offense(truth), people = people, heard = {}, shown = {} }
+    return { call = call, scene = scene, truth = truth.id, offense = cited_offense(truth), people = people,
+        variant = random(), opened = {}, heard = {}, shown = {} }
 end
 
 -- The outcome for what you decided.
@@ -77,19 +82,41 @@ local function title(c: Case): string
     return if c.shown[slot] then c.people[slot].name else c.scene.titles[slot]
 end
 
-local function ask(c: Case)
-    for _, s in c.scene.statements do
-        if s.person_id == slot and s.outcome_id == c.truth then
-            local line = s.text_en[math.random(#s.text_en)]
-            Events.emit("speech", { title = title(c), body = t("talk.you", { line = t("call.ask") }) .. "\n" .. line })
-            break
-        end
-    end
-    local before = Interview.heard_all(c)
-    c.heard[slot] = true
-    if Interview.heard_all(c) and not before then
+local function detail(c: Case): Content.Question?
+    local questions = c.scene.inquiry
+    return if questions ~= nil then questions[slot] else nil
+end
+
+local function compare(c: Case)
+    if Interview.heard_all(c) then
         Events.emit("notice", { topic = "call.summary", id = "call.summary", values = { summary = c.scene.summary[c.truth] }, slow = true })
     end
+end
+
+local function ask(c: Case)
+    local q = detail(c)
+    if q ~= nil and not c.opened[slot] then
+        c.opened[slot] = true
+        local values = { who = c.scene.titles[slot], topic = q.topic }
+        shared.pending[slot] = t("call.pending_detail", values)
+        Events.emit("speech", { title = title(c), body = t("talk.you", { line = t("call.ask") }) .. "\n" .. q.opening })
+        Events.emit("notice", { topic = "call.summary", id = "call.check_detail", values = values })
+        return
+    end
+    for _, s in c.scene.statements do
+        if s.person_id == slot and s.outcome_id == c.truth and #s.text_en > 0 then
+            local line = s.text_en[math.min(#s.text_en, 1 + math.floor(c.variant * #s.text_en))]
+            local question = if q ~= nil then q.question else t("call.ask")
+            Events.emit("speech", { title = title(c), body = t("talk.you", { line = question }) .. "\n" .. line })
+            if not c.heard[slot] then
+                c.heard[slot] = true
+                shared.pending[slot] = nil
+                compare(c)
+            end
+            return
+        end
+    end
+    Log.once("call.statement", "calls: no statement for " .. c.call.id .. " " .. slot)
 end
 
 local function show_license(c: Case)
@@ -111,8 +138,10 @@ end
 type Row = { text: string, enabled: boolean, act: (Case) -> () }
 
 local function rows_of(c: Case): { Row }
+    local q = detail(c)
+    local question = if c.heard[slot] then t("call.row.repeat") elseif q ~= nil and c.opened[slot] then q.question else t("call.row.ask")
     local rows: { Row } = {
-        { text = t("call.row.ask"), enabled = true, act = ask },
+        { text = question, enabled = true, act = ask },
         { text = t("call.row.id"), enabled = not c.shown[slot], act = show_license },
     }
     if slot == c.scene.subject then
@@ -122,25 +151,36 @@ local function rows_of(c: Case): { Row }
             enabled = offense ~= nil, act = function() decide("cite") end })
         table.insert(rows, { text = t("call.row.clear"), enabled = all, act = function() decide("clear") end })
     end
+    if Interview.heard_all(c) then
+        table.insert(rows, { text = t("call.row.compare"), enabled = true, act = compare })
+    end
     table.insert(rows, { text = t("call.row.leave"), enabled = true, act = function() Interview.close() end })
     return rows
 end
 
 local function show(c: Case): boolean
+    generation += 1
+    local ticket = generation
     local rows = rows_of(c)
     local list: { any } = {}
     for i, row in rows do
         list[i] = { text = row.text, enabled = row.enabled }
     end
     local function picked(i: number)
-        open = false
+        if not open or case ~= c or ticket ~= generation then return end
         local row = rows[i]
-        if case == c and row ~= nil then
-            wait, at = AGAIN_S, i
-            row.act(c)
+        if row == nil or not row.enabled then return end
+        open = false
+        local here = present
+        if here == nil or not here() then
+            Interview.close()
+            return
         end
+        wait, at = AGAIN_S, i
+        row.act(c)
     end
     local function back()
+        if not open or case ~= c or ticket ~= generation then return end
         open = false
         Interview.close()
     end
@@ -161,8 +201,9 @@ function Interview.slot(): string?
     return if case ~= nil then slot else nil
 end
 
-function Interview.start(c: Case, who: string, decided: Done): boolean
-    case, slot, done, at, wait = c, who, decided, 1, nil
+function Interview.start(c: Case, who: string, decided: Done, here: () -> boolean): boolean
+    if case ~= nil or c.people[who] == nil or not here() then return false end
+    case, slot, done, at, wait, present = c, who, decided, 1, nil, here
     if not show(c) then
         Interview.close()
         return false
@@ -176,7 +217,7 @@ function Interview.close()
         open = false
         GameUI.close_menu()
     end
-    case, done, wait = nil, nil, nil
+    case, done, wait, present = nil, nil, nil, nil
     shared.talking = false
 end
 
@@ -188,7 +229,8 @@ function Interview.tick(dt: number)
     wait -= dt
     if wait <= 0 then
         wait = nil
-        if not show(c) then
+        local here = present
+        if here == nil or not here() or not show(c) then
             Interview.close()
         end
     end

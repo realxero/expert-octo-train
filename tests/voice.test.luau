@@ -4,6 +4,8 @@ local T = require("vise_test")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Settings = require("lfr/core/settings")
+local Store = require("lfr/core/store")
+local Text = require("lfr/core/text")
 local Native = require("lfr/world/native")
 local Cast = require("lfr/data/voices")
 local Voice = require("lfr/voice/voice")
@@ -27,7 +29,12 @@ Native.call = function(name, _, h, clip)
     return true, nil
 end
 Voice.audio = {
-    play_at = function(file, x) if no_sound then return nil end table.insert(heard, { file = file, x = x }); on[#heard] = true; return #heard end,
+    play_at = function(file, x, _, _, options)
+        if no_sound then return nil end
+        table.insert(heard, { file = file, x = x, options = options })
+        on[#heard] = true
+        return #heard
+    end,
     playing = function(id) return on[id] == true end,
     stop = function(id) if on[id] then stopped += 1 end on[id] = nil end,
     move = function(id, x) moved[id] = x return true end,
@@ -42,7 +49,9 @@ vise.events.on("lfr:voice", function(line)
 end)
 local function answer(line) vise.events.emit("lfr:voice.answer", line) end
 local function made(i, n, of) answer(string.format("%s %d %d %016x.wav 1000", asked[i].id, n or 1, of or 1, i * 16 + (n or 1))) end
+Store.set("voice_volume", 70)
 Voice.start()
+local restored = Voice.volume()
 
 local function run(s) for _ = 1, math.ceil(s / 0.05) do Voice.tick(0.05) end end
 local function say(body) local e = { title = "", body = body }; Events.emit("speech", e); return e.voices end
@@ -55,6 +64,7 @@ local function fresh()
     State.now.player.ped, State.now.player.visible = ME, true
     Settings.set("voices", true)
     Voice.stop("test")
+    Voice.set_volume(100)
     for _, list in { heard, on, moved, dead, women, asked, words } do table.clear(list) end
     at = { [ME] = 1, [HIM] = 2, [HER] = 3, [OTHER] = 4 }
     women[HER] = true
@@ -66,6 +76,79 @@ local function fresh()
     table.clear(words)
 end
 local function has(list, id) for _, v in list do if v.id == id then return true end end return false end
+
+T.test("voice: the volume setting is restored and scales the next sentence without changing its reach", function()
+    fresh()
+    T.equal(restored, 70)
+    local Rows = require("lfr/ui/panel_rows")
+    T.wait(0)
+    local page = Rows.pages(function() end).settings_page
+    local facts = { vehicle = false, lights = false }
+    Rows.act("voice.volume", 6)
+    T.equal(Rows.values(page, facts)["voice.volume"], 6)
+    T.equal(Store.get("voice_volume"), 50)
+    for _, bad in { -1, 105, 3, 0 / 0, "bad" } do Voice.set_volume(bad) end
+    T.equal(Voice.volume(), 50)
+    local voices = say("Dispatch: Copy.\nDriver: Okay.")
+    made(1) made(2) run(0.1)
+    T.equal(heard[1].options, { volume = 0.4, near = 8, far = 60 })
+    Voice.set_volume(80)
+    on[1] = nil run(0.5)
+    T.equal(heard[2].options, { volume = 0.8, near = 4, far = 30 })
+    T.equal(heard[1].options.volume, 0.4)
+    T.truthy(voices[2].spoken and not voices[2].over)
+    Voice.set_volume(0)
+    T.truthy(voices[1].spoken and voices[1].over)
+    T.truthy(not voices[2].spoken and voices[2].over) -- the HUD keeps this caption readable
+    T.equal(stopped, 1)
+    T.equal(say("Driver: Caption only."), nil)
+    T.equal(#asked, 2)
+    off_duty()
+    T.equal(Rows.values(page, facts)["voice.sample.enabled"], false)
+    Rows.act("voice.sample")
+    T.equal(#asked, 2)
+end)
+
+T.test("voice: test dispatch once, make room for a real line and ignore a late sample", function()
+    fresh()
+    local Rows = require("lfr/ui/panel_rows")
+    Rows.pages(function() end)
+    T.equal(Voice.sample_label(), Text.t("voice.play"))
+    Rows.act("voice.sample"); Rows.act("voice.sample")
+    T.equal(Voice.sample_label(), Text.t("voice.busy"))
+    T.equal(#asked, 1); T.equal(asked[1].text, Text.t("lookup.say.sample"))
+    T.equal(asked[1].voice, "k1")
+    say("Dispatch: Live traffic.")
+    T.equal(count("drop"), 1)
+    made(1) made(2) run(0.1)
+    T.equal(#heard, 1); T.equal(heard[1].file, file(2))
+    run(2.5)
+    Voice.sample()
+    T.equal(#asked, 3)
+    made(3) run(0.4)
+    T.equal(heard[2].file, file(3))
+    T.equal(heard[2].options.volume, 0.8)
+end)
+
+T.test("voice: late helper readiness, missing models and mute keep the sample readable without retries", function()
+    fresh()
+    local captions = {}
+    Events.on("speech", function(e)
+        if e.title == Text.t("voice.sample") then table.insert(captions, e.body) end
+    end)
+    off_duty(); answer("ready")
+    State.now.duty.on = true; run(0.1)
+    T.equal(Voice.sample_label(), Text.t("voice.loading"))
+    answer("off voices missing")
+    T.equal(Voice.sample_label(), Text.t("voice.text_only"))
+    for _ = 1, 10 do Voice.sample() end
+    T.equal(captions, { Text.t("call.dispatch", { line = Text.t("lookup.say.sample") }) })
+    run(5); answer("ready"); Voice.sample()
+    T.equal(#asked, 0); T.equal(count("start"), 1)
+    off_duty(); on_duty(); Voice.set_volume(0); run(3)
+    Voice.sample()
+    T.equal(#captions, 3); T.equal(#asked, 0)
+end)
 
 T.test("voice: you and the driver speak one after the other, each from where they are", function()
     fresh()

@@ -1,10 +1,11 @@
 --!strict
--- A test, started by hand in the F4 menu: plays every scene of the sobriety tests and searches once with a person made for it,
--- and writes to the log where all their joints and the thing in the hand are, ten times a second.
+-- A test, started by hand in the F4 menu: plays scenes with a person made for it, and writes to the log where all their joints
+-- and the thing in the hand are, ten times a second.
 --
 -- From these lines tools outside the game can draw the scenes and work out the places to stand, so nobody has to guess a
 -- distance and try it again. Nothing about the places of the joints is in ragetools/vi-data, only names and lengths.
--- The last takes try three ways to correct a scene while it plays, which nobody has seen work in this game yet.
+-- The first recording (2026-12-30) had the game's own scenes. This second one has the breath test with the steered arm, the joints
+-- the first one missed, and our own clips (tools/scene-clips.py): do they come out in the game as they do in Blender?
 --
 --   makes -> [ sets -> plays ] for each take -> over
 --
@@ -13,45 +14,42 @@
 --   rec: y1 MS PHASE | x y z heading | x y z of the joints ... (y: you, t: them; 1 and 2: the halves of BONES)
 --   rec: j WHO JOINT | x y z | the ends of its x and its y axis, 1000 mm long (how that joint is turned)
 --   rec: size | the lowest and the highest corner of the thing in the hand, seen by itself
+--   rec: mouth off MS N | how far the tester is from their mouth
 --   rec: p MS | x y z | the ends of its x and its y axis, 100 mm long (the thing in the hand)
 local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local State = require("lfr/core/state")
 local People = require("lfr/calls/people")
+local Own = require("lfr/data/own_clips")
 local Scenes = require("lfr/data/scenes")
 local Clips = require("lfr/world/clips")
 local InHand = require("lfr/world/in_hand")
 local Native = require("lfr/world/native")
-local Walking = require("lfr/world/walking")
+local Steer = require("lfr/world/steer")
 
 local EVERY_S = 0.1
 local LOAD_S, SET_S = 5, 0.6
 local LEVEL_M = 0.15 -- the ground may differ by this much
 local AWAY_M = 4 -- where they stand while nothing plays
 local AXIS_M = 0.1
-local WALK_M = 3
-local MOUTH_AHEAD_M, MOUTH_DOWN_M = 0.1, 0.02 -- from the middle of the head, a guess that the lines will correct
-local RIGHT_ARM, IK_MS = 4, 200 -- the arm's number as the older games have it
-local NUDGE_M_S = 0.05
+local PATH_HZ = 5 -- places in data/own_clips
+local STILL_M = 0.002
 local BONES = { "SKEL_Pelvis", "SKEL_Spine3", "SKEL_Neck", "SKEL_Head", "SKEL_L_UpperArm", "SKEL_L_Forearm", "SKEL_L_Hand",
     "SKEL_R_UpperArm", "SKEL_R_Forearm", "SKEL_R_Hand", "SKEL_L_Thigh", "SKEL_L_Calf", "SKEL_L_Foot", "SKEL_R_Thigh",
     "SKEL_R_Calf", "SKEL_R_Foot" }
 -- How these are turned, for clips of our own. An axis of a joint cannot be asked for in a way whose order of angles is known,
 -- so the thing in the hand is put on one joint after the other and shows it.
-local JOINTS = { "SKEL_ROOT", "SKEL_Pelvis", "SKEL_Spine0", "SKEL_Spine1", "SKEL_Spine2", "SKEL_Spine3", "SKEL_Neck", "SKEL_Head",
-    "SKEL_L_Clavicle", "SKEL_L_UpperArm", "SKEL_L_Forearm", "SKEL_L_Hand", "SKEL_R_Clavicle", "SKEL_R_UpperArm", "SKEL_R_Forearm",
-    "SKEL_R_Hand", "PH_R_Hand", "SKEL_L_Thigh", "SKEL_L_Calf", "SKEL_L_Foot", "SKEL_L_Toe", "SKEL_R_Thigh", "SKEL_R_Calf",
-    "SKEL_R_Foot", "SKEL_R_Toe",
-    -- where the mouth and the eyes are, by the names the older games have for them: not known to be there in this one
-    "FB_Jaw_000", "FB_UpperLip_000", "FB_LowerLip_000", "FB_L_Eye_000", "FB_R_Eye_000", "FACIAL_jaw", "FACIAL_L_eyeball",
-    "FACIAL_R_eyeball", "FACIAL_L_lipCorner", "FACIAL_R_lipCorner",
-    -- the fingers that hold things, thumb first, by the same names
-    "SKEL_R_Finger00", "SKEL_R_Finger01", "SKEL_R_Finger02", "SKEL_R_Finger10", "SKEL_R_Finger11", "SKEL_R_Finger12",
-    "SKEL_R_Finger20", "SKEL_R_Finger21", "SKEL_R_Finger22", "SKEL_R_Finger30", "SKEL_R_Finger31", "SKEL_R_Finger32",
-    "SKEL_R_Finger40", "SKEL_R_Finger41", "SKEL_R_Finger42" }
+local JOINTS = { "SKEL_ROOT", "SKEL_Pelvis", "SKEL_Spine0", "SKEL_Spine1", "SKEL_Spine2", "SKEL_Spine3", "SKEL_Head",
+    "SKEL_L_Clavicle", "SKEL_L_UpperArm", "SKEL_L_Forearm", "SKEL_L_Hand", "PH_L_Hand", "SKEL_R_Clavicle", "SKEL_R_UpperArm",
+    "SKEL_R_Forearm", "SKEL_R_Hand", "SKEL_L_Thigh", "SKEL_L_Calf", "SKEL_L_Foot", "SKEL_R_Thigh", "SKEL_R_Calf", "SKEL_R_Foot",
+    -- what may be between the upper back and the head: SKEL_NECK1 and 2 are named in the game's own settings, the others are guesses
+    "SKEL_Spine_Root", "SKEL_Spine4", "SKEL_Spine5", "SKEL_Spine6", "SKEL_Neck0", "SKEL_Neck1", "SKEL_Neck2", "SKEL_Neck3",
+    "SKEL_Neck4", "SKEL_Neck5", "SKEL_L_Toe0", "SKEL_R_Toe0",
+    "SKEL_L_Finger00", "SKEL_L_Finger01", "SKEL_L_Finger02", "SKEL_L_Finger10", "SKEL_L_Finger11", "SKEL_L_Finger12",
+    "SKEL_L_Finger20", "SKEL_L_Finger30", "SKEL_L_Finger40",
+    "SKEL_R_Finger00", "SKEL_R_Finger01", "SKEL_R_Finger02", "SKEL_R_Finger10", "SKEL_R_Finger11", "SKEL_R_Finger12" }
 local JOINT_S, JOINT_AXIS_M = 0.1, 1
 local HALF = 8 -- of them in one line, which VISE cuts at 256 bytes
-local HEAD = vise.joaat("SKEL_Head")
 -- Your ways to move, aim and strike, as in stop/cuffing.
 local CONTROLS = {
     0x4D8FB4C1, 0xFDA83190, 0x8FFC75D6, 0xD9D0E1C0, -- walk, sprint, jump
@@ -59,21 +57,22 @@ local CONTROLS = {
     0xDB096B85, 0xB2F377E8, 0x215BD5F2, 0x72C288E6, -- crouch, melee, light and heavy attack
 }
 
--- scene, at: whose clips. try: "arm" pulls the right hand to the mouth, "nudge" moves you while the clip plays,
--- "walk" sends them somewhere, "joints" shows how the joints are turned while both just stand. from: the part of the clips left out.
-type Take = { name: string, scene: string?, at: number?, seconds: number, try: string?, from: number?, away: boolean? }
+-- scene, at: whose clips. own: a clip of ours instead (data/own_clips), both move along its path. from: the part of the clips left out.
+-- try: "joints" shows how the joints are turned while both stand or hold a pose, "steer" brings the tester to their mouth.
+type Take = { name: string, scene: string?, at: number?, own: { string }?, prop: string?, grip: { number }?, seconds: number,
+    try: string?, from: number?, away: boolean? }
 
+local PENCIL = "0xCB62B6984BBE7C87" -- vise-validate: model-hash; as in data/scenes
+local PEN_GRIP = { 0.039, 0.095, -0.015, 0, 0, math.pi / 2 } -- upright between the thumb and the first finger, held below its middle
 local TAKES: { Take } = {
-    { name = "eye", scene = "eye_signs", at = 1, seconds = 9.4 },
-    { name = "breath", scene = "breath", at = 1, seconds = 18.6 },
-    { name = "one_leg", scene = "one_leg", at = 1, seconds = 23.3 },
-    { name = "walk_turn", scene = "walk_turn", at = 1, seconds = 28.3, away = true },
-    { name = "reach", scene = "prisoner", at = 1, seconds = 2, away = true },
-    { name = "reach_low", scene = "prisoner", at = 2, seconds = 2, away = true },
-    { name = "breath_arm", scene = "breath", at = 1, seconds = 7, try = "arm", from = 0.25 },
-    { name = "breath_nudge", scene = "breath", at = 1, seconds = 4, try = "nudge", from = 0.25 },
-    { name = "walk", seconds = 5, try = "walk" },
+    { name = "breath_steer", scene = "breath", at = 1, seconds = 12, try = "steer" },
     { name = "joints", scene = "breath", at = 1, seconds = JOINT_S * (2 * #JOINTS + 1) + 1, try = "joints" },
+    { name = "pose", scene = "breath", at = 1, own = { "own_pose", "own_pose" }, seconds = JOINT_S * (2 * #JOINTS + 1) + 1, try = "joints" },
+    { name = "own_eye", own = { "own_eye_you", "own_eye_them" }, prop = PENCIL, grip = PEN_GRIP, seconds = 16 },
+    { name = "own_cuff", own = { "own_cuff_you", "own_cuff_them" }, seconds = 11 },
+    { name = "own_patdown", own = { "own_patdown_you", "own_patdown_them" }, seconds = 19.5 },
+    { name = "own_front", own = { "own_front_you" }, seconds = 14 },
+    { name = "own_trunk", own = { "own_trunk_you" }, seconds = 12 },
 }
 
 type Origin = { x: number, y: number, z: number, fx: number, fy: number }
@@ -90,6 +89,8 @@ type Run = {
     thing: InHand.Thing?,
     mine: Scenes.Clip?,
     theirs: Scenes.Clip?,
+    ways: { [string]: Own.Own }, -- by ped, where our own clips take them
+    arm: Steer.Arm,
     joint: number, -- the one the thing is on, first yours, then theirs
     bones: { [string]: { number } }, -- of each of you, in the order of BONES, 0 for one the game does not have
 }
@@ -131,6 +132,23 @@ local function put(r: Run, ped: string, ahead: number, way: number)
     Clips.face(ped, at.fx * way, at.fy * way)
 end
 
+-- Where one of our own clips has somebody now. They keep their height.
+local function follow(r: Run, ped: string, own: Own.Own, time: number)
+    local at, path = r.at, own.path
+    local n = math.clamp(time * PATH_HZ, 0, #path - 1)
+    local a, b, p = path[math.floor(n) + 1], path[math.ceil(n) + 1], n % 1
+    local right, ahead, turn = a[1] + (b[1] - a[1]) * p, a[2] + (b[2] - a[2]) * p, a[3] + (b[3] - a[3]) * p
+    local x, y = at.x + at.fy * right + at.fx * ahead, at.y - at.fx * right + at.fy * ahead
+    local nx, ny, z = Native.position(ped)
+    if nx ~= nil and ny ~= nil and z ~= nil and math.abs(nx - x) + math.abs(ny - y) > STILL_M then
+        Native.place(ped, x, y, z)
+    end
+    if #path > 1 or time == 0 then
+        local c, s = math.cos(turn), math.sin(turn)
+        Clips.face(ped, at.fx * c - at.fy * s, at.fy * c + at.fx * s)
+    end
+end
+
 -- As in stop/cuffing.
 local function put_weapon_away(me: string)
     local ok, none = Native.call("WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH", "h->u32", me)
@@ -165,7 +183,7 @@ local function end_clips(r: Run)
     if r.thing ~= nil then
         InHand.stop(r.thing)
     end
-    r.mine, r.theirs, r.thing = nil, nil, nil
+    r.mine, r.theirs, r.thing, r.ways, r.arm = nil, nil, nil, {}, Steer.new()
 end
 
 local function over(why: string, id: string)
@@ -188,6 +206,18 @@ local function step_of(take: Take): Scenes.Step?
     return if scene ~= nil then scene[take.at or 1] else nil
 end
 
+-- 1 is yours, 2 is theirs.
+local function clip_of(take: Take, who: number): Scenes.Clip?
+    local own, step = take.own, step_of(take)
+    if own ~= nil then
+        local name = own[who]
+        return if name ~= nil then { dict = vise.joaat("lfr_" .. name), clip = vise.joaat(name) } else nil
+    elseif take.try == "joints" or step == nil then
+        return nil
+    end
+    return if who == 1 then step.you else step.driver
+end
+
 local function ask(r: Run, c: Scenes.Clip?): boolean
     if c == nil or r.dicts[c.dict] then
         return true
@@ -205,13 +235,15 @@ local function begin(me: string)
         return
     end
     local r: Run = { me = me, at = { x = x, y = y, z = z, fx = fx, fy = fy }, group = People.new(x, y, { "subject" }, Recorder.random),
-        ped = nil, step = "makes", time = 0, look = 0, take = 0, dicts = {}, thing = nil, mine = nil, theirs = nil, joint = 0, bones = {} }
+        ped = nil, step = "makes", time = 0, look = 0, take = 0, dicts = {}, thing = nil, mine = nil, theirs = nil, ways = {}, arm = Steer.new(), joint = 0, bones = {} }
     now = r
     for _, take in TAKES do
-        local step = step_of(take)
-        if step ~= nil and not (ask(r, step.you) and ask(r, step.driver)) then
-            over("a clip is not in this game: " .. take.name, "recorder.failed")
-            return
+        if not (ask(r, clip_of(take, 1)) and ask(r, clip_of(take, 2))) then
+            if take.own == nil then
+                over("a clip is not in this game: " .. take.name, "recorder.failed")
+                return
+            end
+            Log.info("rec: our own clip is not in the game, left out: " .. take.name) -- mods/stream is missing
         end
     end
     tell("recorder.begin")
@@ -226,11 +258,28 @@ local function next_take(r: Run)
         over("done", "recorder.done")
         return
     end
+    local yours, theirs = clip_of(take, 1), clip_of(take, 2)
+    if yours ~= nil and not r.dicts[yours.dict] or theirs ~= nil and not r.dicts[theirs.dict] then
+        next_take(r)
+        return
+    end
     r.step, r.time, r.look = "sets", 0, 0
     local step = step_of(take)
     put(r, r.me, 0, 1)
     put(r, ped, if step ~= nil then step.near or 1 else 1, if take.away or step == nil then 1 else -1)
-    if step ~= nil and step.prop ~= nil then
+    local own = take.own
+    if own ~= nil and take.try == nil then
+        for who, one in { r.me, ped } do
+            local name = own[who]
+            if name ~= nil then
+                r.ways[one] = Own[name]
+                follow(r, one, Own[name], 0)
+            end
+        end
+    end
+    if take.prop ~= nil then
+        r.thing = InHand.new(take.prop, r.me, take.grip, false)
+    elseif step ~= nil and step.prop ~= nil then
         r.thing = InHand.new(step.prop, r.me, step.grip, step.fingers)
     end
 end
@@ -243,19 +292,13 @@ local function play(r: Run, ped: string)
     local take = TAKES[r.take]
     local step = step_of(take)
     r.step, r.time, r.look, r.joint = "plays", 0, 0, 0
-    if step ~= nil and take.try ~= "joints" then
-        r.mine, r.theirs = step.you, step.driver
-    end
+    r.mine, r.theirs = clip_of(take, 1), clip_of(take, 2)
     -- no length given: the end comes from here
     if r.mine ~= nil then
         Clips.play(r.me, r.mine.dict, r.mine.clip, nil, take.from)
     end
     if r.theirs ~= nil then
         Clips.play(ped, r.theirs.dict, r.theirs.clip, nil, take.from)
-    end
-    if take.try == "walk" then
-        local at, far = r.at, 1 + WALK_M
-        Walking.to(ped, at.x + at.fx * far, at.y + at.fy * far, at.z, 1, take.seconds)
     end
     Log.info(string.format("rec: take %s near %d seconds %.1f you %s them %s", take.name,
         mm(if step ~= nil then step.near or 1 else 1), take.seconds, name_of(r.mine), name_of(r.theirs)))
@@ -350,22 +393,6 @@ local function next_joint(r: Run, ped: string)
     r.look = math.huge
 end
 
--- Pulls your right hand to their mouth, for this tick.
-local function pull_arm(r: Run, ped: string)
-    local ok, bone = Native.call("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", "h,u32->i32", ped, HEAD)
-    if not ok or type(bone) ~= "number" or bone <= 0 then
-        return
-    end
-    local there, x, y, z = Native.call("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "h,i32->v3", ped, bone)
-    if there and type(x) == "number" then
-        local known, right, ahead, up = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", ped, x, y, z)
-        if known and type(right) == "number" then
-            Native.call("PED::SET_IK_TARGET", "h,i32,h,i32,v3,i32,i32,i32->", r.me, RIGHT_ARM, ped, -1,
-                right, ahead + MOUTH_AHEAD_M, up - MOUTH_DOWN_M, 0, IK_MS, IK_MS)
-        end
-    end
-end
-
 local function made(r: Run)
     local ped = People.of(r.group, "subject")
     if ped == nil then
@@ -442,13 +469,12 @@ function Recorder.tick(dt: number)
         end
         return
     end
-    if take.try == "arm" then
-        pull_arm(r, ped)
-    elseif take.try == "nudge" then
-        local x, y, z = Native.position(r.me)
-        if x ~= nil and y ~= nil and z ~= nil then
-            Native.place(r.me, x - r.at.fx * NUDGE_M_S * dt, y - r.at.fy * NUDGE_M_S * dt, z)
-        end
+    local mouth = Scenes.breath[1].mouth
+    if take.try == "steer" and mouth ~= nil and r.time >= mouth.from and r.time < mouth.to then
+        Steer.tick(r.arm, r.me, if r.thing ~= nil then r.thing.made else nil, ped, mouth.aim, dt)
+    end
+    for who, own in r.ways do
+        follow(r, who, own, r.time)
     end
     if r.time >= take.seconds then
         next_take(r)
@@ -459,6 +485,9 @@ function Recorder.tick(dt: number)
         write_body(r, "y", r.me, r.mine)
         write_body(r, "t", ped, r.theirs)
         write_axes(r, string.format("rec: p %d", mm(r.time)), AXIS_M)
+        if r.arm.off ~= nil then
+            Log.info(string.format("rec: mouth off %d %d", mm(r.time), mm(r.arm.off)))
+        end
     end
 end
 

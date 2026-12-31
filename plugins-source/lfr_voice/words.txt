@@ -3,14 +3,27 @@
 A	ˈA
 A&L	ˈA ænd ˈɛl
 APD	ˌApˌidˈi
+Air to ground, we're inbound.	ˈɛɹ tə ɡɹˈWnd, wɪɹ ˈɪnbˌWnd.
+Air unit, we're heading back for fuel.	ˈɛɹ jˈunət, wɪɹ hˈɛdɪŋ bˈæk fɔɹ fjˈuᵊl.
+Are you following?	ˌɑɹ ju fˈɑlOɪŋ?
 B	bˈi
 BPD	bˌipˌidˈi
 Bar staff report a loud one-person concert that will not end.	bˈɑɹ stˈæf ɹəpˈɔɹt ɐ lˈWd wˌʌnpˈɜɹsᵊn kˈɑnsəɹt ðæt wɪl nˌɑt ˈɛnd.
+Bar staff report a one-person club on the patio.	bˈɑɹ stˈæf ɹəpˈɔɹt ɐ wˌʌnpˈɜɹsᵊn klˈʌb ˌɔn ðə pˈæTiO.
 C	sˈi
 CPD	sˌipˌidˈi
+Can you give us an update on the patient?	kˌæn ju ɡˈɪv ˌʌs ɐn ˈʌpdˌAt ˌɔn ðə pˈAʃənt?
+Can you tell me your name?	kˌæn ju tˈɛl mˌi jʊɹ nˈAm?
+Copy, cancel the ambulance.	kˈɑpi, kˈænsᵊl ði ˈæmbjələns.
+Copy, cancel the extra car.	kˈɑpi, kˈænsᵊl ði ˈɛkstɹə kˈɑɹ.
+Copy, scratch that tow.	kˈɑpi, skɹˈæʧ ðæt tˈO.
 Copy, that call is closed.	kˈɑpi, ðæt kˈɔl ɪz klˈOzd.
+Coroner's office, we're en route.	kˈɔɹənəɹz ˈɔfəs, wɪɹ ˈɛn ɹˈut.
 Customers report an alligator near a drive-through queue.	kˈʌstəməɹz ɹəpˈɔɹt ɐn ˈæləɡˌATəɹ nˌɪɹ ɐ dɹˈIvθɹˌu kjˈu.
 D	dˈi
+Dispatch, I've pulled the spikes back in.	dəspˈæʧ, ˌIv pˈʊld ðə spˈIks bˈæk ˈɪn.
+Dispatch, we're done circling.	dəspˈæʧ, wɪɹ dˈʌn sˈɜɹkᵊlɪŋ.
+Dispatch, we're here.	dəspˈæʧ, wɪɹ hˈɪɹ.
 Disregard the alert.	dˌɪsɹəɡˈɑɹd ði əlˈɜɹt.
 E	ˈi
 F	ˈɛf
@@ -18,6 +31,34 @@ G	ʤˈi
 H	ˈAʧ
 HPD	ˌAʧpˌidˈi
 I	ˌI
+I can't confirm a pickup with the coroner's office.	ˌI kˈænt kənfˈɜɹm ɐ pˈɪkˌʌp wɪð ðə kˈɔɹənəɹz ˈɔfəs.
+I can't confirm an ambulance for this patient.	ˌI kˈænt kənfˈɜɹm ɐn ˈæmbjələns fɔɹ ðɪs pˈAʃənt.
+I can't get a rescue crew out to you.	ˌI kˈænt ɡɛt ɐ ɹˈɛskju kɹˈu ˈWt tə ju.
+I can't get air over you on this call.	ˌI kˈænt ɡɛt ˈɛɹ ˈOvəɹ ju ˌɔn ðɪs kˈɔl.
+I can't get an officer with spikes ahead of you.	ˌI kˈænt ɡɛt ɐn ˈɔfəsəɹ wɪð spˈIks əhˈɛd ʌv ju.
+I can't get cars ahead of you for a roadblock.	ˌI kˈænt ɡɛt kˈɑɹz əhˈɛd ʌv ju fɔɹ ɐ ɹˈOdblˌɑk.
+I can't get the vehicle picked up right now.	ˌI kˈænt ɡɛt ðə vˈiəkᵊl pˈɪkt ˌʌp ɹˈIt nˈW.
+I can't get you backup on this call.	ˌI kˈænt ɡɛt ju bˈækˌʌp ˌɔn ðɪs kˈɔl.
+I couldn't arrange a response from fire rescue.	ˌI kˌʊdᵊnt əɹˈAnʤ ɐ ɹəspˈɑns fɹʌm fˈIəɹ ɹˈɛskju.
+I couldn't arrange transport for the deceased.	ˌI kˌʊdᵊnt əɹˈAnʤ tɹˈænspˌɔɹt fɔɹ ðə dəsˈist.
+I couldn't get a handler for that search.	ˌI kˌʊdᵊnt ɡɛt ɐ hˈændᵊləɹ fɔɹ ðˈæt sˈɜɹʧ.
+I couldn't get a paramedic crew to you.	ˌI kˌʊdᵊnt ɡɛt ɐ pˌɛɹəmˈɛdɪk kɹˈu tə ju.
+I couldn't get another unit out to you.	ˌI kˌʊdᵊnt ɡɛt ənˈʌðəɹ jˈunət ˈWt tə ju.
+I couldn't reach a supervisor for this call.	ˌI kˌʊdᵊnt ɹˈiʧ ɐ sˈupəɹvˌIzəɹ fɔɹ ðɪs kˈɔl.
+I couldn't.	ˌI kˈʊdᵊnt.
+I don't have a sergeant to send your way.	ˌI dˈOnt hæv ɐ sˈɑɹʤənt tə sˈɛnd jʊɹ wˈA.
+I don't have a time on that cover unit yet.	ˌI dˈOnt hæv ɐ tˈIm ˌɔn ðˈæt kˈʌvəɹ jˈunət jˈɛt.
+I don't have a time yet from the duty supervisor.	ˌI dˈOnt hæv ɐ tˈIm jˈɛt fɹʌm ðə dˈuTi sˈupəɹvˌIzəɹ.
+I don't have a time yet.	ˌI dˈOnt hæv ɐ tˈIm jˈɛt.
+I don't have an arrival time for the coroner yet.	ˌI dˈOnt hæv ɐn əɹˈIvəl tˈIm fɔɹ ðə kˈɔɹənəɹ jˈɛt.
+I don't have an arrival time from the pilot yet.	ˌI dˈOnt hæv ɐn əɹˈIvəl tˈIm fɹʌm ðə pˈIlət jˈɛt.
+I see you.	ˌI sˈi ju.
+I'll be on the air.	ˌIl bi ˌɔn ði ˈɛɹ.
+I'll call when it's out.	ˌIl kˈɔl wˌɛn ɪts ˈWt.
+I'll let the paramedics know we're canceling.	ˌIl lˈɛt ðə pˌɛɹəmˈɛdɪks nˈO wɪɹ kˈænsᵊlɪŋ.
+I'll offer it to another car.	ˌIl ˈɔfəɹ ɪt tʊ ənˈʌðəɹ kˈɑɹ.
+Is that seven or is that four again?	ˌɪz ðˈæt sˈɛvən ɔɹ ɪz ðˈæt fˈɔɹ əɡˈɛn?
+It'll be a little longer before we get a helicopter overhead.	ˈɪTᵊl bi ɐ lˈɪTᵊl lˈɔŋɡəɹ bəfˈɔɹ wi ɡɛt ɐ hˈɛləkˌɑptəɹ ˈOvəɹhˌɛd.
 J	ʤˈA
 K	kˈA
 KCSO	kˌAsˌiˌɛsˈO
@@ -28,24 +69,46 @@ LFR	ˌɛlˌɛfˈɑɹ
 LHP	ˌɛlˌAʧpˈi
 LTD	ˌɛltˌidˈi
 LXSO	ˌɛlˌɛksˌɛsˈO
+Leave me a little room to back in.	lˈiv mˌi ɐ lˈɪTᵊl ɹˈum tə bˈæk ˈɪn.
+Let me check how you're doing.	lˈɛt mˌi ʧˈɛk hˌW jʊɹ dˈuɪŋ.
+Let me know which way you're going.	lˈɛt mˌi nˈO wˌɪʧ wˈA jʊɹ ɡˈOɪŋ.
+Let us know where we can get in.	lˈɛt ˌʌs nˈO wˌɛɹ wi kæn ɡɛt ˈɪn.
 M	ˈɛm
 MCSO	ˌɛmsˌiˌɛsˈO
 MID	mˈɪd
+May I see the paperwork before we proceed?	mˈA ˌI sˈi ðə pˈApəɹwˌɜɹk bəfˈɔɹ wi pɹəsˈid?
 N	ˈɛn
 NOOSE	nˈus
 O	ˈO
+One more and I get to go home.	wˈʌn mˈɔɹ ænd ˌI ɡɛt tə ɡˌO hˈOm.
 P	pˈi
 PGPD	pˌiʤˌipˌidˈi
 Peewees	pˌiwˈiz
+Please keep the approach clear for the engine.	plˈiz kˈip ði əpɹˈOʧ klˈɪɹ fɔɹ ði ˈɛnʤən.
+Please keep the area private for us.	plˈiz kˈip ði ˈɛɹiə pɹˈIvət fɔɹ ˌʌs.
+Pursuit units, we're calling off the spikes.	pəɹsˈut jˈunəts, wɪɹ kˈɔlɪŋ ˈɔf ðə spˈIks.
 Q	kjˈu
 R	ˈɑɹ
 RON	ɹˈɑn
 RV	ˌɑɹvˈi
+Ready to assist.	ɹˈɛdi tʊ əsˈɪst.
+Request a crew so we can move in.	ɹəkwˈɛst ɐ kɹˈu sˌO wi kæn mˈuv ˈɪn.
 S	ˈɛs
+Stand by while I check for traffic and get the spikes ready.	stˈænd bI wˌIl ˌI ʧˈɛk fɔɹ tɹˈæfɪk ænd ɡɛt ðə spˈIks ɹˈɛdi.
 Stand by while I check the registration.	stˈænd bI wˌIl ˌI ʧˈɛk ðə ɹˌɛʤəstɹˈAʃən.
+Stand by, I'm calling around for a wrecker.	stˈænd bˈI, ˌIm kˈɔlɪŋ əɹˈWnd fɔɹ ɐ ɹˈɛkəɹ.
+Stand by, I'm checking for a closer medic unit.	stˈænd bˈI, ˌIm ʧˈɛkɪŋ fɔɹ ɐ klˈOsəɹ mˈɛdɪk jˈunət.
+Stand by, I'm checking with the handlers again.	stˈænd bˈI, ˌIm ʧˈɛkɪŋ wɪð ðə hˈændᵊləɹz əɡˈɛn.
+Stand by, I'm still looking for a car close to you.	stˈænd bˈI, ˌIm stˈɪl lˈʊkɪŋ fɔɹ ɐ kˈɑɹ klˈOs tə ju.
+Stand by, we're still arranging transport for the deceased.	stˈænd bˈI, wɪɹ stˈɪl əɹˈAnʤɪŋ tɹˈænspˌɔɹt fɔɹ ðə dəsˈist.
 Stand by.	stˈænd bˈI.
 T	tˈi
+The dog could go another round.	ðə dˈɔɡ kʊd ɡˌO ənˈʌðəɹ ɹˈWnd.
+The engine's running behind.	ði ˈɛnʤənz ɹˈʌnɪŋ bəhˈInd.
 There is no insurance on file.	ðˌɛɹ ɪz nˈO ɪnʃˈʊɹəns ˌɔn fˈIl.
+There's a delay getting the ambulance to you.	ðˌɛɹz ɐ dəlˈA ɡˈɛTɪŋ ði ˈæmbjələns tə ju.
+This is the sergeant.	ðˌɪs ɪz ðə sˈɑɹʤənt.
+This is the wrecker.	ðˌɪs ɪz ðə ɹˈɛkəɹ.
 U	jˈu
 USCG	jˌuˌɛssˌiʤˈi
 V	vˈi
@@ -56,18 +119,42 @@ VDPD	vˌidˌipˌidˈi
 W	dˈʌbᵊlju
 WBPD	dˌʌbᵊljubˌipˌidˈi
 WSPD	dˌʌbᵊljuˌɛspˌidˈi
+We have a visual from up here.	wˌi hæv ɐ vˈɪʒəwəl fɹʌm ˌʌp hˈɪɹ.
+We won't have a view from the air.	wˌi wOnt hæv ɐ vjˈu fɹʌm ði ˈɛɹ.
+We won't have tire strips on this pursuit.	wˌi wOnt hæv tˈIəɹ stɹˈɪps ˌɔn ðɪs pəɹsˈut.
+We'll call when we're ready.	wˌil kˈɔl wˌɛn wɪɹ ɹˈɛdi.
+We'll let you know when we're clear.	wˌil lˈɛt ju nˈO wˌɛn wɪɹ klˈɪɹ.
+We'll wait for the all clear.	wˌil wˈAt fɔɹ ði ˈɔl klˈɪɹ.
+We're checking for hazards before we move in.	wˌɪɹ ʧˈɛkɪŋ fɔɹ hˈæzəɹdz bəfˈɔɹ wi mˈuv ˈɪn.
+We're going in on foot.	wˌɪɹ ɡˈOɪŋ ˈɪn ˌɔn fˈʊt.
+We're taking our tools back to the engine.	wˌɪɹ tˈAkɪŋ ˌWəɹ tˈulz bˈæk tə ði ˈɛnʤən.
+We've covered the whole area.	wˌiv kˈʌvəɹd ðə hˈOl ˈɛɹiə.
+We've reached the spot.	wˌiv ɹˈiʧt ðə spˈɑt.
+What have we got?	wˌʌt hæv wi ɡˈɑt?
+Which one am I taking?	wˌɪʧ wˈʌn ɐm ˌI tˈAkɪŋ?
+Who should we check in with?	hˌu ʃˌʊd wi ʧˈɛk ˈɪn wɪð?
+Who's the officer in charge?	hˌuz ði ˈɔfəsəɹ ɪn ʧˈɑɹʤ?
 X	ˈɛks
 Y	wˈI
+You got the keys by any chance?	jˌu ɡɑt ðə kˈiz bI ˈɛni ʧˈæns?
+You handle the scene.	jˌu hˈændəl ðə sˈin.
+You should see those ears perk up.	jˌu ʃˌʊd sˈi ðOz ˈɪɹz pˈɜɹk ˌʌp.
+You take the lead.	jˌu tˈAk ðə lˈid.
 Z	zˈi
 a	ɐ
 able	ˈAbᵊl
+about	əbˈWt
+above	əbˈʌv
 access	ˈæksˌɛs
+accounted	əkˈWntᵻd
 acknowledged	əknˈɑləʤd
 across	əkɹˈɔs
 active	ˈæktɪv
+advised	ədvˈIzd
 again	əɡˈɛn
 agency	ˈAʤənsi
 ahead	əhˈɛd
+air	ˈɛɹ
 alarm	əlˈɑɹm
 alert	əlˈɜɹt
 alerts	əlˈɜɹts
@@ -76,180 +163,296 @@ aline's	əlˈInz
 all	ˈɔl
 alligator	ˈæləɡˌATəɹ
 along	əlˈɔŋ
+alongside	əlˌɔŋsˈId
 alpha	ˈælfə
 altercation	ˌɔltəɹkˈAʃən
 alvarez	ˈælvɛɹˌɛz
+am	ɐm
 ambrosia	æmbɹˈOʒə
+ambulance	ˈæmbjələns
 an	ɐn
 and	ænd
 angel	ˈAnʤəl
 another	ənˈʌðəɹ
 any	ˈɛni
+anything	ˈɛniθˌɪŋ
 apartment	əpˈɑɹtmənt
 apartments	əpˈɑɹtmənts
+approach	əpɹˈOʧ
 aralia	əɹˈAljə
 arcadian	ɑɹkˈAdiən
-are	ˌɑɹ
+are	ɑɹ
+area	ˈɛɹiə
 arguing	ˈɑɹɡjuɪŋ
 ariel	ˈɛɹiəl
+around	əɹˈWnd
+arrange	əɹˈAnʤ
+arranging	əɹˈAnʤɪŋ
 arrest	əɹˈɛst
-arrow	ˈɛɹO
 arrests	əɹˈɛsts
+arrival	əɹˈIvəl
+arrow	ˈɛɹO
 as	æz
 assigned	əsˈInd
 assignment	əsˈInmənt
+assist	əsˈɪst
 assistance	əsˈɪstᵊns
 at	æt
 au	ˈW
 available	əvˈAləbᵊl
 avery	əvˈɛɹi
 back	bˈæk
+backs	bˈæks
 backup	bˈækˌʌp
+backup's	bˈækˌʌps
 bag	bˈæɡ
+ball	bˈɔl
 baptiste	bæptˈist
 bar	bˈɑɹ
 bargain	bˈɑɹɡᵊn
+barking	bˈɑɹkɪŋ
 bay	bˈA
 bayside	bˈAsId
+be	bi
 beach	bˈiʧ
+beak	bˈik
+beat	bˈit
 been	bˌɪn
+before	bəfˈɔɹ
+behind	bəhˈInd
 belville	bˈɛlvɪl
 bennett	bˈɛnət
+birds	bˈɜɹdz
 birth	bˈɜɹθ
+block	blˈɑk
 blocking	blˈɑkɪŋ
 board	bˈɔɹd
 boat	bˈOt
 bomb	bˈɑm
 both	bˈOθ
-buck's	bˈʌks
-burger	bˈɜɹɡəɹ
-burgers	bˈɜɹɡəɹz
+break	bɹˈAk
+breaking	bɹˈAkɪŋ
+bringing	bɹˈɪŋɪŋ
+bucket	bˈʌkət
+buttons	bˈʌtnz
 by	bI
 cabrera	kəbɹˈɛɹə
 cafe	kæfˈA
 call	kˈɔl
+called	kˈɔld
 caller	kˈɔləɹ
+calling	kˈɔlɪŋ
 calloway	kˈæləwˌA
 calls	kˈɔlz
 cameron	kˈæməɹˌɑn
+can	kæn
+can't	kˈænt
+cancel	kˈænsᵊl
+canceling	kˈænsᵊlɪŋ
+cancellation	kˌænsəlˈAʃən
+canine	kˈAnˌIn
 cantina	kæntˈinə
 capri	kəpɹˈi
 car	kˈɑɹ
 care	kˈɛɹ
 cars	kˈɑɹz
 casey	kˈAsi
+caught	kˈɔt
 center	sˈɛntəɹ
 chacey's	kˈAsˌIz
+chair	ʧˈɛɹ
+chance	ʧˈæns
+change	ʧˈAnʤ
+changes	ʧˈAnʤᵻz
+charge	ʧˈɑɹʤ
 check	ʧˈɛk
 checking	ʧˈɛkɪŋ
 checks	ʧˈɛks
 chicky's	ʧˈɪkiz
+circle	sˈɜɹkᵊl
+circling	sˈɜɹkᵊlɪŋ
 citations	sItˈAʃənz
 clear	klˈɪɹ
 cleared	klˈɪɹd
+clearing	klˈɪɹɪŋ
 clerk	klˈɜɹk
+close	klˈOs
 closed	klˈOzd
+closer	klˈOsəɹ
 closest	klˈOsɪst
 club	klˈʌb
+coffee	kˈɔfi
+coffee's	kˈɔfiz
 collision	kəlˈɪʒᵊn
+come	kˈʌm
 comes	kˈʌmz
+coming	kˈʌmɪŋ
 company	kˈʌmpᵊni
 complete	kəmplˈit
 concert	kˈɑnsəɹt
 conch	kˈɑnʧ
+confirm	kənfˈɜɹm
 confirmation	kˌɑnfəɹmˈAʃən
 confirmed	kənfˈɜɹmd
 confirms	kənfˈɜɹmz
+coordinate	kOˈɔɹdənˌAt
 copy	kˈɑpi
+coroner	kˈɔɹənəɹ
+coroner's	kˈɔɹənəɹz
+could	kˌʊd
+couldn't	kˌʊdᵊnt
+count	kˈWnt
 county	kˈWnti
 courant	kʊɹˈɑnt
 court	kˈɔɹt
+cover	kˈʌvəɹ
+covered	kˈʌvəɹd
+crew	kɹˈu
+crew's	kɹˈuz
 cross	kɹˈɔs
 crosstown	kɹˈɔstˌWn
 crystal	kɹˈɪstᵊl
 cuba	kjˈubə
+cup	kˈʌp
 custody	kˈʌstədi
 customer	kˈʌstəməɹ
 customers	kˈʌstəməɹz
+cut	kˈʌt
 dakota	dəkˈOTə
 dale	dˈAl
 date	dˈAt
+day	dˈA
+deceased	dəsˈist
 decor	dAkˈɔɹ
+delay	dəlˈA
+delayed	dəlˈAd
 delgado	dˈɛlɡədˌO
+department	dəpˈɑɹtmənt
 description	dəskɹˈɪpʃən
+details	dətˈAlz
 devon	dˈɛvᵊn
 different	dˈɪfəɹənt
 direction	dəɹˈɛkʃən
+dispatch	dəspˈæʧ
+dispute	dɪspjˈut
 disputed	dɪspjˈuTᵻd
 disregard	dˌɪsɹəɡˈɑɹd
+distance	dˈɪstᵊns
 district	dˈɪstɹɪkt
 do	dˈu
+dog	dˈɔɡ
+dog's	dˈɔɡz
+doing	dˈuɪŋ
 don't	dˈOnt
-downtown	dˌWntˈWn
+done	dˈʌn
+down	dˌWn
 drive	dɹˈIv
 driver	dɹˈIvəɹ
 driver's	dɹˈIvəɹz
 driveway	dɹˈIvwˌA
 dunk's	dˈʌŋks
 duty	dˈuTi
+earl	ˈɜɹᵊl
 earlier	ˈɜɹliəɹ
+ears	ˈɪɹz
 eight	ˈAt
 eighteen	ˌAtˈin
 eighty	ˈATi
 eleven	əlˈɛvᵊn
 ellison	əlˈIsᵊn
-emerald	ˈɛməɹəld
 else	ˈɛls
+emerald	ˈɛməɹəld
 emerson	əmˈɜɹsᵊn
 en	ˈɛn
 end	ˈɛnd
+engine	ˈɛnʤən
+engine's	ˈɛnʤənz
 entry	ˈɛntɹi
+everyone	ˈɛvɹiwən
+everyone's	ˈɛvɹiwənz
 expired	ɪkspˈIəɹd
+extra	ˈɛkstɹə
+facts	fˈækts
 fifteen	fˌɪftˈin
 fifty	fˈɪfti
 file	fˈIl
 find	fˈInd
+finished	fˈɪnəʃt
+fire	fˈIəɹ
+first	fˈɜɹst
 five	fˈIv
 flags	flˈæɡz
 flamingo	fləmˈɪŋɡO
 flavors	flˈAvəɹz
 flea	flˈi
 fleeing	flˈiɪŋ
+flight	flˈIt
 flip	flˈɪp
 flop	flˈɑp
+flying	flˈIɪŋ
 following	fˈɑlOɪŋ
 fontaine	fˈɑntˌAn
 food	fˈud
+foot	fˈʊt
 for	fɔɹ
 forty	fˈɔɹTi
 four	fˈɔɹ
 fourteen	fˌɔɹtˈin
 frankie	fɹˈæŋki
 free	fɹˈi
+frees	fɹˈiz
+fresh	fɹˈɛʃ
+from	fɹʌm
+fuel	fjˈuᵊl
+further	fˈɜɹðəɹ
 gabriel	ɡˈAbɹiəl
 garrity	ɡˈɛɹəTi
 gas	ɡˈæs
 gasoline	ɡˈæsəlin
+gear	ɡˈɪɹ
 gellhorn	ʤˈɛlhˌɔɹn
+get	ɡɛt
+getting	ɡˈɛTɪŋ
 giant	ʤˈIənt
 give	ɡˈɪv
+giving	ɡˈɪvɪŋ
 globe	ɡlˈOb
+gloves	ɡlˈʌvz
 go	ɡˌO
+going	ɡˈOɪŋ
 got	ɡɑt
 grayson	ɡɹˈAsᵊn
 grill	ɡɹˈɪl
+ground	ɡɹˈWnd
 grove	ɡɹˈOv
+had	hæd
 hamlet	hˈæmlət
-has	hˈæz
+handle	hˈændəl
+handler	hˈændᵊləɹ
+handler's	hˈændᵊləɹz
+handlers	hˈændᵊləɹz
+hands	hˈændz
+hang	hˈæŋ
+has	hæz
 have	hæv
+hazards	hˈæzəɹdz
 headed	hˈɛdᵻd
+heading	hˈɛdɪŋ
+hear	hˈɪɹ
 hearts	hˈɑɹts
+helicopter	hˈɛləkˌɑptəɹ
 help	hˈɛlp
+here	hˈɪɹ
+hi	hˈI
 hit	hˈɪt
 hog	hˈɔɡ
+hold	hˈOld
 hollis	hˈɑliz
+home	hˈOm
 homes	hˈOmz
 house	hˈWs
+how	hˌW
+how's	hˌWz
 hundred	hˈʌndɹəd
 hut	hˈʌt
 i	ˈI
@@ -258,12 +461,16 @@ i'm	ˌIm
 i've	ˌIv
 ibarra	ɪbˈɑɹə
 identity	IdˈɛntəTi
+if	ɪf
 in	ɪn
+inbound	ˈɪnbˌWnd
 inflatable	ɪnflˈATəbᵊl
 insurance	ɪnʃˈʊɹəns
+into	ˈɪntu
 is	ɪz
 issuing	ˈɪʃjuɪŋ
 it	ɪt
+it'll	ˈɪTᵊl
 it's	ˌɪts
 ivy	ˈIvi
 jack	ʤˈæk
@@ -274,33 +481,55 @@ jennings	ʤˈɛnɪŋz
 jessie	ʤˈɛsi
 jordan	ʤˈɔɹdᵊn
 juice	ʤˈus
+just	ʤˈʌst
 kai	kˈI
 kalaga	kəlˈɑɡə
 keep	kˈip
 kelly	kˈɛli
 key	kˈi
+keys	kˈiz
 king	kˈɪŋ
+know	nˈO
 kowalski	kˌWəlskˈi
 la	lˌɑ
 lane	lˈAn
 lanes	lˈAnz
+last	lˈæst
+late	lˈAt
+later	lˈATəɹ
+laugh	lˈæf
+lead	lˈid
+leave	lˈiv
 lefebvre	ləfˈɛbvəɹ
 left	lˈɛft
 lento	lˈɛntO
+let	lˈɛt
+let's	lˈɛts
 license	lˈIsᵊns
+light	lˈIt
+line	lˈIn
+lined	lˈInd
 links	lˈɪŋks
 listed	lˈɪstᵻd
 little	lˈɪTᵊl
+lizard	lˈɪzəɹd
+loaded	lˈOdᵻd
 located	lˈOkˌATᵻd
 lofts	lˈɔfts
 logged	lˈɔɡd
 lola's	lˈOləz
+long	lˈɔŋ
 longer	lˈɔŋɡəɹ
+look	lˈʊk
 looking	lˈʊkɪŋ
+loose	lˈus
+lost	lˈɔst
 lot	lˈɑt
 loud	lˈWd
 maddox	mˈædəks
+make	mˌAk
 mall	mˈɔl
+mangoes	mˈæŋɡOz
 mannequin	mˈænəkən
 marbles	mˈɑɹbəlz
 mariposa	mˌɛɹɪpˈOsə
@@ -309,22 +538,34 @@ mark	mˈɑɹk
 marked	mˈɑɹkt
 market	mˈɑɹkət
 marley	mˈɑɹli
-marshland	mˈɑɹʃlˌænd
 mart	mˈɑɹt
 match	mˈæʧ
 may	mˈA
+maybe	mˈAbi
 me	mˌi
+medic	mˈɛdɪk
+medical	mˈɛdəkᵊl
+medics	mˈɛdɪks
+meet	mˈit
 mermaid	mˈɜɹmˌAd
 millport	mˈɪlpɔɹt
 minimarket	mˈɪnəmˌɑɹkət
+minute	mˈɪnət
 missing	mˈɪsɪŋ
+moment	mˈOmᵊnt
+more	mˈɔɹ
 morgan	mˈɔɹɡᵊn
 motel	mOtˈɛl
+move	mˈuv
+moving	mˈuvɪŋ
+much	mˈʌʧ
+my	mI
 name	nˈAm
 navarro	nəvˈɑɹO
 near	nˌɪɹ
 nearby	nˌɪɹbˈI
 need	nˈid
+needs	nˈidz
 neighbors	nˈAbəɹz
 next	nˈɛkst
 nifty	nˈɪfti
@@ -333,50 +574,91 @@ nineteen	nˌIntˈin
 ninety	nˈIndi
 no	nˈO
 nobody	nˈObˌɑdi
+nobody's	nˈObˌɑdiz
 noel	nOˈɛl
 not	nˌɑt
 nothing	nˈʌθɪŋ
+notify	nˈOTəfˌI
 now	nˈW
 ocala	Okˈɑlə
 ocean	ˈOʃən
 of	ʌv
 off	ˈɔf
 offer	ˈɔfəɹ
+office	ˈɔfəs
 officer	ˈɔfəsəɹ
 oil	ˈYl
 okafor	ˌOkəfˈɔɹ
 on	ˌɔn
+once	wˈʌns
 one	wˈʌn
+open	ˈOpᵊn
+opened	ˈOpᵊnd
 or	ɔɹ
+other	ˈʌðəɹ
+our	ˌWəɹ
 out	ˈWt
 outfitters	ˈWtfˌɪTəɹz
 outstanding	ˌWtstˈændɪŋ
 over	ˈOvəɹ
+overhead	ˌOvəɹhˈɛd
+packing	pˈækɪŋ
 palms	pˈɑlmz
+paperwork	pˈApəɹwˌɜɹk
 paradise	pˈɛɹədˌIs
+paramedic	pˌɛɹəmˈɛdɪk
+paramedics	pˌɛɹəmˈɛdɪks
 park	pˈɑɹk
 parking	pˈɑɹkɪŋ
 parlor	pˈɑɹləɹ
+partner	pˈɑɹtnəɹ
 pass	pˈæs
+patient	pˈAʃənt
+patio	pˈæTiO
+patrol	pətɹˈOl
+pats	pˈæts
+pavement	pˈAvmᵊnt
 paying	pˈAɪŋ
 pegassi	pəɡˈæsi
 pelican	pˈɛləkᵊn
 pending	pˈɛndɪŋ
+people	pˈipᵊl
+perk	pˈɜɹk
 perle	pˈɜɹl
 person	pˈɜɹsᵊn
-pete	pˈit
 physical	fˈɪzəkᵊl
-pizza	pˈitsə
+pick	pˈɪk
+picked	pˈɪkt
+pickup	pˈɪkˌʌp
+pieces	pˈisᵻz
+pilot	pˈIlət
+place	plˈAs
 plate	plˈAt
+please	plˈiz
+point	pˈYnt
 port	pˈɔɹt
+position	pəzˈɪʃən
 possible	pˈɑsəbᵊl
+posted	pˈOstᵻd
 prairie	pɹˈɛɹi
+privacy	pɹˈIvəsi
+private	pɹˈIvət
+problem	pɹˈɑbləm
+proceed	pɹəsˈid
 pruitt	pɹˈut
+pulled	pˈʊld
+pulling	pˈʊlɪŋ
+pursuit	pəɹsˈut
+put	pˌʊt
 queue	kjˈu
 quinn	kwˈɪn
 quintero	kwˈɪntəɹˌO
+radio	ɹˈAdiO
 rag	ɹˈæɡ
 ramp	ɹˈæmp
+reach	ɹˈiʧ
+reached	ɹˈiʧt
+read	ɹˈid
 ready	ɹˈɛdi
 recalled	ɹəkˈɔld
 received	ɹəsˈivd
@@ -390,77 +672,149 @@ reported	ɹəpˈɔɹTᵻd
 reports	ɹəpˈɔɹts
 request	ɹəkwˈɛst
 requests	ɹəkwˈɛsts
+rescue	ɹˈɛskju
 residences	ɹˈɛzədᵊnsᵻz
 responding	ɹᵻspˈɑndɪŋ
+response	ɹəspˈɑns
 restrictions	ɹəstɹˈɪkʃənz
 return	ɹətˈɜɹn
 right	ɹˈIt
 riley	ɹˈIli
+road	ɹˈOd
+roadblock	ɹˈOdblˌɑk
+roadblock's	ɹˈOdblˌɑks
 robin	ɹˈɑbən
 rockridge	ɹˈɑkɹɪʤ
 rogue	ɹˈOɡ
+rolling	ɹˈOlɪŋ
+roofs	ɹˈufs
+room	ɹˈum
+round	ɹˈWnd
 route	ɹˈut
 rowan	ɹˈWən
 run	ɹˈʌn
 running	ɹˈʌnɪŋ
 rutledge	ɹˈʌtləʤ
+safe	sˈAf
 salton	sˈɔltᵊn
+sandcastle	sˈændkˌæsᵊl
 sands	sˈændz
+sandwich	sˈændwˌɪʧ
 santana	sæntˈɑnə
+save	sˈAv
+saw	sˈɔ
 scene	sˈin
+scene's	sˈinz
+scent	sˈɛnt
+scratch	skɹˈæʧ
+search	sˈɜɹʧ
+searching	sˈɜɹʧɪŋ
 second	sˈɛkənd
 sedan	sədˈæn
+see	sˈi
 seekers	sˈikəɹz
 send	sˈɛnd
+sergeant	sˈɑɹʤənt
 service	sˈɜɹvəs
+set	sˈɛt
+setting	sˈɛTɪŋ
+setup	sˈɛTˌʌp
 seven	sˈɛvən
 seventeen	sˌɛvəntˈin
 seventy	sˈɛvənti
-shack	ʃˈæk
 shady	ʃˈAdi
-shot	ʃˈɑt
+shirt	ʃˈɜɹt
+short	ʃˈɔɹt
+shortly	ʃˈɔɹtli
+should	ʃˌʊd
+show	ʃˈO
 shows	ʃˈOz
+sight	sˈIt
 signed	sˈInd
+site	sˈIt
 six	sˈɪks
 sixteen	sˌɪkstˈin
 sixty	sˈɪksti
 skyler	skˈIləɹ
+so	sˌO
 sombrilla	sɑmbɹˈɪlə
+some	sˌʌm
+someone	sˈʌmwˌʌn
+soon	sˈun
+sort	sˈɔɹt
 south	sˈWθ
 southside	sˈWθsId
 southwind	sˈWθwˌɪnd
+speed	spˈid
+spell	spˈɛl
 spicy	spˈIsi
+spike	spˈIk
+spikes	spˈIks
+spot	spˈɑt
 spraying	spɹˈAɪŋ
 springs	spɹˈɪŋz
 sprinkler	spɹˈɪŋkᵊləɹ
+squeegee	skwˈiʤˌi
 staff	stˈæf
 stand	stˈænd
+star	stˈɑɹ
+start	stˈɑɹt
+starting	stˈɑɹTɪŋ
 station	stˈAʃən
 status	stˈATəs
+stay	stˈA
+stepping	stˈɛpɪŋ
 still	stˈɪl
 stolen	stˈOlən
 stop	stˈɑp
 stops	stˈɑps
 store	stˈɔɹ
+story	stˈɔɹi
+straight	stɹˈAt
+strapped	stɹˈæpt
+straps	stɹˈæps
 street	stɹˈit
+stretcher	stɹˈɛʧəɹ
+strip	stɹˈɪp
+strip's	stɹˈɪps
+strips	stɹˈɪps
 supermarket	sˈupəɹmˌɑɹkət
+supervisor	sˈupəɹvˌIzəɹ
+supervisor's	sˈupəɹvˌIzəɹz
+support	səpˈɔɹt
+sure	ʃˈʊɹ
 surf	sˈɜɹf
 suspended	səspˈɛndᵻd
 suspension	səspˈɛnʃᵊn
 taco	tˈɑkO
 take	tˈAk
+taking	tˈAkɪŋ
 tamarro	təmˈɑɹO
 tavern	tˈævəɹn
 taylor	tˈAləɹ
+team	tˈim
+team's	tˈimz
+tell	tˈɛl
 ten	tˈɛn
+tennis	tˈɛnəs
 tequesta	tɛkwˈɛstə
+thank	θˈæŋk
 thanks	θˈæŋks
 that	ðˈæt
+that's	ðˈæts
 the	ðə
+their	ðɛɹ
+them	ðˌɛm
 there	ðˈɛɹ
+there's	ðˌɛɹz
+they	ðA
+they're	ðɛɹ
 thibodeau	θˌIbˈOdO
+thing	θˈɪŋ
 thirteen	θˌɜɹtˈin
 thirty	θˈɜɹTi
+this	ðɪs
+those	ðOz
 thousand	θˈWzᵊnd
 threads	θɹˈɛdz
 three	θɹˈi
@@ -468,59 +822,107 @@ thrift	θɹˈɪft
 through	θɹˈu
 tied	tˈId
 tiki	tˈɪki
+tile	tˈIl
+time	tˈIm
 tipsy	tˈɪpsi
+tire	tˈIəɹ
+tires	tˈIəɹz
 tisha	tˈɪʃə
-to	tʊ
+to	tə
+toes	tˈOz
+too	tˈu
+tools	tˈulz
+tow	tˈO
+tow's	tˈOz
 traders	tɹˈAdəɹz
 traffic	tɹˈæfɪk
+traffic's	tɹˈæfɪks
 transport	tɹˈænspˌɔɹt
 travel	tɹˈævᵊl
 trotman's	tɹˈɑtmənz
+truck	tɹˈʌk
+truck's	tɹˈʌks
+trunk	tɹˈʌŋk
+try	tɹˈI
+trying	tɹˈIɪŋ
+turns	tˈɜɹnz
 twelve	twˈɛlv
 twenty	twˈɛnti
 two	tˈu
+unable	ˌʌnˈAbᵊl
 unauthorized	ˌʌnˈɔθəɹˌIzd
 under	ˈʌndəɹ
 understood	ˌʌndəɹstˈʊd
 underwood	ˈʌndəɹwˌʊd
 unit	jˈunət
 units	jˈunəts
+until	ˌʌntˈɪl
 up	ˌʌp
+update	ˈʌpdˌAt
 updates	ˈʌpdˌAts
+us	ˌʌs
 valdes	vˈɔldz
 valid	vˈælɪd
 valley	vˈæli
+van	vˈæn
 vargo's	vˈɑɹɡOz
 vehicle	vˈiəkᵊl
 verify	vˈɛɹəfˌI
+version	vˈɜɹʒən
 vetiver	vˈɛTəvəɹ
 vice	vˈIs
+view	vjˈu
 visitor	vˈɪzəTəɹ
+visual	vˈɪʒəwəl
+wait	wˈAt
 walking	wˈɔkɪŋ
 waning	wˈAnɪŋ
+want	wˈɑnt
+warm	wˈɔɹm
 warrant	wˈɔɹənt
 washington	wˈɔʃɪŋtən
+watch	wˈɑʧ
+water	wˈɔTəɹ
 watson	wˈɑtsən
 way	wˈA
+we	wi
+we'll	wˌil
+we're	wˌɪɹ
+we've	wiv
 weaving	wˈivɪŋ
 welcome	wˈɛlkəm
 west	wˈɛst
 wexler	wˈɛksləɹ
+what	wˌʌt
 what's	wˌʌts
 when	wˌɛn
+where	wˌɛɹ
+where'd	wˌɛɹd
+which	wˌɪʧ
 while	wˌIl
 whitaker	wˈɪTəkəɹ
 who	hˌu
+who's	hˌuz
+whoever	huˈɛvəɹ
+whole	hˈOl
 will	wɪl
+winch	wˈɪnʧ
 with	wɪð
 without	wɪðˈWt
 wocka	wˈɑkə
+won't	wOnt
+work	wˈɜɹk
+working	wˈɜɹkɪŋ
 world	wˈɜɹld
+wrecker	ɹˈɛkəɹ
+wrecker's	ɹˈɛkəɹz
 xero	zˈɪɹO
+yard	jˈɑɹd
 yates	jˈAts
 yet	jˈɛt
 you	ju
 you're	jˌʊɹ
+you've	jˌuv
 your	jʊɹ
 yours	jˈɔɹz
 zero	zˈɪɹO

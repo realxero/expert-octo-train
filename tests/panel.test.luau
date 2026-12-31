@@ -35,13 +35,15 @@ local screen = {
 }
 
 local got = {}
-for _, name in { "duty.toggle", "key.lights", "key.code3", "key.siren", "key.stop", "car.bring", "key.hazards", "bar.swap", "notice", "key.duty", "call.request", "key.accept", "key.decline", "key.computer" } do
+for _, name in { "duty.toggle", "key.lights", "key.code3", "key.siren", "key.stop", "car.bring", "key.hazards", "bar.swap", "notice", "key.duty", "call.request", "key.accept", "key.decline", "key.computer", "contact.request" } do
     Events.on(name, function(e) table.insert(got, if name == "notice" then e.id else name) end)
 end
 
 -- as in lfr.luau
 local function run(s)
-    for _ = 1, math.ceil(s / 0.05) do
+    for frame = 1, math.ceil(s / 0.05) do
+        -- Split long runs of simulated frames across host ticks, even with the menu open.
+        if frame > 1 and (frame - 1) % 5 == 0 then T.wait(0) end
         now.clock += 0.05
         Panel.tick(0.05)
         if Panel.has_buttons() then Keybinds.tick_quiet("menu") else Keybinds.tick(0.05) end
@@ -59,6 +61,7 @@ local function open() T.hold("ALT") key("O") T.release("ALT") T.wait(1) run(0.2)
 local function sees(text) return table.find(shown, text) ~= nil end
 local function menu_is_open() return sees("LFR  /  PATROL CONTROL") end
 local function fresh()
+    T.wait(0)
     table.clear(got)
     if menu_is_open() then open() end
     now.player.ped, now.player.visible, now.duty.on, now.duty.agency = T.handle(1), true, true, nil
@@ -153,10 +156,12 @@ end)
 T.test("panel: the button that opened it does not move the marker, and works no key when it closes", function()
     fresh()
     T.pad_hold("RB") run(0.1) T.pad_hold("DPAD_DOWN") run(1)
-    T.truthy(menu_is_open() and sees("1 / 8"))
+    local at_first = menu_is_open() and sees("1 / 11") -- ten rows plus Close menu
     open() -- closed by key, while the pad button is still down
-    T.truthy(Panel.has_buttons())
+    local held = Panel.has_buttons()
     T.pad_release("DPAD_DOWN") T.pad_release("RB") run(0.5)
+    T.truthy(at_first)
+    T.truthy(held)
     T.equal(got, {})
 end)
 
@@ -191,7 +196,7 @@ end)
 T.test("panel: another key for the menu, from its settings", function()
     fresh()
     open()
-    for _ = 1, 6 do key("DOWN") end
+    for _ = 1, 7 do key("DOWN") end
     key("RETURN") key("DOWN") key("RETURN")
     T.truthy(sees(Text.t("key.menu")) and sees("Alt + O"))
     key("RETURN")
@@ -222,13 +227,15 @@ end)
 
 T.test("panel: the HUD is there on duty only, and its lights in your car only", function()
     fresh()
+    now.duty.agency = "vcpd"
     now.lights.yellow = 1
     run(0.2)
-    T.truthy(sees("UNIT STATUS") and sees("< LEFT"))
+    T.truthy(sees("VCPD 12") and sees("ADVISOR") and sees("LEFT"))
     car = nil
     run(0.2)
-    T.truthy(sees("UNIT STATUS"))
-    T.equal(sees("TURN SIGNAL"), false)
+    T.truthy(sees("VCPD 12"))
+    T.equal(sees("ADVISOR"), false)
+    T.equal(sees("SIREN"), false)
     Settings.set("hud", false)
     run(0.2)
     T.equal(shown, {})
@@ -248,13 +255,14 @@ T.test("panel: the radar shows the limit, both cars and who is speeding, in your
     T.truthy(sees("RADAR / MPH") and sees("40") and sees("44") and sees("+4") and sees("EST.") and sees("--"))
     now.radar.rear = { car = "", side = "rear", mph = 71, limit = 55, line = 55, posted = true, over = true, at = 0 } -- on another street
     run(0.2)
-    T.truthy(sees("55") and sees("71") and sees("+16") and sees("SIGN"))
+    T.truthy(sees("55") and sees("71") and sees("+16") and sees("SIGN") and sees("SPD"))
+    T.truthy(sees("40") and sees("EST.") and sees("+4")) -- limits belong to the individual targets
     now.radar.rear = { car = "", side = "rear", mph = 36, limit = 25, line = 40, posted = true, over = false, at = 0 } -- normal traffic
     run(0.2)
-    T.truthy(sees("36") and not sees("+11"))
+    T.truthy(sees("36") and not sees("+11") and not sees("SPD"))
     now.radar.limit, now.radar.front, now.radar.rear = nil, nil, nil
     run(0.2)
-    T.truthy(sees("RADAR / MPH") and sees("--"))
+    T.truthy(sees("RADAR / MPH") and sees("--") and not sees("SIGN") and not sees("EST."))
     car = nil
     run(0.2)
     T.equal(sees("RADAR / MPH"), false)
@@ -298,10 +306,46 @@ T.test("panel: a line stays until it is said, and as long as it takes to read wh
     T.equal(sees("COMMUNICATIONS"), false) -- whatever happens to the voice
 end)
 
-T.test("panel: a part of the HUD that was moved is saved, and can be put back", function()
+T.test("panel: a real return immediately replaces a voice test, including a silent preview", function()
+    fresh()
+    local Voice = require("lfr/voice/voice")
+    Voice.sample()
+    run(0.2)
+    T.truthy(sees(Text.t("lookup.say.sample")))
+    local line = { spoken = true, over = false }
+    Events.emit("speech", { title = "Radio", body = "Dispatch: Check the plate.", voices = { line } })
+    run(0.1)
+    T.truthy(sees("Check the plate.") and not sees(Text.t("lookup.say.sample")))
+    Events.emit("speech", { title = "Test", body = "Dispatch: Another sample.", preview = true })
+    line.spoken, line.over = false, true -- volume set to zero mid-sentence
+    run(1)
+    T.truthy(sees("Check the plate."))
+    T.wait(0)
+    run(2)
+    T.equal(sees("COMMUNICATIONS"), false)
+end)
+
+T.test("panel: a dispatch reply remains readable on a menu and in the sample editor", function()
     fresh()
     open()
-    for _ = 1, 6 do key("DOWN") end
+    Events.emit("speech", { title = "Radio", body = "Dispatch: Stand by for a plate return." })
+    run(0.2)
+    T.truthy(menu_is_open() and sees("Dispatch") and sees("Stand by for a plate return."))
+    for _ = 1, 7 do key("DOWN") end
+    T.wait(0)
+    key("RETURN") key("RETURN")
+    T.wait(0)
+    T.truthy(sees("HUD PREVIEW  /  SAMPLE DATA") and sees("Stand by for a plate return."))
+    for _ = 1, 3 do run(1) T.wait(0) end
+    T.equal(sees("Stand by for a plate return."), false)
+    open()
+end)
+
+T.test("panel: a part of the HUD that was moved is saved, and can be put back", function()
+    T.wait(0)
+    fresh()
+    open()
+    for _ = 1, 7 do key("DOWN") end
     key("RETURN") key("RETURN") key("RETURN") -- settings, HUD, unit status
     T.truthy(sees("HUD PREVIEW  /  SAMPLE DATA"))
     key("DOWN") key("LEFT")
@@ -376,7 +420,7 @@ end)
 T.test("panel: the computer has a row that opens it, only in a car", function()
     fresh()
     open()
-    for _ = 1, 5 do key("DOWN") end
+    for _ = 1, 6 do key("DOWN") end
     T.truthy(sees(Text.t("key.computer")))
     key("RETURN")
     T.equal(got, { "key.computer" })
@@ -384,9 +428,24 @@ T.test("panel: the computer has a row that opens it, only in a car", function()
     fresh()
     car = nil
     open()
-    for _ = 1, 5 do key("DOWN") end
+    for _ = 1, 6 do key("DOWN") end
     key("RETURN")
     T.equal(got, {})
+end)
+
+T.test("panel: talking to a pedestrian closes the menu and only starts on foot", function()
+    fresh()
+    open()
+    for _ = 1, 9 do key("DOWN") end
+    T.truthy(sees(Text.t("panel.contact")) and sees("10 / 11"))
+    key("RETURN")
+    T.equal(got, {})
+    T.truthy(menu_is_open())
+    car = nil
+    run(0.2)
+    key("RETURN")
+    T.equal(got, { "contact.request" })
+    T.equal(menu_is_open(), false)
 end)
 
 T.test("panel: dispatch runs a plate, and a license only when you have one", function()

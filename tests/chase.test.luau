@@ -114,6 +114,8 @@ GameUI.remove_blip = function(id) blips[id] = false return true end
 Events.on("notice", function(e) table.insert(told, e.id) end)
 Events.on("speech", function(e) table.insert(spoken, e.body) end)
 Events.on("stop.stage", function(e) table.insert(stages, e or "none") end)
+local over = nil -- how the last chase ended
+Events.on("chase.over", function(how) over = how end)
 Events.on("stop.booked", function(e) table.insert(bookings, e.charges) end)
 local new_checks, drawn = Checks.new, 0
 Checks.random = function() drawn += 1; return if drawn == 1 then 0 else 0.999 end -- sober, with nothing to hide
@@ -229,7 +231,7 @@ end
 Stop.start()
 
 T.test("odds: raised, somebody runs who would not have, and only that draw changes", function()
-    T.truthy(TEST_ODDS >= 1)
+    T.equal(TEST_ODDS, 6) -- 1 before this leaves the test build
     for _, odds in { 1, 6 } do
         Chase.odds = odds
         world(); local i = 0
@@ -245,9 +247,60 @@ T.test("lights: they drive off, slow down in the end, and it ends in the arrest 
     run(5); T.truthy(things[CAR].v > 15); T.equal(things[CAR].brake, false)
     T.truthy(#spoken >= 2) -- the shout and the radio
     run(45)
-    T.truthy(has("chase.caught")); T.equal(State.now.stop.chase, nil); T.equal(stages[#stages], "arrest")
+    T.equal(over, "surrendered"); T.truthy(has("chase.caught")); T.equal(State.now.stop.chase, nil); T.equal(stages[#stages], "arrest")
     T.truthy(things[CAR].v < 1)
     T.truthy(table.find(to_booking(), "lfr.offense.fleeing"))
+end)
+
+T.test("a surrender without observed flight resumes the stop without inventing resistance", function()
+    plan("flee", 1); world(); State.now.lights.flashing = false
+    key(); run(56)
+    T.truthy(has("chase.no_arrest")); T.equal(State.now.stop.chase, nil)
+    T.equal(stages[#stages], "parked"); T.truthy(not has("arrest.begin"))
+    near(DRIVER); run(1); T.equal(prompt.text, "TALK")
+    key(); run(8); T.equal(#bookings, 0); clean()
+    T.equal(things[CAR].halt, nil); T.truthy(things[CAR].v > 2)
+end)
+
+T.test("release retries a refused halt cancellation only on the car it stopped", function()
+    T.wait(0)
+    local cancel = "VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT"
+    world()
+    local t = Driving.claim(CAR, DRIVER, "stop")
+    Driving.halt(t); things[CAR].v = 0
+    refuse[cancel] = true
+    Driving.release(t)
+    T.truthy(things[CAR].halt)
+    refuse[cancel] = nil
+    run(7)
+    T.equal(things[CAR].halt, nil); T.truthy(things[CAR].v > 2)
+    T.equal(things[CAR].mission, false)
+
+    world()
+    t = Driving.claim(CAR, DRIVER, "stop")
+    Driving.halt(t)
+    things[CAR].model = "0xF"
+    Driving.release(t, true)
+    T.equal(table.find(calls, cancel), nil)
+
+    world()
+    t = Driving.claim(CAR, DRIVER, "stop")
+    refuse["VEHICLE::BRING_VEHICLE_TO_HALT"] = true
+    Driving.halt(t)
+    Driving.release(t, true)
+    T.equal(table.find(calls, cancel), nil)
+end)
+
+T.test("a failed sight check keeps a nearby foot pursuit playable without adding an offense", function()
+    plan("flee", 3); parked(); near(DRIVER); run(9)
+    refuse["ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY"] = true
+    prompt.press(); pick("Sobriety"); pick("step out"); run(6)
+    T.equal(State.now.stop.chase, "foot")
+    run(2); near(DRIVER); run(1)
+    T.truthy(has("chase.no_arrest")); T.equal(stages[#stages], "parked")
+    T.truthy(not has("arrest.begin")); T.truthy(not Hands.are_up(DRIVER))
+    near(DRIVER); run(1); T.equal(prompt.text, "TALK")
+    key(); run(20); clean()
 end)
 
 T.test("lights: being far away for long does not end the stop while they run", function()
@@ -255,7 +308,7 @@ T.test("lights: being far away for long does not end the stop while they run", f
     follow = false; things[MINE].v = 0
     run(9); T.equal(State.now.stop.chase, "vehicle"); T.truthy(not has("stop.too_far"))
     sight = false; run(12) -- out of sight and far: gone
-    T.truthy(has("chase.lost")); run(8); clean()
+    T.equal(over, "lost"); T.truthy(has("chase.lost")); run(8); clean()
 end)
 
 T.test("approach: they drive off as you stand at the window, and the threat is you on foot", function()
@@ -279,7 +332,7 @@ T.test("bailing out: they leave the car, run, and are caught on foot by you or b
             things[HELP] = { model = "0xF", v = 0, x = x, y = y + 1 }
             State.now.backup.officers = { HELP }
         end
-        run(1); T.truthy(has("chase.held")); T.equal(stages[#stages], "arrest")
+        run(1); T.equal(over, "caught"); T.truthy(has("chase.held")); T.equal(stages[#stages], "arrest")
         T.truthy(things[DRIVER].flees == nil)
         State.now.backup.officers = {}
         to_booking()
@@ -338,6 +391,16 @@ T.test("cuffing: breaks free and runs, and the charges of the arrest stay", func
     run(2); near(DRIVER); run(1); T.truthy(has("chase.held"))
     local charges = to_booking()
     T.truthy(table.find(charges, "lfr.offense.reckless_driving")); T.truthy(table.find(charges, "lfr.offense.resist_nonviolent"))
+end)
+
+T.test("returning to custody with no new finding keeps only the original charge", function()
+    plan("flee", 4); arrested(); run(8)
+    near(DRIVER); run(3); prompt.press()
+    refuse["ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY"] = true
+    run(7); near(DRIVER); run(1)
+    T.truthy(has("chase.held")); T.equal(stages[#stages], "arrest")
+    local charges = to_booking()
+    T.equal(#charges, 1); T.equal(charges[1], "lfr.offense.reckless_driving")
 end)
 
 T.test("cuffing: whoever breaks off in the middle of it is not cuffed, and can be cuffed again", function()
@@ -423,7 +486,7 @@ T.test("calling it off: the key asks once more, and everything goes back to the 
     plan("flee", 1); world(); key(); run(6); key()
     T.truthy(has("chase.sure")); T.equal(State.now.stop.chase, "vehicle"); run(7)
     key(); T.equal(State.now.stop.chase, "vehicle"); key(); run(8)
-    T.truthy(has("chase.called_off")); T.equal(things[DRIVER].blocked, false); clean()
+    T.equal(over, "called_off"); T.truthy(has("chase.called_off")); T.equal(things[DRIVER].blocked, false); clean()
 end)
 
 T.test("whatever ends the shift, the game or the driver in a chase leaves nothing behind", function()
@@ -444,7 +507,12 @@ T.test("a game that takes none of the orders still ends the chase", function()
     for _, name in { "TASK::TASK_VEHICLE_MISSION", "TASK::TASK_FLEE_PED", "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY",
         "VEHICLE::GET_VEHICLE_ENGINE_HEALTH", "VEHICLE::IS_VEHICLE_DRIVEABLE", "VEHICLE::BRING_VEHICLE_TO_HALT" } do
         plan("flee", 1, { bail = true }); world(); refuse[name] = true; key(); run(160)
-        T.equal(State.now.stop.chase, nil, name); T.truthy(has("chase.caught") or has("chase.lost"), name)
+        T.equal(State.now.stop.chase, nil, name); if name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY" then
+            T.truthy(has("chase.no_arrest") or has("chase.lost"), name)
+            T.truthy(not has("arrest.begin"))
+        else
+            T.truthy(has("chase.caught") or has("chase.lost"), name)
+        end
     end
 end)
 

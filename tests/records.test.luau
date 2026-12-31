@@ -218,6 +218,37 @@ T.test("records: possible warrant needs confirmation, active warrant permits ind
     T.equal(r.setWarrant(p.id,{status="none"}),false)
 end)
 
+T.test("records: a served warrant and the booking are one snapshot even on an ambiguous write",function()
+    for _, ambiguous in {false,true} do
+        local f=fake(); local r=f.open()
+        local e=r.begin(profile(),nil,OFFICER,nil)
+        T.truthy(r.setWarrant(e.person.id,{status="active",reference="W-12"}))
+        local o=Schema.emptyOutcome(); o.warrant_arrest=true
+        local before=#f.writes
+        if ambiguous then f.faults.write="throw_after" end
+        local ok,why=r.finish(e.stop_id,o,true,"W-12")
+        T.equal(ok,not ambiguous)
+        if ambiguous then T.equal(why,"write_uncertain") end
+        T.equal(#f.writes,before+1)
+        local p=f.open().getPerson(e.person.id)
+        T.equal(p.warrant,{status="cleared",reference="W-12"})
+        T.equal(p.history[1].status,"completed"); T.truthy(p.history[1].outcome.warrant_arrest)
+    end
+end)
+
+T.test("records: a stale booking cannot clear a replacement warrant or count a completed arrest",function()
+    local f=fake(); local r=f.open()
+    local e=r.begin(profile(),nil,OFFICER,nil)
+    T.truthy(r.setWarrant(e.person.id,{status="active",reference="W-12"}))
+    T.truthy(r.setWarrant(e.person.id,{status="active",reference="W-13"}))
+    local o=Schema.emptyOutcome(); o.warrant_arrest=true
+    local ok,why=r.finish(e.stop_id,o,true,"W-12")
+    T.equal(ok,false); T.equal(why,"warrant_not_confirmed")
+    local p=f.open().getPerson(e.person.id)
+    T.equal(p.warrant,{status="active",reference="W-13"})
+    T.equal(p.history[1].status,"interrupted"); T.equal(p.history[1].outcome.warrant_arrest,false)
+end)
+
 T.test("records: stored active warrant alone is not confirmation and clearing revokes authorization",function()
     local f=fake()
     local r=f.open()
@@ -371,6 +402,27 @@ T.test("records: full retention prunes oldest unprotected record and preserves w
     T.truthy(kept); T.equal(kept.owner_id,nil); T.equal(kept.owner_name,"Old")
     T.truthy(after.getPerson(newest.person.id))
     T.truthy(newest.person.id~=old.person.id)
+end)
+
+T.test("records: pending cases get priority until every eligible contact has a pending case",function()
+    local f=fake(); local r=f.open()
+    local first=contact(r,"Old pending",nil)
+    local second=contact(r,"Old settled",nil)
+    local ids={[first.person.id]=true}
+    for i=3,Schema.MAX_PEOPLE do
+        local other=contact(r,"Driver "..i,nil)
+        ids[other.person.id]=true
+    end
+    r.setPending(ids)
+    local last=contact(r,"New case",nil)
+    T.truthy(r.getPerson(first.person.id))
+    T.equal(r.getPerson(second.person.id),nil)
+    ids[last.person.id]=true
+    r.setPending(ids)
+    contact(r,"Another case",nil)
+    T.equal(r.getPerson(first.person.id),nil)
+    T.truthy(r.getPerson(last.person.id))
+    T.truthy(Schema.encodedSize(f.disk[Records.KEY])<=Schema.MAX_ENCODED_BYTES)
 end)
 
 T.test("records: full protected save refuses write, clear one warrant then admit",function()

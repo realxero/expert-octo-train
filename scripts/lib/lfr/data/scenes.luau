@@ -2,10 +2,14 @@
 -- What the sobriety tests and searches look like: one step after the other, each with the game's own clips.
 -- The tests are scenes the game has for its own roadside stops. Which of the two plays the officer is known for the breath test
 -- (Florinida FR) and taken over for the others. The names and lengths of the clips are from ragetools/vi-data.
+local Steer = require("lfr/world/steer")
+
 export type Clip = { dict: number, clip: number, from: number? }
 -- walk: what you go to first: "driver", "door" or "trunk" of their car. near: this close to the driver, metres.
 -- out: the driver goes this far out from the side of the car first, metres, to have room.
--- facing: which way the driver turns: "you", "away" from you, or "along" the car.
+-- facing: which way the driver turns: "you", "away" from you, or "aside": the walking clip turns left and goes 2.5 m that way,
+-- so the driver looks to the right of the way along the car.
+-- mouth: between these seconds your arm is steered, so that the tester's end is at their mouth.
 -- exact: you stand exactly that far away.
 -- grip: where the thing sits in the hand: x, y, z in metres and the turns around them in radians, as the hand sees it.
 export type Step = {
@@ -20,6 +24,7 @@ export type Step = {
     you: Clip?,
     driver: Clip?, -- only when they stand outside
     seconds: number,
+    mouth: { from: number, to: number, aim: Steer.Aim }?,
     again: boolean?, -- your clip starts over when it ends early
     fingers: boolean?, -- the thing is held upright between two fingers of the left hand
 }
@@ -43,11 +48,12 @@ local scenes: { [string]: { Step } } = {
         you = { dict = PENCIL_TEST, clip = FOLLOW }, seconds = 9.433 } },
     eye_signs = { { walk = "driver", near = 1.3, facing = "you", exact = true, prop = PENCIL, fingers = true,
         you = { dict = PENCIL_TEST, clip = FOLLOW }, driver = { dict = PENCIL_TEST, clip = FOLLOWED }, seconds = 9.433 } },
-    -- At 0.8 m the hand was 0.07 m from the middle of the head and the tester at the cheek, in the game on 2026-12-28. Only next to
-    -- the car: this arm goes out at the height of a standing head, so at a window it went over the roof or over a rider.
+    -- In the recording of 2026-12-30 the clip alone holds the tester next to the cheek, 0.11 m beside the middle of the head, from
+    -- second 5 to 11. Its tube sticks out on the side of its -x, halfway up. Where the lips are is measured on Nate's video. Only next to the car: this arm goes out at the height of a standing head, so at a window it went over the roof or over a rider.
     breath = { { walk = "driver", near = 0.9, facing = "you", exact = true, prop = TESTER, you = { dict = BREATH, clip = OFFICER },
-        driver = { dict = BREATH, clip = DRIVER }, seconds = 18.667 } },
-    walk_turn = { { walk = "driver", near = 2, out = 1.3, facing = "along", you = { dict = WALK_TURN, clip = OFFICER },
+        driver = { dict = BREATH, clip = DRIVER }, seconds = 18.667,
+        mouth = { from = 4.7, to = 11.2, aim = { tip = { -0.074, 0.005, 0.062 }, ahead = 0.1, down = 0.05 } } } },
+    walk_turn = { { walk = "driver", near = 2, out = 1.3, facing = "aside", you = { dict = WALK_TURN, clip = OFFICER },
         driver = { dict = WALK_TURN, clip = DRIVER }, seconds = 28.333 } },
     one_leg = { { walk = "driver", near = 1.8, facing = "you", you = { dict = ONE_LEG, clip = OFFICER },
         driver = { dict = ONE_LEG, clip = DRIVER }, seconds = 23.333 } },

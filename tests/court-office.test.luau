@@ -23,7 +23,11 @@ Native.call = function(name)
     if name == "CLOCK::GET_CLOCK_MINUTES" then return tells, minute % 60 end
     return true, nil
 end
-local told = {}
+local latest
+Events.on("case.closed", function(c) latest = c end)
+local told, filed, decided = {}, {}, {}
+Events.on("court.filed", function(id) table.insert(filed, id) end)
+Events.on("court.decided", function(v) table.insert(decided, v) end)
 Events.on("notice", function(e) table.insert(told, e) end)
 local seed = 1
 Office.random = function() seed = (seed * 16807) % 2147483647 return (seed - 1) / 2147483646 end
@@ -38,9 +42,12 @@ local function open_office() -- the listener is there once
 end
 local function restart() -- the mod starts again with what is in the store
     CaseFile.start()
-    for _ = 1, 50 do CaseFile.tick() end
+    for i = 1, 50 do
+        CaseFile.tick()
+        if i % 5 == 0 and CaseFile.book().status() == "loading" then T.wait(0) end
+    end
     open_office()
-    for _ = 1, 3 do Office.tick(1) end
+    for _ = 1, 3 do T.wait(0); Office.tick(1) end
 end
 local function fresh()
     now.player.ped, now.player.visible, now.duty.on, now.call.stage = T.handle(1), true, true, nil
@@ -51,7 +58,7 @@ local function fresh()
 end
 local function days(n)
     for i = 1, n do
-        for _ = 1, 3 do minute += 480 Office.tick(1) end
+        for _ = 1, 3 do T.wait(0); minute += 480 Office.tick(1) end
         for _ = 1, 25 do Office.tick(1) end -- as long as two verdicts are apart
         T.wait(0)
     end
@@ -102,6 +109,7 @@ T.test("office: a citation is filed, heard when its day comes, told, and stays o
     T.equal(#Office.verdicts(), 0)
     days(2)
     T.equal(#Office.open(), 0); T.equal(#Office.verdicts(), 1); T.equal(#told, 2); T.equal(told[2].id, "court.verdict")
+    T.equal(decided[#decided].id, filed[#filed]); T.truthy(decided[#decided].charges[1].outcome ~= nil)
     T.truthy(string.find(t("court.verdict", told[2].values), "^Court, Ana Test: "))
     T.equal(string.find(t("court.verdict", told[2].values), "{", 1, true), nil)
     days(8); T.equal(#told, 2)
@@ -139,6 +147,45 @@ T.test("office: cases, verdicts and the time are there after a restart, and no c
     T.equal(#Office.open(), 0); T.equal(#Office.verdicts(), 6)
     local seen = {}
     for _, v in Office.verdicts() do T.equal(seen[v.id], nil) seen[v.id] = true end
+end)
+
+T.test("office: a mixed incident retains its record and profile through both hearings and restart", function()
+    T.wait(0)
+    fresh()
+    local Settings = require("lfr/core/settings")
+    Settings.set("career", false)
+    local person_id = stop("Jordan Test", { SPEEDING }, { RECKLESS }, "observation")
+    local incident = latest.stop
+    T.equal(latest.profile, "sandbox")
+    Settings.set("career", true)
+    restart()
+    T.equal(find(Pages.view("history", "person." .. person_id), t("cad.incident")).value, incident)
+    T.equal(#Office.open(), 2)
+    for _, row in Office.open() do
+        T.equal(Office.incident(row.view.id), incident)
+        T.equal(find(Pages.view("court", "case." .. row.view.id), t("cad.incident")).value, incident)
+    end
+    days(9)
+    restart()
+    T.equal(#Office.verdicts(), 2)
+    for _, v in Office.verdicts() do
+        T.equal(v.stop, incident); T.equal(v.profile, "sandbox")
+        T.equal(find(Pages.view("court", "verdict." .. v.id), t("cad.incident")).value, incident)
+    end
+    local legacy = saved()
+    local links = legacy.links
+    T.equal(#links, 38)
+    legacy.links = string.sub(links, 1, 9) .. "C" .. string.sub(links, 11)
+    T.equal(Docket.decode(legacy), nil)
+    legacy.links = "999999998" .. string.sub(links, 10)
+    T.equal(Docket.decode(legacy), nil)
+    legacy.links = string.sub(links, 1, 10) .. "999999998" .. string.sub(links, 20)
+    T.equal(Docket.decode(legacy), nil)
+    legacy.links = nil
+    local d = Docket.decode(legacy)
+    T.equal(d.verdicts[1].profile, nil)
+    legacy.links = "broken"
+    T.equal(Docket.decode(legacy), nil)
 end)
 
 T.test("office: a stop just before the game closes is filed as well", function()
@@ -251,6 +298,7 @@ T.test("office: a file that is damaged or from a newer version is left as it is"
         Store.set("lfr.court", bad) restart()
         T.equal(Office.status(), "unreadable")
         stop("Ana Test", { SPEEDING }, {}, "observation") days(1) Office.stop("shutdown")
+        T.equal(told[#told].id, "court.not_filed")
         T.equal(Store.get("lfr.court"), bad)
         T.equal(Pages.view("court").rows[1].label, t("cad.court.unreadable"))
     end
@@ -270,13 +318,152 @@ T.test("office: a damaged row is left out and the others stay", function()
     T.equal(#saved().cases, 2)
 end)
 
+T.test("office: at 39 cases both decisions survive, replay never duplicates and the booking gets the next opening", function()
+    T.wait(0)
+    fresh()
+    local random = Office.random
+    Office.random = function() return 0 end -- same delay for all cases, oldest case is heard first
+    local oldest
+    for i = 1, 39 do
+        T.wait(0)
+        local id = stop("Driver " .. i, { SPEEDING }, {}, "measurement")
+        oldest = oldest or id
+    end
+    T.wait(0)
+    local person_id = stop("Both", { SPEEDING }, { RECKLESS }, "observation")
+    Office.random = random
+    T.equal(#saved().cases, 40); T.equal(#saved().waiting, 1)
+    T.equal(told[#told].id, "court.parts")
+    T.equal(told[#told].values.booking, t("court.part.waiting"))
+    T.equal(told[#told].values.ticket, t("court.part.filed", { days = 2 }))
+    T.equal(CaseFile.book().getPerson(oldest), nil)
+    local again = latest
+    T.wait(0)
+    Office.stop("shutdown")
+    T.wait(0)
+    restart()
+    T.wait(0)
+    Events.emit("case.closed", again)
+    Office.tick(0.05)
+    T.equal(saved().next_id, 42); T.equal(#saved().waiting, 1)
+    T.wait(0)
+    tells = false
+    Office.tick(3 * 48 * 60)
+    for _ = 1, 4 do T.wait(0); Office.tick(1) end
+    T.equal(#saved().waiting, 0); T.equal(#saved().cases, 40)
+    T.equal(Office.verdicts()[1].person, oldest)
+    local archived = false
+    for _, line in told do
+        if line.id == "court.verdict" and line.values.name == "Driver 1" then
+            archived = string.find(line.values.result, t("court.said.archived"), 1, true) ~= nil
+        end
+    end
+    T.truthy(archived)
+    T.wait(0)
+    local seen = {}
+    for _, row in Office.open() do
+        if row.view.person_id == person_id then
+            T.equal(row.name, "Both"); T.equal(seen[row.view.source], nil)
+            seen[row.view.source] = row.view.id
+        end
+    end
+    T.equal(seen, { citation = "c-000000040", arrest = "c-000000041" })
+    T.wait(0)
+    restart()
+    T.equal(#Office.open(), 40); T.equal(#saved().waiting, 0)
+end)
+
+T.test("office: pending identity survives a restart and a 33rd contact when another record can be pruned", function()
+    T.wait(0)
+    fresh()
+    local defendant = stop("Pending", { SPEEDING }, {}, "measurement")
+    local old = stop("No case", {}, {}, "observation")
+    for i = 3, 32 do T.wait(0); stop("Contact " .. i, {}, {}, "observation") end
+    T.wait(0)
+    restart()
+    T.wait(0)
+    stop("New contact", {}, {}, "observation")
+    T.truthy(CaseFile.book().getPerson(defendant))
+    T.equal(CaseFile.book().getPerson(old), nil)
+end)
+
+T.test("office: a rejected booking does not hide a filed ticket or cause another filing", function()
+    T.wait(0)
+    fresh()
+    local id = stop("Both", {}, {}, "observation")
+    local c = { stop = "s-000000101", name = "Both", person = id, charges = { SPEEDING }, proof = {},
+        citations = { { id = SPEEDING, fine = 120 } } }
+    Events.emit("case.closed", c); Office.tick(0.05)
+    T.equal(told[#told].id, "court.parts")
+    T.equal(told[#told].values.booking, t("court.part.refused"))
+    T.equal(#Office.open(), 1); T.equal(Office.open()[1].view.source, "citation")
+    Events.emit("case.closed", c); Office.tick(0.05)
+    T.equal(#Office.open(), 1); T.equal(#told, 1)
+end)
+
+T.test("office: a reload after closing the contact keeps both filings and no live methods", function()
+    T.wait(0)
+    fresh()
+    local id = stop("Last button", {}, {}, "observation")
+    local c = { stop = "s-000000090", person = id, name = "Last button", profile = "sandbox",
+        citations = { { id = SPEEDING, fine = 120 } }, charges = { RECKLESS }, proof = { [SPEEDING] = { "measurement" } },
+        checks = { case = { findings = function() return {} end } } }
+    Events.emit("case.closed", c)
+    local kept = Office.keep()
+    T.equal(#kept, 1); T.equal(kept[1].checks, nil)
+    Office.stop("reload")
+    Office.restore(kept)
+    T.equal(#Office.keep(), 1)
+    Office.restore(Office.keep()) -- another reload before the first tick
+    restart()
+    T.equal(#Office.open(), 2)
+    T.equal(#Office.keep(), 0)
+    for _, row in Office.open() do
+        if row.view.source == "citation" then T.equal(row.view.charges[1].score, 7) end
+        T.equal(Office.incident(row.view.id), c.stop)
+    end
+    T.wait(0)
+    Office.restore(kept)
+    restart()
+    T.equal(#Office.open(), 2)
+    Office.restore({ { stop = "bad", person = id, name = "Broken" } })
+    restart()
+    T.equal(#Office.open(), 2)
+end)
+
+T.test("office: old saves load and a failed contact close sends nothing to court", function()
+    T.wait(0)
+    fresh()
+    stop("Before upgrade", { SPEEDING }, {}, "measurement")
+    local previous = saved()
+    previous.waiting, previous.last_stop, previous.links = nil, nil, nil
+    Store.set("lfr.court", previous)
+    restart()
+    T.equal(#Office.open(), 1)
+    local c = CaseFile.open_contact(person("No ticket"))
+    T.equal(CaseFile.close_contact(c, { { id = SPEEDING, fine = -1 } }, true), false)
+    T.equal(CaseFile.close_contact(c, { { id = SPEEDING, fine = 120 } }, true), false)
+    Office.tick(0.05)
+    T.equal(#Office.open(), 1)
+    T.equal(CaseFile.book().getPerson(c.person).history[1].status, "interrupted")
+end)
+
 T.test("office: the file stays small, also when the court is full", function()
     fresh()
     local eight = { SPEEDING, "lfr.offense.red_light", "lfr.offense.stop_sign", "lfr.offense.careless_driving", "lfr.offense.unsafe_lane_change",
         "lfr.offense.no_signal", "lfr.offense.following_close", "lfr.offense.wrong_way" }
-    for i = 1, 25 do stop("Bartholomew Featherstone " .. i, eight, {}, "measurement") if i % 5 == 0 then T.wait(0) end end
+    for i = 1, 25 do T.wait(0); stop("Bartholomew Featherstone " .. i, eight, {}, "measurement") end
+    T.wait(0)
     days(12)
-    for i = 1, 41 do stop("Bartholomew Featherstone " .. i, eight, {}, "measurement") if i % 5 == 0 then T.wait(0) end end
+    for i = 1, 45 do
+        T.wait(0)
+        stop("Bartholomew Featherstone " .. i, eight, {}, "measurement")
+    end
+    T.wait(0)
+    local deferred = 0
+    for _, line in told do if line.id == "court.waiting" then deferred += 1 end end
+    T.equal(deferred, 4)
+    T.equal(#saved().waiting, 4)
     T.equal(#Office.open(), 40); T.equal(told[#told].id, "court.not_filed")
     local bytes, values = 0, 0
     local function count(x)
@@ -287,6 +474,12 @@ T.test("office: the file stays small, also when the court is full", function()
     count(saved())
     T.truthy(bytes < 16000, tostring(bytes)); T.truthy(values < 1024)
     T.truthy(Store.flush())
+    T.wait(0)
+    restart()
+    T.wait(0)
+    T.equal(#Office.open(), 40)
+    T.equal(#saved().waiting, 4)
+    for _, row in Office.open() do T.truthy(Office.incident(row.view.id)) end
 end)
 
 T.test("pages: open cases with their evidence, verdicts with all that came of them, and the file of the person", function()

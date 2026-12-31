@@ -3,6 +3,8 @@
 local T = require("vise_test")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
+local Store = require("lfr/core/store")
+local History = require("lfr/callouts/history")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
 local Settings = require("lfr/core/settings")
@@ -111,6 +113,8 @@ GameUI.blip = function() table.insert(blips, true) return #blips end
 GameUI.remove_blip = function(id) blips[id] = false return true end
 Events.on("notice", function(e) table.insert(told, e.id) end)
 Events.on("speech", function(e) table.insert(spoken, e.body) end)
+local over = nil -- how the last call ended
+Events.on("call.over", function(e) over = e end)
 
 local function run(s)
     for i = 1, math.ceil(s / 0.05) do
@@ -145,7 +149,12 @@ Calls.start()
 
 -- Asks for a call at a certain kind of place: you stand 500 m from the first one, and nothing else is near.
 local real = table.clone(Places)
-local function offer(kind)
+local wanted = {}
+for _, s in Scenes do
+    for _, c in Callouts do if c.id == s.id then wanted[c.location_type] = wanted[c.location_type] or c.id end end
+end
+local function title(id) for _, c in Callouts do if c.id == id then return c.title end end return nil end
+local function offer(kind, id)
     table.clear(told); table.clear(spoken); table.clear(world.people); table.clear(world.things); prompt = nil
     world.room, world.stand, world.slope, world.tilt, world.taken, world.shooting = nil, nil, false, false, nil, false
     world.wall, world.no_things, world.physics, world.absent, world.collision = false, false, true, nil, true
@@ -155,8 +164,18 @@ local function offer(kind)
     for _, p in real do if p.kind == kind and place == nil then place = p; table.insert(Places, p) end end
     world.me = { x = place.x + 500, y = place.y, z = 4 }
     run(1.1)
+    local want = title(id or wanted[kind])
     Events.emit("call.request")
+    for _ = 1, 60 do
+        if now.call.title == want then break end
+        Events.emit("key.decline")
+        run(0.1)
+        T.wait(0)
+        table.clear(told); table.clear(spoken)
+        Events.emit("call.request")
+    end
     T.equal(now.call.stage, "offered")
+    T.equal(now.call.title, want)
     return place
 end
 local function arrive(place)
@@ -183,12 +202,22 @@ end
 
 T.test("calls: the lists fit together", function()
     run(8) -- the content loads a step per tick
+    Events.emit("call.availability", true) -- check in for timed offers
     local known = {}
     for _, c in Callouts do known[c.id] = c end
     for _, s in Scenes do
         local kind, n = known[s.id].location_type, 0
         for _, p in real do if p.kind == kind then n += 1 end end
         T.truthy(n >= 5)
+        if s.inquiry then
+            for slot in s.titles do
+                local q = s.inquiry[slot]
+                T.truthy(q and #q.opening > 0 and #q.opening <= 160 and #q.topic > 0 and #q.topic <= 30)
+                T.truthy(#q.question <= 60 and string.sub(q.question, -1) == "?")
+                T.equal(string.find(q.opening .. q.topic .. q.question, "[:{}%c]"), nil)
+            end
+            for slot in s.inquiry do T.truthy(s.titles[slot]) end
+        end
     end
     for _, p in real do
         T.truthy(#p.name <= 48 and string.find(p.name, "[:{}\128-\255]") == nil)
@@ -203,7 +232,7 @@ for _, scene in Scenes do
     for truth = 1, 2 do
         T.test(string.format("calls: %s from start to finish, truth %d", scene.id, truth), function()
             local new_case = Interview.new_case
-            local place = offer(call.location_type)
+            local place = offer(call.location_type, call.id)
             Interview.new_case = function(c, s)
                 local case = new_case(c, s, math.random)
                 case.truth = c.outcomes[truth].id
@@ -225,7 +254,21 @@ for _, scene in Scenes do
             prompt.press()
             T.equal(#list.rows, 5)
             T.equal(list.rows[3].enabled, false); T.equal(list.rows[4].enabled, false)
-            pick(1); run(0.5)
+            local function hear(id)
+                local q = if scene.inquiry then scene.inquiry[id] else nil
+                pick(1); run(0.5)
+                if q then
+                    T.truthy(string.find(spoken[#spoken], q.opening, 1, true))
+                    T.truthy(string.find(now.call.pending[id], q.topic, 1, true))
+                    T.equal(list.rows[1].text, q.question)
+                    T.truthy(not was("call.summary"))
+                    pick(1); run(0.5)
+                    T.truthy(string.find(spoken[#spoken], q.question, 1, true))
+                end
+                T.equal(now.call.pending[id], nil)
+                T.wait(0)
+            end
+            hear(scene.subject)
             T.equal(list.rows[4].enabled, false)
             T.truthy(not was("call.summary"))
             pick(5); run(0.5)
@@ -233,18 +276,21 @@ for _, scene in Scenes do
             walk_to("TALK: " .. scene.titles[other])
             prompt.press()
             T.equal(#list.rows, 3)
-            pick(1)
+            hear(other)
             T.truthy(was("call.summary"))
-            run(0.5); pick(3)
+            T.equal(#list.rows, 4)
+            pick(4)
             walk_to("TALK: " .. scene.titles[scene.subject])
             prompt.press()
             T.equal(list.rows[3].enabled, truth == 2)
             T.equal(list.rows[4].enabled, true)
             pick(if truth == 2 then 3 else 4)
             T.truthy(was(if truth == 2 then "call.cited" else "call.cleared"))
+            T.truthy(string.match(over.stop, "^s%-%d+$"))
+            T.equal(over, { id = scene.id, result = "resolved", fits = true, stop = over.stop })
             clean()
             local recent = CaseFile.book().recent(32)
-            T.equal(#recent, before + 1)
+            T.equal(#recent, math.min(before + 1, 32))
             local stop = recent[1].history[1]
             T.equal(stop.status, "completed"); T.equal(stop.vehicle_id, nil)
             T.equal(#stop.outcome.citations, truth - 1)
@@ -252,6 +298,85 @@ for _, scene in Scenes do
         end)
     end
 end
+
+T.test("calls: opening accounts do not prove a charge and stale callbacks cannot switch witnesses", function()
+    T.wait(0)
+    local place = offer("beach_parking", "lfr.callout.beach_bag")
+    local make = Interview.new_case
+    Interview.new_case = function(c, s)
+        local current = make(c, s, math.random)
+        current.truth = c.outcomes[2].id
+        current.offense = c.outcomes[2].record_updates[1].offense_ids[1]
+        return current
+    end
+    arrive(place)
+    Interview.new_case = make
+    walk_to("TALK: Visitor"); prompt.press()
+    local first = list.opts
+    pick(1); run(0.5)
+    T.truthy(now.call.pending.visitor)
+    first.on_select(1) -- must not answer the follow-up
+    T.truthy(now.call.pending.visitor)
+    pick(3)
+    walk_to("TALK: Beachgoer"); prompt.press()
+    first.on_cancel()
+    T.wait(0)
+    T.equal(now.call.talking, true)
+    pick(1); run(0.5)
+    T.truthy(now.call.pending.holder and now.call.pending.visitor)
+    T.equal(list.rows[3].enabled, false)
+    list.opts.on_select(3) -- a disabled option must be rejected even when the host calls it
+    T.equal(now.call.stage, "on_scene")
+    pick(1); run(0.5)
+    T.equal(now.call.pending.holder, nil)
+    T.equal(list.rows[3].enabled, false)
+    local said = spoken[#spoken]
+    pick(1); run(0.5)
+    T.equal(spoken[#spoken], said)
+    T.wait(0)
+    pick(5)
+    walk_to("TALK: Visitor"); prompt.press()
+    pick(1); run(0.5)
+    T.equal(next(now.call.pending), nil)
+    T.truthy(was("call.summary"))
+    table.clear(told)
+    pick(3); run(0.5)
+    T.truthy(was("call.summary"))
+    T.wait(0)
+    pick(4)
+    walk_to("TALK: Beachgoer"); prompt.press()
+    T.equal(list.rows[3].enabled, true)
+    local old = list.opts
+    world.car = CAR -- between ticks
+    pick(3)
+    T.equal(now.call.talking, false)
+    T.equal(now.call.stage, "on_scene")
+    T.truthy(not was("call.cited"))
+    world.car = nil
+    run(0.5)
+    walk_to("TALK: Beachgoer"); prompt.press()
+    old.on_select(3)
+    T.equal(now.call.talking, true)
+    T.equal(now.call.stage, "on_scene")
+    pick(4)
+    T.truthy(was("call.cleared")); T.truthy(not was("call.cited"))
+    clean()
+end)
+
+T.test("calls: a vanished interviewee cannot be selected between checks", function()
+    T.wait(0)
+    arrive(offer("drive_through"))
+    walk_to("TALK: Customer")
+    local ped = prompt.ped
+    prompt.press()
+    world.people[ped] = nil
+    pick(1)
+    T.equal(now.call.talking, false)
+    T.truthy(now.call.pending.customer)
+    run(0.5)
+    T.truthy(was("call.lost"))
+    clean()
+end)
 
 T.test("calls: the alligator lies there, bites nobody, and goes once you are far away", function()
     local place = offer("drive_through")
@@ -439,7 +564,7 @@ T.test("calls: every object lies on the ground, as far from its person as it sho
             if thing.kind == "object" and thing.only == nil then
                 local kind
                 for _, c in Callouts do if c.id == id then kind = c.location_type end end
-                arrive(offer(kind))
+                arrive(offer(kind, id))
                 run(3)
                 local one, close = things("object")[1], math.huge
                 T.equal(one.model, thing.models[1])
@@ -491,7 +616,7 @@ T.test("calls: turned down, missed, and given up only at the second press", func
     clean()
     offer("drive_through")
     run(31)
-    T.truthy(was("call.missed"))
+    T.truthy(was("call.missed")); T.equal(over.result, "missed"); T.equal(over.fits, nil)
     clean()
     offer("drive_through")
     Events.emit("key.accept"); Events.emit("key.decline")
@@ -499,7 +624,7 @@ T.test("calls: turned down, missed, and given up only at the second press", func
     run(7); Events.emit("key.decline")
     T.equal(now.call.stage, "en_route")
     Events.emit("key.decline")
-    T.truthy(was("call.given_up"))
+    T.truthy(was("call.given_up")); T.equal(over.result, "abandoned")
     clean()
     Events.emit("key.accept")
     T.truthy(was("call.none"))
@@ -509,7 +634,7 @@ T.test("calls: none during a traffic stop, and one that is offered goes to someb
     offer("drive_through")
     Events.emit("stop.stage", "pulling_over")
     run(0.2)
-    T.truthy(was("call.passed"))
+    T.truthy(was("call.passed")); T.equal(over.result, "cancelled")
     clean()
     Events.emit("call.request")
     T.truthy(was("call.busy"))
@@ -536,6 +661,8 @@ T.test("calls: by themselves one comes within two minutes, and none with the set
     end
     T.equal(n, 1)
     Settings.set("callouts", false)
+    T.equal(over.result, "cancelled") -- disabling an unanswered offer is not abandoning an accepted call
+    T.truthy(was("call.passed"))
     run(200)
     clean()
     Settings.set("callouts", true)
@@ -549,6 +676,13 @@ T.test("calls: no talk while a prisoner is with you or from the car", function()
     local place = offer("beach_parking")
     arrive(place)
     walk_to("TALK: Beachgoer")
+    local stale = prompt.press
+    world.me.z += 10 -- nearby on the map but on a different floor
+    stale()
+    T.equal(now.call.talking, false)
+    run(0.5)
+    T.equal(prompt.gone, true)
+    world.me.z -= 10; run(0.5)
     now.custody.on = true; run(0.5)
     T.equal(prompt.gone, true)
     now.custody.on = false; run(0.5)
@@ -615,4 +749,135 @@ T.test("calls: without records the call ends and no citation is claimed", functi
     CaseFile.open_contact = open_contact
     T.truthy(was("call.no_record")); T.truthy(not was("call.cleared"))
     clean()
+end)
+
+T.test("calls: manual and automatic gas station offers have a playable scene even on rotation", function()
+    T.wait(0)
+    local playable = {}
+    for _, scene in Scenes do
+        for _, c in Callouts do
+            if c.id == scene.id and c.location_type == "gas_station" then playable[c.title] = true end
+        end
+    end
+    local place = offer("gas_station")
+    T.truthy(playable[now.call.title])
+    -- Even when all playable IDs are recent, an unfinished one must never beat them.
+    for _ = 1, 4 do
+        Events.emit("key.decline")
+        clean()
+        run(0.1)
+        now.clock += 301 -- past the repeat cooldown, without a manual call request
+        run(0.1)
+        T.equal(now.call.stage, "offered")
+        T.truthy(playable[now.call.title])
+        T.wait(0)
+    end
+    arrive(place)
+    Calls.stop("reload")
+    clean()
+end)
+
+T.test("calls: a scene lost before acceptance or arrival releases the offer and route", function()
+    local scene
+    for _, s in Scenes do if s.id == "lfr.callout.gator_queue" then scene = s end end
+    local id = scene.id
+    for _, accepted in { false, true } do
+        local place = offer("drive_through")
+        if accepted then Events.emit("key.accept"); T.equal(routes, 1) end
+        scene.id = "unavailable"
+        if accepted then
+            world.me = { x = place.x + 45, y = place.y, z = 4 }
+            run(0.5)
+        else
+            Events.emit("key.accept")
+        end
+        scene.id = id
+        T.truthy(was("call.nobody"))
+        clean()
+    end
+end)
+
+T.test("calls: a stop starting before the next dispatch tick prevents acceptance", function()
+    offer("drive_through")
+    Events.emit("stop.stage", "pulling_over")
+    Events.emit("key.accept")
+    Events.emit("stop.stage", nil)
+    T.truthy(was("call.passed"))
+    clean()
+end)
+
+T.test("calls: a refused finish records no citation and the next call can file exactly once", function()
+    local filed = 0
+    Events.on("case.closed", function() filed += 1 end)
+    for _, refuse in { true, false } do
+        local place = offer("drive_through")
+        local new_case = Interview.new_case
+        Interview.new_case = function(c, s)
+            local case = new_case(c, s, math.random)
+            case.truth = c.outcomes[2].id
+            case.offense = c.outcomes[2].record_updates[1].offense_ids[1]
+            return case
+        end
+        arrive(place)
+        Interview.new_case = new_case
+        walk_to("TALK: Manager"); prompt.press(); pick(1); run(0.5); pick(3)
+        walk_to("TALK: Customer"); prompt.press(); pick(1); run(0.5)
+        T.wait(0)
+        local book = CaseFile.book()
+        local finish, attempts = book.finish, 0
+        book.finish = function(stop, outcome, completed)
+            attempts += 1
+            if refuse then outcome.citations[1].fine = -1 end -- actual refusal and interrupted contact
+            return finish(stop, outcome, completed)
+        end
+        local replay = list.opts.on_select
+        pick(3)
+        replay(3)
+        book.finish = finish
+        T.equal(attempts, 1)
+        T.equal(filed, if refuse then 0 else 1)
+        T.equal(was("call.no_record"), refuse)
+        T.equal(was("call.cited"), not refuse)
+        T.equal(was("call.cleared"), false)
+        T.equal(was("call.passed"), false)
+        clean()
+        T.wait(0)
+        local stop = book.recent(1)[1].history[1]
+        T.equal(stop.status, if refuse then "interrupted" else "completed")
+        T.equal(#stop.outcome.citations, if refuse then 0 else 1)
+        local recent = History.new(Store).recent(1)[1]
+        T.equal(recent.state, if refuse then "cancelled" else "resolved")
+        T.equal(recent.outcome_id == nil, refuse)
+    end
+end)
+
+T.test("calls: CAD keeps the offer details and only the people still to be heard", function()
+    T.wait(0)
+    local place = offer("drive_through")
+    local call = now.call
+    local token = call.token
+    T.truthy(token)
+    T.equal(call.place, place.name)
+    T.truthy(string.find(spoken[1], call.line, 1, true))
+    T.equal(call.deadline, now.clock + 30)
+    T.equal(next(call.pending), nil)
+    arrive(place)
+    T.equal(call.token, token)
+    T.equal(call.deadline, nil)
+    T.equal(call.pending, { customer = "Customer", manager = "Manager" })
+    walk_to("TALK: Manager"); prompt.press(); pick(1)
+    T.equal(call.pending, { customer = "Customer" })
+    run(0.5); pick(3)
+    walk_to("TALK: Customer"); prompt.press(); pick(1)
+    T.equal(next(call.pending), nil)
+    run(0.5); pick(4)
+    clean()
+    T.equal(call.token, nil); T.equal(call.place, nil)
+    T.equal(call.line, nil); T.equal(call.deadline, nil)
+    offer("drive_through")
+    T.truthy(call.token ~= token)
+    run(31)
+    clean()
+    T.equal(call.token, nil); T.equal(call.place, nil)
+    T.equal(call.line, nil); T.equal(call.deadline, nil)
 end)

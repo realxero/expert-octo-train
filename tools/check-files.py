@@ -39,7 +39,7 @@ for p in scripts:
 
 # the package list
 mods = json.load(open("mods.json", encoding="utf-8"))
-shipped = {os.path.join(r, n).replace(os.sep, "/") for r, _, names in os.walk("scripts") for n in names if ".data" not in r}
+shipped = {os.path.join(r, n).replace(os.sep, "/") for top in ("scripts", "mods") for r, _, names in os.walk(top) for n in names if ".data" not in r}
 listed = set(mods["files"])
 errors += [f"mods.json lists {f}, which is not there" for f in sorted(listed - shipped)]
 errors += [f"{f} is not in mods.json" for f in sorted(shipped - listed)]

@@ -1,0 +1,493 @@
+--!strict
+-- The tow truck, the ambulance, the fire engine, the coroner, the helicopter, the roadblock and the tire strip in the game.
+--
+-- Who may come, who waits for whom, how often something is tried again and what is said is up to services/services, which knows
+-- nothing of the game. This module gives it what services/scan sees, does every action it returns, and reports what became of
+-- it. More patrol cars are backup/backup's.
+--
+-- For the rest of the mod: emit "services.request" with the id of a service, and "services.dismiss".
+local Types = require("lfr/core/types")
+local State = require("lfr/core/state")
+local Events = require("lfr/core/events")
+local Log = require("lfr/core/log")
+local Text = require("lfr/core/text")
+local Garage = require("lfr/duty/garage")
+local Air = require("lfr/services/air")
+local Ride = require("lfr/services/ride")
+local Roadwork = require("lfr/services/roadwork")
+local Scan = require("lfr/services/scan")
+local Scene = require("lfr/services/scene")
+local Services = require("lfr/services/services")
+local Work = require("lfr/services/work")
+local Icons = require("lfr/world/icons")
+local Native = require("lfr/world/native")
+
+local t = Text.t
+
+local Host = { name = "services", start = nil :: any, tick = nil :: any, stop = nil :: any }
+
+local LOOK_S = 0.5
+local FAR_M = 450 -- from where you asked, except in a chase
+local AHEAD_M = 11 -- the truck stops so far ahead of the car it takes
+local MARK_S, ICON_SIZE = 0.5, 1
+
+-- The ids are written out: the check of the text file looks for them.
+local REFUSED: { [string]: string } = {
+    no_chase = "services.no.chase", no_chase_or_search = "services.no.chase", chase_ended = "services.no.chase",
+    unsafe_chase = "services.no.unsafe", unsafe_strip_target = "services.no.strip", no_safe_place = "services.no.place",
+    not_on_road = "services.no.place", road_service_busy = "services.no.road_busy", road_cooldown = "services.no.road_wait",
+    capacity_full = "services.no.capacity", occupied_vehicle = "services.no.occupied", protected_vehicle = "services.no.car",
+    evidence_not_released = "services.no.evidence", water_scene = "services.no.water",
+}
+local NOTHING: { [string]: string } = {
+    tow = "services.no.car", ems = "services.no.patient", coroner = "services.no.body", fire = "services.no.fire",
+}
+local STAGE: { [string]: string } = {
+    requested = "services.stage.coming", en_route = "services.stage.coming", on_scene = "services.stage.there", working = "services.stage.there",
+    setting_up = "services.stage.there", ready = "services.stage.ready", passed = "services.stage.leaving", done = "services.stage.leaving",
+    leaving = "services.stage.leaving",
+}
+local MARKER: { [string]: string } = {
+    tow = "services.tow", ems = "services.ems", fire = "services.fire", coroner = "services.coroner", helicopter = "services.helicopter",
+}
+
+type Sent = {
+    id: string,
+    service: string,
+    target: string?, -- the name services/services has for it
+    entity: string?,
+    at: Scan.Point?, -- where the target was last
+    ride: Ride.Ride?,
+    air: Air.Air?,
+    road: Roadwork.Roadwork?,
+    work: Work.Work?,
+    marker: number?,
+}
+
+local engine: Services.Engine = Services.new(function() return State.now.clock end, function() return math.random() * 0.999999 end)
+local sent: { [string]: Sent } = {}
+local latest: Scene.Input? = nil
+local scene_id, scenes = "scene-0", 0
+local anchor = { x = 0, y = 0 }
+local look, mark = 0.0, 0.0
+local off = false
+local said: { string } = {}
+
+local perform: (actions: { Services.Action }) -> ()
+
+local function view(id: string): Services.View?
+    for _, v in engine.list() do
+        if v.id == id then
+            return v
+        end
+    end
+    return nil
+end
+
+local function ours(): { [string]: boolean }
+    local list: { [string]: boolean } = {}
+    for _, s in sent do
+        local car = if s.ride ~= nil then Ride.car(s.ride) elseif s.air ~= nil then Air.car(s.air) else nil
+        if car ~= nil then
+            list[car] = true
+        end
+        if s.ride ~= nil then
+            for _, group in { s.ride.crew, s.ride.load } do
+                for _, one in group do
+                    list[one] = true
+                end
+            end
+        elseif s.road ~= nil then
+            for _, one in s.road.cars do
+                list[one] = true
+            end
+        end
+    end
+    return list
+end
+
+local function snapshot(): Scene.Input?
+    local me = State.now.player.ped
+    if me == nil or not Native.exists(me) then
+        return nil
+    end
+    local x, y = Native.position(me)
+    if x == nil or y == nil then
+        return nil
+    end
+    local waiting = #engine.list()
+    if waiting == 0 then
+        scenes += 1
+        scene_id, anchor = "scene-" .. scenes, { x = x, y = y }
+        if next(sent) == nil then
+            Scan.forget()
+        end
+    elseif State.now.stop.chase ~= nil then
+        anchor = { x = x, y = y }
+    end
+    latest = Scan.look(me, scene_id, (x - anchor.x) ^ 2 + (y - anchor.y) ^ 2 > FAR_M ^ 2, ours())
+    return latest
+end
+
+local function report(s: Sent, what: string)
+    local v, now = view(s.id), latest
+    if v == nil or now == nil then
+        return
+    end
+    if v.stage == "leaving" then
+        what = "gone" -- however it went: nobody is there any more
+    end
+    local ok, why, actions = engine.report(s.id, what, v.token, now, s.target)
+    Log.info(string.format("services: %s reports %s: %s", s.service, what, if ok then "ok" else tostring(why)))
+    perform(actions)
+end
+
+-- Where the tow truck stops: ahead of the car, its flatbed towards it.
+local function before(car: string): Ride.Goal?
+    local x, y, z = Native.position(car)
+    local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", car)
+    if x == nil or y == nil or z == nil or not ok or type(fx) ~= "number" or type(fy) ~= "number" then
+        return nil
+    end
+    local road = Ride.beside(x, y, z)
+    if road == nil then
+        return nil
+    end
+    local rx, ry = -math.sin(road.heading), math.cos(road.heading)
+    if (road.x - x) ^ 2 + (road.y - y) ^ 2 > 20 ^ 2 then
+        return road -- it stands far from any road: as close as a truck gets
+    elseif math.abs(fx * rx + fy * ry) > 0.8 then
+        local way = if fx * rx + fy * ry >= 0 then 1 else -1
+        return { x = x + fx * way * AHEAD_M, y = y + fy * way * AHEAD_M, z = z, heading = road.heading }
+    end
+    return { x = road.x + rx * AHEAD_M * 1.5, y = road.y + ry * AHEAD_M * 1.5, z = road.z, heading = road.heading }
+end
+
+local function aim(s: Sent): () -> Ride.Goal?
+    return function()
+        local entity = s.entity
+        if entity ~= nil and Native.exists(entity) then
+            if s.service == "tow" then
+                return before(entity)
+            end
+            local x, y, z = Native.position(entity)
+            if x ~= nil and y ~= nil and z ~= nil then
+                s.at = { x = x, y = y, z = z }
+            end
+        elseif s.service == "fire" then -- a car that burned out can be gone, the fire is still there
+            s.at = (Scan.fire(s.target)) or s.at
+        end
+        local at = s.at
+        if at == nil then
+            return nil
+        end
+        return Ride.beside(at.x, at.y, at.z) or { x = at.x, y = at.y, z = at.z, heading = 0 }
+    end
+end
+
+local function unmark(s: Sent)
+    Icons.remove(s.marker)
+    s.marker = nil
+end
+
+local function release(s: Sent)
+    if s.entity ~= nil then
+        Scan.held[s.entity] = nil
+    end
+    if s.target ~= nil and s.service == "fire" then
+        Scan.held[s.target] = nil
+    end
+    if s.work ~= nil then
+        Work.stop(s.work)
+        s.work = nil
+    end
+end
+
+-- Everything of it goes back at once. Safe to do twice.
+local function drop(s: Sent)
+    release(s)
+    unmark(s)
+    if s.ride ~= nil then
+        Ride.drop(s.ride)
+    elseif s.air ~= nil then
+        Air.drop(s.air)
+    elseif s.road ~= nil then
+        Roadwork.clear(s.road)
+    end
+    if sent[s.id] == s then
+        sent[s.id] = nil
+    end
+end
+
+local function spawn(a: Services.Action)
+    local before_it = sent[a.request_id]
+    if before_it ~= nil then
+        drop(before_it)
+    end
+    local s: Sent = { id = a.request_id, service = a.service, target = a.target_id, entity = Scan.handle(a.target_id), at = nil, ride = nil, air = nil, road = nil,
+        work = nil, marker = nil }
+    sent[s.id] = s
+    if a.service == "helicopter" then
+        s.air = Air.new()
+    elseif a.service == "roadblock" or a.service == "spike_strip" then
+        s.road = Roadwork.new(a.service, (Garage.chosen(State.now.duty.agency)))
+    else
+        if a.service == "fire" and a.target_id ~= nil then
+            Scan.held[a.target_id] = "fire" -- they come to look also when it burned out by itself
+            if s.entity == nil then
+                s.at, s.entity = Scan.fire(a.target_id)
+            end
+        end
+        s.ride = Ride.new(a.service, aim(s))
+    end
+end
+
+local function begin(s: Sent)
+    local r = s.ride
+    if r == nil then
+        return
+    end
+    local where = nil :: Scan.Point?
+    if s.service == "fire" then
+        where = (Scan.fire(s.target))
+        if s.target ~= nil then
+            Scan.held[s.target] = "fire"
+        end
+    end
+    local entity = s.entity
+    if entity ~= nil and Native.exists(entity) then
+        if s.service ~= "fire" then
+            Scan.held[entity] = s.service
+        end
+        local x, y, z = Native.position(entity)
+        if where == nil and x ~= nil and y ~= nil and z ~= nil then
+            where = { x = x, y = y, z = z }
+        end
+    end
+    s.work = Work.new(r, entity, where or { x = anchor.x, y = anchor.y, z = 0 })
+end
+
+local function act(a: Services.Action)
+    local s = sent[a.request_id]
+    if a.kind == "say" then
+        local text = a.text
+        if text ~= nil then
+            table.insert(said, if a.speaker == "officer" then t("talk.you", { line = text })
+                elseif a.speaker == "crew" then t("call.crew", { line = text })
+                else t("call.dispatch", { line = text }))
+        end
+    elseif a.kind == "spawn" then
+        spawn(a)
+    elseif a.kind == "result" or a.kind == "state" then
+        Log.info(string.format("services: %s: %s", a.service, tostring(a.result)))
+    elseif s == nil then
+        return -- it is gone already
+    elseif a.kind == "drive_to" then
+        if s.road ~= nil then
+            s.road.called = true
+        end
+    elseif a.kind == "work_on" then
+        begin(s)
+    elseif a.kind == "set_up" then
+        if s.road ~= nil then
+            Roadwork.set_up(s.road)
+        end
+    elseif a.kind == "clear_road" then
+        if s.road ~= nil then
+            Roadwork.clear(s.road)
+        end
+    elseif a.kind == "leave" then
+        release(s)
+        if s.ride ~= nil then
+            Ride.leave(s.ride)
+        elseif s.air ~= nil then
+            Air.leave(s.air, State.now.player.ped)
+        elseif s.road ~= nil then
+            Roadwork.clear(s.road)
+        end
+    elseif a.kind == "remove" then
+        drop(s)
+    end
+end
+
+local depth = 0
+function perform(actions: { Services.Action })
+    depth += 1
+    for _, a in actions do
+        act(a)
+    end
+    depth -= 1
+    if depth == 0 and #said > 0 then
+        Events.emit("speech", { title = t("call.radio"), body = table.concat(said, "\n") })
+        table.clear(said)
+    end
+end
+
+local function tell(id: string)
+    Events.emit("notice", { topic = "services", id = id, slow = true })
+end
+
+-- True when somebody is on the way, or waits until they can come.
+function Host.request(service: any): boolean
+    if off or type(service) ~= "string" or (MARKER[service] == nil and service ~= "roadblock" and service ~= "spike_strip") then
+        return false
+    elseif not State.now.duty.on then
+        tell("car.off_duty")
+        return false
+    end
+    local now = snapshot()
+    if now == nil then
+        return false
+    end
+    local had = Host.stage(service)
+    local id, why, actions = engine.request(service, now)
+    perform(actions)
+    if id == nil then
+        Log.info(string.format("services: %s refused: %s", service, tostring(why)))
+        tell(if why == "no_eligible_target" and NOTHING[service] ~= nil then NOTHING[service] else REFUSED[why or ""] or "services.no.now")
+        return false
+    elseif had ~= nil then
+        tell("services.already")
+    end
+    return true
+end
+
+function Host.dismiss()
+    local list = engine.list()
+    if #list == 0 then
+        tell("services.none")
+        return
+    end
+    for _, v in list do
+        local _, actions = engine.cancel(v.id)
+        perform(actions)
+    end
+end
+
+-- What the menu shows about it. nil: nobody was asked for.
+function Host.stage(service: string): string?
+    for _, v in engine.list() do
+        if v.service == service then
+            return if v.queued then "services.stage.waiting" else STAGE[v.stage]
+        end
+    end
+    return nil
+end
+
+function Host.busy(): boolean
+    return #engine.list() > 0
+end
+
+local function drop_all()
+    engine.clear() -- what it returns is done here, and nobody speaks any more
+    for _, s in table.clone(sent) do
+        drop(s)
+    end
+    Scan.forget()
+end
+
+function Host.start()
+    Events.on("services.request", Host.request)
+    Events.on("services.dismiss", Host.dismiss)
+    Events.on("module.failed", function(name: any)
+        if name == Host.name or name == "stop" then
+            off = true
+            drop_all()
+        end
+    end)
+end
+
+local function put_markers(dt: number)
+    mark -= dt
+    if mark > 0 then
+        return
+    end
+    mark = MARK_S
+    for _, s in sent do
+        local car = nil :: string?
+        if s.ride ~= nil and s.ride.taken ~= nil and s.ride.step ~= "leaving" and s.ride.step ~= "gone" then
+            car = s.ride.taken.car
+        elseif s.air ~= nil and s.air.step ~= "leaving" then
+            car = Air.car(s.air)
+        end
+        local x, y, z = nil :: number?, nil :: number?, nil :: number?
+        if car ~= nil then
+            x, y, z = Native.position(car)
+        end
+        if x == nil or y == nil or z == nil then
+            unmark(s)
+        elseif s.marker == nil then
+            s.marker = Icons.add("car", ICON_SIZE, x, y, z, t(MARKER[s.service]))
+        else
+            Native.call("MAP::SET_BLIP_COORDS", "i32,v3->b", s.marker, x, y, z)
+        end
+    end
+end
+
+local function units(me: string, dt: number)
+    for _, s in table.clone(sent) do
+        local what = nil :: string?
+        local ride, air, road = s.ride, s.air, s.road
+        if ride ~= nil then
+            what = Ride.tick(ride, me, dt)
+            if what == nil and s.work ~= nil and ride.step == "there" then
+                what = Work.tick(s.work, dt)
+            end
+        elseif air ~= nil then
+            what = Air.tick(air, me, dt)
+        elseif road ~= nil then
+            what = Roadwork.tick(road, me, dt)
+        end
+        if what ~= nil then
+            report(s, what)
+            if what == "work_finished" or what == "treated" or what == "hospital" then
+                release(s)
+            end
+        end
+        if sent[s.id] == s then
+            local v = view(s.id)
+            if v == nil then
+                drop(s)
+            elseif v.stage == "leaving" and (if ride ~= nil then ride.step elseif air ~= nil then air.step elseif road ~= nil then road.step else "gone") == "gone" then
+                report(s, "gone")
+            end
+        end
+    end
+end
+
+function Host.tick(dt: number)
+    if off then
+        return
+    end
+    local me = State.now.player.ped
+    if State.now.stop.chase == "vehicle" and me ~= nil and State.now.duty.on then
+        Roadwork.seek(me, dt)
+    else
+        Roadwork.forget()
+    end
+    Roadwork.clean(me, dt)
+    if not Host.busy() and next(sent) == nil then
+        return
+    end
+    if me == nil or not Native.exists(me) or Native.is_dead(me) or not State.now.duty.on then
+        drop_all()
+        return
+    end
+    look -= dt
+    if look <= 0 then
+        look = LOOK_S
+        local now = snapshot()
+        if now ~= nil then
+            perform(engine.tick(now))
+        end
+    end
+    units(me, dt)
+    put_markers(dt)
+end
+
+function Host.stop()
+    drop_all()
+    Roadwork.clean_all()
+end
+
+return Host :: typeof(Host) & Types.Module

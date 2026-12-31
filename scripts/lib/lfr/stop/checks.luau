@@ -102,6 +102,11 @@ function Checks.findings(k: Checks): { Evidence.Finding }
     return k.case.findings()
 end
 
+-- You searched without a right to, whatever came of it.
+function Checks.improper(k: Checks): boolean
+    return string.find(k.case.summary(), "|improper=1", 1, true) ~= nil
+end
+
 -- For stop/chase alone: what makes them more likely to run.
 function Checks.risk(k: Checks): { impaired: boolean, illegal_item: boolean }
     return k.case.risk()

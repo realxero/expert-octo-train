@@ -23,7 +23,6 @@ LINKS = [("pelvis", "spine"), ("spine", "neck"), ("neck", "head"), ("neck", "l_a
 # Ahead of and above the head joint. In our own scenes that joint is the middle of the head and the log says where the mouth is.
 # In the game's it is not known yet where in the head the joint sits, so this is a guess, as in the recorder.
 MOUTH = [0.10, -0.02]
-HELD = []  # not empty: the thing lies in the right palm like a remote control, as in our own breath test
 FEET = 1.0  # how far below a body's middle the pictures end
 
 
@@ -44,8 +43,16 @@ def read(path):
             if own:
                 MOUTH[:] = int(own[1]) / 1000, int(own[2]) / 1000
                 continue
-            if text == "held":
-                HELD[:] = [True]
+            if text.startswith("held ") and takes:
+                takes[-1]["held"] = text[5:]  # how the right hand holds the thing, in our own scenes
+                continue
+            if text.startswith("view ") and takes:
+                takes[-1]["view"] = numbers(text[5:])  # where the camera looks from, how wide, and at what
+                continue
+            solid = re.match(r"s (\S+) (\w+) (\w+) (\d+) \| (.*)", text)
+            if solid and takes:  # cars, doors, handcuffs in our own scenes: place, size, ahead, up
+                things = takes[-1].setdefault("solids", {}).setdefault((solid[1], solid[2], solid[3]), [])
+                things.append((int(solid[4]), [numbers(p) for p in solid[5].split(" | ")]))
                 continue
             head = re.match(r"take (\S+) near (\d+) seconds ([\d.]+)", text)
             if head:

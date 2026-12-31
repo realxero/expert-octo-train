@@ -154,6 +154,7 @@ Native.call = function(name, _, ...)
         if o.back_seat and a[2] == vise.joaat("seat_dside_r") then return true, 8 end
         return true, if not o.bones or (o.no_tips and (a[2] == vise.joaat("SKEL_L_Finger02") or a[2] == vise.joaat("SKEL_L_Finger12"))) then -1 else 7
     elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" then
+        if o.reach_exhibit and things[THING] then return true, Native.position(THING) end
         if a[2] == 8 then return true, o.x + o.back_seat[1], o.y + o.back_seat[2], 0 end
         local x, y, z = Native.position(a[1]); return true, x + o.bones, y - 0.3, z + 0.5
     elseif name == "VEHICLE::_DOES_VEHICLE_HAVE_DOOR" then return true, not o.doorless and a[2] ~= o.lacks
@@ -1975,6 +1976,7 @@ T.test("acting: a packet really goes from the car to the hand, before the findin
     T.truthy(things[THING])
     T.equal(things[THING].on, CAR)
     T.equal(things[THING].model, "0xA1360BD78B054A34") -- vise-validate: model-hash
+    things[ME].reach_exhibit = true
     run(1.8); T.equal(things[THING].on, ME)
     T.equal(table.find(told, "check.list"), nil)
     run(7); calm(); T.truthy(table.find(told, "check.list"))

@@ -750,7 +750,8 @@ local function play(s: Scene)
     if s.contents ~= nil and s.door ~= nil and s.open ~= nil then
         local wide, back = size(s)
         if wide ~= nil and back ~= nil then
-            s.exhibits = Exhibits.begin(s.contents, s.me, s.car, s.car_model, s.door, wide, back)
+            s.exhibits = Exhibits.begin(s.contents, s.me, s.car, s.car_model, s.door, wide, back,
+                if s.ours then s.moved else nil, buffer.readf32(low, 8))
         end
     end
     s.began, s.short, s.measured, s.told, s.arm = 0, false, false, 0, nil

@@ -143,9 +143,9 @@ function Bank.tick(s: Scene, me: string, x: number, y: number, subject: string?,
         s.check = 0.25
         for _, ped in Nearby.people(me) do
             if ped == me or ped == subject or ped == witness or s.guards[ped] ~= nil then continue end
-            local model = Native.model(ped)
-            if model ~= nil and models[model] and close(ped, x, y, z) and not Native.is_dead(ped) and Native.vehicle(ped) == nil then
-                s.guards[ped] = accept(me, ped, model)
+            local id = Native.model(ped)
+            if id ~= nil and models[id] and close(ped, x, y, z) and not Native.is_dead(ped) and Native.vehicle(ped) == nil then
+                s.guards[ped] = accept(me, ped, id)
             end
         end
     end

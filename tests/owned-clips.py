@@ -39,14 +39,14 @@ def check_tracks(clip):
                 # A quaternion and its negation describe the same orientation.
                 cosine = abs(sum(x*y for x, y in zip(a, b))) / (math.hypot(*a) * math.hypot(*b))
                 angle = 2 * math.degrees(math.acos(min(1, cosine)))
-                assert angle < 90, (name, bone, "single frame rotation", angle)
+                assert angle < 30, (name, bone, "single frame rotation", angle)
                 max_turn = max(max_turn, angle)
         else:
             assert kind == "boneTranslation" and bone == "skel_root", name
             for a, b in zip(keys, keys[1:]):
                 assert len(a) == len(b) == 3
                 max_move = max(max_move, math.dist(a, b))
-    assert max_move < 0.30, (name, "root step", max_move)
+    assert max_move < 0.06, (name, "root step", max_move)
     for bone in ("root", "spine_root", "l_hand", "r_hand"):
         assert ("skel_" + bone, "boneRotation") in seen, (name, bone)
     assert ("skel_root", "boneTranslation") in seen

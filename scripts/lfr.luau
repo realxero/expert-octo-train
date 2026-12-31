@@ -40,6 +40,7 @@ end)
 
 -- The order matters: a module may use what the ones above it prepared this tick.
 Runner.add(require("lfr/world/player"))
+Runner.add(require("lfr/world/in_hand").cleanup) -- final sweep after the scene owners stop
 Runner.add(require("lfr/core/device"))
 Runner.add(require("lfr/ui/notices"))
 Runner.add(require("lfr/community/packs"))

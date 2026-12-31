@@ -68,8 +68,8 @@ def measurements(name, frames):
     # after *composing* the whole body, including the separate spine root.
     heights = [row[3][2] - row[0][2] for row in frames]
     step = max(math.dist(a[j], b[j]) for a, b in zip(frames, frames[1:]) for j in (0, 3, 6, 9, 12, 15))
-    assert min(heights) > 0, (name, "head below hips", min(heights))
-    assert step < 300, (name, "joint jump in mm", step)
+    assert min(heights) >= 150, (name, "collapsed torso", min(heights))
+    assert step < 120, (name, "joint jump in mm", step)
     for row in frames:
         for a, b, low, high in ((4, 5, 288, 318), (5, 6, 250, 276), (10, 11, 432, 469), (11, 12, 413, 448)):
             assert low < math.dist(row[a], row[b]) < high, (name, "bone length", a, b)
@@ -109,7 +109,7 @@ def review(stream, scenes, out):
     gap = max(math.dist((-a[j][0], *a[j][1:]), b[k])
               for a, b in zip(left, right) for j, k in ((0, 0), (6, 9), (9, 6), (12, 15), (15, 12)))
     print(f"LFR front-door reflection, peak difference {gap:.1f} mm")
-    assert gap < 60, ("left/right search", gap)
+    assert gap <= 30, ("left/right search", gap)
     used, rows = set(), []
     for key, label, you, them, samples in SCENES:
         mine = "own_" + you + "_you"
@@ -129,10 +129,7 @@ def review(stream, scenes, out):
         assert len(tools) in (0, count)
         assert all(len(b["frames"]) in (1, count) for b in boxes), (key, "prop timing")
         rows.append(dict(id=key, label=label, me=mine, other=other, samples=samples, boxes=boxes, tools=tools))
-        for sec in samples:
-            idx = round(sec * 30)
-            sample = [key, sec, tracks[mine][idx], tracks[other][idx] if other else []]
-            print("LFR pose sample", json.dumps(sample, separators=(",", ":")))
+        assert all(0 <= round(sec * 30) < count for sec in samples)
     assert used == set(paths)
     payload = json.dumps(dict(tracks=tracks, peak=maximum, scenes=rows), separators=(",", ":"))
     template = (HERE / "clip-review.html").read_text(encoding="utf-8")

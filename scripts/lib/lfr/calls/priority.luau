@@ -1,0 +1,320 @@
+--!strict
+-- The dispatch token belongs to calls/calls until a real station booking,
+-- release, loss, or cancellation. Only this job owns the spawned people.
+local State = require("lfr/core/state")
+local Types = require("lfr/core/types")
+local Events = require("lfr/core/events")
+local Log = require("lfr/core/log")
+local Incidents = require("lfr/data/incidents")
+local Content = require("lfr/callouts/content")
+local Native = require("lfr/world/native")
+local People = require("lfr/calls/people")
+local Things = require("lfr/calls/things")
+local Custody = require("lfr/stop/custody")
+local Driving = require("lfr/stop/driving")
+local Hands = require("lfr/stop/hands")
+local Person = require("lfr/stop/person")
+local Lookup = require("lfr/stop/lookup")
+local Foot = require("lfr/armed/foot")
+local Drive = require("lfr/armed/drive")
+local Cues = require("lfr/armed/cues")
+local Kit = require("lfr/armed/kit")
+local Motion = require("lfr/armed/motion")
+local Casework = require("lfr/armed/casework")
+
+local Priority = {}
+local shared = State.now
+export type Job = {
+    call: Content.Callout, def: Incidents.Definition, x: number, y: number, c: Cues.Control,
+    phase: string, time: number, age: number, away: number, harmless: boolean, conflicting: boolean,
+    g: People.Group?, set: Things.Set?, who: Types.Person?, kit: Kit.Item?, foot: Foot.Scene?, run: Drive.Run?,
+    custody: Custody.Custody?, file: Casework.File?, proof: { string },
+    tagged: boolean, closed: boolean, hand: string?,
+}
+
+local function change(j: Job, next_step: string)
+    Cues.hide(j.c)
+    Log.info(string.format("armed: %s %s after %.1f s -> %s", j.def.key, j.phase, j.time, next_step))
+    j.phase, j.time = next_step, 0
+end
+
+function Priority.new(call: Content.Callout, x: number, y: number): Job?
+    local def = Incidents[call.id]
+    if def == nil or #call.outcomes ~= 2 or not Person.offense(def.offense) then return nil end
+    local updates = call.outcomes[2].record_updates
+    if #updates ~= 1 or updates[1].person_id ~= "subject" or updates[1].disposition ~= "arrest"
+        or #updates[1].offense_ids ~= 1 or updates[1].offense_ids[1] ~= def.offense then return nil end
+    local harmless = def.key == "shots_fired" and math.random() < 0.2
+    local mixed = def.key == "knife_threat" or def.key == "atm_robbery" or def.key == "shots_fired"
+    return { call = call, def = def, x = x, y = y, c = Cues.new(call.title), age = 0, time = 0, away = 0, phase = "approach",
+        harmless = harmless, conflicting = mixed and not harmless and math.random() < 0.2, proof = {},
+        tagged = false, closed = false }
+end
+
+local function untag(j: Job)
+    if not j.tagged then return end
+    j.tagged = false
+    shared.stop.driver, shared.stop.chase = nil, nil
+    Events.emit("stop.stage", nil)
+end
+
+local function tag(j: Job, t: Driving.Taken, mode: string)
+    if not j.tagged then
+        j.tagged = true
+        shared.stop.driver = t.driver
+        Events.emit("k9.bind", { taken = t, track_only = true })
+        Events.emit("stop.stage", "chase")
+    end
+    shared.stop.chase = mode
+end
+
+local function release_set(j: Job)
+    if j.set ~= nil then Things.release(j.set) j.set = nil end
+end
+
+-- A live driver and their car go back together. A parked call car is left at
+-- the roadside once the suspect is on foot. Never delete an occupied car.
+local function leave_car(j: Job)
+    local run = j.run
+    if run == nil then return end
+    Drive.stop(run)
+    local t = run.taken
+    if t ~= nil then
+        if j.set ~= nil then table.clear(j.set.made) end
+        Driving.leave_car(t)
+    end
+    j.run = nil
+end
+
+function Priority.stop(j: Job, immediate: boolean?)
+    if j.closed then return end
+    j.closed = true
+    untag(j)
+    Cues.close(j.c)
+    if j.foot ~= nil then Foot.stop(j.foot) j.foot = nil end
+    if j.file ~= nil then Casework.stop(j.file) j.file = nil end
+    if j.hand ~= nil or j.kit ~= nil then Hands.drop() end
+    leave_car(j)
+    Kit.clear(j.kit)
+    if j.custody ~= nil then Custody.release(j.custody, immediate) j.custody = nil end
+    if j.g ~= nil then People.release(j.g, nil) j.g = nil end
+    release_set(j)
+    Lookup.hold(nil)
+    Log.info(string.format("armed: %s closed at %s %.1f s", j.def.key, j.phase, j.age))
+end
+
+function Priority.moving(j: Job): boolean
+    return j.custody ~= nil and Custody.moving(j.custody)
+end
+
+local function stage(j: Job, me: string, dt: number): string?
+    local pos = Motion.point(me)
+    if pos == nil then return nil end
+    local range = math.sqrt((pos.x - j.x)^2 + (pos.y - j.y)^2)
+    if j.g == nil then
+        if range > 50 then return nil end
+        j.g = People.new(j.x, j.y, { "subject", "witness" }, math.random)
+        change(j, "cast")
+    end
+    local g = j.g
+    if g == nil then return "failed" end
+    j.away = if range > 110 then j.away + dt else 0
+    if j.away > 25 or j.time > 75 then return "failed" end
+    if People.lost(g) then return "lost" end
+    local done = People.tick(g, me, dt)
+    if done == "failed" then return "failed" end
+    if done ~= "ready" then return nil end
+    local ped, w = g.list[1].ped, g.list[2].ped
+    if ped == nil or w == nil or ped == me or w == me or ped == w then return "failed" end
+    if j.phase == "cast" then
+        local who = Person.make(math.random, g.list[1].model)
+        who.personality = j.call.people_involved[1].personality_id
+        j.who = who
+        local outcome = if j.harmless then 1 else 2
+        j.set = Things.new(j.call.id, j.call.outcomes[outcome].id, g)
+        if j.set == nil and (j.def.prop or j.harmless) then return "failed" end
+        change(j, "load")
+    end
+    local set = j.set
+    if set ~= nil then
+        Things.tick(set, me, dt)
+        if set.step ~= "done" then return nil end
+        local m = set.made[1]
+        if m == nil or not Native.exists(m.entity) or Native.model(m.entity) ~= m.model then return "failed" end
+    end
+    if Motion.distance(ped, me) > 30 then return nil end
+    if j.harmless then
+        j.file = Casework.new(j.def.key, j.c, ped, w, j.set, true)
+        change(j, "evidence")
+    else
+        j.kit = Kit.new(ped, g.list[1].model, j.def.key == "knife_threat")
+        change(j, "equip")
+    end
+    return "arrived"
+end
+
+local function equip(j: Job, me: string, dt: number, k: Kit.Item, w: string): string?
+    local ready = Kit.equip(k, dt)
+    if ready == nil then return nil end
+    if ready == "failed" then return "failed" end
+    if j.def.key == "drive_by" then
+        local set, who = j.set, j.who
+        if set == nil or who == nil then return "failed" end
+        local m = set.made[1]
+        if m == nil or not Native.exists(m.entity) or Native.model(m.entity) ~= m.model then return "failed" end
+        j.run = Drive.new(j.c, k, w, m.entity, m.model, who)
+        if j.run == nil then return "failed" end
+        change(j, "drive")
+    else
+        j.foot = Foot.new(j.c, j.def.key, k, w, math.clamp(Driving.speed(Native.vehicle(me) or me), 0, 100))
+        if j.foot == nil then return "failed" end
+        change(j, "confront")
+    end
+    return nil
+end
+
+local function secure(j: Job, k: Kit.Item, w: string?)
+    local f = Casework.new(j.def.key, j.c, k.ped, w, j.set, false)
+    f.conflicting = j.conflicting
+    local foot, run = j.foot, j.run
+    if foot ~= nil then
+        f.shot, f.threat, f.separated = foot.saw_shot, foot.saw_threat, foot.released
+        Foot.stop(foot)
+        j.foot = nil
+    elseif run ~= nil then
+        f.shot, f.statement, f.identified = run.seen, run.heard, run.identified
+        leave_car(j)
+        release_set(j)
+        f.set = nil
+    end
+    untag(j)
+    j.file = f
+    Motion.stand(k.ped)
+    Hands.up(k.ped)
+    j.hand = k.ped
+    change(j, "evidence")
+end
+
+local function examine(j: Job, me: string, dt: number): string?
+    local f, g, who = j.file, j.g, j.who
+    if f == nil or g == nil or who == nil then return "failed" end
+    local result = Casework.tick(f, me, dt)
+    if result ~= "arrest" then return result end
+    local proof, taken = Casework.proof(f), Driving.on_foot(f.ped)
+    if #proof == 0 or taken == nil or not (j.kit and j.kit.gone) or shared.custody.on then return "failed" end
+    j.proof = proof
+    Casework.stop(f)
+    j.file = nil
+    Cues.close(j.c)
+    Hands.drop()
+    j.hand = nil
+    -- Transfer the subject exactly once. Only the witness goes home here.
+    g.list[1].ped = nil
+    People.release(g, nil)
+    j.g = nil
+    release_set(j)
+    Lookup.hold(who)
+    shared.stop.driver = taken.driver
+    j.tagged = true
+    j.custody = Custody.begin(taken, who.name, { j.def.offense }, nil, nil)
+    Events.emit("stop.stage", "arrest")
+    change(j, "custody")
+    return nil
+end
+
+local function transport(j: Job, c: Custody.Custody, me: string, dt: number): string?
+    if Custody.lost(c) then return "lost" end
+    local range = Motion.distance(me, c.taken.driver)
+    j.away = if range > 90 then j.away + dt else 0
+    if j.away > 15 and not Custody.moving(c) then return "lost" end
+    local result = Custody.tick(c, me, range, dt)
+    if result == "aboard" then
+        Events.emit("stop.stage", "transport")
+    elseif result == "booked" then
+        return "booked"
+    elseif result == "stuck" then return "failed" end
+    return nil
+end
+
+function Priority.tick(j: Job, me: string, dt: number): string?
+    if j.closed then return nil end
+    j.time += dt
+    j.age += dt
+    if j.custody ~= nil then return transport(j, j.custody, me, dt) end
+    if j.phase == "approach" or j.phase == "cast" or j.phase == "load" then return stage(j, me, dt) end
+    local g = j.g
+    if g == nil then return "failed" end
+    local ped, w = g.list[1].ped, g.list[2].ped
+    if ped == nil or not Native.exists(ped) or ped == me or Native.model(ped) ~= g.list[1].model then return "lost" end
+    if Native.is_dead(ped) then return "medical" end
+    if w ~= nil and (not Native.exists(w) or w == me or Native.model(w) ~= g.list[2].model or Native.is_dead(w)) then
+        return "lost"
+    end
+    local range = Motion.distance(me, ped)
+    if j.phase ~= "drive" then
+        j.away = if range > 75 then j.away + dt else 0
+        if j.away > 10 then return "lost" end
+    end
+    Hands.tick(dt)
+    if j.phase == "evidence" then return examine(j, me, dt) end
+    local k = j.kit
+    if k == nil then return "failed" end
+    if j.phase == "equip" and w ~= nil then return equip(j, me, dt, k, w) end
+    if j.phase == "disarm" then
+        local dropped = Kit.drop(k, dt)
+        if dropped == "failed" then return "failed" end
+        if dropped == "done" then secure(j, k, w) end
+        return nil
+    end
+    local result: string? = nil
+    local foot, run = j.foot, j.run
+    if foot ~= nil then
+        result = Foot.tick(foot, me, dt)
+        if foot.last == "running" and not j.tagged then
+            local t = Driving.on_foot(ped)
+            if t ~= nil then tag(j, t, "foot") end
+        elseif foot.last ~= "running" and j.tagged then untag(j) end
+    elseif run ~= nil then
+        result = Drive.tick(run, me, dt)
+        if result == "pursuit" and run.taken ~= nil then
+            tag(j, run.taken, "vehicle")
+            -- Leave the witness safely behind at the scene, out of the
+            -- streaming radius of the moving car. Keep their statement only.
+            local owner = g.list[1].ped
+            g.list[1].ped = nil
+            People.release(g, nil)
+            g.list[1].ped = owner
+            return nil
+        end
+    else
+        return "failed"
+    end
+    if result == "cornered" then
+        Motion.stand(ped)
+        untag(j)
+        change(j, "disarm")
+        return nil
+    elseif result == "secured" then
+        secure(j, k, w)
+        return nil
+    end
+    return result
+end
+
+-- Follow objectives without revealing a fleeing actor behind a wall.
+function Priority.target(j: Job, me: string): string?
+    local f, g = j.file, j.g
+    if g == nil then return nil end
+    if f ~= nil then
+        if f.phase == "witness" or f.phase == "return" then return f.witness end
+        if f.phase == "find" or f.phase == "check" then
+            local set = f.set
+            if set ~= nil and set.made[1] ~= nil then return set.made[1].entity end
+        end
+    end
+    local h = g.list[1].ped
+    if h ~= nil and (not j.tagged or Motion.sees(me, h)) then return h end
+    return nil
+end
+
+return Priority

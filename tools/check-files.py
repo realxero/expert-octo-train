@@ -29,6 +29,19 @@ dynamic = {"field.gator_queue.other"}
 for key, actions in re.findall(r'key = "(field\.\w+)".*?actions = \{(.*?)\} \},', work, re.S):
     dynamic.update(key + "." + part for part in ("goal", "a", "b", "close"))
     dynamic.update(f"{key}.{i + 1}" for i in range(actions.count("op = ")))
+incidents = pathlib.Path("scripts/lib/lfr/data/incidents.luau").read_text(encoding="utf-8")
+cases = set(re.findall(r'key = "(\w+)"', incidents))
+for key in cases:
+    dynamic.add("incident.start." + key)
+for key in (cases - {"drive_by"}) | {"fireworks"}:
+    dynamic.update({"incident.ask." + key, "incident.witness." + key})
+for key in ("store_robbery", "bank_robbery", "atm_robbery", "fireworks"):
+    dynamic.update({"incident.item." + key, "incident.found." + key})
+for key in ("knife_threat", "atm_robbery", "shots_fired"):
+    dynamic.add("incident.conflict." + key)
+for key in ("order_drop_weapon", "order_hands_up", "talk", "calm", "offer_deal", "wait_for_backup",
+            "order_assault", "arrest", "release"):
+    dynamic.add("incident.order." + key)
 errors += [f'{english}: missing dynamic text "{i}"' for i in sorted(dynamic - set(lines))]
 errors += [f'{english}: nothing uses "{i}"' for i in lines
            if i not in dynamic and f'"{i}"' not in code and not i.startswith(("key.", "setting."))]

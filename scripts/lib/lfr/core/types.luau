@@ -37,7 +37,7 @@ export type State = {
     -- owner: calls/calls. stage: "offered", "en_route", "on_scene" or nil. with: who you spoke to last.
     -- calls/interview owns talking and removes each heard slot from pending. Deadline uses the shared clock.
     call: {
-        stage: string?, title: string?, talking: boolean, with: string?, automatic: boolean,
+        stage: string?, title: string?, talking: boolean, with: string?, automatic: boolean, priority: boolean,
         token: number?, place: string?, line: string?, deadline: number?, pending: { [string]: string },
     },
     -- owner: backup/backup. stage: "requested", "en_route", "on_scene" or nil, of the unit that got furthest, units: how many are

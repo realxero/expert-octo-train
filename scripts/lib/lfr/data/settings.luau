@@ -15,6 +15,7 @@ local list: { Types.Setting } = {
     { id = "yield", default = true },
     { id = "runners", default = true },
     { id = "callouts", default = true },
+    { id = "priority_calls", default = false },
     { id = "career", default = true },
     { id = "portraits", default = false },
     { id = "voices", default = true },

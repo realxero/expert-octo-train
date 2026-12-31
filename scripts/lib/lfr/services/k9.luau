@@ -28,7 +28,7 @@ local SIT = vise.joaat(PREFIX .. "sitting@base")
 local BARK = vise.joaat(PREFIX .. "barking_ground@base")
 local BASE = vise.joaat("base")
 local now = State.now
-type Assignment = { taken: Driving.Taken, checks: Checks.Checks }
+type Assignment = { taken: Driving.Taken, checks: Checks.Checks? }
 type Point = { x: number, y: number, z: number }
 type Work = {
     job: Assignment, mode: string, phase: string, since: number, clock: number, next: number,
@@ -214,6 +214,7 @@ end
 
 local function sweep(w: Work, dog: string, dt: number)
     local t, k = w.job.taken, w.job.checks
+    if k == nil then recall(w, nil) return end
     if #w.points == 0 and not route(w, t.car, dog) then recall(w, "k9.failed") return end
     local p = w.points[w.at]
     local ok, x, y, z = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", t.car, p[1], p[2], 0)
@@ -295,7 +296,7 @@ local function ready(job: Assignment, me: string, track_mode: boolean): boolean
     if track_mode then
         return now.stop.chase == "foot" and Native.vehicle(t.driver) == nil and dist(t.driver, x, y, z) <= 65
     end
-    if not parked or now.stop.chase ~= nil or now.stop.acting or now.custody.on or job.checks.searched.search_vehicle
+    if job.checks == nil or not parked or now.stop.chase ~= nil or now.stop.acting or now.custody.on or job.checks.searched.search_vehicle
         or not Native.exists(t.car) or Native.model(t.car) ~= t.car_model or dist(t.car, x, y, z) > 20 then return false end
     local ok, speed = Native.call("ENTITY::GET_ENTITY_SPEED", "h->f32", t.car)
     return ok and type(speed) == "number" and speed >= 0 and speed < 0.45
@@ -305,7 +306,8 @@ local function request(me: string?)
     local job = assignment
     if job == nil or me == nil or not now.duty.on or not now.player.visible then tell("k9.unavailable") return end
     local pursuit = now.stop.chase ~= nil
-    if not pursuit and (job.checks.indicated ~= nil or job.checks.searched.search_vehicle) then tell("k9.done") return end
+    if not pursuit and job.checks == nil then tell("k9.unavailable") return end
+    if not pursuit and job.checks ~= nil and (job.checks.indicated ~= nil or job.checks.searched.search_vehicle) then tell("k9.done") return end
     local wait = pursuit and (now.stop.chase == "vehicle" or Native.vehicle(me) ~= nil)
     if not wait and not ready(job, me, pursuit) then tell("k9.unavailable") return end
     current = { job = job, mode = if pursuit then "track" else "search", phase = if wait then "wait" else "load",
@@ -316,7 +318,7 @@ end
 
 function K9.start()
     Events.on("k9.bind", function(job: any)
-        assignment = if job.checks ~= nil then job else nil
+        assignment = if job.checks ~= nil or job.track_only == true then job else nil
         if job.checks ~= nil then job.checks.indicated = nil end
         parked = false
     end)

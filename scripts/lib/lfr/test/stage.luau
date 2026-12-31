@@ -11,6 +11,7 @@ local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Text = require("lfr/core/text")
 local Callouts = require("lfr/data/callouts")
+local Incidents = require("lfr/data/incidents")
 local Scenes = require("lfr/data/callout_scenes")
 local Maker = require("lfr/backup/maker")
 local Ground = require("lfr/calls/ground")
@@ -46,6 +47,10 @@ local marks = 0
 -- The calls that can be played, for the page.
 Stage.calls = {} :: { { id: string, title: string } }
 for _, c in Callouts do
+    if Incidents[c.id] ~= nil then
+        table.insert(Stage.calls, { id = c.id, title = c.title })
+        continue
+    end
     for _, s in Scenes do
         if s.id == c.id then
             table.insert(Stage.calls, { id = c.id, title = c.title })

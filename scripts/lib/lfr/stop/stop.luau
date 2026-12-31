@@ -378,6 +378,8 @@ local function on_key()
         let_go()
     elseif not duty.on then
         tell("car.off_duty")
+    elseif State.now.call.priority then
+        tell("incident.active")
     elseif me ~= nil and player.visible and not Native.is_dead(me) then
         begin(me)
     end

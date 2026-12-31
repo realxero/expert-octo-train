@@ -37,6 +37,8 @@ local People = require("lfr/calls/people")
 local Field = require("lfr/calls/field")
 local Plans = require("lfr/data/fieldwork")
 local Things = require("lfr/calls/things")
+local Priority = require("lfr/calls/priority")
+local Incidents = require("lfr/data/incidents")
 local GameUI = require("game_ui")
 
 local t = Text.t
@@ -67,6 +69,8 @@ type Now = {
     group: People.Group?,
     things: Things.Set?, -- once the people are there
     field: Field.Job?,
+    priority: Priority.Job?,
+    ending: string?,
     staged: boolean,
     marker: number?,
     route: boolean,
@@ -98,12 +102,16 @@ end
 local ready: { Content.Callout } = {}
 local playable: { [string]: { string } } = {} -- the kind of place -> its callouts
 for _, c in Callouts do
-    if scenes[c.id] ~= nil then
+    if scenes[c.id] ~= nil or Incidents[c.id] ~= nil then
         table.insert(ready, c)
         local list = playable[c.location_type] or {}
         table.insert(list, c.id)
         playable[c.location_type] = list
     end
+end
+
+local function allowed(id: string): boolean
+    return Packs.allows(id) and (Incidents[id] == nil or forced ~= nil or Settings.get("priority_calls"))
 end
 
 local function tell(id: string, values: { [string]: any }?, slow: boolean?)
@@ -245,10 +253,10 @@ local function stop_route(n: Now)
 end
 
 -- However a call ends.
-local function clean_up()
+local function clean_up(immediate: boolean?)
     local n = now
     now = nil -- first, so that nothing below can end it twice
-    shared.stage, shared.title, shared.with = nil, nil, nil
+    shared.stage, shared.title, shared.with, shared.priority = nil, nil, nil, false
     shared.token, shared.place, shared.line, shared.deadline = nil, nil, nil, nil
     table.clear(shared.pending)
     Interview.close()
@@ -258,6 +266,7 @@ local function clean_up()
     end
     Prompt.drop(n.prompt)
     if n.field ~= nil then Field.stop(n.field) end
+    if n.priority ~= nil then Priority.stop(n.priority, immediate) end
     stop_route(n)
     unmark(n)
     if n.group ~= nil then
@@ -289,7 +298,8 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
     end
     if e.state == "offered" then
         local call = e.definition
-        if call == nil or call.id ~= e.callout_id or scenes[call.id] == nil or scenes[call.id].id ~= call.id then
+        if call == nil or call.id ~= e.callout_id 
+            or (Incidents[call.id] == nil and (scenes[call.id] == nil or scenes[call.id].id ~= call.id)) then
             on_event(d, d.cancel(e.token, "scene_unavailable"))
             return
         end
@@ -317,7 +327,7 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
         return
     end
     local scene = scenes[n.call.id]
-    if e.state == "accepted" and (scene == nil or scene.id ~= n.call.id or scene.titles[scene.subject] == nil) then
+    if e.state == "accepted" and Incidents[n.call.id] == nil and (scene == nil or scene.id ~= n.call.id or scene.titles[scene.subject] == nil) then
         on_event(d, d.cancel(n.token, "scene_unavailable"))
         return
     end
@@ -326,8 +336,17 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
     end
     if e.state == "accepted" then
         shared.deadline = nil
-        shared.pending = table.clone(scene.titles)
-        n.case = Interview.new_case(n.call, scene, math.random)
+        if Incidents[n.call.id] ~= nil then
+            n.priority = Priority.new(n.call, n.place.x, n.place.y)
+            if n.priority == nil then
+                on_event(d, d.cancel(n.token, "scene_unavailable"))
+                return
+            end
+            shared.priority = true
+        else
+            shared.pending = table.clone(scene.titles)
+            n.case = Interview.new_case(n.call, scene, math.random)
+        end
         on_event(d, d.advance(n.token, "en_route"))
     elseif e.state == "en_route" then
         local _, _, z = Native.position(player.ped or "")
@@ -345,7 +364,7 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
         clean_up()
         Events.emit("call.over", { stop = n.stop, id = n.call.id, fits = n.fits, result = if e.state == "resolved" or e.state == "declined" then e.state
             elseif e.state == "expired" then "missed" elseif e.reason == "player_cancelled" and not n.shots then "abandoned" else "cancelled" })
-        local id = if e.state == "resolved" or e.reason == nil then nil elseif n.shots then "call.shots"
+        local id = if n.ending ~= nil then n.ending elseif e.state == "resolved" or e.reason == nil then nil elseif n.shots then "call.shots"
             elseif e.reason == "scene_unavailable" and n.staged then "field.missing" else ENDED[e.reason]
         if id ~= nil then
             tell(id)
@@ -434,6 +453,8 @@ local function on_decline()
         tell("call.none")
     elseif shared.stage == "offered" then
         on_event(d, d.decline(n.token))
+    elseif n.priority ~= nil and Priority.moving(n.priority) then
+        tell("incident.park")
     elseif n.sure > 0 then
         cancel("player_cancelled")
     else
@@ -455,7 +476,7 @@ local function on_request()
     local ids: { string }, others: { string }, preferred: { string } = {}, {}, {}
     for kind in reach do
         for _, id in playable[kind] do
-            if not Packs.allows(id) then continue end
+            if not allowed(id) then continue end
             table.insert(ids, id)
             if id ~= last then
                 table.insert(others, id)
@@ -551,7 +572,66 @@ local function talk_to(n: Now, me: string, dt: number)
     end)
 end
 
+local function finish_priority(d: typeof(assert(dispatch)), n: Now, job: Priority.Job, booked: boolean)
+    local id = n.call.outcomes[if booked then 2 else 1].id
+    if booked then
+        local who, c = job.who, job.custody
+        if who == nil or c == nil or not c.cuffed or #job.proof == 0 or #c.charges ~= 1
+            or c.charges[1] ~= job.def.offense then
+            n.ending = "incident.no_record"
+            cancel("record_refused")
+            return
+        end
+        local contact = CaseFile.open_contact(who)
+        local recorded = false
+        if contact ~= nil then
+            local bound = d.bindPerson(n.token, "subject", contact.person)
+            local plan = if bound then d.planResolution(n.token, id) else nil
+            local ok = plan ~= nil and #plan == 1 and plan[1].disposition == "arrest"
+                and plan[1].person_id == contact.person and plan[1].offense_ids[1] == job.def.offense
+            recorded = CaseFile.close_contact(contact, {}, ok, c.charges, { [job.def.offense] = job.proof }) and ok
+        end
+        if not recorded or contact == nil then
+            n.ending = "incident.no_record"
+            cancel("record_refused")
+            return
+        end
+        n.stop = contact.stop
+        Events.emit("stop.booked", { stop = contact.stop, warrant = false, charges = c.charges, improper = false })
+    end
+    n.fits = true
+    on_event(d, d.resolve(n.token, id))
+    tell(if booked then "incident.booked" else "incident.cleared", nil, true)
+    say_dispatch(t("call.code4"))
+end
+
+local function run_priority(d: typeof(assert(dispatch)), n: Now, job: Priority.Job, me: string, dt: number)
+    n.sure = math.max(0, n.sure - dt)
+    local result = Priority.tick(job, me, dt)
+    if now ~= n then return end
+    if result == "arrived" then
+        on_event(d, d.advance(n.token, "on_scene"))
+    elseif result == "booked" or result == "cleared" then
+        finish_priority(d, n, job, result == "booked")
+        return
+    elseif result ~= nil then
+        n.ending = if result == "medical" then "incident.medical" elseif result == "lost" then "incident.lost"
+            elseif result == "timeout" then "incident.timeout" else "incident.unavailable"
+        cancel(if result == "failed" then "scene_unavailable" else "entity_lost")
+        return
+    end
+    if shared.stage ~= "on_scene" then return end
+    n.check -= dt
+    if n.check > 0 then return end
+    n.check = 0.75
+    local h = Priority.target(job, me)
+    if h == nil or not Native.exists(h) then unmark(n) return end
+    local x, y, z = Native.position(h)
+    if x ~= nil and y ~= nil and z ~= nil then mark(n, x, y, z) end
+end
+
 local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
+    if n.priority ~= nil then run_priority(d, n, n.priority, me, dt) return end
     local case = n.case
     if case == nil or case.scene == nil or case.scene.id ~= n.call.id or case.people[case.scene.subject] == nil then
         cancel("scene_unavailable")
@@ -655,12 +735,12 @@ local function shut(reason: string)
             Log.info("calls: " .. e.callout_id .. " cancelled, " .. reason)
         end
     end
-    clean_up()
+    clean_up(true)
 end
 
 function Calls.start()
     local d = Dispatch.new(Store, function() return State.now.clock end, math.random,
-        { callouts = ready, radio_lines = RadioLines, offenses = Offenses, personalities = Personalities }, Packs.allows)
+        { callouts = ready, radio_lines = RadioLines, offenses = Offenses, personalities = Personalities }, allowed)
     dispatch = d
     -- Existing players keep automatic offers. A new patrol stays quiet until the officer checks in.
     local ok, saved = pcall(Store.get, AUTO)
@@ -686,7 +766,9 @@ function Calls.start()
         end
     end)
     Events.on("setting.changed", function(e: any)
-        if e.id == "callouts" then
+        if e.id == "priority_calls" and not e.value and now ~= nil and Incidents[now.call.id] ~= nil then
+            if now.priority == nil or not Priority.moving(now.priority) then cancel("player_cancelled") end
+        elseif e.id == "callouts" then
             if e.value then
                 brief(false)
             else

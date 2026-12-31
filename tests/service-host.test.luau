@@ -11,6 +11,7 @@ local Driving = require("lfr/stop/driving")
 local Roads = require("lfr/backup/roads")
 local GameUI = require("game_ui")
 local Motion = require("lfr/services/motion")
+local Roadwork = require("lfr/services/roadwork")
 local Settings = require("lfr/core/settings")
 local Host = require("lfr/services/host")
 local Backup = require("lfr/backup/backup")
@@ -56,7 +57,16 @@ Native.in_seat = function(h, seat)
     return nil
 end
 Native.driver = function(h) return Native.in_seat(h, -1) end
-Native.position = at
+Native.position = function(h)
+    local x, y, z = at(h)
+    local o = things[h]
+    if world.late_strip and o and o.model == STRIP and o.hidden == false and not o.answered then
+        o.answered = true
+        world.late_reads = (world.late_reads or 0) + 1
+        return x, y, 26 -- the first read of each section still gives its height before reveal
+    end
+    return x, y, z
+end
 Native.place = function(h, x, y, z)
     local o = things[h]
     if o.hidden and o.kind == 1 then
@@ -1219,6 +1229,114 @@ T.test("a six metre street gets one marked car at a shallow angle and a full lan
     now.stop.chase = "foot"
     run_until(over, 5)
     run(2)
+    clean()
+end)
+
+T.test("a fast chase waits for sufficient lead on a streamed six metre street and stages the lights or strip", function()
+    for _, service in { "roadblock", "spike_strip" } do
+        fresh()
+        local car = runs()
+        local runner = things[car]
+        world.streams, world.road_half, world.late_strip = car, 3, service == "spike_strip"
+        runner.speed, runner.goal.v = 30, 30
+        ask(service)
+        run(8)
+        -- 66 metres at 30 m/s cannot cover 1.35 s of setup plus 1 s of safety.
+        T.equal(Host.stage(service), "services.stage.scouting")
+        T.truthy(not world.placing)
+        runner.speed, runner.goal.v = 26, 26
+        -- At 26 m/s a 2.55 s probe goes past 66 m. The shorter probe fits
+        -- the whole car and its escape lane without taking away the margin.
+        run_until(function() return world.placing end, 15)
+        local shown = now.clock
+        T.equal(was("services.in_place"), false)
+        if service == "roadblock" then
+            T.equal(#world.lights, 0)
+        else
+            run(0.15)
+            local moving = false
+            for _, o in things do
+                if o.model == STRIP and o.x > -1.45 and o.x < -0.05 then moving = true end
+            end
+            T.truthy(moving)
+            T.equal(runner.flat, nil)
+        end
+        run_until(stage(service, "services.stage.ready"), 2)
+        T.truthy(was("services.in_place"))
+        if service == "roadblock" then
+            T.equal(#world.lights, 1)
+            T.truthy(world.lights[1] - shown >= 0.10)
+        else
+            T.equal(world.late_reads, 3)
+            T.equal(count(STRIP), 3)
+            for _, o in things do
+                if o.model == STRIP then T.near(o.z, 4.6, 0.01) end
+            end
+            run_until(function() return runner.flat ~= nil end, 4)
+            T.equal(runner.flat, 2)
+            T.equal(things[MINE].flat, nil)
+        end
+        now.stop.chase = "foot"
+        run_until(over, 8)
+        run(2)
+        clean()
+        T.wait(0)
+    end
+end)
+
+T.test("a cancelled one-car deployment cannot light a removed vehicle or claim it is ready", function()
+    fresh()
+    runs()
+    world.road_half = 3
+    ask("roadblock")
+    run_until(function() return world.placing end, 20)
+    now.stop.chase = "foot"
+    run_until(over, 5)
+    run(1)
+    T.equal(#world.lights, 0)
+    T.equal(was("services.in_place"), false)
+    clean()
+end)
+
+T.test("a roadblock does not count itself as traffic but twelve other cars still cancel it", function()
+    fresh()
+    local car = runs()
+    local runner = things[car]
+    ask("roadblock")
+    run_until(stage("roadblock", "services.stage.ready"), 20)
+    local first, block, n = math.huge, nil, 0
+    for h, o in things do
+        if o.kind == 1 and h ~= car and h ~= MINE then
+            T.truthy(Roadwork.is_blocker(h))
+            first, block, n = math.min(first, o.y), h, n + 1
+        end
+    end
+    T.equal(n, 2)
+    local model = things[block].model
+    things[block].model = "0xBAD"
+    T.equal(Roadwork.is_blocker(block), false)
+    things[block].model = model
+    -- Both blocking cars enter the 30 m traffic count. Other units of the
+    -- same model follow the runner, clear of the equipment itself.
+    runner.y, runner.speed, runner.goal.v = first - 20, 10, 10
+    world.y = runner.y - 9
+    for i = 1, 12 do
+        local x = if i % 2 == 0 then 3 else -3
+        local h = add(1, x, runner.y - 5 - 4 * math.floor((i - 1) / 2),
+            { model = model, speed = 10, goal = { x = x, y = 9000, v = 10 } })
+        T.equal(Roadwork.is_blocker(h), false)
+        if i == 10 then
+            run(0.65)
+            T.equal(Host.stage("roadblock"), "services.stage.ready")
+        end
+    end
+    run(0.65)
+    T.truthy(runner.y < first)
+    T.truthy(Host.stage("roadblock") ~= "services.stage.ready")
+    T.equal(Roadwork.is_blocker(block), false)
+    world.y -= 100
+    run_until(over, 5)
+    run(1)
     clean()
 end)
 

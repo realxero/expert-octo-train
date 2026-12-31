@@ -334,7 +334,8 @@ local function flight(me: string): Scene.Chase?
     end
     local traffic, walkers = 0, false
     for _, other in Nearby.vehicles(me) do
-        if other ~= body and far_from({ x = x, y = y, z = z }, other) <= NEAR_RUNNER_M then
+        if other ~= body and far_from({ x = x, y = y, z = z }, other) <= NEAR_RUNNER_M
+            and not Roadwork.is_blocker(other) then
             traffic += 1
         end
     end

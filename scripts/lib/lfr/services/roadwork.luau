@@ -25,7 +25,9 @@ local OVER_M, FOUND_M = 22, 3
 local LOAD_S, FIND_S, MAX_ASKED = 10, 3, 6
 -- Prefer a long sight line. The next snapshots try shorter loaded
 -- stretches if the first is beyond the streamed terrain or in a junction.
-local LOOK_S = { 6.4, 4.2, 2.85, 3.5, 5.1, 2.55 }
+-- At 26 m/s the last probe puts a cruiser and both ends of its body
+-- inside 66 m. Road.safe still requires more than 2.35 s to deploy.
+local LOOK_S = { 6.4, 4.2, 2.85, 3.5, 5.1, 2.55, 2.42 }
 local PASSED_M, STOPPED_M, STOPPED_S = 4, 45, 2
 local AWAY_M, NEVER_S = 60, 22
 local TYRE_M = 0.9 -- from the middle of a car to its tires
@@ -89,6 +91,14 @@ function Roadwork.new(kind: string, choice: Types.Choice): Roadwork
         cover = 0, spacing = 0, turn = 0, up = 0, block = nil }
     current = r
     return r
+end
+
+-- Do not let the block cancel itself as its cars come into the runner's
+-- traffic count. A patrol car of the same model is still ordinary traffic.
+function Roadwork.is_blocker(car: string): boolean
+    local r = current
+    return r ~= nil and r.kind == "roadblock" and table.find(r.cars, car) ~= nil
+        and Native.exists(car) and Native.model(car) == r.choice.model
 end
 
 local function go(r: Roadwork, step: string)
@@ -273,7 +283,9 @@ local function put_all(r: Roadwork, s: Route.Site): boolean
             local up = r.up + (if i == 1 then 0 else s.back_z - s.z)
             if not put(car, s, if i == 1 then 0 else s.back, s.across * sign, up, heading + s.angle * sign) then return false end
             Native.call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", car, true)
-            if i == 1 or not r.animated then Signal.signal(car, true, false) end
+            -- On a narrow street the one car gets its own light cue after
+            -- reveal. With two cars the first is already lit as they appear.
+            Signal.signal(car, not r.animated or (i == 1 and s.back > 0), false)
         end
     else
         local wide, turn, up = strip_size()
@@ -297,11 +309,12 @@ end
 -- Unfold from the shoulder with a brief ease in and out. Arm the tires
 -- only after readback. Solid cars stay fixed and bring lights up in turn.
 local function deploy(r: Roadwork, s: Route.Site): boolean
-    local p = if r.animated and Settings.get("service_animation") then math.min(1, r.time / 0.55) else 1
+    local duration = if r.kind == "roadblock" and s.back == 0 then 0.20 else 0.55
+    local p = if r.animated and Settings.get("service_animation") then math.min(1, r.time / duration) else 1
     if r.kind == "roadblock" then
-        if p == 1 and r.animated and s.back > 0 then
-            local other = r.cars[2]
-            if other ~= nil and Native.exists(other) and Native.model(other) == r.choice.model then Signal.signal(other, true, false) end
+        if p == 1 and r.animated then
+            local car = r.cars[if s.back > 0 then 2 else 1]
+            if car ~= nil and Roadwork.is_blocker(car) then Signal.signal(car, true, false) end
         end
     elseif r.animated then
         local unfold = 2 * p * p * (3 - 2 * p)
@@ -309,8 +322,9 @@ local function deploy(r: Roadwork, s: Route.Site): boolean
             local strip = r.strips[i]
             if Native.exists(strip) and Native.model(strip) == STRIP then
                 local across = (math.min(i - 1, unfold) - 1) * r.spacing
-                local _, _, z = Native.position(strip)
-                if z ~= nil then Native.place(strip, s.x + s.fy * across, s.y - s.fx * across, z) end
+                -- A delayed position read can still be at the overhead staging
+                -- point. Animate at measured ground height and verify after.
+                Native.place(strip, s.x + s.fy * across, s.y - s.fx * across, s.z + r.up)
             end
         end
     end

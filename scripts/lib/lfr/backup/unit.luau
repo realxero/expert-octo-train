@@ -71,6 +71,7 @@ export type Unit = {
     looks_at: string?,
     away: number,
     after: string?, -- the driver they chase in the car
+    retry_chase: number, -- a refusal leaves the ordinary response order intact
     busy: boolean, -- there was a stop, an arrest or a call while it was here or on its way
     done: number,
     post: { x: number, y: number, z: number }?, -- where the officer was asked to wait
@@ -87,7 +88,7 @@ function Unit.new(agency: Types.Agency, choice: Types.Choice, officer: string, p
     return { agency = agency, step = "making", time = 0, check = 0, maker = nil, taken = nil, place = place,
         begin = function() return Maker.new(choice, officer) end,
         goal = nil, anchor = { x = 0, y = 0 }, since_order = math.huge, slow = false, best = math.huge, stuck = 0, tries = 0, siren = 0,
-        loud = true, task = 0, change_at = nil, forced = false, looks_at = nil, away = 0, after = nil,
+        loud = true, task = 0, retry_chase = 0, change_at = nil, forced = false, looks_at = nil, away = 0, after = nil,
         busy = business(), done = 0, waits = false, post = nil }
 end
 
@@ -181,15 +182,16 @@ end
 local function chase(u: Unit, t: Driving.Taken, dt: number): boolean
     local who = State.now.stop.driver
     if State.now.stop.chase ~= "vehicle" or who == nil or not Native.exists(who) then
+        u.retry_chase = 0
         if u.after ~= nil then
             u.after, u.goal, u.time = nil, nil, 0 -- to you, from here
         end
         return false
     end
-    u.since_order += dt
+    u.retry_chase = math.max(0, u.retry_chase - dt)
+    if u.retry_chase > 0 then return false end
+    if u.after == who then u.since_order += dt end
     if u.after ~= who or (u.since_order >= CHASE_AGAIN_S and Driving.speed(t.car) < CHASE_SLOW_MPS) then
-        u.since_order = 0
-        Roads.release(t.car)
         Driving.handbrake(t.car, false)
         Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
         Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
@@ -199,8 +201,11 @@ local function chase(u: Unit, t: Driving.Taken, dt: number): boolean
             Log.info(string.format("backup: %s joins the chase: %s", u.agency.short, tostring(ok)))
         end
         if not ok then
+            u.after, u.retry_chase = nil, CHASE_AGAIN_S
             return false
         end
+        Roads.release(t.car)
+        u.goal, u.since_order = nil, 0
         Native.call("TASK::SET_TASK_VEHICLE_CHASE_IDEAL_PURSUIT_DISTANCE", "h,f32->", t.driver, GAP_M + 7 * u.place)
         u.after = who
     end
@@ -272,21 +277,29 @@ local function drive(u: Unit, t: Driving.Taken, me: string, dt: number): string?
     return nil
 end
 
-local function stop_car(u: Unit, t: Driving.Taken, dt: number)
-    if Driving.speed(t.car) < STILL_MPS or u.time >= HALT_MAX_S then
+-- A timeout or a lost speed reading must never park a moving car or
+-- advance an officer to the exit animation.
+local function stop_car(u: Unit, t: Driving.Taken, dt: number): boolean
+    local speed = Driving.measured(t.car)
+    if speed ~= nil and speed < STILL_MPS then
         Driving.handbrake(t.car, true)
         Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", t.car, true)
         u.loud = false
         Roads.parked(t.car)
         signal(t.car, true, false)
         go(u, "getting_out")
-        return
+        return true
+    elseif u.time >= HALT_MAX_S then
+        Log.info(string.format("backup: %s could not confirm a stop after %.1f s, speed %s",
+            u.agency.short, u.time, if speed == nil then "unknown" else string.format("%.1f m/s", speed)))
+        return false
     end
     u.task += dt
     if u.task >= HALT_AGAIN_S then
         u.task = 0
         halt(u, t)
     end
+    return true
 end
 
 -- true after readback, nil while waiting, false when this unit must be
@@ -661,7 +674,10 @@ function Unit.tick(u: Unit, me: string?, dt: number, queued: boolean?): string?
             go(u, "en_route")
             return nil
         end
-        stop_car(u, t, dt)
+        if not stop_car(u, t, dt) then
+            abandon(u, t)
+            return "blocked"
+        end
     elseif u.step == "boarding" or u.step == "getting_out" then
         local enter = u.step == "boarding"
         local changed = change_seat(u, t, dt, enter)

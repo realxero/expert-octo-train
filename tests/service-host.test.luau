@@ -994,6 +994,39 @@ T.test("services: a refused ambulance seat cannot count as a completed transport
     clean()
 end)
 
+T.test("services: simultaneous casualty list and dispatch share a sweep and take one snapshot per tick", function()
+    fresh()
+    add(2, 4, 2, { health = 5, fallen = true })
+    add(2, 3, 4, { health = 0, dead = true, dying = true, fallen = true })
+    local Scan = require("lfr/services/scan")
+    local scan, reads, maximum, total = Scan.look, 0, 0, 0
+    Scan.look = function(...)
+        reads += 1
+        return scan(...)
+    end
+    Host.search()
+    ask("ems")
+    ask("coroner")
+    for _ = 1, 60 do
+        reads = 0
+        run(STEP)
+        maximum = math.max(maximum, reads)
+        total += reads
+        if Host.stage("ems") ~= "services.searching" and Host.stage("coroner") ~= "services.searching" then break end
+    end
+    Scan.look = scan
+    T.equal(maximum, 1)
+    T.equal(total, 3)
+    T.equal(#Host.options(), 2)
+    for _, service in { "ems", "coroner" } do
+        local status = Host.stage(service)
+        T.truthy(status ~= nil and status ~= "services.searching")
+    end
+    Host.stop("reload")
+    Driving.stop()
+    clean()
+end)
+
 T.test("services: dismissing a pending sweep cancels both requests", function()
     fresh()
     add(2, 4, 2, { health = 5, fallen = true })

@@ -136,17 +136,26 @@ Native.call = function(name, _, ...)
     elseif name == "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then return true, false
     elseif name == "ENTITY::SET_ENTITY_HEADING" then o.h = a[2]
     elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, -math.sin(o.h), math.cos(o.h), 0
-    elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, if a[1] == world.car then world.speed else o.speed
+    elseif name == "ENTITY::GET_ENTITY_SPEED" then
+        if o.unreadable_speed then return false end
+        return true, if a[1] == world.car then world.speed else o.speed
     elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.ours = true
     elseif name == "TASK::SET_TASK_VEHICLE_CHASE_IDEAL_PURSUIT_DISTANCE" then o.gap = a[2]
     elseif name == "TASK::TASK_VEHICLE_CHASE" then
-        if world.no_chase then return false end
+        if world.no_chase then
+            world.rejected = (world.rejected or 0) + 1
+            return false
+        end
         world.chases = (world.chases or 0) + 1; things[o.car].goal = things[things[a[2]].car]; o.chases = a[2]
     elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then
         o.chases = nil
         orders += 1
         things[a[2]].goal = { x = a[3], y = a[4], v = a[6] }
-    elseif name == "VEHICLE::BRING_VEHICLE_TO_HALT" then o.goal = nil; o.speed = 0
+    elseif name == "VEHICLE::BRING_VEHICLE_TO_HALT" then
+        o.goal = nil
+        o.speed = if world.no_stop == "moving" then 12 else 0
+        o.unreadable_speed = world.no_stop == "missing"
+        world.stops = (world.stops or 0) + 1
     elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then things[a[2]].goal = nil; things[a[2]].speed = 12; o.wanders = true
     elseif name == "TASK::TASK_LEAVE_ANY_VEHICLE" then
         if not world.refuses_out then local c = things[o.car]; o.x, o.y, o.z, o.car = c.x + 2, c.y, c.z, nil end
@@ -170,7 +179,9 @@ Native.call = function(name, _, ...)
     elseif name == "VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS" then o.muted = a[2]
     elseif name == "VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS" then o.lights = a[2]
     elseif name == "VEHICLE::IS_VEHICLE_SIREN_ON" then return true, o.lights == true
-    elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then o.brake = a[2]
+    elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then
+        if world.no_stop and world.stops and a[2] then world.unsafe_brake = true end
+        o.brake = a[2]
     elseif name == "MAP::SET_BLIP_COORDS" then T.truthy(blips[a[1]]) end
     return true, nil
 end
@@ -425,6 +436,23 @@ T.test("backup: follows you while you drive, and is no trouble when it cannot ge
     clean()
 end)
 
+T.test("backup: an unconfirmed stop cannot engage the handbrake or start an exit", function()
+    for _, mode in { "missing", "moving" } do
+        fresh()
+        world.no_stop = mode
+        Backup.request()
+        run_until(stage("en_route"), 20)
+        local car, cop = units("car")[1], units("ped")[1]
+        run_until(function() return was("backup.blocked") end, 60)
+        T.truthy(world.stops ~= nil and world.stops >= 2)
+        T.equal(world.unsafe_brake, nil)
+        T.equal(world.forced_out, nil)
+        T.equal(cop.o.car, car.h)
+        T.equal(table.find(stages, "on_scene"), nil)
+        clean()
+    end
+end)
+
 T.test("backup: an officer who does not get out is put out", function()
     fresh()
     world.refuses_out = true
@@ -638,6 +666,9 @@ end)
 T.test("chase: a game that does not take the order has them drive to you, and sending them away works in every step", function()
     fresh(); world.no_chase = true; runs("vehicle"); Events.emit("backup.request"); run_until(stage("en_route"), 20); run(3)
     T.truthy(orders > 0); T.equal(units("ped")[1].o.chases, nil)
+    T.equal(world.rejected, 1)
+    world.no_chase = false
+    run_until(function() return units("ped")[1].o.chases == RUNNER end, 15)
     for _, how in { "vehicle", "foot" } do
         for _, wait in { 0.3, 5 } do
             arrived(); runs(how); run(wait); Backup.dismiss(); over(); run(45); clean()
@@ -751,6 +782,14 @@ T.test("backup: six independent slots, once per wave, a seventh refused and a ga
     run_until(function() return #now.backup.officers == 6 end, 150)
     T.equal(#units("car"), 6)
     T.equal(#units("ped"), 6)
+    local parked = units("car")
+    for i, car in parked do
+        for j = 1, i - 1 do
+            local other = parked[j].o
+            T.truthy((car.o.x - other.x)^2 + (car.o.y - other.y)^2 > 5^2,
+                string.format("units at %.1f,%.1f and %.1f,%.1f", car.o.x, car.o.y, other.x, other.y))
+        end
+    end
     T.equal(#spoken, 3)
     local sixth, third = Backup.view(6), Backup.view(3)
     order(sixth.token, "hold")

@@ -226,11 +226,16 @@ end
 -- Vehicles can be ordered on different ticks, long before either is
 -- physically at the curb. Keep their planned stops apart as well as the
 -- cars already parked there. No reservations for a moving pursuit.
-local bays: { [string]: Spot } = {}
+type Bay = { goal: Spot, stopped: Spot? }
+local bays: { [string]: Bay } = {}
 local GAP_M = 8
+local function overlaps(at: Spot?, p: Spot): boolean
+    return at ~= nil and math.abs(at.z - p.z) < LEVEL_M and (at.x - p.x)^2 + (at.y - p.y)^2 < GAP_M^2
+end
+
 local function clear(car: string, p: Spot): boolean
-    for owner, at in bays do
-        if owner ~= car and math.abs(at.z - p.z) < LEVEL_M and (at.x - p.x)^2 + (at.y - p.y)^2 < GAP_M^2 then
+    for owner, bay in bays do
+        if owner ~= car and (overlaps(bay.goal, p) or overlaps(bay.stopped, p)) then
             return false
         end
     end
@@ -246,7 +251,9 @@ function Roads.parked(car: string)
     if planned == nil then return end
     local x, y, z = Native.position(car)
     if x ~= nil and y ~= nil and z ~= nil then
-        bays[car] = { x = x, y = y, z = z, heading = planned.heading }
+        -- If this car braked short, the next one may brake just as short.
+        -- Keep the original aim point as well as the occupied position.
+        planned.stopped = { x = x, y = y, z = z, heading = planned.goal.heading }
     end
 end
 
@@ -269,15 +276,15 @@ end
 function Roads.reserve(car: string, preferred: Spot, ahead: boolean): Spot?
     bays[car] = nil
     if clear(car, preferred) then
-        bays[car] = preferred
+        bays[car] = { goal = preferred }
         return preferred
     end
     local highway = freeway(preferred)
-    for _, n in { 1, -1, 2, -2, 3, -3 } do
+    for _, n in { -1, 1, -2, 2, -3, 3 } do
         if ahead and (n < 0 or n > 2) then continue end
         local bay = adjacent(preferred, n * BEHIND_M, highway)
         if bay ~= nil and clear(car, bay) then
-            bays[car] = bay
+            bays[car] = { goal = bay }
             return bay
         end
     end

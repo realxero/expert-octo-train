@@ -1858,6 +1858,62 @@ T.test("own clips: when you do not stand or look right at first, you are put in 
     T.equal(Native.call, real)
 end)
 
+T.test("own clips: a late front search cannot swing the door or lift evidence before playback", function()
+    with_bodies(0, function(body)
+        out_there("possession_vehicle")
+        local me, car, inner = things[ME], things[CAR], Native.call
+        me.x = car.x - 1.6
+        local pending, delayed = true, 0
+        Native.call = function(name, sig, ...)
+            if name == "ENTITY::IS_ENTITY_PLAYING_ANIM" and pending and me.clip == vise.joaat("own_front_you") then
+                delayed += 1
+                return true, false
+            end
+            return inner(name, sig, ...)
+        end
+        pick("Ask to search the car"); tap("Search the car")
+        for i = 1, 26 do
+            body.go(0.1)
+            if delayed >= 9 then break end
+        end
+        T.equal(delayed, 9)
+        T.equal(car.door, nil)
+        T.equal(things[THING], nil)
+        pending = false
+        body.go(0.5)
+        T.equal(car.door, nil)
+        body.go(1.5)
+        T.equal(car.door, 0)
+        T.equal(body.has("scene vehicle playing after"), 1)
+        T.equal(#body.placed, 0)
+        Native.call = inner
+        T.pad_axis("LX", 1); body.go(0.2); T.pad_axis("LX", 0)
+        body.go(0.7); calm(); let_go()
+    end)
+end)
+
+T.test("own clips: a partner still angled twelve degrees off gets another placement, never a misaligned clip", function()
+    with_bodies(0, function(body)
+        out_there("sober")
+        local attempts, inner = 0, Native.call
+        Native.call = function(name, sig, ...)
+            local h, heading = ...
+            if name == "ENTITY::SET_ENTITY_HEADING" and h == DRIVER then
+                attempts += 1
+                return inner(name, sig, h, heading + math.rad(12))
+            end
+            return inner(name, sig, ...)
+        end
+        tap("Breath test"); body.go(6)
+        T.truthy(attempts >= 3)
+        T.equal(body.has("the older one instead"), 1)
+        T.truthy(not Acting.spoiled.breath)
+        T.equal(things[ME].clip, OFFICER_ACTS)
+        Native.call = inner
+        body.go(15); calm(); let_go()
+    end)
+end)
+
 T.test("own clips: one that does not look right gives way to the older scene, from then on too", function()
     with_bodies(0.5, function(body)
         out_there("sober"); tap("Breath test"); body.go(7); T.equal(things[ME].clip, OFFICER_ACTS); T.equal(things[DRIVER].clip, DRIVER_ACTS)

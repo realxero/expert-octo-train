@@ -4,6 +4,8 @@
 local T = require("vise_test")
 local Native = require("lfr/world/native")
 local Route = require("lfr/services/route")
+local Roadwork = require("lfr/services/roadwork")
+local State = require("lfr/core/state")
 local ME = T.handle(1)
 local car = { width = 2, length = 4.6 }
 local road, fx, fy
@@ -19,6 +21,7 @@ Native.call = function(name, _, ...)
     if road.refuse == name then return false end
     if name == "PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING" then
         road.probes += 1
+        if along > road.boundary then return true, false end
         local node = math.floor(along / 10 + 0.5) * 10
         buffer.writef32(a[4], 0, node * fx + road.bias * fy)
         buffer.writef32(a[4], 4, node * fy - road.bias * fx)
@@ -96,4 +99,45 @@ T.test("the second offset is optional, and no car can squeeze out the escape lan
     reset(3)
     T.equal(ahead({ width = 2.9, length = 5 }), nil)
     T.truthy(ahead(nil) ~= nil)
+end)
+
+T.test("a busy object queue is bounded and lost equipment ends the road service", function()
+    reset()
+    local site = assert(ahead(nil))
+    local stop = State.now.stop
+    local original = table.clone(Native)
+    local driver, vehicle, missing = T.handle(2), T.handle(3), T.handle(4)
+    local previous, mode = stop.driver, stop.chase
+    stop.driver, stop.chase = driver, "vehicle"
+    local creates, returns = 0, 0
+    Native.exists = function(h) return h == ME or h == vehicle or h == driver end
+    Native.vehicle = function() return vehicle end
+    Native.driver = function() return driver end
+    Native.position = function() return 0, 0, 4 end
+    Native.model = function() return "0x1234" end
+    Native.call = function(name)
+        if name == "VISE::_CREATE_OBJECT" then creates += 1; return true, 0 end
+        if name == "STREAMING::HAS_MODEL_LOADED" then return true, true end
+        if name == "STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED" then returns += 1 end
+        return true, nil
+    end
+    local r = Roadwork.new("spike_strip", {})
+    local result
+    for i = 1, 120 do
+        if i % 25 == 0 then T.wait(0) end
+        result = Roadwork.tick(r, ME, 0.05)
+        if result ~= nil then break end
+    end
+    T.equal(result, "blocked")
+    T.equal(creates, 16)
+    Roadwork.clear(r)
+    Roadwork.clear(r)
+    T.equal(returns, 1)
+    r = Roadwork.new("spike_strip", {})
+    r.site, r.step, r.strips = site, "ready", { missing }
+    T.equal(Roadwork.tick(r, ME, 0.05), "crew_lost")
+    Roadwork.clear(r)
+    T.equal(returns, 2)
+    for key, value in original do Native[key] = value end
+    stop.driver, stop.chase = previous, mode
 end)

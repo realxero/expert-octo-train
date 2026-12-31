@@ -25,7 +25,7 @@ local OVER_M, FOUND_M = 22, 3
 local LOAD_S, FIND_S, MAX_ASKED = 10, 3, 6
 -- Prefer a long sight line. The next snapshots try shorter loaded
 -- stretches if the first is beyond the streamed terrain or in a junction.
-local LOOK_S = { 6.4, 4.2, 2.85, 3.5, 5.1 }
+local LOOK_S = { 6.4, 4.2, 2.85, 3.5, 5.1, 2.55 }
 local PASSED_M, STOPPED_M, STOPPED_S = 4, 45, 2
 local AWAY_M, NEVER_S = 60, 22
 local TYRE_M = 0.9 -- from the middle of a car to its tires
@@ -49,6 +49,9 @@ export type Roadwork = {
     probes: number,
     last_log: number,
     strip_loaded: boolean,
+    busy: number,
+    retry_at: number,
+    verify: number,
     site: Route.Site?, -- the last good one, and the one it stands on once it is placed
     along: number?, -- how far the runner is past it, a tick ago
     across: number?,
@@ -74,7 +77,7 @@ function Roadwork.new(kind: string, choice: Types.Choice): Roadwork
     local r: Roadwork = { kind = kind, choice = choice, step = "making", time = 0, maker = nil, cars = {}, strips = {}, asked = 0, at = { x = 0, y = 0, z = 0 },
         driver = who, vehicle = car, model = if car ~= nil then Native.model(car) else nil,
         called = false, probes = 0, last_log = -10, strip_loaded = kind == "spike_strip",
-        site = nil, still = 0, closest = math.huge, animated = false, cover = 0, spacing = 0 }
+        busy = 0, retry_at = 0, verify = 0, site = nil, still = 0, closest = math.huge, animated = false, cover = 0, spacing = 0 }
     current = r
     return r
 end
@@ -133,7 +136,7 @@ local function make_strips(r: Roadwork, me: string): string?
             end
             hide(h, true)
             table.insert(r.strips, h)
-            r.asked, r.time = 0, 0
+            r.asked, r.time, r.retry_at, r.busy = 0, 0, 0, 0
             if #r.strips == STRIPS then
                 Native.call("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", STRIP)
                 r.strip_loaded = false
@@ -149,6 +152,7 @@ local function make_strips(r: Roadwork, me: string): string?
             return nil
         end
     end
+    if r.time < r.retry_at then return nil end
     local ok, loaded = Native.call("STREAMING::HAS_MODEL_LOADED", "u64->b", STRIP)
     if not ok or loaded ~= true then
         return if r.time > LOAD_S then "blocked" else nil
@@ -161,7 +165,13 @@ local function make_strips(r: Roadwork, me: string): string?
     local made, taken = Native.call("VISE::_CREATE_OBJECT", "u64,v3,b->i32", STRIP, r.at.x, r.at.y, r.at.z, false)
     if made and taken == 1 then
         r.asked += 1
-    elseif not made then
+        r.busy = 0
+    elseif made and taken == 0 and r.busy < 15 then
+        -- As for a patrol car, zero means the spawn queue is busy.
+        r.busy += 1
+        r.retry_at = r.time + 0.2
+    else
+        Log.info("services: spike_strip spawn refused after " .. r.busy .. " busy replies")
         return "blocked"
     end
     return nil
@@ -489,7 +499,16 @@ function Roadwork.tick(r: Roadwork, me: string, dt: number): string?
         end
     elseif r.step == "ready" then
         local s = r.site
-        local what = if s ~= nil then watch(r, s, car, dt) else nil
+        if s == nil then return "crew_lost" end
+        r.verify -= dt
+        if r.verify <= 0 then
+            r.verify = 0.5
+            if not placed(r, s) then
+                Log.info("services: " .. r.kind .. " placement not confirmed after deployment")
+                return "crew_lost"
+            end
+        end
+        local what = watch(r, s, car, dt)
         if what ~= nil then go(r, "over") end
         return what
     end

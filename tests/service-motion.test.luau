@@ -68,7 +68,8 @@ Native.call = function(name, sig, ...)
     if name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, host.missing ~= h
     elseif name == "STREAMING::REQUEST_ANIM_DICT" then
         T.equal(host.loaded[h], nil)
-        host.loaded[h] = host.time + 0.15
+        local tow = vise.joaat("gameplay@interaction_prop@ambient@lever_tow_truck@default@stand@right_side@rh@mid")
+        host.loaded[h] = host.time + (if h == tow then 0.85 else 0.15)
     elseif name == "STREAMING::HAS_ANIM_DICT_LOADED" then return true, host.time >= host.loaded[h]
     elseif name == "STREAMING::REMOVE_ANIM_DICT" then
         T.truthy(host.loaded[h] ~= nil)
@@ -129,7 +130,7 @@ Native.call = function(name, sig, ...)
     elseif name == "ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY" then
         return true, o.on == a[2] and host.time >= o.attached_at
     elseif name == "TASK::TASK_STAND_STILL" then o.to = nil
-    elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, 0
+    elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, o.speed or 0
     elseif name == "MISC::GET_HEADING_FROM_VECTOR_2D" then return true, math.atan2(-a[1], a[2])
     elseif name == "ENTITY::SET_ENTITY_HEADING" then o.heading = a[2]
     elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, -math.sin(o.heading), math.cos(o.heading), 0
@@ -174,6 +175,12 @@ Native.call = function(name, sig, ...)
         T.truthy(host.fx[h] ~= nil)
         host.stops += 1
     elseif name == "GRAPHICS::REMOVE_PARTICLE_FX" then host.fx[h] = nil
+    elseif name == "FIRE::IS_ENTITY_ON_FIRE" then return true, o.burning == true
+    elseif name == "FIRE::STOP_ENTITY_FIRE" then
+        T.equal(sig, "h,b,b->")
+        T.equal(#a, 3)
+        T.truthy(a[2] and a[3])
+        o.burning = false
     elseif name == "FIRE::STOP_FIRE_IN_RANGE" then host.fire = false
     elseif name == "FIRE::GET_NUMBER_OF_FIRES_IN_RANGE" then return true, if host.fire then 1 else 0
     end
@@ -291,8 +298,9 @@ T.test("tow operator works at the edge then reaches for the controls before the 
     drive(w, 35, "winch")
     T.equal(w.step, "winch")
     T.truthy(played(LEAD, "base") and played(LEAD, "exit_front"))
-    drive(w, 0.7)
+    drive(w, 1.3)
     T.truthy(played(LEAD, "rf_enter"))
+    T.equal(played(LEAD, "rf_base"), false)
     T.equal(p.on, nil)
     T.equal(drive(w, 20), "work_finished")
     T.truthy(played(LEAD, "rf_base"))
@@ -369,4 +377,54 @@ T.test("turning service animation off keeps the clinical result and sends no cli
     T.equal(#actors[LEAD].clips, 0)
     T.equal(host.created, 0)
     clean()
+end)
+
+T.test("a vehicle still on fire needs the entity call with both flags", function()
+    local w, p = scene("fire")
+    w.target, w.model, p.burning = SUBJECT, p.model, true
+    T.equal(drive(w, 45), "work_finished")
+    T.equal(p.burning, false)
+    T.equal(host.fire, false)
+    clean()
+end)
+
+T.test("a firefighter knocked away loses only their own nozzle", function()
+    local w = scene("fire")
+    drive(w, 30, "spray")
+    drive(w, 3.7)
+    T.equal(host.jets, 2)
+    actors[HELP].x, host.blocked = 60, true
+    drive(w, 0.2)
+    T.equal(host.stops, 1)
+    T.equal(host.deleted, 1)
+    T.truthy(next(host.fx) ~= nil)
+    T.equal(drive(w, 12), "work_finished")
+    clean()
+end)
+
+T.test("a crew model change cancels work before a replacement can act", function()
+    local w, p = scene("ems")
+    p.health, p.down = 10, true
+    drive(w, 3)
+    actors[LEAD].model = "0x999"
+    host.playing[LEAD] = nil
+    T.equal(drive(w, 0.5), "crew_lost")
+    T.equal(p.health, 10)
+    T.equal(played(LEAD, "revive"), false)
+    clean()
+end)
+
+T.test("a vehicle leaving the scene interrupts treatment or a pending tow", function()
+    for _, service in { "ems", "tow" } do
+        local w, p = scene(service)
+        local vehicle = if service == "ems" then actors[VAN] else p
+        if service == "ems" then p.car = VAN else actors[LEAD].y = -3 end
+        p.health = 10
+        drive(w, 2)
+        vehicle.speed = 4
+        T.equal(drive(w, 0.3), "target_gone")
+        T.equal(p.health, 10)
+        T.equal(p.on, nil)
+        clean()
+    end
 end)

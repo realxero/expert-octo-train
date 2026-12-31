@@ -20,7 +20,8 @@ local JOINTS = {
 }
 
 -- Where somebody began: their place and the way they looked.
-export type Run = { name: string, ped: string, own: Own.Own, x: number, y: number, z: number, fx: number, fy: number, look: number, again: number? }
+export type Run = { name: string, ped: string, own: Own.Own, x: number, y: number, z: number, fx: number, fy: number, look: number, again: number?,
+    dict: number, clip: number, sampled: number, observed: number?, adjust: number, played: number }
 
 -- For data/scenes.
 function OwnClip.clip(name: string): { dict: number, clip: number, from: number?, own: string? }
@@ -35,7 +36,36 @@ function OwnClip.begin(name: string, ped: string): Run?
         return nil
     end
     local long = math.sqrt(fx * fx + fy * fy)
-    return { name = name, ped = ped, own = Own[name], x = x, y = y, z = z, fx = fx / long, fy = fy / long, look = 1, again = nil }
+    local keys = OwnClip.clip(name)
+    return { dict = keys.dict, clip = keys.clip, sampled = -1, adjust = 0, played = 0,
+        name = name, ped = ped, own = Own[name], x = x, y = y, z = z, fx = fx / long, fy = fy / long, look = 1, again = nil }
+end
+
+-- A clip may begin to blend before a script can see it. The native returns
+-- a float. Use it as a fraction only after seeing it advance at this clip's
+-- expected rate. A refused, frozen or implausible sample cannot stall a scene.
+function OwnClip.clock(r: Run, elapsed: number): number
+    local since = elapsed - r.sampled
+    if since >= 0.08 then
+        local ok, value = Native.call("ENTITY::GET_ENTITY_ANIM_CURRENT_TIME", "h,u32,u32->f32", r.ped, r.dict, r.clip)
+        local previous = r.observed
+        r.sampled = elapsed
+        if ok and type(value) == "number" and value >= 0 and value <= 1 then
+            local current = value * r.own.seconds
+            r.observed = current
+            local rate = if previous ~= nil then (current - previous) / since else 0
+            if rate > 0.45 and rate < 1.55 and math.abs(current - elapsed) <= 0.55 then
+                r.adjust += math.clamp(current - elapsed - r.adjust, -0.06, 0.06)
+            elseif rate == 0 then
+                r.adjust *= 0.5
+            end
+        else
+            r.observed = nil
+            r.adjust = 0
+        end
+    end
+    r.played = math.max(r.played, math.min(elapsed + r.adjust, r.own.seconds))
+    return r.played
 end
 
 -- How far the worst joint is from its place, in metres. nil: nothing to measure. The log gets all of them.

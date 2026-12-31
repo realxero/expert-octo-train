@@ -163,3 +163,5 @@ Pull-over geometry in `stop/roadside.luau` and the stop-specific driving flags i
 The added work clips, medical pouch, camera, and nozzle effect in `services/motion.luau` use identifiers checked against [vi-data](https://github.com/ragetools/vi-data), build 1.0.2.1. The arms-only carrying action uses LFR’s cuffing layout after Florinida FR by ItsMK1 (GPL-3.0). The named effect request, playback and cleanup follow the [VISE 1.2.2 trainer](https://github.com/letilav0/VISE/tree/v1.2.2/plugins/vise-menu/src) and verified script signatures by letilav0 (MIT, see above).
 
 The 15 responder and numbered patrol map symbols were drawn for LFR. Source is in `tools/service-icons.mjs` under GPL-3.0.
+
+The animation timing readback in `world/own_clip.luau` and fire control in `services/work.luau` use the documented native argument layouts in [VISE 1.2.2's animation reference](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/ped-flags-anims-tasks-1.0.2.1.md) and [world reference](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-shards/ped-camera-world-1.0.2.1.md) by letilav0 (MIT).

@@ -54,9 +54,10 @@ local SWING_S, SHUT_RATIO = 0.8, 0.1
 local HINGE: Spot, BACK_END_M = { x = 0.92, y = 0.88 }, -2.4
 local HINGES = { [0] = vise.joaat("door_dside_f"), [2] = vise.joaat("door_pside_f") }
 local TALL_M = 2.3 -- at trucks and buses our hands would go through the door
-local OWN_SLIDE_M, OFF_M = 1, 0.15 -- this far to the start of our own clips, and as near as it has to be
+local OWN_SLIDE_M, OFF_M = 1, 0.1 -- this far to the start of our own clips, and as near as it has to be
 local REST_S = 0.3 -- then nobody is moved any more: that would end the clip
-local FACING, ABOUT, TRIES = 0.995, 0.95, 3 -- the cosine between the way you look and the way you should; after some tries less will do
+local FACING, ABOUT, TRIES = 0.996, 0.992, 3 -- about five degrees, seven on the last attempt
+local START_LIMIT_S = 1.1 -- two acknowledged tasks may still start on different frames
 local EARLY_S = 4 -- until then the older scene may still take the place of ours
 
 type Slide = { x: number, y: number, z: number, dx: number, dy: number }
@@ -83,6 +84,7 @@ type Scene = {
     slide: Slide?,
     measured: boolean,
     told: number, -- when the log heard last where the driver walks
+    live: boolean, -- both requested parts have actually begun
     began: number, -- your clip, in the time of this step
     short: boolean, -- it ended early and that was logged
     open: number?, -- the door that is open
@@ -246,7 +248,7 @@ function Acting.start(name: string, me: string, driver: string, car: string, car
     end
     local s: Scene = { name = name, steps = steps, me = me, driver = driver, car = car, car_model = car_model, outside = outside,
         done = done, at = 1, step = "loads", time = 0, look = 0, dicts = {}, spot = nil, via = nil, theirs_at = nil, door = nil,
-        been = {}, slide = nil, measured = false, told = 0, began = 0, short = false, open = nil, mine = nil, theirs = nil,
+        been = {}, slide = nil, measured = false, told = 0, live = false, began = 0, short = false, open = nil, mine = nil, theirs = nil,
         thing = nil, arm = nil, released = false, swings = false, ours = false, righted = false, moved = nil, runs = {}, tries = 0 }
     if Settings.get("search_props") then s.contents = contents end
     now = s
@@ -531,7 +533,8 @@ end
 local function slide(s: Scene)
     local to = s.slide
     if to ~= nil then
-        local part = math.min(1, s.time / STAND_S)
+        local t = math.min(1, s.time / STAND_S)
+        local part = t * t * (3 - 2 * t)
         Native.place(s.me, to.x + to.dx * part, to.y + to.dy * part, to.z)
         if part >= 1 then
             s.slide = nil
@@ -574,7 +577,7 @@ local function stand(s: Scene)
     local step = s.steps[s.at]
     Native.call("TASK::CLEAR_PED_TASKS", "h,b->", s.me, true)
     s.tries += 1
-    if s.theirs_at ~= nil then
+    if s.theirs_at ~= nil or (s.ours and s.outside and step.walk == "driver" and step.exact) then
         Native.call("TASK::TASK_STAND_STILL", "h,i32->", s.driver, -1)
     end
     if step.walk == "driver" then
@@ -647,10 +650,17 @@ local function stands_right(s: Scene, step: Scenes.Step): boolean
     if fx == nil or fy == nil or x == nil or y == nil or far == nil then
         return false
     end
-    local facing = (fx * x + fy * y) / math.max(0.01, math.sqrt(x * x + y * y))
-    local right = far <= OFF_M and facing >= (if s.tries < TRIES then FACING else ABOUT)
+    local length = math.max(0.01, math.sqrt(x * x + y * y))
+    local facing, other = (fx * x + fy * y) / length, 1
+    if s.outside and step.walk == "driver" and (step.facing == "you" or step.facing == "away") then
+        local dx, dy = ahead_of(s.driver)
+        other = if dx ~= nil and dy ~= nil then (dx * x + dy * y) / length else -1
+        if dx ~= nil and dy ~= nil and step.facing == "you" then other = -other end
+    end
+    local right = far <= OFF_M and math.min(facing, other) >= (if s.tries < TRIES then FACING else ABOUT)
     if not right or s.tries > 1 then
-        Log.info(string.format("stop: scene %s, try %d: %.2f m off your place, facing %.3f", s.name, s.tries, far, facing))
+        Log.info(string.format("stop: scene %s, try %d: %.2f m off your place, facing %.3f, partner %.3f",
+            s.name, s.tries, far, facing, other))
     end
     return right
 end
@@ -679,6 +689,7 @@ local function play(s: Scene)
         end
     end
     go(s, "plays")
+    s.live = false
     if s.contents ~= nil and s.door ~= nil and s.open ~= nil then
         local wide, back = size(s)
         if wide ~= nil and back ~= nil then
@@ -688,17 +699,23 @@ local function play(s: Scene)
     s.began, s.short, s.measured, s.told, s.arm = 0, false, false, 0, nil
     if mine ~= nil then
         s.mine = mine
-        Clips.play(s.me, mine.dict, mine.clip, step.seconds, mine.from)
+        if not Clips.play(s.me, mine.dict, mine.clip, step.seconds, mine.from) then
+            fail(s, "officer clip refused", true)
+            return
+        end
     end
     if theirs ~= nil then
         s.theirs = theirs
-        Clips.play(s.driver, theirs.dict, theirs.clip, step.seconds, theirs.from)
+        if not Clips.play(s.driver, theirs.dict, theirs.clip, step.seconds, theirs.from) then
+            fail(s, "driver clip refused", true)
+            return
+        end
     end
 end
 
 -- The door goes with your hand: 0 is shut.
-local function swing(s: Scene, times: { number })
-    local door, t = s.open, s.time
+local function swing(s: Scene, times: { number }, t: number)
+    local door = s.open
     if door == nil or t < times[1] then
         return
     end
@@ -765,33 +782,53 @@ function Acting.tick(me: string, dt: number)
         InHand.tick(s.thing, dt)
     end
     local step = s.steps[s.at]
+    if s.ours and (s.step == "plays" or s.step == "stands") then
+        Native.call("ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", s.me, if step.walk == "driver" then s.driver else s.car, true)
+    end
+    -- No handoff, test result, exhibit or door motion on the strength of a
+    -- task request alone. Wait briefly for the actual participants.
+    if s.step == "plays" and not s.live then
+        local mine, theirs = s.mine, s.theirs
+        local you = mine == nil or Clips.plays(s.me, mine.dict, mine.clip)
+        local they = theirs == nil or Clips.plays(s.driver, theirs.dict, theirs.clip)
+        if not you or not they then
+            if s.time >= START_LIMIT_S then
+                fail(s, string.format("did not start, officer=%s partner=%s", tostring(you), tostring(they)), true)
+            end
+            return
+        end
+        if s.time > 0.25 then
+            Log.info(string.format("stop: scene %s playing after %.2f s", s.name, s.time))
+        end
+        s.time, s.live = math.min(dt, 0.1), true
+    end
+    local clock = s.time
+    if s.ours and s.step == "plays" then
+        for _, run in s.runs do
+            local when = OwnClip.clock(run, s.time)
+            if run.ped == s.me then clock = when end
+            if when < step.seconds and not OwnClip.tick(run, when) then
+                fail(s, "does not look as it was made")
+                return
+            end
+        end
+    end
     if s.step == "plays" and step.swing ~= nil then
-        swing(s, step.swing)
+        swing(s, step.swing, clock)
     elseif s.swings and s.open ~= nil and s.step == "plays" and s.time >= SWING_S then
         check_door(s, s.open)
     end
     if s.exhibits ~= nil and s.step == "plays" then
-        Exhibits.tick(s.exhibits, dt, s.time / step.seconds)
+        Exhibits.tick(s.exhibits, dt, clock / step.seconds)
     end
     local thing = s.thing
-    if step.upright ~= nil and thing ~= nil and not s.righted and s.step == "plays" and s.time >= step.upright then
+    if step.upright ~= nil and thing ~= nil and not s.righted and s.step == "plays" and clock >= step.upright then
         local up = InHand.up(thing)
         if up ~= nil then
             s.righted = true
             Log.info(string.format("stop: scene %s, the thing in your hand points %.2f up", s.name, up))
             if up < 0 then
                 InHand.turn_over(thing)
-            end
-        end
-    end
-    if s.ours and (s.step == "plays" or s.step == "stands") then -- for this tick: hands go to the other one, or into the car
-        Native.call("ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", s.me, if step.walk == "driver" then s.driver else s.car, true)
-    end
-    if s.step == "plays" and s.time < step.seconds then
-        for _, run in s.runs do
-            if not OwnClip.tick(run, s.time) then
-                fail(s, "does not look as it was made")
-                return
             end
         end
     end
@@ -809,7 +846,7 @@ function Acting.tick(me: string, dt: number)
         elseif all then
             begin_step(s)
         elseif s.time >= LOAD_S then
-            fail(s, "did not load")
+            fail(s, "did not load", true)
         end
     elseif s.step == "walks" then
         local there: boolean
@@ -839,11 +876,11 @@ function Acting.tick(me: string, dt: number)
         if s.time >= (if step.facing ~= nil and step.hands then HANDS_S elseif s.ours then STAND_S + REST_S else STAND_S) then
             play(s)
         end
-    elseif s.time >= step.seconds then
+    elseif clock >= step.seconds or s.time >= step.seconds + 0.6 then
         next_step(s)
     elseif step.out ~= nil and s.outside and s.time >= s.told then
         tell_way(s)
-    elseif step.exact and not s.measured and s.time >= step.seconds * LOOK_AT then
+    elseif step.exact and not s.measured and clock >= step.seconds * LOOK_AT then
         measure(s)
     elseif s.time >= s.look and s.time < step.seconds - LOOK_S then
         s.look += LOOK_S
@@ -858,7 +895,7 @@ function Acting.tick(me: string, dt: number)
             Clips.play(s.me, mine.dict, mine.clip, step.seconds - s.time, mine.from)
         end
         if not you or not they then
-            fail(s, string.format("broke off after %.1f s, you: %s, they: %s", s.time, tostring(you), tostring(they)))
+            fail(s, string.format("broke off after %.1f s, you: %s, they: %s", s.time, tostring(you), tostring(they)), true)
         end
     end
 end

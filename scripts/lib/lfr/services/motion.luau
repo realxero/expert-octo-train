@@ -210,9 +210,9 @@ local function alignment(s: Session): string
     return string.format(" at %.2fm, %.0f degrees off", d, deg)
 end
 
-function Motion.active(group: Group, ped: string): boolean
+function Motion.active(group: Group, ped: string, playing: string?): boolean
     for _, s in group do
-        if s.ped == ped then return true end
+        if s.ped == ped then return playing == nil or (s.confirmed and s.steps[s.index].name == playing) end
     end
     return false
 end
@@ -267,6 +267,18 @@ local function release(s: Session)
             Clips.drop(dict)
         else
             refs[dict] -= 1
+        end
+    end
+end
+
+-- A displaced firefighter can leave the line without taking the other
+-- firefighter's equipment or stopping the other stream.
+function Motion.cancel(group: Group, ped: string)
+    for i, s in group do
+        if s.ped == ped then
+            release(s)
+            table.remove(group, i)
+            return
         end
     end
 end

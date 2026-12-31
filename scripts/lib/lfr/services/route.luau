@@ -181,7 +181,16 @@ function Route.ahead(x: number, y: number, z: number, fx: number, fy: number,
     local px, py, pz = start.x, start.y, start.z
     local lead = (px - x) * fx + (py - y) * fy
     for _ = 1, 15 do
-        local n = Roads.closest(px + fx * STEP_M, py + fy * STEP_M, pz)
+        -- The final piece of street may be loaded while a full step past
+        -- it is not. Query the requested point first. Step farther only
+        -- when the nearest node snaps back onto the one just visited.
+        local remaining = far - lead
+        local probe = math.min(STEP_M, remaining)
+        if remaining > STEP_M and remaining < STEP_M + 7 then probe = remaining / 2 end
+        local n = Roads.closest(px + fx * probe, py + fy * probe, pz)
+        if n ~= nil and probe < STEP_M and (n.x - px)^2 + (n.y - py)^2 < 7^2 then
+            n = Roads.closest(px + fx * STEP_M, py + fy * STEP_M, pz)
+        end
         if n == nil then return nil, "no road further on" end
         local dx, dy = n.x - px, n.y - py
         local d = math.sqrt(dx * dx + dy * dy)

@@ -143,7 +143,7 @@ T.test("lookouts: a radio theft report gives no charge, and only its own verifie
     local c, k = stop(EARLY)
     Lookup.run("plate", "radio"); Lookup.tick(5)
     T.equal(Lookup.plate.stolen, "stolen"); T.equal(Lookup.plate.owner_name, nil)
-    T.truthy(string.find(speech[#speech], "stolen", 1, true))
+    T.truthy(string.find(string.lower(speech[#speech]), "stolen", 1, true))
     T.equal(tips[#tips], "bolo.match")
     T.equal(button("bolo.submit"), nil)
     CaseFile.meet(c, k, MODEL, display)

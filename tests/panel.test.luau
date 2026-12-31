@@ -35,13 +35,15 @@ local screen = {
 }
 
 local got = {}
-for _, name in { "duty.toggle", "key.lights", "key.code3", "key.siren", "key.stop", "car.bring", "key.hazards", "bar.swap", "notice", "key.duty", "call.request", "key.accept", "key.decline", "key.computer" } do
+for _, name in { "duty.toggle", "key.lights", "key.code3", "key.siren", "key.stop", "car.bring", "key.hazards", "bar.swap", "notice", "key.duty", "call.request", "key.accept", "key.decline", "key.computer", "contact.request" } do
     Events.on(name, function(e) table.insert(got, if name == "notice" then e.id else name) end)
 end
 
 -- as in lfr.luau
 local function run(s)
-    for _ = 1, math.ceil(s / 0.05) do
+    for frame = 1, math.ceil(s / 0.05) do
+        -- Split long runs of simulated frames across host ticks, even with the menu open.
+        if frame > 1 and (frame - 1) % 5 == 0 then T.wait(0) end
         now.clock += 0.05
         Panel.tick(0.05)
         if Panel.has_buttons() then Keybinds.tick_quiet("menu") else Keybinds.tick(0.05) end
@@ -59,6 +61,7 @@ local function open() T.hold("ALT") key("O") T.release("ALT") T.wait(1) run(0.2)
 local function sees(text) return table.find(shown, text) ~= nil end
 local function menu_is_open() return sees("LFR  /  PATROL CONTROL") end
 local function fresh()
+    T.wait(0)
     table.clear(got)
     if menu_is_open() then open() end
     now.player.ped, now.player.visible, now.duty.on, now.duty.agency = T.handle(1), true, true, nil
@@ -153,10 +156,12 @@ end)
 T.test("panel: the button that opened it does not move the marker, and works no key when it closes", function()
     fresh()
     T.pad_hold("RB") run(0.1) T.pad_hold("DPAD_DOWN") run(1)
-    T.truthy(menu_is_open() and sees("1 / 10"))
+    local at_first = menu_is_open() and sees("1 / 11") -- ten rows plus Close menu
     open() -- closed by key, while the pad button is still down
-    T.truthy(Panel.has_buttons())
+    local held = Panel.has_buttons()
     T.pad_release("DPAD_DOWN") T.pad_release("RB") run(0.5)
+    T.truthy(at_first)
+    T.truthy(held)
     T.equal(got, {})
 end)
 
@@ -426,6 +431,21 @@ T.test("panel: the computer has a row that opens it, only in a car", function()
     for _ = 1, 6 do key("DOWN") end
     key("RETURN")
     T.equal(got, {})
+end)
+
+T.test("panel: talking to a pedestrian closes the menu and only starts on foot", function()
+    fresh()
+    open()
+    for _ = 1, 9 do key("DOWN") end
+    T.truthy(sees(Text.t("panel.contact")) and sees("10 / 11"))
+    key("RETURN")
+    T.equal(got, {})
+    T.truthy(menu_is_open())
+    car = nil
+    run(0.2)
+    key("RETURN")
+    T.equal(got, { "contact.request" })
+    T.equal(menu_is_open(), false)
 end)
 
 T.test("panel: dispatch runs a plate, and a license only when you have one", function()

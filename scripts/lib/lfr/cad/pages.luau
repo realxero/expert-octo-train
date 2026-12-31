@@ -13,6 +13,7 @@ local Office = require("lfr/court/office")
 local Schema = require("lfr/records/schema")
 local CaseFile = require("lfr/stop/case_file")
 local Lookup = require("lfr/stop/lookup")
+local Portrait = require("lfr/cad/portrait")
 local Person = require("lfr/stop/person")
 
 local t = Text.t
@@ -22,7 +23,7 @@ local Pages = {}
 -- kind: "action" does something, "link" leads to the page `to`, "field" tells something, "head" starts a part,
 -- "alert" is what you must not miss, "note" explains. tone: "good", "bad" or "warn", the colour of the value.
 export type Row = { kind: string, label: string, value: string?, tone: string?, to: string?, act: (() -> ())?, enabled: boolean? }
-export type View = { title: string, rows: { Row } }
+export type View = { title: string, rows: { Row }, portrait: string? }
 
 Pages.TABS = { "calls", "plate", "name", "history", "court" }
 
@@ -271,7 +272,7 @@ local function name_page(book: Book?): View
             link(rows, t("cad.open_file"), nil, "person." .. file.id)
         end
     end
-    return { title = t("cad.tab.name"), rows = rows }
+    return { title = t("cad.tab.name"), rows = rows, portrait = Portrait.path(who) }
 end
 
 -- True once you may see the file of whom you have stopped now: after you ran the name.

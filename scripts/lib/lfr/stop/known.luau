@@ -24,15 +24,15 @@ local function is_here(record: string): boolean
     return false
 end
 
--- driver: a handle, driver_model and car_model: as Native.model gives them.
-function Known.of(driver: string, driver_model: string, car_model: string): CaseFile.Known
+-- A willing pedestrian uses the same session identity as at the wheel. No new record is opened.
+function Known.of(driver: string, driver_model: string, car_model: string?): CaseFile.Known
     for _, k in known do
         if k.ped == driver and k.model == driver_model then
             return k
         end
     end
-    local who: CaseFile.Known = CaseFile.returning(car_model, is_here)
-        or { ped = "", model = "", person = Person.make(math.random) }
+    local who: CaseFile.Known = (if car_model ~= nil then CaseFile.returning(car_model, is_here, driver_model) else nil)
+        or { ped = "", model = "", person = Person.make(math.random, driver_model) }
     who.ped, who.model = driver, driver_model
     table.insert(known, who)
     if #known > MAX_KNOWN then

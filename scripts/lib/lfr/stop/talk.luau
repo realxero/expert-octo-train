@@ -9,6 +9,7 @@ local Schema = require("lfr/records/schema")
 local Checks = require("lfr/stop/checks")
 local Lines = require("lfr/stop/lines")
 local Person = require("lfr/stop/person")
+local Portrait = require("lfr/cad/portrait")
 local GameUI = require("game_ui")
 
 local t = Text.t
@@ -295,6 +296,7 @@ local function ask_papers(c: Case)
     say(c, "id_request")
     c.papers = true
     local p = c.person
+    Portrait.offer(p, State.now.stop.driver)
     local no_license = p.license == "license.none" or p.license == "license.not_carried"
     local no_insurance = p.insurance == "insurance.none" or p.insurance == "insurance.no_proof"
     notice("talk.papers", { name = p.name, age = p.age, license = t(if no_license then "paper.none" else "paper.shown"),

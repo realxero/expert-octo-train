@@ -7,3 +7,4 @@ __pycache__/
 scripts/.data/
 scripts/lfr/sirens/*.wav
 scripts/lfr/voices/made/
+scripts/vise_exports/

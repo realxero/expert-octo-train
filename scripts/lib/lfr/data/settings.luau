@@ -16,6 +16,7 @@ local list: { Types.Setting } = {
     { id = "runners", default = true },
     { id = "callouts", default = true },
     { id = "career", default = true },
+    { id = "portraits", default = false },
     { id = "voices", default = true },
     { id = "arrest_animation", default = true },
     { id = "check_animation", default = true },

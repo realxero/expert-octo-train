@@ -15,6 +15,8 @@ local Native = require("lfr/world/native")
 local Input = require("lfr/ui/panel_input")
 local Panel = require("lfr/ui/panel")
 local Paint = require("lfr/ui/kit/paint")
+local Portrait = require("lfr/cad/portrait")
+local Lookup = require("lfr/stop/lookup")
 local Pages = require("lfr/cad/pages")
 local Screen = require("lfr/cad/screen")
 
@@ -252,6 +254,11 @@ function Cad.start()
 end
 
 function Cad.tick(dt: number)
+    if not now.duty.on then
+        Portrait.reset()
+    elseif not open and not broken and can_draw and now.player.visible then
+        Portrait.tick(Lookup.holds(), now.player.ped, view_w, view_h, dt)
+    end
     quiet = false
     if broken and draw_error ~= nil then
         Log.once("cad.draw", "cad: drawing failed, the computer is off: " .. draw_error)
@@ -283,6 +290,7 @@ function Cad.tick(dt: number)
 end
 
 function Cad.stop(_reason: string)
+    Portrait.reset()
     close()
 end
 

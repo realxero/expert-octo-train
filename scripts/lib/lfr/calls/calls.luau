@@ -30,6 +30,7 @@ local Native = require("lfr/world/native")
 local CaseFile = require("lfr/stop/case_file")
 local Lookup = require("lfr/stop/lookup")
 local Person = require("lfr/stop/person")
+local Age = require("lfr/data/age_bands")
 local Prompt = require("lfr/stop/prompt")
 local Interview = require("lfr/calls/interview")
 local People = require("lfr/calls/people")
@@ -573,6 +574,10 @@ local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
         end
         if not n.staged then
             n.staged = true
+            for _, actor in g.list do
+                local person = case.people[actor.slot]
+                if person ~= nil then person.age = Age.draw(actor.model, math.random()) end
+            end
             n.things = Things.new(n.call.id, case.truth, g)
         end
         if n.things ~= nil then

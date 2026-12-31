@@ -16,6 +16,7 @@ local Records = require("lfr/records/records")
 local Schema = require("lfr/records/schema")
 local Checks = require("lfr/stop/checks")
 local Person = require("lfr/stop/person")
+local Age = require("lfr/data/age_bands")
 local Plates = require("lfr/stop/plates")
 local Talk = require("lfr/stop/talk")
 
@@ -199,7 +200,7 @@ end
 
 -- Somebody from the records for the car you are about to stop, or nil: then it is somebody new.
 -- is_here: that person already sits in another car around you.
-function CaseFile.returning(car_model: string, is_here: (string) -> boolean): Known?
+function CaseFile.returning(car_model: string, is_here: (string) -> boolean, model: string?): Known?
     local b = book
     if b == nil then
         return nil
@@ -207,6 +208,10 @@ function CaseFile.returning(car_model: string, is_here: (string) -> boolean): Kn
     local p = b.pickRepeat()
     if p == nil or is_here(p.id) then
         return nil
+    end
+    if model ~= nil then
+        local lo, hi = Age.range(model)
+        if p.age < lo or p.age > hi then return nil end -- leave the old file intact for a plausible match
     end
     local known: Known = { ped = "", model = "", record = p.id, person = nil :: any }
     local last = p.history[#p.history]

@@ -70,10 +70,12 @@ Native.call = function(name, _, ...)
     elseif name == "VEHICLE::SET_VEHICLE_ENGINE_ON" then o.engine = a[2]
     elseif name == "VEHICLE::BRING_VEHICLE_TO_HALT" then if not o.rolls then o.halt = true end
     elseif name == "VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT" then o.halt = nil
+    elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD" or name == "PATH::IS_POINT_ON_ROAD" then return true, true
+    elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, false
     elseif name == "PATH::GET_POSITION_BY_SIDE_OF_ROAD" then
         buffer.writef32(a[5], 0, 3.5); buffer.writef32(a[5], 4, a[2])
         return true, true
-    elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then things[a[2]].goal = a[4]
+    elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then things[a[2]].goal, things[a[2]].curb = a[4], a[3]
     elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then things[a[2]].goal, things[a[2]].top = nil, 12
     elseif name == "TASK::TASK_VEHICLE_MISSION" or name == "TASK::TASK_VEHICLE_MISSION_PED_TARGET" then
         T.equal(a[4], 8); T.equal(a[3], if name == "TASK::TASK_VEHICLE_MISSION" then MINE else ME)
@@ -132,6 +134,10 @@ local function run(s)
                     elseif o.goal then math.clamp(o.goal - o.y, 0, 8) else o.top
                 o.v = if want > o.v then math.min(want, o.v + 0.5) else math.max(want, o.v - 0.9)
                 if o.stuck then o.v = 0 end
+                if o.goal and o.curb and o.v > 0 then
+                    local travel = math.min(1, 0.1 * o.v / math.max(0.1, o.goal - o.y))
+                    o.x += (o.curb - o.x) * travel
+                end
                 o.y += o.v * 0.1
             elseif o.riders == nil and o.seat == nil and h ~= ME then
                 o.v = if o.flees then 4 else 0

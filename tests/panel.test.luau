@@ -444,8 +444,9 @@ T.test("panel: pedestrian contact is offered only on foot and never replaces a s
     T.equal(got, {})
     T.truthy(menu_is_open())
     open() open()
-    for _ = 1, 8 do key("DOWN") end
-    T.truthy(sees(Text.t("panel.contact")) and sees("9 / 10"))
+    -- Career is in Duty. On foot the contact row immediately follows Settings.
+    for _ = 1, 7 do key("DOWN") end
+    T.truthy(sees(Text.t("panel.contact")) and sees("8 / 10"))
     key("RETURN")
     T.equal(got, { "contact.request" })
     T.equal(menu_is_open(), false)

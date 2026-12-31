@@ -121,7 +121,7 @@ Events.on("chase.over", function(how) over = how end)
 Events.on("stop.booked", function(e) table.insert(bookings, e.charges) end)
 local new_checks, drawn = Checks.new, 0
 Checks.random = function() drawn += 1; return if drawn == 1 then 0 else 0.999 end -- sober, with nothing to hide
-Checks.new = function(personality) drawn = 0; return new_checks(personality) end
+Checks.new = function(personality, profile) drawn = 0; return new_checks(personality, profile) end
 
 local follow = true -- you stay behind them
 local function run(s)
@@ -705,6 +705,7 @@ T.test("lane: dispatch does not charge DUI, the completed test and booking do", 
     local case = pull(r)
     local id = "lfr.offense.dui"
     T.equal(table.find(Checks.found(case.checks), id), nil)
+    T.truthy(Checks.risk(case.checks).impaired)
     local breath = case.checks.case.test("breath")
     T.truthy(breath and breath.over_limit)
     T.truthy(table.find(Checks.found(case.checks), id))

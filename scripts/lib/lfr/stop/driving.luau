@@ -528,9 +528,11 @@ function Driving.tick(dt: number)
             end
         elseif l.wait <= 0 then
             local lost = Driving.lost(l.taken) ~= nil
-            local v = if lost then 0 else Driving.speed(l.taken.car)
-            if lost or v >= ROLLING_MPS or l.tries >= ROLL_TRIES then
-                Log.info(string.format("%s: car handed back at %.1f m/s after %d more tries", l.taken.who, v, l.tries))
+            -- A refused reading cannot justify repeating an order on a moving car.
+            local v = if lost then nil else Driving.measured(l.taken.car)
+            if v == nil or v >= ROLLING_MPS or l.tries >= ROLL_TRIES then
+                local reading = if v == nil then "speed unknown" else string.format("%.1f m/s", v)
+                Log.info(string.format("%s: car handed back, %s after %d more tries", l.taken.who, reading, l.tries))
                 table.remove(leaving, i)
                 Driving.give_back(l.taken)
             else

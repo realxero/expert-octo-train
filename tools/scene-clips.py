@@ -7,8 +7,10 @@
 
 The skeleton below is measured in the game (the recorder's lines of 2026-12-30), nothing is taken from the game's files.
 A joint's x points along the bone. Elbows bend from x to y, knees the other way. The palm is on -z on the right, +z on the left.
-Clips stay on the spot: how somebody moves over the ground is printed as a path, for the script to move them along.
-Not known from the recording: what is between the upper back and the head and shoulders. Those are taken as one piece here.
+How somebody moves over the ground is in the clip too, in the root joint. In the game on 2026-12-31 every clip broke off as soon as
+the script put somebody somewhere else while it played. So the game keeps them where they began, and a clip should end there too.
+The second recording (2026-12-31) showed what hangs on what: the back does not hang on the hips but on SKEL_Spine_Root next to them.
+tools/clip-check.py plays the clips on this skeleton and compares them with that recording.
 """
 import argparse
 import importlib.util
@@ -104,14 +106,25 @@ def pitched(deg):  # a joint of the back: x up, leaning ahead by deg, y ahead
 BODY = ((1, 0, 0), (0, 1, 0), (0, 0, 1))  # right, ahead, up
 # How each joint is turned in somebody who stands, seen by the body. The two sides mirror each other.
 STAND = {"pelvis": ((0, 0, -1), (0, 1, 0), (1, 0, 0)), "spine0": pitched(5), "spine1": pitched(-7), "spine2": pitched(-11),
-         "spine3": pitched(-14), "head": pitched(0)}
-SHARE = {"spine0": 0.2, "spine1": 0.45, "spine2": 0.7, "spine3": 1.0}  # of a lean, how much each has
+         "spine3": pitched(-14), "spine4": pitched(-1), "spine5": pitched(20), "spine6": pitched(33), "neck0": pitched(31),
+         "neck1": pitched(21), "neck2": pitched(14), "head": pitched(0), "spine_root": pitched(0)}
+SHARE = {"spine_root": 0.0, "spine0": 0.2, "spine1": 0.45, "spine2": 0.7, "spine3": 0.9, "spine4": 1.0, "spine5": 1.0, "spine6": 1.0}  # of a lean, how much each has
+NOD = {"neck0": 0.1, "neck1": 0.3, "neck2": 0.55}  # and of the way the head turns
 RIGHT = {"clavicle": frame((0.98, -0.18, -0.03), (0.18, 0.98, -0.05)), "foot": frame((0.2, 0.86, -0.43), (0.1, 0.42, 0.9))}
 # Where a joint sits, seen by the one before it: (right side; the left has the other z)
-PLACE = {"spine0": (-0.003, -0.011, 0), "spine1": (0.060, 0, 0), "spine2": (0.065, 0, 0), "spine3": (0.069, 0, 0),
-         "head": (0.387, 0.166, 0), "clavicle": (0.201, 0.103, -0.033), "upperarm": (0.172, 0, 0), "forearm": (0.308, 0, 0),
+PLACE = {"pelvis": (0, 0, 0), "spine_root": (0, 0, 0), "spine0": (0.003, -0.012, 0), "spine1": (0.060, 0, 0), "spine2": (0.065, 0, 0), "spine3": (0.069, 0, 0),
+         "spine4": (0.081, 0, 0), "spine5": (0.102, 0, 0), "spine6": (0.112, 0, 0), "neck0": (0, 0, 0), "neck1": (0.047, 0, 0),
+         "neck2": (0.045, 0, 0), "head": (0.048, 0, 0), "clavicle": (-0.037, 0.064, -0.026), "upperarm": (0.172, 0, 0), "forearm": (0.308, 0, 0),
          "hand": (0.266, 0, 0), "thigh": (0.101, 0.022, 0.096), "calf": (0.458, 0, 0), "foot": (0.436, 0, 0)}
-BACK = ["pelvis", "spine0", "spine1", "spine2", "spine3"]
+BACK = ["spine_root", "spine0", "spine1", "spine2", "spine3", "spine4", "spine5", "spine6"]
+NECK = ["spine6", "neck0", "neck1", "neck2"]
+PARENT = {"pelvis": "root", "spine_root": "root", **dict(zip(BACK[1:], BACK)), **dict(zip(NECK[1:], NECK)), "head": "neck2"}
+for _s in "lr":
+    PARENT |= {f"{_s}_clavicle": "spine6", f"{_s}_upperarm": f"{_s}_clavicle", f"{_s}_forearm": f"{_s}_upperarm", f"{_s}_hand": f"{_s}_forearm",
+               f"{_s}_thigh": "pelvis", f"{_s}_calf": f"{_s}_thigh", f"{_s}_foot": f"{_s}_calf"}
+# How a joint is turned when a clip says nothing about it, seen by the one before it: measured
+REST = {"spine_root": (0, -0.7071, 0, 0.7071), "spine4": (0, 0, 0.1168, 0.9932), "spine5": (0, 0, 0.2015, 0.9795), "spine6": (0, 0, 0.1122, 0.9937),
+        "neck0": (0, 0, 0, 1), "neck1": (0, 0, -0.0906, 0.9959), "neck2": (0, 0, -0.0737, 0.9973)}
 # The fingers of the right hand while it hangs loose, measured: thumb first, three joints each
 LOOSE = [[(-0.01, 0.17, 0.24, 0.95), (0.02, 0, -0.15, 0.99), (0, 0, -0.15, 0.99)],
          [(0.68, 0.08, 0.06, 0.73), (0.12, -0.12, -0.23, 0.96), (0, -0.02, -0.2, 0.98)],
@@ -123,6 +136,11 @@ LOOSE = [[(-0.01, 0.17, 0.24, 0.95), (0.02, 0, -0.15, 0.99), (0, 0, -0.15, 0.99)
 PEN = (0.115, 0.055, -0.015)  # where the thumb and the first finger hold it, seen by the hand
 FINGER = [[(0.010, 0.040, -0.017), (0.055, 0, 0), (0.034, 0, 0)], [(0.013, 0.029, -0.006), (0.073, 0, 0), (0.048, 0, 0)]]
 TIP = 0.024
+
+
+# Hands that lie on something are flatter than hands that hang: how much of the loose bend is left, thumb first
+FLAT = [[(x, y, z * 0.6, w) if k else (x, y, z, w) for k, (x, y, z, w) in enumerate(f)] for f in LOOSE]
+GRIP = [(0.2, 0.35, 0.3)] + [(0.55, 0.6, 0.45)] * 4  # how much further than loose the fingers bend around the tester
 
 
 def pinched():
@@ -158,6 +176,19 @@ def pinched():
                 step /= 2
         out[f] = [quat(q) for q in chain(v)]
         print(f"  finger {f} holds the pen, {cost(v) * 1000:.0f} mm off")
+    return out
+
+
+def place_of(name):
+    off = PLACE[name if name in PLACE else name.split("_")[-1]]
+    return (off[0], off[1], -off[2]) if name.startswith("l_") else off
+
+
+def around():
+    """The right hand closed around the tester."""
+    out = []
+    for loose, bend in zip(LOOSE, GRIP):
+        out.append([quat(times(matrix(unit(q)), ((math.cos(a), -math.sin(a), 0), (math.sin(a), math.cos(a), 0), (0, 0, 1)))) for q, a in zip(loose, bend)])
     return out
 
 
@@ -207,14 +238,20 @@ class Body:
         hips = blend(hips, chest, 0.35)  # in a deep bend the hips lean too
         self.turned, self.at, self.parent = {}, {}, {}
         self.put("pelvis", None, times(hips, STAND["pelvis"]), j["pelvis"])
+        self.put("spine_root", None, times(level, STAND["spine_root"]), j["pelvis"])
         for before, name in zip(BACK, BACK[1:]):
             self.put(name, before, times(blend(hips, chest, SHARE[name]), STAND[name]))
         for side, sign in (("l", -1), ("r", 1)):
             own = (lambda f: f) if sign > 0 else mirror
             clavicle = f"{side}_clavicle"
-            self.put(clavicle, "spine3", times(chest, own(RIGHT["clavicle"])))
-            root = self.reach(clavicle, f"{side}_upperarm")
             wrist, elbow = j[f"{side}_hand"], j[f"{side}_elbow"]
+            calm = times(chest, own(RIGHT["clavicle"]))
+            self.put(clavicle, "spine6", calm)
+            # a far reach takes the shoulder along: the more the arm is stretched, the more the collarbone turns to the hand
+            far = math.dist(self.reach(clavicle, f"{side}_upperarm"), wrist) / ((0.308 + 0.266) * k)
+            along = SHOULDER * soft((far - 0.75) / 0.35)
+            self.put(clavicle, "spine6", frame(add(calm[0], unit(add(wrist, self.at[clavicle], -1)), along), calm[1]))
+            root = self.reach(clavicle, f"{side}_upperarm")
             upper, fore, middle, got = limb(root, wrist, 0.308 * k, 0.266 * k, elbow, False)
             self.put(f"{side}_upperarm", clavicle, upper)
             self.put(f"{side}_forearm", f"{side}_upperarm", fore)
@@ -241,19 +278,20 @@ class Body:
             foot = frame(add(flat[0], (0, 0, 1), -heel), add(flat[1], level[1], heel))
             self.put(f"{side}_foot", f"{side}_calf", foot)
             self.slip = max(getattr(self, "slip", 0), math.dist(got, j[f"{side}_foot"]))
-        head = self.reach("spine3", "head")
+        head = j["head"]
         look = unit(add(gaze, head, -1)) if gaze else unit(add(chest[1], level[1]))
         turn_, nod = math.atan2(dot(look, chest[0]), dot(look, chest[1])), math.asin(max(-1, min(1, dot(look, chest[2]))))
         turn_, nod = max(-0.9, min(0.9, turn_)), max(-0.7, min(0.7, nod))
         way = out_of(chest, (math.sin(turn_) * math.cos(nod), math.cos(turn_) * math.cos(nod), math.sin(nod)))
         side = unit(cross(way, chest[2]))
-        self.put("head", "spine3", (cross(side, way), way, tuple(-v for v in side)))
+        look = (cross(side, way), way, tuple(-v for v in side))
+        for before, name in zip(NECK, NECK[1:]):
+            still = times(chest, STAND[name])
+            self.put(name, before, blend(still, times((side, way, cross(side, way)), STAND[name]), NOD[name]))
+        self.put("head", "neck2", look)
 
     def reach(self, parent, name):
-        off = PLACE[name.split("_")[-1]]
-        if name.startswith("l_"):
-            off = (off[0], off[1], -off[2])
-        return add(self.at[parent], out_of(self.turned[parent], tuple(v * self.k for v in off)))
+        return add(self.at[parent], out_of(self.turned[parent], tuple(v * self.k for v in place_of(name))))
 
     def put(self, name, parent, turned, at=None):
         self.parent[name] = parent
@@ -280,6 +318,9 @@ def read(path):
                 out[line[5]].append([float(head.split()[1]) / 1000, dict(zip(order, put)), tuple(p[:2]), p[3]])
             else:
                 out[line[5]][-1][1].update(zip(order[8:], put))
+        elif line.startswith("rec: p"):
+            middle, ahead, left = (tuple(float(n) / 1000 for n in part.split()) for part in line.split("|")[1:])
+            out["y"][-1][1]["thing"] = unit(add(ahead, middle, -1)), unit(add(left, middle, -1))
     return out
 
 
@@ -293,9 +334,82 @@ def smooth(values, reach):
     return out
 
 
+FREE = {"own_patdown", "own_eye", "own_eye_drunk", "own_breath"}  # here the driver's hands touch nothing
+SHOULDER = 0.35  # how far a collarbone follows a stretched arm
+# How much of the small movements below each scene takes: (you, them). Little where a hand has to stay on somebody or at a mouth.
+LIFE = {"own_patdown": (1.0, 0.35), "own_frisk": (0.7, 0.25), "own_front": (0.6, 0), "own_trunk": (0.9, 0), "own_eye": (0.6, 0.5),
+        "own_eye_drunk": (0.6, 0.3), "own_breath": (0.35, 0.15), "own_cuff": (0.4, 0.2)}
+
+
+def soft(p):
+    p = max(0.0, min(1.0, p))
+    return p * p * (3 - 2 * p)
+
+
+def wander(t, seed):
+    """Slow and never quite the same twice, between -1 and 1."""
+    return 0.5 * math.sin(t * 0.83 + seed) + 0.3 * math.sin(t * 1.37 + 2.1 * seed) + 0.2 * math.sin(t * 2.23 + 3.7 * seed)
+
+
+def alive(name, who, moments):
+    """What nobody who stands and works leaves out: the weight goes over the foot that stays down, the shoulders turn and sink
+    towards the hand that reaches, a little ahead of it, and nobody is ever quite still. Hands and feet stay where they are,
+    arms and legs are worked out again later. It begins and ends with nothing, so the place somebody stands at is the same."""
+    much = LIFE.get(name, (0, 0))["yt".index(who)]
+    if not much or len(moments) < 2 * FPS:
+        return moments
+    seed, end, k = 1.3 if who == "y" else 4.1, moments[-1][0], SCALE[who]
+    lifts, reach, dips = [], [], []
+    for _, j, _, turn in moments:
+        c, s = math.cos(turn), math.sin(turn)
+        lifts.append(max(-1.0, min(1.0, (j["r_foot"][2] - j["l_foot"][2]) / 0.05)))
+        off = {h: add(j[f"{h}_hand"], j[f"{h}_arm"], -1) for h in "lr"}
+        ahead = {h: -s * v[0] + c * v[1] for h, v in off.items()}
+        reach.append(max(-1.0, min(1.0, (ahead["r"] - ahead["l"]) / 0.4)))
+        dips.append(max(-1.0, min(1.0, (off["l"][2] - off["r"][2]) / 0.4)))
+    for _ in range(2):
+        lifts, reach, dips = smooth(lifts, 5), smooth(reach, 7), smooth(dips, 7)
+    out = []
+    for n, (t, j, at, turn) in enumerate(moments):
+        on = much * soft(t / 1.2) * soft((end - t) / 1.2)
+        c, s = math.cos(turn), math.sin(turn)
+        soon = min(n + 3, len(moments) - 1)
+        side = on * (-0.028 * lifts[soon] + 0.009 * wander(t, seed))
+        ahead = on * 0.006 * wander(t, seed + 1.7)
+        j = dict(j)
+        move = [c * side - s * ahead, s * side + c * ahead, -0.004 * on]
+        for h in "lr":  # not further from a foot than the leg is long
+            hip, foot = add(j[f"{h}_leg"], move), j[f"{h}_foot"]
+            flat, leg = math.hypot(hip[0] - foot[0], hip[1] - foot[1]), (0.458 + 0.436) * k * 0.995
+            if flat < leg:
+                move[2] = min(move[2], move[2] + foot[2] + math.sqrt(leg ** 2 - flat ** 2) - hip[2])
+        move[2] = max(move[2], -0.03)
+        for part in ("pelvis", "spine", "neck", "head", "l_arm", "r_arm", "l_leg", "r_leg"):
+            j[part] = add(j[part], move)
+        for h, sign in (("l", -1), ("r", 1)):  # a hand that hangs, or is held out in the air, goes along with the body
+            off = add(j[f"{h}_hand"], j["pelvis"], -1)
+            own = (c * off[0] + s * off[1] - sign * 0.26, c * off[1] - s * off[0] - 0.05, off[2] + 0.15)
+            free = 1.0 if name in FREE and who == "t" else soft(1.5 - math.hypot(*own) / 0.12)
+            sag = 0.012 * wander(t * 0.7, seed + sign) - 0.018 * (0.5 - 0.5 * math.cos(t * math.tau / 7)) * (name == "own_patdown" and who == "t")
+            j[f"{h}_hand"] = add(j[f"{h}_hand"], (move[0] + free * on * 0.012 * wander(t, seed + 4 + sign), move[1] + on * 0.010 * wander(t, seed + 6 + sign), on * sag / max(much, 0.3)), free)
+        breath = on * 0.005 * math.sin(t * math.tau * 0.27 + seed)
+        yaw = on * (0.16 * reach[soon] + 0.03 * wander(t, seed + 0.6))
+        roll = on * (0.09 * dips[soon] + 0.012 * wander(t, seed + 2.9))
+        middle = tuple((a + b) / 2 for a, b in zip(j["l_arm"], j["r_arm"]))
+        up = unit(add(middle, j["pelvis"], -1))
+        across = unit(add(j["r_arm"], j["l_arm"], -1))
+        front = cross(up, across)
+        half = math.dist(j["l_arm"], j["r_arm"]) / 2
+        turned = unit(add(add(across, front, math.tan(yaw)), up, -math.tan(roll)))
+        middle = add(middle, front, breath)
+        j["l_arm"], j["r_arm"] = add(middle, turned, -half), add(middle, turned, half)
+        out.append((t, j, at, turn))
+    return out
+
+
 # Which way a palm faces while the hand is at work, and where the fingers point if that matters.
 def palms_of(name, who, t, j, other):
-    if name == "own_patdown" and who == "y" and other and 1.4 < t < 17:
+    if (name == "own_patdown" and 1.4 < t < 17 or name == "own_frisk" and 1.2 < t < 13) and who == "y" and other:
         out = {}
         for side in "lr":
             at = j[f"{side}_hand"]
@@ -305,19 +419,25 @@ def palms_of(name, who, t, j, other):
                        key=lambda p: math.dist(p, at))
             out[side] = unit(add(near, at, -1))
         return out
-    if name == "own_front" and who == "y" and 2.2 < t < 11.6 or name == "own_trunk" and who == "y" and 5.0 < t < 10.0:
+    if name == "own_front" and who == "y" and 3.1 < t < 10.6 or name == "own_trunk" and who == "y" and 5.0 < t < 10.0:
         return {"l": (0, 0, -1), "r": (0, 0, -1)}
-    if name == "own_eye" and who == "y" and 0.9 < t < 15.3:
+    if name.startswith("own_eye") and who == "y" and 0.9 < t < 15.3:
         return {"r": ((-1, 0, 0), (0, 1, 0))}  # the pen upright, the fingers towards the driver
+    if name == "own_breath" and who == "y":
+        return {"r": (j["thing"][1], j["thing"][0])}  # the palm to the left, the hand along the tube
     if name == "own_trunk" and who == "y" and 2.4 < t <= 5.0:
         return {"l": (1, 0, 0), "r": (-1, 0, 0)}
     return {}
 
 
 def gaze_of(name, who, t, j, other):
+    if who == "t" and name in ("own_patdown", "own_frisk") and other:
+        # they look ahead, and now and then a little to the side on which somebody is busy
+        busy = max(-1.0, min(1.0, (other["head"][0] - j["head"][0]) / 0.3))
+        return add(j["head"], (0.55 * busy + 0.16 * wander(t, 5.3), 2.0, -0.12 + 0.10 * wander(t, 0.4)))
     if who == "t":
-        return add(other["head"], (0, 0, 0)) if name in ("own_eye", "own_breath") and other else None
-    if name in ("own_eye", "own_breath", "own_one_leg", "own_walk"):
+        return add(other["head"], (0, 0, 0)) if name in ("own_eye", "own_eye_drunk", "own_breath") and other else None
+    if name in ("own_eye", "own_eye_drunk", "own_breath", "own_one_leg", "own_walk"):
         return other["head"]
     hands = tuple((a + b) / 2 for a, b in zip(j["l_hand"], j["r_hand"]))
     return hands if 1.5 < t else (other["head"] if other else hands)
@@ -325,9 +445,23 @@ def gaze_of(name, who, t, j, other):
 
 def convert(name, moments, others, who):
     """Tracks for one of the two, and how they move over the ground."""
+    moments = alive(name, who, [tuple(m) for m in moments])
+    others = alive(name, "t" if who == "y" else "y", [tuple(m) for m in others]) if others else others
     turns = [moments[0][3]]
     for m in moments[1:]:
         turns.append(turns[-1] + angle(m[3], turns[-1]))
+    moments = [(t, dict(j), at, turn) for t, j, at, turn in moments]
+    for bent, one, two in (("l_elbow", "l_arm", "l_hand"), ("r_elbow", "r_arm", "r_hand"), ("l_knee", "l_leg", "l_foot"), ("r_knee", "r_leg", "r_foot")):
+        # where an elbow points changes slowly, also when the arm is nearly straight for a moment
+        out = []
+        for _, j, _, turn in moments:
+            way = unit(add(j[two], j[one], -1))
+            off = add(j[bent], j[one], -1)
+            out.append(unit(add(off, way, -dot(off, way))))
+        for _ in range(3):
+            out = [unit(q) for q in zip(*(smooth([v[i] for v in out], 10) for i in range(3)))]
+        for (_, j, _, _), v in zip(moments, out):
+            j[bent] = add(tuple((a + b) / 2 for a, b in zip(j[one], j[two])), v, 0.3)
     bodies = []
     ground = []
     gazes = []
@@ -346,18 +480,28 @@ def convert(name, moments, others, who):
         c, s = math.cos(turns[n]), math.sin(turns[n])
         level = ((c, s, 0), (-s, c, 0), (0, 0, 1))
         for part in b.turned:
-            q = quat(seen(level, b.turned[part])) if part == "pelvis" else b.local(part)
+            q = quat(seen(level, b.turned[part])) if b.parent[part] is None else b.local(part)
             keys = tracks.setdefault(part, [])
             if keys and dot(keys[-1], q) < 0:
                 q = [-v for v in q]
             keys.append([round(v, 5) for v in q])
+    # nothing jerks when a hand begins to lie on something, or when the eyes go to something right below
+    for part, reach in (("l_hand", 6), ("r_hand", 6), ("head", 10), ("neck0", 10), ("neck1", 10), ("neck2", 10)):
+        for _ in range(2):
+            parts = [smooth([q[i] for q in tracks[part]], reach) for i in range(4)]
+            tracks[part] = [[round(v, 5) for v in unit(q)] for q in zip(*parts)]
     up = [m[1]["pelvis"][2] + 1.0 * (1 - SCALE[who]) for m in moments]  # over the middle of their own body
     for m, z in zip(moments, up):
         assert -1 < z < 1, (name, who, m[0], z)
-    out = [{"bone": "skel_root", "kind": "boneTranslation", "keyframes": [[0, 0, round(z, 4)] for z in up]}]
+    x, y, turn = ground[0][1:]
+    c, s = math.cos(turn), math.sin(turn)
+    way = [((g[1] - x) * c + (g[2] - y) * s, (g[2] - y) * c - (g[1] - x) * s) for g in ground]
+    out = [{"bone": "skel_root", "kind": "boneTranslation", "keyframes": [[round(a, 4), round(b, 4), round(z, 4)] for (a, b), z in zip(way, up)]},
+           {"bone": "skel_root", "kind": "boneRotation", "keyframes": [[0, 0, round(math.sin((g[3] - turn) / 2), 5), round(math.cos((g[3] - turn) / 2), 5)] for g in ground]}]
     out += [{"bone": "skel_" + part, "kind": "boneRotation", "keyframes": keys} for part, keys in sorted(tracks.items())]
+    resting = FLAT if who == "y" and name in ("own_patdown", "own_frisk") else LOOSE
     for side, sign in (("r", 1), ("l", -1)):
-        for f, joints in enumerate(pinched() if name == "own_eye" and who == "y" and side == "r" else LOOSE):
+        for f, joints in enumerate((pinched() if name == "own_eye" else around() if name == "own_breath" else resting) if who == "y" and side == "r" else resting):
             for k, (x, y, z, w) in enumerate(joints):
                 q = unit((x * sign, y * sign, z, w))
                 out.append({"bone": f"skel_{side}_finger{f}{k}", "kind": "boneRotation", "keyframes": [[round(v, 5) for v in q]]})
@@ -372,12 +516,13 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("folder", help="own_*.log written at 30 moments a second (LFR_HERTZ=30)")
     p.add_argument("--only", nargs="*")
+    p.add_argument("--clips", nargs="*", help="only these clips, such as own_eye_you")
     p.add_argument("--vise")
     p.add_argument("--out")
     p.add_argument("--luau")
     p.add_argument("--check")
     a = p.parse_args()
-    clips, paths = [], {}
+    clips, paths, looks = [], {}, {}
     for file in sorted(os.listdir(a.folder)):
         name = file[:-4]
         if not file.startswith("own_") or not file.endswith(".log") or a.only and name not in a.only:
@@ -385,52 +530,76 @@ def main():
         path = os.path.join(a.folder, file)
         both = read(path)
         made = {}
-        for who, other in (("y", "t"), ("t", "y")):
-            if both[who]:
-                tracks, ground, bodies = convert(name, both[who], both[other], who)
-                made[who] = bodies
-                clips.append({"name": f"{name}_{'you' if who == 'y' else 'them'}", "fps": FPS, "frames": len(both[who]), "tracks": tracks})
-                paths[clips[-1]["name"]] = ground
+        if name == "own_front":  # the driver's side; the other one is its mirror image
+            jobs = [(name + "_you", "y", both["y"], []), (name + "_right_you", "y", swapped(both["y"]), [])]
+        else:
+            jobs = [(f"{name}_{'you' if who == 'y' else 'them'}", who, both[who], both[other]) for who, other in (("y", "t"), ("t", "y")) if both[who]]
+        for title, who, mine, others in jobs:
+            if not a.clips or title in a.clips:
+                tracks, ground, bodies = convert(name, mine, others, who)
+                made.setdefault(who, bodies)
+                clips.append({"name": title, "fps": FPS, "frames": len(mine), "tracks": tracks})
+                paths[title], looks[title] = ground, looks_of(ground, bodies, who)
                 hand, foot = max(b.miss for b in bodies), max(b.slip for b in bodies)
                 print(f"{clips[-1]['name']}: {len(bodies) / FPS:.1f} s, hands miss at most {hand * 100:.1f} cm, feet {foot * 100:.1f} cm")
         if a.check:
             write_check(path, os.path.join(a.check, file), both, made)
-    still = next((c for c in clips if c["name"] == "own_patdown_you"), None)
-    if still:  # one moment of it, held, the root moved: to measure in the game how a clip's turns and places come out
-        tracks = [{**t, "keyframes": [t["keyframes"][min(int(8.6 * FPS), len(t["keyframes"]) - 1)]]} for t in still["tracks"]]
-        tracks[0]["keyframes"] = [[0.1, 0.2, tracks[0]["keyframes"][0][2]]]
-        clips.append({"name": "own_pose", "fps": FPS, "frames": 60, "tracks": tracks})
     if a.luau:
-        write_luau(a.luau, clips, paths)
+        write_luau(a.luau, clips, paths, looks)
     if a.out:  # a dictionary for each clip: VISE writes them up to 64 KB
         os.makedirs(a.out, exist_ok=True)
         tools = os.path.join(a.vise, "scripts", "stream-anim")
         for clip in clips:
             spec = os.path.join(a.out, f"lfr_{clip['name']}.vanim.json")
             with open(spec, "w", encoding="utf-8") as f:
-                json.dump({"dict": "lfr_" + clip["name"], "fps": FPS, "clips": [clip]}, f)
+                json.dump({"dict": "lfr_" + clip["name"], "fps": FPS, "clips": [{**clip, "root_space": "native"}]}, f)
             subprocess.run([sys.executable, "-I", os.path.join(tools, "zcd_write.py"), "--spec", spec, "--out", a.out], check=True)
         with open(os.path.join(a.out, "paths.json"), "w", encoding="utf-8") as f:
             json.dump(paths, f)
 
 
-def write_luau(target, clips, paths):
-    lines = ["--!strict", "-- Made by tools/scene-clips.py, do not change by hand. Our own clips: how long they are, and how somebody moves over the ground",
-             "-- meanwhile, five times a second: right, ahead (metres) and the turn to the left (radians), seen from the scene's start.",
-             "export type Own = { seconds: number, path: { { number } } }", "", "local clips: { [string]: Own } = {"]
+def swapped(moments):
+    """The same moments, left and right changed: for the other side of a car."""
+    side = {"l": "r", "r": "l"}
+    return [(t, {(side[k[0]] + k[1:] if k[1] == "_" else k): (-p[0], p[1], p[2]) for k, p in j.items()}, (-at[0], at[1]), -turn)
+            for t, j, at, turn in moments]
+
+
+def looks_of(ground, bodies, who):
+    """Where hands, head and hips are in a clip, seen from where they began, at up to eight moments in which they are calm.
+    The scripts compare that with the game."""
+    places = []
+    x, y, turn = ground[0][1:]
+    c, s = math.cos(turn), math.sin(turn)
+    for (t, *_), b in zip(ground, bodies):
+        row = []
+        for joint in ("r_hand", "l_hand", "head", "pelvis"):
+            p = b.at[joint]
+            dx, dy = p[0] - x, p[1] - y
+            row.append((dx * c + dy * s, dy * c - dx * s, p[2] + 1.0 * (1 - SCALE[who])))
+        places.append((t, row))
+    out, end = [], places[-1][0]
+    pace = [max(math.dist(p, q) for p, q in zip(places[max(n - 3, 0)][1], places[min(n + 3, len(places) - 1)][1])) for n in range(len(places))]
+    for k in range(8):
+        a, b = 0.7 + (end - 1.4) * k / 8, 0.7 + (end - 1.4) * (k + 1) / 8
+        n = min((n for n, (t, _) in enumerate(places) if a <= t < b), key=lambda n: pace[n])
+        if pace[n] < 0.06 and (not out or places[n][0] - out[-1][0] > 0.5):
+            out.append((places[n][0], places[n][1]))
+    return out
+
+
+def write_luau(target, clips, paths, looks):
+    lines = ["--!strict", "-- Made by tools/scene-clips.py, do not change by hand. Our own clips: how long they are, and where somebody stands when one begins:",
+             "-- right, ahead (metres) and the turn to the left (radians), seen from the scene's middle.",
+             "-- looks: second, then right, ahead and up of the right hand, the left hand, the head and the hips, seen from where they began.",
+             "export type Own = { seconds: number, start: { number }, looks: { { number } } }", "", "local clips: { [string]: Own } = {"]
+    number = lambda v: f"{round(v, 2) + 0.0:g}"
     for c in clips:
-        way = [[round(v, 3) + 0.0 for v in g[1:]] for g in paths.get(c["name"], [(0, 0, 0, 0)])[::FPS // 5]]
-        if all(max(abs(a - b) for a, b in zip(g, way[0])) < 0.012 for g in way):
-            way = way[:1]  # stays there
-        lines.append(f"    {c['name']} = {{ seconds = {round((c['frames'] - 1) / FPS, 3):g}, path = {{")
-        row = ""
-        for g in way:
-            one = "{ " + ", ".join(f"{v:g}" for v in g) + " }, "
-            if len(row) + len(one) > 120:
-                lines.append("        " + row.rstrip())
-                row = ""
-            row += one
-        lines += ["        " + row.rstrip(), "    } },"]
+        start = ", ".join(f"{round(v, 3) + 0.0:g}" for v in paths[c["name"]][0][1:])
+        lines.append(f"    {c['name']} = {{ seconds = {round((c['frames'] - 1) / FPS, 3):g}, start = {{ {start} }}, looks = {{")
+        for t, row in looks[c["name"]]:
+            lines.append("        { " + ", ".join(number(v) for v in [t] + [v for p in row for v in p]) + " },")
+        lines.append("    } },")
     with open(target, "w", encoding="utf-8") as f:
         f.write("\n".join(lines + ["}", "", "return clips"]) + "\n")
 

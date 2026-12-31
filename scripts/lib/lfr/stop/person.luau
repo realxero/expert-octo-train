@@ -6,6 +6,8 @@ local Offenses = require("lfr/data/offenses")
 local Personalities = require("lfr/data/personalities")
 local Names = require("lfr/data/names")
 
+local Age = require("lfr/data/age_bands")
+
 local Person = {}
 
 type Random = () -> number -- 0 to 1, without the 1
@@ -83,11 +85,11 @@ local function look(random: Random): { string }
     return visible
 end
 
-function Person.make(random: Random): Types.Person
+function Person.make(random: Random, model: string?): Types.Person
     local visible, papers = look(random), {} :: { string }
     return {
         name = pick(Names.first, random) .. " " .. pick(Names.last, random),
-        age = 18 + math.floor(random() * 57),
+        age = Age.draw(model, random()),
         personality = personality(random),
         license = draw(LICENSE, "license.valid", papers, random),
         registration = draw(REGISTRATION, "registration.valid", papers, random),

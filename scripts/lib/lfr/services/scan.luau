@@ -10,6 +10,7 @@ local Target = require("lfr/stop/target")
 local Ground = require("lfr/calls/ground")
 local Roadwork = require("lfr/services/roadwork")
 local Route = require("lfr/services/route")
+local Lying = require("lfr/services/lying")
 local Scene = require("lfr/services/scene")
 local Work = require("lfr/services/work")
 local Native = require("lfr/world/native")
@@ -21,7 +22,6 @@ local Scan = {}
 
 local CAR_M, PEOPLE_M, FIRE_M = 15, 40, 30
 local LONG_M, WIDE_M, HIGH_M = 6.5, 3.0, 3.2 -- fits on the truck, from Florinida FR (GPL-3.0)
-local HURT = 0.5 -- of their health
 local MAX_LISTED = 20 -- of each
 local FIRE_HOLD_S = 4 -- a fire that flickers is still one fire
 local IN_WAY_LOOKS = 3 -- somebody who only crosses the road does not end it
@@ -30,32 +30,65 @@ local NEAR_RUNNER_M, IN_FRONT_M, IN_WAY_M = 30, 15, 12
 
 -- What a crew works on stays on the list as it was, until the crew says it is done.
 Scan.held = {} :: { [string]: string } -- handle -> service
+-- What somebody was asked for stays on the list as it is now, however far you walk from it.
+Scan.called = {} :: { [string]: string }
 
 export type Point = { x: number, y: number, z: number }
 
 local names: { [string]: string } = {} -- handle -> id
 local handles: { [string]: string } = {}
+local models: { [string]: string } = {} -- scene ID -> model when assigned
 local emergency: { [string]: boolean } = {}
 local fits: { [string]: boolean } = {} -- by model
 local count = 0
 local in_way = 0
 local stop_car: string? = nil
 local fire: { id: string, at: Point, car: string?, seen: number }? = nil
-local chase: { id: string, since: number, car: string }? = nil
+local chase: { id: string, since: number, car: string, driver: string }? = nil
+
+-- The stop can be cleared as soon as its driver dies. Retain only the
+-- most recent driver for a short time, never in storage or across shifts.
+local recent: string? = nil
+local recent_model: string? = nil
+local last_seen = 0
+function Scan.remember(driver: string?)
+    if driver ~= nil then
+        if driver ~= recent and Native.exists(driver) then
+            recent, recent_model = driver, Native.model(driver)
+        end
+        last_seen = State.now.clock
+    elseif State.now.clock - last_seen > 45 then
+        recent, recent_model = nil, nil
+    end
+end
+
+function Scan.reset_driver()
+    recent, recent_model = nil, nil
+end
 
 local function name(handle: string): string
-    local id = names[handle]
-    if id == nil then
-        count += 1
-        id = "thing-" .. count
-        names[handle], handles[id] = id, handle
+    local prior = names[handle]
+    local model = Native.model(handle)
+    if prior ~= nil then
+        if model == nil or models[prior] == nil or models[prior] == model then
+            if model ~= nil then models[prior] = model end
+            return prior
+        end
+        -- The game reused this handle. Retire the old target before assigning a new ID.
+        handles[prior], models[prior], emergency[handle] = nil, nil, nil
     end
+    count += 1
+    local id = "thing-" .. count
+    names[handle], handles[id] = id, handle
+    if model ~= nil then models[id] = model end
     return id
 end
 
 function Scan.handle(id: string?): string?
-    local h = if id ~= nil then handles[id] else nil
-    return if h ~= nil and Native.exists(h) then h else nil
+    if id == nil then return nil end
+    local h = handles[id]
+    if h == nil or not Native.exists(h) then return nil end
+    return if models[id] == nil or Native.model(h) == models[id] then h else nil
 end
 
 -- Where the fire of that name is, and the car that burns.
@@ -70,9 +103,11 @@ end
 function Scan.forget()
     table.clear(names)
     table.clear(handles)
+    table.clear(models)
     table.clear(emergency)
     table.clear(Scan.held)
-    fire, chase = nil, nil
+    table.clear(Scan.called)
+    fire, chase, in_way = nil, nil, 0
 end
 
 local function far_from(me: Point, entity: string): number
@@ -95,7 +130,7 @@ end
 
 local function speed(entity: string): number
     local ok, v = Native.call("ENTITY::GET_ENTITY_SPEED", "h->f32", entity)
-    return if ok and type(v) == "number" and v == v then v else 0
+    return if ok and type(v) == "number" and v >= 0 and v < math.huge then v else math.huge
 end
 
 local function occupants(car: string): number
@@ -132,7 +167,7 @@ local function cars(me: string, at: Point, ours: { [string]: boolean }): { Scene
         end
         listed[car] = true
         local n = if held then 0 else occupants(car)
-        local evidence = not held and car == stop_car and not shared.custody.on
+        local evidence = not held and ((car == stop_car and not shared.custody.on) or car == shared.call.vehicle)
         table.insert(rows, { cost = far + (if n > 0 or evidence then 1000 else 0), row = {
             id = name(car), player = car == mine or car == shared.kit.car or car == shared.custody.car, police = not held and is_emergency(car),
             occupants = n, evidence = evidence, released = false, unsafe = Work.burns(car),
@@ -143,9 +178,14 @@ local function cars(me: string, at: Point, ours: { [string]: boolean }): { Scene
             add(car, 0, true)
         end
     end
+    for car, service in Scan.called do
+        if service == "tow" and Native.exists(car) then
+            add(car, 0, false)
+        end
+    end
     for _, car in Nearby.vehicles(me) do
         local far = far_from(at, car)
-        if far <= CAR_M and not ours[car] and (Work.burns(car) or (speed(car) < 1 and fits_truck(car))) then
+        if far <= FIRE_M and not ours[car] and (Work.burns(car) or (far <= CAR_M and speed(car) < 1 and fits_truck(car))) then
             add(car, far, false)
         end
     end
@@ -166,16 +206,18 @@ local function people(me: string, at: Point, ours: { [string]: boolean }, vehicl
         end
         listed[ped] = true
         local dead = Work.dead(ped)
-        local hurt = not dead and (held == "ems" or Native.is_dead(ped))
+        local symptom = State.now.stop.patient == ped and State.now.stop.driver == ped
+        local hurt = not dead and (held == "ems" or symptom or Native.is_dead(ped))
         if not dead and not hurt then
             local ok, down = Native.call("PED::IS_PED_FATALLY_INJURED", "h->b", ped)
             local now, most = Work.health(ped)
-            hurt = (ok and down == true) or (now ~= nil and most ~= nil and now < most * HURT)
+            hurt = (ok and down == true) or (now ~= nil and most ~= nil and now < most * Work.HURT)
         end
         if not dead and not hurt then
             return
         end
         local car = Native.vehicle(ped)
+        if held == nil and car ~= nil and (not Native.exists(car) or speed(car) >= 1) then return end
         local id: string? = nil
         for _, v in vehicles do
             if car ~= nil and v.id == names[car] then
@@ -190,9 +232,23 @@ local function people(me: string, at: Point, ours: { [string]: boolean }, vehicl
             add(ped, 0, service)
         end
     end
-    for _, ped in Nearby.people(me) do
+    for ped, service in Scan.called do
+        if (service == "ems" or service == "coroner") and Native.exists(ped) then
+            add(ped, 0, nil)
+        end
+    end
+    local around = Nearby.people(me)
+    local known = Lying.known()
+    table.move(known, 1, #known, #around + 1, around)
+    local patient = State.now.stop.patient
+    if patient ~= nil and patient == State.now.stop.driver and Native.exists(patient) then table.insert(around, patient) end
+    local driver = recent
+    if driver ~= nil and recent_model ~= nil and Native.exists(driver) and Native.model(driver) == recent_model then
+        table.insert(around, driver)
+    end
+    for _, ped in around do
         local far = far_from(at, ped)
-        if far <= PEOPLE_M and not ours[ped] then
+        if far <= PEOPLE_M and ped ~= me and not ours[ped] then
             add(ped, far, nil)
         end
     end
@@ -257,17 +313,19 @@ local function flight(me: string): Scene.Chase?
     local stop = State.now.stop
     local who = stop.driver
     if stop.chase == nil or who == nil or not Native.exists(who) then
-        chase = nil
+        chase, in_way = nil, 0
         return nil
     end
     local car = Native.vehicle(who)
     local c = chase
-    if c == nil then
+    if c == nil or c.driver ~= who then
         count += 1
-        c = { id = "chase-" .. count, since = State.now.clock, car = car or who }
-        chase = c
+        c = { id = "chase-" .. count, since = State.now.clock, car = car or who, driver = who }
+        chase, in_way = c, 0
     end
     assert(c ~= nil)
+    local driving = stop.chase == "vehicle" and car ~= nil and Native.exists(car) and Native.driver(car) == who
+    if driving and car ~= nil then c.car = car end
     local body = car or who
     local x, y, z = Native.position(body)
     local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", body)
@@ -276,7 +334,8 @@ local function flight(me: string): Scene.Chase?
     end
     local traffic, walkers = 0, false
     for _, other in Nearby.vehicles(me) do
-        if other ~= body and far_from({ x = x, y = y, z = z }, other) <= NEAR_RUNNER_M then
+        if other ~= body and far_from({ x = x, y = y, z = z }, other) <= NEAR_RUNNER_M
+            and not Roadwork.is_blocker(other) then
             traffic += 1
         end
     end
@@ -291,17 +350,19 @@ local function flight(me: string): Scene.Chase?
     local model = Native.model(body)
     local ok_c, is_car = Native.call("VEHICLE::IS_THIS_MODEL_A_CAR", "u64->b", model)
     local places: { Scene.Place } = {}
-    local site = if stop.chase == "vehicle" then Roadwork.place() else nil
+    local pace = if driving then speed(body) else 0
+    local rolling = driving and pace < math.huge
+    local site = if rolling then Roadwork.place(me, body, pace, x, y, z, fx, fy) else nil
     if site ~= nil then
-        -- one name for "the place ahead": it goes along with the one who runs until something is put there. What makes a place
-        -- unfit is measured in services/route, which gives none then. The strip only takes the tires of the one who runs, so
-        -- it is no danger to police cars.
-        places = { { id = "ahead", distance = site.lead, travel_time = 0, width = site.width, lanes = Route.lanes(site), bridge = false,
+        -- A candidate lasts one decision tick. After placement the same
+        -- crossing stays locked and its distance is recalculated each scan.
+        local distance = math.sqrt((site.x - x)^2 + (site.y - y)^2)
+        places = { { id = "ahead", distance = math.min(site.lead, distance), travel_time = 0, width = site.width, lanes = Route.lanes(site), bridge = false,
             tunnel = false, junction = false, curve = false, near_people = false, gap = true, crew_clear = true, police_eta = 600 } }
     end
     return {
         id = c.id, vehicle_id = name(c.car), vehicle_type = if ok_c and is_car == true then "car" else "other",
-        speed = if stop.chase == "vehicle" then math.clamp(speed(body), 0.1, 150) else 0, heading = math.atan2(-fx, fy), time = State.now.clock - c.since,
+        rolling = rolling, speed = if rolling then math.clamp(pace, 0.1, 150) else 0, heading = math.atan2(-fx, fy), time = State.now.clock - c.since,
         danger = 1, traffic = if traffic >= 12 then 3 elseif traffic >= 6 then 2 elseif traffic >= 2 then 1 else 0, people_nearby = in_way >= IN_WAY_LOOKS,
         hostage = false, child = false, police_near = false, places = places,
     }
@@ -324,7 +385,7 @@ function Scan.look(me: string, scene: string, far: boolean, ours: { [string]: bo
     local road = Roads.closest(x, y, z)
     local ok, wet = Native.call("ENTITY::IS_ENTITY_IN_WATER", "h->b", me)
     local agency = Agencies.get(shared.duty.agency)
-    local units = math.clamp(shared.backup.units, 0, 2)
+    local units = math.clamp(shared.backup.units, 0, Scene.MAX_PATROL)
     return {
         id = scene, target_id = nil, search_id = if running == nil then "around" else nil,
         unit = Assignment.unit(agency), area = nil, plate = nil,

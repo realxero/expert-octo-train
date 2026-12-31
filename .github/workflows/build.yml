@@ -29,6 +29,8 @@ jobs:
           ref: ${{ env.VISE_REF }}
           path: .vise
           persist-credentials: false
+      - name: Verify local updater in a disposable VISE folder
+        run: python -I -B tests/install-test.py
       - name: Build and test
         shell: pwsh
         run: |
@@ -90,9 +92,8 @@ jobs:
           name: plugins
           path: build/plugins/
 
-  check:
-    name: Checks, tests and package
-    needs: plugin
+  simulation:
+    name: Strict checks and simulated patrols
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -105,6 +106,23 @@ jobs:
           ref: ${{ env.VISE_REF }}
           path: .vise
           persist-credentials: false
+      # Only the clip compiler uses 1.2.2. The simulation harness and plugin SDK stay pinned.
+      - uses: actions/checkout@v4
+        with:
+          repository: letilav0/VISE
+          ref: f7af7c8d46e415b46e5e8013a2dcfb96a3d71090 # v1.2.2
+          path: .vise-clips
+          sparse-checkout: scripts/stream-anim
+          persist-credentials: false
+      - name: Rebuild and measure the original LFR animations
+        run: |
+          python3 -I -B tests/owned-clips.py .vise-clips build/LFR-Animation-Review.html
+          node tests/clip-review.mjs build/LFR-Animation-Review.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LFR-Animation-Review
+          path: build/LFR-Animation-Review.html
+          if-no-files-found: error
       - name: Get the type checker
         run: |
           curl -fsSL -o lsp.zip "https://github.com/JohnnyMorganz/luau-lsp/releases/download/$LUAU_LSP/luau-lsp-linux-x86_64.zip"
@@ -117,7 +135,9 @@ jobs:
         with:
           path: scripts
           tests: tests
-          seconds: 600 # the controller tests hold buttons in real time, and the arrests and scenes wait for each step
+          # This is simulated time per file. The stop suite includes long
+          # custody, release and interrupted scene sequences.
+          seconds: 900
           junit: test-results/vise-junit.xml
       - uses: actions/upload-artifact@v4
         if: always()
@@ -125,13 +145,38 @@ jobs:
           name: test-results
           path: test-results/
           if-no-files-found: ignore
+  # Keep the final package gate while giving script failures immediately,
+  # independent of how long the Windows compiler takes on this runner.
+  check:
+    name: Checks, tests and package
+    needs: [plugin, simulation]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: plugins
           path: build/plugins
       - name: Package
-        run: python3 -I tools/package.py
+        run: |
+          python3 -I tools/package.py
+          python3 -I -B tools/prepare-install.py
       - uses: actions/upload-artifact@v4
         with:
           name: LeonidaFirstResponder
-          path: build/LeonidaFirstResponder.zip
+          path: |
+            build/LeonidaFirstResponder.zip
+            build/Install-LFR.cmd
+            build/Install-LFR.py
+      - name: Verify and package the separate offline build
+        run: python3 -I tools/offline-package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeonidaFirstResponder-Offline
+          if-no-files-found: error
+          path: |
+            build/LeonidaFirstResponder-Offline.zip
+            build/LeonidaFirstResponder-Offline.zip.sha256

@@ -1,8 +1,9 @@
-# Made by tools/voice-words.py with misaki-js (Apache-2.0, see NOTICE.md). A word or a whole sentence, a tab, its sound.
+# Made by tools/voice-words.py with misaki-js (Apache-2.0, see NOTICE.md) and local pronunciations. A word or sentence, a tab, its sound.
 247	twˈɛntifˌɔɹ sˈɛvən
 A	ˈA
 A&L	ˈA ænd ˈɛl
 APD	ˌApˌidˈi
+ATM	ˌAtˌiˈɛm
 Air to ground, we're inbound.	ˈɛɹ tə ɡɹˈWnd, wɪɹ ˈɪnbˌWnd.
 Air unit, we're heading back for fuel.	ˈɛɹ jˈunət, wɪɹ hˈɛdɪŋ bˈæk fɔɹ fjˈuᵊl.
 Are you following?	ˌɑɹ ju fˈɑlOɪŋ?
@@ -185,6 +186,7 @@ are	ɑɹ
 area	ˈɛɹiə
 arguing	ˈɑɹɡjuɪŋ
 ariel	ˈɛɹiəl
+armed	ˈɑɹmd
 around	əɹˈWnd
 arrange	əɹˈAnʤ
 arranging	əɹˈAnʤɪŋ
@@ -207,6 +209,7 @@ backup	bˈækˌʌp
 backup's	bˈækˌʌps
 bag	bˈæɡ
 ball	bˈɔl
+bank	bˈæŋk
 baptiste	bæptˈist
 bar	bˈɑɹ
 bargain	bˈɑɹɡᵊn
@@ -232,8 +235,11 @@ bomb	bˈɑm
 both	bˈOθ
 break	bɹˈAk
 breaking	bɹˈAkɪŋ
+brian's	bɹˈIənz
 bringing	bɹˈɪŋɪŋ
+brothers	bɹˈʌðəɹz
 bucket	bˈʌkət
+building	bˈɪldɪŋ
 buttons	bˈʌtnz
 by	bI
 cabrera	kəbɹˈɛɹə
@@ -251,12 +257,14 @@ cancel	kˈænsᵊl
 canceling	kˈænsᵊlɪŋ
 cancellation	kˌænsəlˈAʃən
 canine	kˈAnˌIn
+cannot	kˈænɑt
 cantina	kæntˈinə
 capri	kəpɹˈi
 car	kˈɑɹ
 care	kˈɛɹ
 cars	kˈɑɹz
 casey	kˈAsi
+casino	kəsˈinO
 caught	kˈɔt
 center	sˈɛntəɹ
 chacey's	kˈAsˌIz
@@ -346,10 +354,12 @@ doing	dˈuɪŋ
 don't	dˈOnt
 done	dˈʌn
 down	dˌWn
+downtown	dˈWntˈWn
 drive	dɹˈIv
 driver	dɹˈIvəɹ
 driver's	dɹˈIvəɹz
 driveway	dɹˈIvwˌA
+druthers	dɹˈʌðəɹz
 dunk's	dˈʌŋks
 duty	dˈuTi
 earl	ˈɜɹᵊl
@@ -370,6 +380,7 @@ engine's	ˈɛnʤənz
 entry	ˈɛntɹi
 everyone	ˈɛvɹiwən
 everyone's	ˈɛvɹiwənz
+exit	ˈɛɡzɪt
 expired	ɪkspˈIəɹd
 extra	ˈɛkstɹə
 facts	fˈækts
@@ -379,12 +390,14 @@ file	fˈIl
 find	fˈInd
 finished	fˈɪnəʃt
 fire	fˈIəɹ
+fired	fˈIəɹd
 first	fˈɜɹst
 five	fˈIv
 flags	flˈæɡz
 flamingo	fləmˈɪŋɡO
 flavors	flˈAvəɹz
 flea	flˈi
+fleeca	flˈikə
 fleeing	flˈiɪŋ
 flight	flˈIt
 flip	flˈɪp
@@ -406,6 +419,7 @@ from	fɹʌm
 fuel	fjˈuᵊl
 further	fˈɜɹðəɹ
 gabriel	ɡˈAbɹiəl
+garage	ɡəɹˈɑʒ
 garrity	ɡˈɛɹəTi
 gas	ɡˈæs
 gasoline	ɡˈæsəlin
@@ -414,6 +428,7 @@ gellhorn	ʤˈɛlhˌɔɹn
 get	ɡɛt
 getting	ɡˈɛTɪŋ
 giant	ʤˈIənt
+gibson	ɡˈɪbsən
 give	ɡˈɪv
 giving	ɡˈɪvɪŋ
 globe	ɡlˈOb
@@ -450,6 +465,7 @@ hold	hˈOld
 hollis	hˈɑliz
 home	hˈOm
 homes	hˈOmz
+hostage	hˈɑstɪʤ
 house	hˈWs
 how	hˌW
 how's	hˌWz
@@ -489,6 +505,7 @@ kelly	kˈɛli
 key	kˈi
 keys	kˈiz
 king	kˈɪŋ
+knife	nˈIf
 know	nˈO
 kowalski	kˌWəlskˈi
 la	lˌɑ
@@ -518,6 +535,7 @@ located	lˈOkˌATᵻd
 lofts	lˈɔfts
 logged	lˈɔɡd
 lola's	lˈOləz
+lombank	lˈɑmbæŋk
 long	lˈɔŋ
 longer	lˈɔŋɡəɹ
 look	lˈʊk
@@ -526,12 +544,14 @@ loose	lˈus
 lost	lˈɔst
 lot	lˈɑt
 loud	lˈWd
+machine	məʃˈin
 maddox	mˈædəks
 make	mˌAk
 mall	mˈɔl
 mangoes	mˈæŋɡOz
 mannequin	mˈænəkən
 marbles	mˈɑɹbəlz
+marina	məɹˈinə
 mariposa	mˌɛɹɪpˈOsə
 maritime	mˈɛɹətˌIm
 mark	mˈɑɹk
@@ -547,6 +567,7 @@ medic	mˈɛdɪk
 medical	mˈɛdəkᵊl
 medics	mˈɛdɪks
 meet	mˈit
+megamart	mˈɛɡəmˌɑɹt
 mermaid	mˈɜɹmˌAd
 millport	mˈɪlpɔɹt
 minimarket	mˈɪnəmˌɑɹkət
@@ -559,6 +580,7 @@ motel	mOtˈɛl
 move	mˈuv
 moving	mˈuvɪŋ
 much	mˈʌʧ
+multiple	mˈʌltəpᵊl
 my	mI
 name	nˈAm
 navarro	nəvˈɑɹO
@@ -580,6 +602,7 @@ not	nˌɑt
 nothing	nˈʌθɪŋ
 notify	nˈOTəfˌI
 now	nˈW
+o'malley	Omˈæli
 ocala	Okˈɑlə
 ocean	ˈOʃən
 of	ʌv
@@ -599,6 +622,7 @@ other	ˈʌðəɹ
 our	ˌWəɹ
 out	ˈWt
 outfitters	ˈWtfˌɪTəɹz
+outside	ˌWtsˈId
 outstanding	ˌWtstˈændɪŋ
 over	ˈOvəɹ
 overhead	ˌOvəɹhˈɛd
@@ -619,6 +643,7 @@ patrol	pətɹˈOl
 pats	pˈæts
 pavement	pˈAvmᵊnt
 paying	pˈAɪŋ
+peacock	pˈikˌɑk
 pegassi	pəɡˈæsi
 pelican	pˈɛləkᵊn
 pending	pˈɛndɪŋ
@@ -673,6 +698,7 @@ reports	ɹəpˈɔɹts
 request	ɹəkwˈɛst
 requests	ɹəkwˈɛsts
 rescue	ɹˈɛskju
+residence	ɹˈɛzɪdəns
 residences	ɹˈɛzədᵊnsᵻz
 responding	ɹᵻspˈɑndɪŋ
 response	ɹəspˈɑns
@@ -683,6 +709,7 @@ riley	ɹˈIli
 road	ɹˈOd
 roadblock	ɹˈOdblˌɑk
 roadblock's	ɹˈOdblˌɑks
+robbery	ɹˈɑbəɹi
 robin	ɹˈɑbən
 rockridge	ɹˈɑkɹɪʤ
 rogue	ɹˈOɡ
@@ -692,6 +719,7 @@ room	ɹˈum
 round	ɹˈWnd
 route	ɹˈut
 rowan	ɹˈWən
+royal	ɹˈYəl
 run	ɹˈʌn
 running	ɹˈʌnɪŋ
 rutledge	ɹˈʌtləʤ
@@ -726,6 +754,7 @@ shady	ʃˈAdi
 shirt	ʃˈɜɹt
 short	ʃˈɔɹt
 shortly	ʃˈɔɹtli
+shots	ʃˈɑts
 should	ʃˌʊd
 show	ʃˈO
 shows	ʃˈOz
@@ -760,6 +789,7 @@ stand	stˈænd
 star	stˈɑɹ
 start	stˈɑɹt
 starting	stˈɑɹTɪŋ
+state	stˈAt
 station	stˈAʃən
 status	stˈATəs
 stay	stˈA
@@ -784,6 +814,7 @@ supervisor's	sˈupəɹvˌIzəɹz
 support	səpˈɔɹt
 sure	ʃˈʊɹ
 surf	sˈɜɹf
+suspect	sˈʌspɛkt
 suspended	səspˈɛndᵻd
 suspension	səspˈɛnʃᵊn
 taco	tˈɑkO
@@ -795,6 +826,7 @@ taylor	tˈAləɹ
 team	tˈim
 team's	tˈimz
 tell	tˈɛl
+teller	tˈɛləɹ
 ten	tˈɛn
 tennis	tˈɛnəs
 tequesta	tɛkwˈɛstə
@@ -889,6 +921,7 @@ we	wi
 we'll	wˌil
 we're	wˌɪɹ
 we've	wiv
+weapon	wˈɛpən
 weaving	wˈivɪŋ
 welcome	wˈɛlkəm
 west	wˈɛst
@@ -909,6 +942,7 @@ will	wɪl
 winch	wˈɪnʧ
 with	wɪð
 without	wɪðˈWt
+witness	wˈɪtnəs
 wocka	wˈɑkə
 won't	wOnt
 work	wˈɜɹk

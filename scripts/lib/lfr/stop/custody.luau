@@ -13,6 +13,7 @@
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
+local Settings = require("lfr/core/settings")
 local Text = require("lfr/core/text")
 local Places = require("lfr/duty/places")
 local Native = require("lfr/world/native")
@@ -21,6 +22,7 @@ local Driving = require("lfr/stop/driving")
 local Prompt = require("lfr/stop/prompt")
 local Cuffing = require("lfr/stop/cuffing")
 local CarDoor = require("lfr/stop/car_door")
+local Pickup = require("lfr/services/pickup")
 local WalkIn = require("lfr/stop/walk_in")
 
 local t = Text.t
@@ -52,6 +54,8 @@ local BOOKING_S, STEP_OUT_S = 0.5, 1 -- how long they still stand there: on foot
 local PUT_OUT_S, BOOKING_MAX_S = 5, 7
 local BACK_M = 40 -- somebody set free walks back to their car from this far
 
+type Grip = { me: string?, model: string?, age: number, retry: number, walk: number, seen: boolean }
+
 export type Custody = {
     taken: Driving.Taken,
     name: string,
@@ -63,6 +67,8 @@ export type Custody = {
     cuffed: boolean,
     task: number, -- until they are told to follow again
     car: string?, -- yours
+    car_model: string?,
+    grip: Grip,
     seat: number, -- the place in SEATS
     spot: CarDoor.Spot?, -- where they wait at the door, seen by the car
     open: number?, -- the door open for them
@@ -74,15 +80,34 @@ export type Custody = {
     hand: CarDoor.CarDoor?, -- you are doing it, on foot
     used: string?, -- the last car you sat in at the wheel
     full: string?, -- the car they found no seat in
+    transferred: boolean?, -- seated with the pickup crew, verified moving
     walks_in: boolean?, -- booked and on their way into the station: not ours any more, see stop/walk_in
     at_station: boolean,
     prompt: Prompt.Prompt,
     pair: Cuffing.Pair?, -- the animation of the cuffing
-    search: (() -> ())?, -- until they have been searched
+    search: ((retry: () -> ()) -> ())?, -- until they have been searched
     moment: ((string) -> ())?, -- told "step_out", "cuffing" and "transport" as they begin
 }
 
 local shared = State.now.custody
+
+local function stationary(car: string): boolean
+    local speed = Driving.measured(car)
+    return speed ~= nil and speed < STILL_MPS
+end
+
+local function same_car(c: Custody, car: string): boolean
+    return Native.exists(car) and c.car_model ~= nil and Native.model(car) == c.car_model
+end
+
+local function release_grip(c: Custody)
+    local grip = c.grip
+    local me = grip.me
+    if me ~= nil and Native.exists(me) and not Native.is_dead(me) and Native.model(me) == grip.model then
+        Cuffing.let_go(me)
+    end
+    grip.me, grip.model, grip.age = nil, nil, 0
+end
 
 local function tell(c: Custody, id: string)
     Events.emit("notice", { topic = "stop", id = id, values = { name = c.name }, slow = true })
@@ -92,7 +117,7 @@ end
 local function shut_door(c: Custody)
     local car, door = c.car, c.open
     c.open = nil
-    if car ~= nil and door ~= nil and Native.exists(car) then
+    if car ~= nil and door ~= nil and same_car(c, car) then
         Native.call("VEHICLE::SET_VEHICLE_DOOR_SHUT", "h,i32,b->", car, door, false)
     end
 end
@@ -115,15 +140,27 @@ local function hold_arms(c: Custody)
     end
 end
 
+-- For a search: they stop where they are. In the game on 2026-12-31 a prisoner still walked after you when it began.
+function Custody.wait(c: Custody)
+    release_grip(c)
+    Native.call("TASK::TASK_STAND_STILL", "h,i32->", c.taken.driver, -1)
+    c.task = 0
+    if c.cuffed then
+        hold_arms(c)
+    end
+end
+
 local function free_arms(c: Custody)
     local ped = c.taken.driver
-    if c.arms and Native.exists(ped) and not Native.is_dead(ped) then
+    if c.arms and Driving.driver_here(c.taken) and not Native.is_dead(ped) then
         Cuffing.free_arms(ped)
     end
     c.arms = false
 end
 
 local function go(c: Custody, step: string)
+    release_grip(c)
+    Pickup.bind(if step == "follows" and c.cuffed then c.taken else nil)
     end_boarding(c)
     if step == "aboard" then
         free_arms(c)
@@ -139,10 +176,11 @@ local function put_out(ped: string)
     Native.call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", ped)
 end
 
-function Custody.begin(taken: Driving.Taken, name: string, charges: { string }, search: (() -> ())?,
+function Custody.begin(taken: Driving.Taken, name: string, charges: { string }, search: ((retry: () -> ()) -> ())?,
     moment: ((string) -> ())?): Custody
     local c: Custody = { taken = taken, name = name, charges = charges, step = "out", time = 0, check = 0, warped = false,
-        cuffed = false, arms = false, again = false, task = 0, car = nil, seat = 1, spot = nil, open = nil, opened = nil, climbs = nil, put = nil,
+        grip = { me = nil, model = nil, age = 0, retry = 0, walk = 0, seen = false },
+        cuffed = false, arms = false, again = false, task = 0, car = nil, car_model = nil, seat = 1, spot = nil, open = nil, opened = nil, climbs = nil, put = nil,
         hand = nil, used = nil, full = nil, at_station = false, prompt = Prompt.new(), pair = nil, search = search, moment = moment }
     shared.on = true
     if Native.vehicle(taken.driver) ~= nil then
@@ -199,9 +237,12 @@ end
 
 local function cuff(c: Custody, me: string)
     local pair = c.pair
-    if c.step ~= "stands" or Custody.lost(c) then
+    if c.step ~= "stands" or Custody.lost(c) or (State.now.player.ped ~= nil and me ~= State.now.player.ped)
+        or Native.vehicle(me) ~= nil or Native.vehicle(c.taken.driver) ~= nil then
         return
     end
+    -- The prompt is refreshed five times a second. Recheck at the press.
+    if not Cuffing.reachable(me, c.taken.driver, CUFF_M) then return end
     if c.moment ~= nil then
         c.moment("cuffing")
     end
@@ -219,7 +260,9 @@ local function search(c: Custody)
     end
     c.search = nil
     Prompt.drop(c.prompt)
-    look()
+    look(function()
+        if c.step == "follows" and c.search == nil then c.search = look end
+    end)
 end
 
 local function open_door(c: Custody, car: string)
@@ -319,7 +362,7 @@ local function board(c: Custody, car: string)
         go(c, "follows")
         return
     end
-    c.car = car
+    c.car, c.car_model = car, Native.model(car)
     go(c, "boards")
     local spot = beside(car, SEATS[c.seat])
     c.spot = spot
@@ -358,7 +401,7 @@ local function door_here(c: Custody, me: string): (string?, number, CarDoor.Spot
             continue
         end
         seen[car] = true
-        if Native.exists(car) and Driving.speed(car) < STILL_MPS then
+        if Native.exists(car) and stationary(car) then
             for i, seat in SEATS do
                 local spot = beside(car, seat)
                 if off_spot(me, car, spot) <= PUT_M then
@@ -377,9 +420,11 @@ local function put_in(c: Custody, me: string, car: string, place: number, spot: 
     if c.step ~= "follows" or Custody.lost(c) or not Native.exists(car) or Native.vehicle(me) ~= nil then
         return
     end
-    c.car, c.seat = car, place
-    go(c, "boards")
     local seat = SEATS[place]
+    local ok, free = Native.call("VEHICLE::IS_VEHICLE_SEAT_FREE", "h,i32->b", car, seat)
+    if not ok or free ~= true or not stationary(car) or off_spot(me, car, spot) > PUT_M then return end
+    c.car, c.car_model, c.seat = car, Native.model(car), place
+    go(c, "boards")
     c.spot = spot
     c.open = DOORS[seat].id -- shut again however this ends
     c.hand = CarDoor.begin(me, c.taken.driver, car, seat, DOORS[seat].id, spot)
@@ -414,7 +459,75 @@ local function offer_door(c: Custody, me: string, far: number, dt: number): bool
     return true
 end
 
+-- The officer's right-arm pose is the one used at the door. It only
+-- belongs on screen once the prisoner is actually walking alongside.
+-- Steer the prisoner with short ordinary steps. Never attach or translate
+-- either actor. A blocked step leaves the usual follow task available.
+local function guide(c: Custody, me: string, far: number, dt: number)
+    local g, ped = c.grip, c.taken.driver
+    g.walk, g.retry = g.walk - dt, g.retry - dt
+    if not c.cuffed or far > FOLLOW_M or not Settings.get("arrest_animation")
+        or Native.vehicle(me) ~= nil or Native.vehicle(ped) ~= nil then
+        release_grip(c)
+        return
+    end
+    local speed = Driving.measured(me)
+    if speed == nil or speed < 0.35 or speed > 2.25 then release_grip(c); return end
+    local ok, armed = Native.call("WEAPON::IS_PED_ARMED", "h,i32->b", me, 4)
+    if not ok or armed ~= false then release_grip(c); return end
+    local x, y, z = Native.position(me)
+    local u, v, w = Native.position(ped)
+    local seen, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", me)
+    if x == nil or y == nil or z == nil or u == nil or v == nil or w == nil or math.abs(z - w) > 0.35
+        or not seen or type(fx) ~= "number" or type(fy) ~= "number" then
+        release_grip(c)
+        return
+    end
+    local right = Driving.right_of(u, v, x, y, fx, fy)
+    local ahead = (u - x) * fx + (v - y) * fy
+    local known, px, py = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", ped)
+    local parallel = known and type(px) == "number" and type(py) == "number" and px * fx + py * fy > 0.75
+    local contact = parallel and right >= 0.42 and right <= 0.92 and math.abs(ahead) <= 0.45
+    if contact then
+        local sight, clear = Native.call("ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY", "h,h,b,b->b", me, ped, true, false)
+        contact = sight and clear == true
+    end
+    if not contact or (g.me ~= nil and g.me ~= me) then
+        release_grip(c)
+    elseif g.me == nil and g.retry <= 0 then
+        g.retry = 1.2
+        local model = Native.model(me)
+        if model ~= nil and Cuffing.hold(me) then
+            g.me, g.model, g.age = me, model, 0
+        end
+    elseif g.me ~= nil then
+        g.age += dt
+        if g.age >= 0.35 then
+            if not Cuffing.holding(me) then
+                release_grip(c)
+            elseif not g.seen then
+                g.seen = true
+                Log.info(string.format("arrest: escort hand playing, %.2f m right, %.2f m ahead", right, ahead))
+            end
+        end
+    end
+    if g.walk > 0 or (right < 0 and ahead > -0.5) then return end
+    g.walk = 0.4
+    local lead = if right < 0.1 then -0.65 else math.min(0.85, speed * 0.5)
+    local tx, ty = Driving.spot(x, y, fx, fy, lead, 0.68)
+    if (tx - u)^2 + (ty - v)^2 < 0.35^2 then return end
+    local ray, clear = Native.call("ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD", "h,v3,b,b->b", ped, tx, ty, z + 0.65, true, false)
+    if not ray or clear ~= true then return end
+    local probe, occupied = Native.call("MISC::IS_POSITION_OCCUPIED", "v3,f32,b,b,b,b,b,h,b->b",
+        tx, ty, z, 0.4, false, true, true, false, false, ped, false)
+    if probe and occupied == false and Walking.to(ped, tx, ty, w, math.clamp(speed + 0.25, 1, 1.8), 0.95) then
+        c.task = 0
+        hold_arms(c)
+    end
+end
+
 local function follow(c: Custody, me: string, far: number, dt: number)
+    guide(c, me, far, dt)
     local mine = my_car(c, me)
     c.used = mine or c.used
     if mine == nil then
@@ -422,10 +535,11 @@ local function follow(c: Custody, me: string, far: number, dt: number)
         c.task -= dt
         if c.task <= 0 and Native.vehicle(me) == nil and far > FOLLOW_M then
             c.task = FOLLOW_S
-            Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", c.taken.driver, me, -1, 2.0, if far > HURRY_M then 2.0 else 1.0)
+            local gap = if Settings.get("arrest_animation") then 1.1 else 2.0
+            Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", c.taken.driver, me, -1, gap, if far > HURRY_M then 2.0 else 1.0)
             hold_arms(c)
         end
-    elseif mine ~= c.full and far <= BOARD_M and Driving.speed(mine) < STILL_MPS then
+    elseif mine ~= c.full and far <= BOARD_M and stationary(mine) then
         c.seat = 1
         board(c, mine)
     end
@@ -435,7 +549,7 @@ end
 local function boards(c: Custody, me: string): boolean
     local car, ped = c.car, c.taken.driver
     local hand = c.hand
-    if car == nil or not Native.exists(car) or (if hand == nil then my_car(c, me) ~= car else Driving.speed(car) >= STILL_MPS) then
+    if car == nil or not same_car(c, car) or (hand == nil and my_car(c, me) ~= car) then
         go(c, "follows") -- you got out again, or somebody drives it away
         Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, -1) -- not on to the door
         return false
@@ -443,10 +557,17 @@ local function boards(c: Custody, me: string): boolean
     if hand ~= nil and CarDoor.busy(hand) then
         return false
     end
-    if Native.in_seat(car, SEATS[c.seat]) == ped then
+    local occupant = Native.in_seat(car, SEATS[c.seat])
+    if occupant == ped then
         Log.info(string.format("arrest: in seat %d after %.0f s", SEATS[c.seat], c.time))
         go(c, "aboard")
         return true
+    end
+    if not stationary(car) or occupant ~= nil then
+        Log.info("arrest: seat occupied or car no longer stationary")
+        go(c, "follows")
+        Custody.wait(c)
+        return false
     end
     local opened, climbs, put, spot = c.opened, c.climbs, c.put, c.spot
     if climbs == nil then
@@ -468,9 +589,14 @@ local function boards(c: Custody, me: string): boolean
         climb(c, car)
         c.climbs = climbs -- the time runs on
     elseif put == nil and c.time >= climbs + CLIMB_S then
-        Log.info("arrest: did not climb in, put in the seat")
+        local ok, free = Native.call("VEHICLE::IS_VEHICLE_SEAT_FREE", "h,i32->b", car, SEATS[c.seat])
         c.put = c.time
-        Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", ped, car, SEATS[c.seat])
+        if ok and free == true and Native.vehicle(ped) == nil then
+            local asked = Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", ped, car, SEATS[c.seat])
+            Log.info("arrest: did not climb in, seat request " .. tostring(asked))
+        else
+            Log.info("arrest: did not climb in, no confirmed free seat")
+        end
     elseif put ~= nil and c.time >= put + SEATED_S then
         Log.info(string.format("arrest: seat %d did not work", SEATS[c.seat]))
         if hand ~= nil then
@@ -486,9 +612,9 @@ end
 -- Every tick while you put them in the car yourself.
 local function by_hand(c: Custody, hand: CarDoor.CarDoor, me: string, dt: number)
     local result = CarDoor.tick(hand, me, dt)
-    if result == "off" or not Native.exists(hand.car) then
+    if result == "off" or not same_car(c, hand.car) then
         go(c, "follows")
-        Native.call("TASK::TASK_STAND_STILL", "h,i32->", c.taken.driver, -1)
+        if Native.vehicle(c.taken.driver) == nil then Custody.wait(c) end
     elseif result == "plays" then
         free_arms(c) -- the clips have them behind their back
     elseif result == "ready" then
@@ -504,7 +630,7 @@ local function offer_booking(c: Custody, me: string, far: number, dt: number)
     end
     c.at_station = here
     local car = if c.step == "aboard" then c.car else nil
-    if here and far <= BOOK_M and Native.vehicle(me) == nil and (car == nil or Driving.speed(car) < STILL_MPS) then
+    if here and far <= BOOK_M and Native.vehicle(me) == nil and (car == nil or stationary(car)) then
         Prompt.offer(c.prompt, c.taken.driver, t("arrest.book"), dt, function() book(c) end)
     else
         Prompt.drop(c.prompt)
@@ -516,8 +642,14 @@ end
 function Custody.tick(c: Custody, me: string, far: number, dt: number): string?
     c.time += dt
     if c.step == "cuffing" then
-        if c.pair == nil or Cuffing.tick(c.pair, me, dt) then
-            put_cuffs(c)
+        local pair = c.pair
+        if pair == nil or Cuffing.tick(pair, me, dt) then
+            if pair ~= nil and pair.cancelled then
+                c.pair = nil
+                Custody.resume(c)
+            else
+                put_cuffs(c)
+            end
         end
         return nil
     end
@@ -544,12 +676,26 @@ function Custody.tick(c: Custody, me: string, far: number, dt: number): string?
             put_out(ped)
         end
     elseif c.step == "stands" then
-        if c.time >= STAND_S and far <= CUFF_M and Native.vehicle(me) == nil then
+        if c.time >= STAND_S and far <= CUFF_M and Native.vehicle(me) == nil and Cuffing.reachable(me, ped, CUFF_M) then
             Prompt.offer(c.prompt, ped, t("arrest.cuff"), dt, function() cuff(c, me) end)
         else
             Prompt.drop(c.prompt)
         end
     elseif c.step == "follows" then
+        local handoff = Pickup.advance(c.taken, me, dt)
+        if handoff ~= nil then
+            release_grip(c)
+            Prompt.drop(c.prompt)
+            if handoff == "transferred" then
+                c.transferred = true
+                free_arms(c)
+                Pickup.bind(nil)
+                return "booked"
+            elseif handoff == "resume" then
+                Custody.wait(c)
+            end
+            return nil
+        end
         follow(c, me, far, dt)
         -- the door comes first: they follow you there, so SEARCH would always be in the way
         if c.step ~= "follows" or offer_door(c, me, far, dt) then
@@ -566,7 +712,7 @@ function Custody.tick(c: Custody, me: string, far: number, dt: number): string?
         end
     elseif c.step == "aboard" then
         local car = c.car
-        if car == nil or not Native.exists(car) or Native.in_seat(car, SEATS[c.seat]) ~= ped then
+        if car == nil or not same_car(c, car) or Native.in_seat(car, SEATS[c.seat]) ~= ped then
             Log.info("arrest: no longer in the car")
             go(c, "follows")
         else
@@ -581,11 +727,13 @@ end
 -- Do they ride in a car that moves? Then this is no moment to let them go.
 function Custody.moving(c: Custody): boolean
     local car = c.car
-    return c.step == "aboard" and car ~= nil and Native.exists(car) and Driving.speed(car) >= STILL_MPS
+    return Pickup.moving(c.taken) or (c.step == "aboard" and car ~= nil and same_car(c, car) and not stationary(car))
 end
 
 -- Still in their own car: the stop can go on as if nothing had been said.
 function Custody.cancel(c: Custody)
+    release_grip(c)
+    Pickup.bind(nil)
     shared.on, shared.car = false, nil
     Prompt.drop(c.prompt)
     end_boarding(c)
@@ -600,7 +748,7 @@ end
 function Custody.release(c: Custody, at_once: boolean?)
     local taken, moving = c.taken, Custody.moving(c)
     Custody.cancel(c)
-    if c.walks_in then
+    if c.walks_in or c.transferred then
         if not taken.left then
             Driving.leave_car(taken) -- booked without a ride: their car is still ours
         end

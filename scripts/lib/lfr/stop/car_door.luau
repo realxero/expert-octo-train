@@ -12,6 +12,7 @@ local Log = require("lfr/core/log")
 local Native = require("lfr/world/native")
 local Walking = require("lfr/world/walking")
 local Cuffing = require("lfr/stop/cuffing")
+local Driving = require("lfr/stop/driving")
 local Seating = require("lfr/stop/seating")
 
 local CarDoor = {}
@@ -19,7 +20,7 @@ local CarDoor = {}
 local SHUT_RATIO = 0.1
 local STEP_S, THERE_M = 4, 0.5 -- as long as you may take to step aside, and near enough
 local OPEN_S = 0.8
-local ASIDE_M, WAIT_OUT_M, WAIT_BACK_M = 1.1, 0.7, 1.7 -- where you stand then, and where the prisoner waits: from the door to the back
+local ASIDE_M, GAP_M, WAIT_BACK_M = 1.1, 0.68, 1.45 -- spacing behind the door and between the two actors
 local WALK = 1.0
 
 export type Spot = { x: number, y: number } -- seen by the car: right and ahead
@@ -28,7 +29,10 @@ export type CarDoor = {
     me: string,
     ped: string,
     car: string,
+    model: string?,
+    seat: number,
     door: number,
+    intent: Cuffing.Intent,
     spot: Spot,
     step: string,
     time: number,
@@ -58,17 +62,32 @@ function CarDoor.ensure(car: string, door: number)
     end
 end
 
--- You to the front of the door and the prisoner to the back of it, both out of its way.
+-- The hold clip uses the right arm on either side of the car. At the
+-- driver's door the officer therefore stands farther out than the prisoner.
+local function aside(d: CarDoor): number
+    return if d.spot.x < 0 then d.spot.x - GAP_M else d.spot.x
+end
+
 local function step_aside(d: CarDoor)
     go(d, "steps")
-    local out = if d.spot.x < 0 then -WAIT_OUT_M else WAIT_OUT_M
-    Walking.to_side(d.ped, d.car, d.spot.x + out, d.spot.y - WAIT_BACK_M, WALK)
-    Walking.to_side(d.me, d.car, d.spot.x, d.spot.y - ASIDE_M, WALK, STEP_S)
+    local x = aside(d)
+    Walking.to_side(d.ped, d.car, x + GAP_M, d.spot.y - WAIT_BACK_M, WALK, STEP_S)
+    if not Walking.to_side(d.me, d.car, x, d.spot.y - ASIDE_M, WALK, STEP_S) then
+        d.time = STEP_S -- no need to wait out a refused walk
+    end
+end
+
+local function within_reach(d: CarDoor): boolean
+    local x, y, z = Native.position(d.me)
+    local u, v, w = Native.position(d.ped)
+    if x == nil or y == nil or z == nil or u == nil or v == nil or w == nil then return false end
+    return math.abs(z - w) < 0.5 and (x - u)^2 + (y - v)^2 < 1.1^2
 end
 
 function CarDoor.begin(me: string, ped: string, car: string, seat: number, door: number, spot: Spot): CarDoor
     Cuffing.put_weapon_away(me)
     local d: CarDoor = { me = me, ped = ped, car = car, door = door, spot = spot, step = "seats", time = 0,
+        model = Native.model(car), seat = seat, intent = Cuffing.intent(),
         seating = Seating.begin(me, ped, car, seat, door), held = false }
     if d.seating == nil then
         step_aside(d)
@@ -95,14 +114,14 @@ function CarDoor.stop(d: CarDoor)
         d.held = false
         Cuffing.let_go(d.me)
     end
-    if step == "steps" or step == "opens" then
-        Native.call("TASK::CLEAR_PED_TASKS", "h,b,b->", d.me, true, false) -- the walk
+    if (step == "steps" or step == "opens") and Native.vehicle(d.me) == nil then
+        Native.call("TASK::CLEAR_PED_TASKS", "h,b->", d.me, true) -- the walk
     end
 end
 
 local function off_place(d: CarDoor): number
     local x, y = Native.position(d.me)
-    local ok, u, v = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", d.car, d.spot.x, d.spot.y - ASIDE_M, 0)
+    local ok, u, v = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", d.car, aside(d), d.spot.y - ASIDE_M, 0)
     if x == nil or y == nil or not ok or type(u) ~= "number" or type(v) ~= "number" then
         return math.huge
     end
@@ -125,35 +144,68 @@ end
 -- Every tick. now: your ped, which the game can change. "plays" when the clips take over the prisoner, "ready" once they can get
 -- in by themselves, "off" when you cannot do it.
 function CarDoor.tick(d: CarDoor, now: string?, dt: number): string?
-    if d.step == "over" or now ~= d.me or Native.vehicle(d.me) ~= nil then
+    if d.step == "over" or not Native.exists(d.car) or Native.model(d.car) ~= d.model then
         CarDoor.stop(d)
+        return "off"
+    end
+    if d.step == "done" then
+        -- No more controls or walk tasks while custody reads the seat.
+        if Native.in_seat(d.car, d.seat) == d.ped then
+            d.time = 0
+            return nil
+        end
+        d.time += dt
+        return if d.time >= 0.4 then "off" else nil
+    end
+    if now ~= d.me or Native.vehicle(d.me) ~= nil or (Driving.measured(d.car) or math.huge) >= 1
+        or Cuffing.leaving(d.intent, dt) then
+        CarDoor.stop(d)
+        if Native.in_seat(d.car, d.seat) == d.ped then
+            go(d, "done")
+            return nil
+        end
         return "off"
     end
     d.time += dt
     local me = d.me
+    if d.step == "holds" and (d.time > 1.2 or Native.in_seat(d.car, d.seat) == d.ped) then
+        if d.held then
+            Cuffing.let_go(me)
+            d.held = false
+        end
+        return nil
+    end
     Cuffing.hold_controls()
     Native.call("ENTITY::SET_ENTITY_NO_COLLISION_ENTITY", "h,h,b->", me, d.ped, true) -- for this tick: it is narrow there
     if d.step == "seats" then
         local result = if d.seating ~= nil then Seating.tick(d.seating, dt) else "off"
-        if result == "seated" then
+        if result == "lost" then
+            CarDoor.stop(d)
+            return "off"
+        elseif result == "seated" or result == "off" then
             d.seating = nil
-            go(d, "holds") -- nothing left to do
-        elseif result == "off" then
-            d.seating = nil
-            step_aside(d)
+            local occupant = Native.in_seat(d.car, d.seat)
+            if occupant == d.ped then
+                go(d, "done") -- an interrupted door close is still a real seat
+            elseif occupant ~= nil or Native.vehicle(d.ped) ~= nil or result == "seated" then
+                CarDoor.stop(d)
+                return "off"
+            else
+                step_aside(d)
+            end
         end
         return if result == "plays" then "plays" else nil
     elseif d.step == "steps" then
         local off = off_place(d)
         if off <= THERE_M or d.time >= STEP_S then
             Log.info(string.format("arrest: %.1f m from your place at the door after %.1f s", off, d.time))
-            Native.call("TASK::CLEAR_PED_TASKS", "h,b,b->", me, true, false)
+            Native.call("TASK::CLEAR_PED_TASKS", "h,b->", me, true)
             face_door(d)
             CarDoor.open(d.car, d.door)
             go(d, "opens")
         end
     elseif d.step == "opens" and d.time >= OPEN_S then
-        d.held = Cuffing.hold(me)
+        d.held = within_reach(d) and Cuffing.hold(me)
         go(d, "holds")
         return "ready"
     end

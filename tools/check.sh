@@ -31,6 +31,7 @@ python3 -I tools/check-files.py || fail=1
 echo "== Game content"
 python3 -I tools/content.py --check || fail=1
 python3 -I tests/callouts-content.py --check || fail=1
+python3 -I tests/armed-content.py --check || fail=1
 python3 -I tests/evidence-content.py --check || fail=1
 python3 -I tests/pursuit-content.py --check || fail=1
 python3 -I tests/court-content.py --check || fail=1
@@ -40,8 +41,21 @@ python3 -I tests/services-content.py --check || fail=1
 echo "== Community callout SDK"
 python3 -I tests/callout-pack.py || fail=1
 
+echo "== Department fleet SDK"
+python3 -I tools/fleet-pack.py check || fail=1
+python3 -I tests/fleet-pack.py || fail=1
+
+echo "== Offline package safeguards"
+python3 -I tests/offline-package.py || fail=1
+python3 -I -B tests/install-test.py || fail=1
+
+echo "== Private log diagnostics"
+python3 -I -B tests/doctor.py || fail=1
+
 echo "== Words dispatch says"
 python3 -I tools/voice-words.py --check || fail=1
+python3 -I tools/voice-words.py --make --offline "$tmp/words.txt" || fail=1
+cmp "$tmp/words.txt" plugins-source/lfr_voice/words.txt || fail=1
 
 if [ "$fail" -ne 0 ]; then echo "Checks FAILED"; exit 1; fi
 echo "All checks passed"

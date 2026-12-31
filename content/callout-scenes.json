@@ -3,7 +3,7 @@
   "language": "en",
   "notes": [
     "What the people at a callout from callouts.json say. A callout with a row here can be played in the game, the others wait.",
-    "When you take a call the game draws which outcome is the true one. Each person then says what fits it. The citation opens only when it is true and you have heard everybody.",
+    "A call draws its outcome on acceptance. The scene action and interviews must both be complete. Wildlife assistance can have two non-enforcement outcomes.",
     "subject is the person the record_updates in callouts.json are about. summary is what the officer knows after hearing everybody.",
     "No colon in a line: the subtitles take what stands before one for the speaker.",
     "With inquiry, opening is the first account. Ask the person's question to hear their full statement. The matching variant is used for both people."
@@ -21,38 +21,38 @@
           "person_id": "customer",
           "outcome_id": "lfr.callout.gator_queue.outcome.01",
           "text_en": [
-            "There's a gator between me and my fries. Yes, I yelled at it. Nobody told me to leave, but I'm going. It can have my lunch.",
-            "I honked at an alligator, officer. It didn't care. I'll get my tacos somewhere else, no problem."
+            "I hit the brakes at the entrance. It was coming from the ditch, right across the arrows. The next car almost ran over it.",
+            "I could see the tail across the entrance lane. I backed up. There are still cars turning in."
           ]
         },
         {
           "person_id": "customer",
           "outcome_id": "lfr.callout.gator_queue.outcome.02",
           "text_en": [
-            "They told me to leave three times. I'm not going anywhere until I get my order. The gator gets better service than I do!",
-            "Sure, they asked me to go. I paid for a combo, so I live here now."
+            "I was carrying my food back across the patio. It came out by the canal gate and followed me to the window.",
+            "Two kids were watching it from the patio. It came up the bank and walked straight through that gate."
           ]
         },
         {
           "person_id": "manager",
           "outcome_id": "lfr.callout.gator_queue.outcome.01",
           "text_en": [
-            "Wildlife is on the way for the gator. That customer was loud, but I never asked anybody to leave. I just want my line moving.",
-            "The alligator came up from the canal. The customer only yelled a bit. Honestly, so did I."
+            "The entrance camera shows it coming out of the drainage ditch. I can stop taking orders, but cars keep pulling in.",
+            "We checked the drive camera. It crossed the entrance arrows from the ditch. The patio gate is locked."
           ]
         },
         {
           "person_id": "manager",
           "outcome_id": "lfr.callout.gator_queue.outcome.02",
           "text_en": [
-            "The gator is a job for wildlife. The customer is yours. I said it three times, in front of my whole crew, and it's on camera.",
-            "I asked them to leave the property, clearly, more than once. They sat down on the curb and asked for extra sauce."
+            "Our canal gate is stuck open. Everyone in line is out by the road now, but people keep walking back onto the patio.",
+            "Someone left the canal gate propped open. I counted everyone from the patio inside. Where should I post my staff?"
           ]
         }
       ],
       "summary": {
-        "lfr.callout.gator_queue.outcome.01": "Nobody was told to leave, so this is no trespass. Send the customer on their way.",
-        "lfr.callout.gator_queue.outcome.02": "The customer was told to leave and stayed. Both of them say so. That is trespass."
+        "lfr.callout.gator_queue.outcome.01": "The gator crossed the entrance from a roadside ditch. Keep incoming cars out and report that approach to wildlife dispatch.",
+        "lfr.callout.gator_queue.outcome.02": "The open canal gate leads onto the patio. Keep foot traffic away from the bank and report that approach to wildlife dispatch."
       }
     },
     {
@@ -657,38 +657,38 @@
           "person_id": "neighbor",
           "outcome_id": "lfr.callout.lizard_tour.outcome.01",
           "text_en": [
-            "I let myself in the side gate. Been under that window for twenty minutes. I'm pretty sure four and seven are the same guy.",
-            "Yes, I was down under the bedroom window. From inside the fence. Now who do you think put me on lizard duty?"
+            "My neighbor wanted a count before anyone touched the trap. The latch was already crooked. Can you keep it off the grass?",
+            "My neighbor asked me to count the iguanas and check the latch. It's bent. I didn't set it."
           ]
         },
         {
           "person_id": "neighbor",
           "outcome_id": "lfr.callout.lizard_tour.outcome.02",
           "text_en": [
-            "I heard 'out the gate.' But I can't see the little guy from the sidewalk. Give me one more minute in here and I'll settle this.",
-            "I'll go through that gate like they said, soon as seven turns around. I'm staying inside the fence till I see if he's missing a toe."
+            "They wanted seven. I counted four. I stamped on the trap so they couldn't catch them, even after they told me to stop.",
+            "They wouldn't quit trapping them. I bent the door with my foot so it couldn't close. I knew it was theirs."
           ]
         },
         {
           "person_id": "homeowner",
           "outcome_id": "lfr.callout.lizard_tour.outcome.01",
           "text_en": [
-            "I own the place. I told them to let themselves in and count under my window. We have a small bet going. I'm taking the over.",
-            "My yard, my lizard census. I asked them to come through the gate and check under the window. They can stay all day."
+            "I brought my neighbor over to help. That trap was broken before we started counting. The iguana never went inside.",
+            "I asked for help checking the yard. We found the latch bent this morning, before my neighbor arrived."
           ]
         },
         {
           "person_id": "homeowner",
           "outcome_id": "lfr.callout.lizard_tour.outcome.02",
           "text_en": [
-            "It's my yard. I said 'out now, through the gate to the sidewalk.' They nodded and went right back to counting inside my fence.",
-            "I own the place. I told them to leave my yard now and pointed to the gate. They said 'after seven' and they're still inside the fence."
+            "I told them to leave my trap alone. I watched them stamp on it. The door was straight a minute ago. It cost sixty dollars.",
+            "I was filming the iguana. I caught my neighbor bending the door on purpose. The trap cost sixty dollars."
           ]
         }
       ],
       "summary": {
-        "lfr.callout.lizard_tour.outcome.01": "The owner asked the neighbor to come through the gate and count lizards under the window.",
-        "lfr.callout.lizard_tour.outcome.02": "The owner told the neighbor to leave the fenced yard. The neighbor heard and stayed inside to finish the count."
+        "lfr.callout.lizard_tour.outcome.01": "The owner asked for help with an already damaged trap. The iguana is free and the trap is secured.",
+        "lfr.callout.lizard_tour.outcome.02": "The owner witnessed deliberate damage and the neighbor admits bending the trap. The owner values it at sixty dollars."
       }
     },
     {

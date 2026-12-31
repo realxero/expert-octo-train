@@ -149,7 +149,11 @@ function Paint.draw(ui: any, commands: {Command}): boolean
     if not Paint.supported(ui) then return false end
     for _, c in ipairs(commands) do
         local k = c.color
-        if c.kind == "rect" then
+        if c.kind == "image" then
+            if type(ui.draw_image) == "function" then
+                pcall(ui.draw_image, c.text, c.x, c.y, c.w, c.h, 1, 1, 1, 1)
+            end
+        elseif c.kind == "rect" then
             ui.draw_rect(c.x, c.y, c.w, c.h, k[1], k[2], k[3], k[4], c.radius)
         else
             local size = c.size or 0

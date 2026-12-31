@@ -308,7 +308,8 @@ T.test("queued timeout and external patrol reservation prevent additional entiti
     -- requested because one road intervention is already active.
     T.equal(e.request("spike_strip", s), nil)
     s.fires = {{id = "flame"}}
-    local fire = ask(e, "fire", s)
+    local fire, response = ask(e, "fire", s)
+    T.equal(action(response, "result").result, "queued_capacity")
     T.truthy(view(e, fire).queued) -- entity budget is full despite one free request slot
     s.people = {person("patient", true, false)}
     s.target_id = "patient"
@@ -1056,4 +1057,78 @@ T.test("a new fire does not interrupt the medics treating their patient", functi
     T.equal(action(e.tick(s), "leave").request_id, fire)
     report(e, fire, "gone", s)
     T.equal(#e.list(), 0)
+end)
+
+T.test("road dispatch stages once and keeps looking until equipment can actually go down", function()
+    for _, service in {"roadblock", "spike_strip"} do
+        T.wait(0)
+        local s, time = fixture(service), {now = 0}
+        local e = engine(time)
+        s.chase.rolling, s.chase.places = true, {}
+        local id, start = ask(e, service, s)
+        T.truthy(action(start, "spawn"))
+        T.equal(action(start, "result").result, "searching_road")
+        T.equal(e.request(service, s), id)
+        T.equal(e.request(if service == "roadblock" then "spike_strip" else "roadblock", s), nil)
+        local staged = report(e, id, "spawned", s)
+        T.truthy(action(staged, "drive_to"))
+        T.equal(action(staged, "say"), nil)
+        T.equal(e.report(id, "arrived", view(e, id).token, s), false)
+        time.now = 7
+        T.equal(action(e.tick(s), "set_up"), nil)
+        local p = place("straight")
+        p.distance, p.travel_time, p.bridge = 60, 0, true
+        s.chase.places = {p}
+        T.equal(action(e.tick(s), "set_up"), nil)
+        p.bridge, s.chase.people_nearby = false, true
+        T.equal(action(e.tick(s), "set_up"), nil)
+        s.chase.people_nearby, p.distance = false, 30
+        T.equal(action(e.tick(s), "set_up"), nil)
+        p.distance = 60
+        T.truthy(action(e.tick(s), "set_up"))
+        T.equal(view(e, id).place_id, "straight")
+        T.equal(view(e, id).stage, "setting_up")
+        time.now += 0.6
+        p.distance = 48
+        T.equal(action(report(e, id, "ready", s), "result").result, "road_ready")
+        s.chase.rolling = false
+        T.truthy(action(e.tick(s), "clear_road"))
+        report(e, id, "gone", s)
+    end
+end)
+
+T.test("no cooldown for undelivered gear, bounded scouting, and no reuse across chases", function()
+    local s, time = fixture("roadblock"), {now = 0}
+    local e = engine(time)
+    s.chase.rolling, s.chase.places = true, {}
+    local id = ask(e, "roadblock", s)
+    report(e, id, "spawned", s)
+    time.now = 45
+    local timeout = e.tick(s)
+    T.truthy(action(timeout, "clear_road"))
+    T.equal(action(timeout, "result").result, "road_timeout")
+    T.equal(action(timeout, "say"), nil)
+    report(e, id, "gone", s)
+    id = ask(e, "spike_strip", s)
+    s.chase.vehicle_id = "replacement"
+    T.truthy(action(e.tick(s), "clear_road"))
+    report(e, id, "gone", s)
+    s.chase.vehicle_type = "motorcycle"
+    T.equal(e.request("spike_strip", s), nil)
+    s.chase.rolling = "bad"
+    T.equal(Scene.valid(s, Data.limits.max_scene_items), false)
+end)
+
+T.test("six assigned patrols still leave space for emergency care", function()
+    local s, time = fixture("ems"), { now = 0 }
+    s.backup_units, s.backup_stage = 6, "en_route"
+    T.truthy(Scene.valid(s, Data.limits.max_scene_items))
+    local e = engine(time)
+    local id, out = ask(e, "ems", s)
+    T.truthy(action(out, "spawn"))
+    T.equal(view(e, id).queued, false)
+    reach(e, id, s, "working")
+    T.equal(action(e.tick(s), "leave"), nil)
+    s.backup_units = 7
+    T.equal(Scene.valid(s, Data.limits.max_scene_items), false)
 end)

@@ -84,7 +84,7 @@ local function build(data: any, offenses: any, personalities: any): Model
         rates={}, factors={}, cap=num(data.combined_chance_cap, 0.001, 0.6, "combined_chance_cap"), moments={},
         signs={}, warning_intent=num(data.warning_chance_intent, 0, 1, "warning_chance_intent"),
         warning_innocent=num(data.warning_chance_innocent, 0, 1, "warning_chance_innocent"),
-        choices={}, bands={}, behavior={}, limits={}, max_chase=num(data.max_chase_seconds, 1, 300, "max_chase_seconds"),
+        choices={}, bands={}, behavior={}, limits={}, max_chase=num(data.max_chase_seconds, 1, 900, "max_chase_seconds"),
         vehicle_offense="lfr.offense.fleeing", obstruction_offense="lfr.offense.resist_nonviolent", lines={}, line_keys={},
     }
     for _, r in ipairs(rows(data.personalities, 32, "personalities")) do
@@ -141,7 +141,7 @@ local function build(data: any, offenses: any, personalities: any): Model
         seen[key] = true
         local v, f = rows(r.vehicle_seconds, 2, key), rows(r.foot_seconds, 2, key)
         assert(#v == 2 and #f == 2, "duration_bands: invalid range")
-        local vlo, vhi = num(v[1], 1, 180, key), num(v[2], 1, 180, key)
+        local vlo, vhi = num(v[1], 1, 840, key), num(v[2], 1, 840, key)
         local flo, fhi = num(f[1], 1, 90, key), num(f[2], 1, 90, key)
         assert(vlo <= vhi and flo <= fhi, "duration_bands: reversed range")
         local w = num(r.weight, 0.001, 1, key)
@@ -165,7 +165,7 @@ local function build(data: any, offenses: any, personalities: any): Model
         and model.behavior.initial_delay_max <= model.limits.pending, "behavior: invalid delay")
     assert(model.behavior.resistance_compliance_seconds <= model.limits.resisting, "behavior: resistance duration exceeds limit")
     for _, band in ipairs(model.bands) do
-        assert(band.vehicle_max <= model.limits.vehicle_fleeing and band.foot_max <= model.limits.foot_running,
+        assert(band.vehicle_max <= model.max_chase and band.vehicle_max <= model.limits.vehicle_fleeing and band.foot_max <= model.limits.foot_running,
             "duration_bands: exceeds state limit")
     end
     seen = {}

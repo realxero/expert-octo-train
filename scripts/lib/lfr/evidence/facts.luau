@@ -17,13 +17,17 @@ local function draw(random: Random): number
     return n
 end
 
-function Facts.generate(model: Content.Model, personality: Content.Personality, random: Random): Hidden
+function Facts.generate(model: Content.Model, personality: Content.Personality, random: Random, requested: string?): Hidden
     local left = draw(random)
     local profile = model.profiles[#model.profiles]
     for _, row in ipairs(model.profiles) do
         left = left - row.weight
-        if left < 0 then profile = row; break end
+        if (requested == nil and left < 0) or requested == row.id then
+            profile = row
+            break
+        end
     end
+    assert(requested == nil or profile.id == requested, "unknown requested evidence profile")
     local bac = profile.bac_milli_min + math.floor(draw(random) * (profile.bac_milli_max - profile.bac_milli_min + 1))
     local drugImpaired = draw(random) < profile.drug_impairment_chance
     local hidden: Hidden = {

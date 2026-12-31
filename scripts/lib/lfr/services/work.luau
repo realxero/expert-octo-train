@@ -11,21 +11,36 @@ local Ride = require("lfr/services/ride")
 local Native = require("lfr/world/native")
 local Walking = require("lfr/world/walking")
 
-local Work = {}
+local Settings = require("lfr/core/settings")
+local Motion = require("lfr/services/motion")
+local Clips = require("lfr/world/clips")
+
+local Work = { HURT = 0.75 } -- same threshold for dispatch and treatment readback
 
 local WALK_AGAIN_S, WALK_MAX_S = 4, 45
+local TOW_REACH_M, PANEL_TRY_S, PANEL_MAX_S = 1.35, 8, 16
 local HOOK_S, WINCH_MPS, WINCH_MIN_S, WINCH_MAX_S = 5, 1.4, 2, 9
 local DECK_S, DECK_GUESS_M, DECK_GAP_M = 3, 1.1, 0.03
 local TREAT_S, CHECK_S, ROUNDS = 6, 4, 3
-local EXAMINE_S = 7
+local EXAMINE_S, READ_S, EXIT_S = 7, 1.6, 3
 local SPRAY_FAR_M, SPRAY_M, SPRAY_S, SPRAY_AGAIN_S, FIRE_LOOK_M = 14, 18, 8, 2, 28
 local NOBODY = string.rep("\0", 16)
 local WALK, RUN = 1.35, 2.0
 
 type Point = { x: number, y: number, z: number }
+type Seat = {
+    car: string, model: string, index: number, parked: Point,
+    door: Point?, route: { Point }, leg: number,
+}
 export type Work = {
+    motion: Motion.Group,
+    crew_models: { [string]: string },
     ride: Ride.Ride,
     target: string?, -- a car or a person, nil: a fire at the spot
+    seat: Seat?, -- original passenger seat until an exit is confirmed
+    unread: number,
+    model: string?,
+    attached_to: string?, -- last parent we asked for, never inferred from the work phase
     spot: Point,
     step: string,
     time: number,
@@ -38,19 +53,44 @@ export type Work = {
     turned: number, -- the way it points on the truck: 0 or half a turn
     long: number,
     deck: number?,
+    controls: Point?,
+    goal: Point?, -- bumper, corner, parked truck or van doors
+    focus: Point?,
+    places: { [string]: Point }, -- individual positions for partners
+    posted: { [string]: boolean },
+    again: number, -- separate from the lead responder's walk timer
+    lead: number, -- winch lever engages before the vehicle moves
 }
 
 local low, high = buffer.create(32), buffer.create(32)
 local hit, hit_at, hit_normal, hit_entity = buffer.create(16), buffer.create(32), buffer.create(32), buffer.create(16)
 
 function Work.new(ride: Ride.Ride, target: string?, spot: Point): Work
-    return { ride = ride, target = target, spot = spot, step = "out", time = 0, walk = 0, walked = 0, round = 0, from = spot, to = spot,
-        yaw = 0, turned = 0, long = 0, deck = nil }
+    local model = if target ~= nil and Native.exists(target) then Native.model(target) else nil
+    local crew_models: { [string]: string } = {}
+    for _, ped in ride.crew do
+        local id = if Native.exists(ped) then Native.model(ped) else nil
+        if id ~= nil then crew_models[ped] = id end
+    end
+    return { motion = {}, crew_models = crew_models, ride = ride, target = target, model = model, attached_to = nil, spot = spot,
+        step = "out", time = 0, walk = 0, walked = 0, round = 0, from = spot, to = spot, unread = 0,
+        yaw = 0, turned = 0, long = 0, deck = nil, controls = nil, places = {}, posted = {}, again = 0, lead = 0 }
 end
 
 local function go(w: Work, step: string)
+    Motion.stop(w.motion)
     Log.info(string.format("services: %s %s after %.0f s", w.ride.service, step, w.time))
     w.step, w.time, w.walk = step, 0, 0
+    if step == "walk" then
+        local seat = w.seat
+        if seat ~= nil then
+            table.clear(seat.route)
+            seat.leg, seat.door = 1, nil
+        end
+        table.clear(w.places)
+        table.clear(w.posted)
+        w.again = 0
+    end
 end
 
 local function size(model: string): (Point?, Point?)
@@ -78,14 +118,23 @@ local function place_of(entity: string): Point?
     return if x ~= nil and y ~= nil and z ~= nil then { x = x, y = y, z = z } else nil
 end
 
+local function nearby(ped: string, target: Point, distance: number): boolean
+    local x, y, z = Native.position(ped)
+    return x ~= nil and y ~= nil and z ~= nil and math.abs(z - target.z) <= 1.6
+        and (x - target.x) ^ 2 + (y - target.y) ^ 2 <= distance ^ 2
+end
+
 -- Sends somebody of the crew there. True when they are close enough, or have tried for long and are not far.
 local function walk_to(w: Work, ped: string, entity: string, stop_m: number, dt: number, mps: number): (boolean, boolean)
     local p = place_of(entity)
     if p == nil then
         return false, true
     end
-    local far = between(ped, p)
-    if far <= stop_m + 0.9 then
+    -- A person on the ground and a standing worker have roots at
+    -- different heights. Measure reach in the horizontal plane.
+    if stop_m < 1 then
+        if nearby(ped, p, stop_m + (if w.walked < 9 then 0.22 else 0.55)) then return true, false end
+    elseif between(ped, p) <= stop_m + 0.9 then
         return true, false
     end
     w.walked += dt
@@ -95,20 +144,49 @@ local function walk_to(w: Work, ped: string, entity: string, stop_m: number, dt:
     w.walk -= dt
     if w.walk <= 0 then
         w.walk = WALK_AGAIN_S
+        if stop_m < 1 and nearby(ped, p, 2.2) then
+            local x, y, z = Native.position(ped)
+            if x ~= nil and y ~= nil and z ~= nil then
+                local dx, dy = x - p.x, y - p.y
+                local d = math.sqrt(dx * dx + dy * dy)
+                if d > stop_m and Walking.to(ped, p.x + dx / d * stop_m, p.y + dy / d * stop_m, z, WALK, 3) then
+                    return false, false
+                end
+            end
+        end
         Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", ped, entity, -1, stop_m, mps)
     end
     return false, false
 end
 
-local function face(ped: string, entity: string)
-    Native.call("TASK::TASK_TURN_PED_TO_FACE_ENTITY", "h,h,i32,f32,f32,f32->", ped, entity, -1, 0, 0, 0)
+-- The work timer is independent of cosmetic streaming. Keep the old
+-- minimum when clips fail, and bound the extra time for a full sequence.
+local function busy(w: Work, ped: string, minimum: number, limit: number): boolean
+    return w.time < minimum or (w.time < limit and Motion.active(w.motion, ped))
 end
 
-local function attach(thing: string, to: string, at: Point, yaw: number, solid: boolean): boolean
-    Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", thing, to, -1, at.x, at.y, at.z, 0, 0, yaw,
-        false, false, false, solid, 2)
-    local ok, on = Native.call("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "h,h->b", thing, to)
+local function offset(entity: string, x: number, y: number, z: number): Point?
+    local ok, wx, wy = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", "h,v3->v3", entity, x, y, 0)
+    if not ok or type(wx) ~= "number" or type(wy) ~= "number" then return nil end
+    return { x = wx, y = wy, z = z }
+end
+
+local function face(ped: string, aim: Point?)
+    if aim == nil then return end
+    local x, y = Native.position(ped)
+    if x ~= nil and y ~= nil then Clips.face(ped, aim.x - x, aim.y - y) end
+end
+
+local function attached(thing: string, parent: string): boolean
+    local ok, on = Native.call("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "h,h->b", thing, parent)
     return ok and on == true
+end
+
+local function attach(w: Work, thing: string, to: string, at: Point, yaw: number, solid: boolean): boolean
+    if not Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", thing, to, -1, at.x, at.y, at.z, 0, 0, yaw,
+        false, false, false, solid, 2) then return false end
+    w.attached_to = to
+    return attached(thing, to)
 end
 
 local function heading(entity: string): number?
@@ -155,26 +233,128 @@ local function deck(truck: string, y: number, top: number): number?
     return nil
 end
 
+-- Work at the closest edge of the actual model. A radius around its
+-- centre leaves the operator several metres from a compact car.
+local function bumper(w: Work, worker: string, car: string): boolean
+    if not Settings.get("service_animation") or w.model == nil then return false end
+    local a, b = size(w.model)
+    local p = place_of(worker)
+    if p == nil or a == nil or b == nil then return false end
+    local ok, x, y = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", car, p.x, p.y, p.z)
+    if not ok or type(x) ~= "number" or type(y) ~= "number" then return false end
+    local bx = math.clamp(x, a.x, b.x)
+    local by = math.clamp(y, a.y, b.y)
+    local dx, dy = x - bx, y - by
+    local d = math.sqrt(dx * dx + dy * dy)
+    if d < 0.1 then return false end
+    local target = offset(car, bx + dx / d * 0.68, by + dy / d * 0.68, p.z)
+    local edge = offset(car, bx, by, p.z)
+    if target == nil or edge == nil then return false end
+    w.focus = edge
+    if nearby(worker, target, 0.25) or not Walking.to(worker, target.x, target.y, target.z, WALK, 5) then return false end
+    w.goal = target
+    go(w, "align")
+    return true
+end
+
+-- A completed task is not proof of arrival. Check the measured edge even
+-- after a blocked alignment. With clips off, keep the original short walk.
+local function in_reach(w: Work, worker: string): boolean
+    local edge = w.focus
+    if edge ~= nil then return nearby(worker, edge, TOW_REACH_M) end
+    return nearby(worker, w.spot, if Settings.get("service_animation") then 2.4 else 3.9)
+end
+
+local function missed(w: Work, worker: string): string
+    Log.info(string.format("services: tow: operator out of reach during %s after %.1fs, %.1fm away",
+        w.step, w.time, between(worker, w.focus or w.spot)))
+    return "crew_lost"
+end
+
+local function connect(w: Work, worker: string): string?
+    if not in_reach(w, worker) then return missed(w, worker) end
+    local point = w.focus or w.spot
+    face(worker, point)
+    go(w, "hook")
+    Motion.start(w.motion, worker, "connect", 0.35, point)
+    return nil
+end
+
+-- Approach from behind the bed before moving up its right side. Retry a
+-- dropped walk. Accept an imperfect stance only within reach of the lever.
+local function controls(w: Work, worker: string, truck: string, right: number, rear: number,
+    ahead: number, dt: number): (boolean, boolean)
+    local p = place_of(truck)
+    if p == nil then return false, true end
+    local target = offset(truck, right + 0.55, ahead, p.z)
+    local edge = offset(truck, right, ahead, p.z)
+    if target == nil or edge == nil then return false, true end
+    if w.step == "hook" then
+        go(w, "controls")
+        w.goal = nil
+        local at = place_of(worker)
+        if at == nil then return false, true end
+        local ok, x, y = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", truck, at.x, at.y, at.z)
+        if ok and type(x) == "number" and type(y) == "number" and x < right and y < rear then
+            w.goal = offset(truck, right + 0.7, rear - 0.8, p.z)
+        end
+    end
+    w.controls, w.focus = target, edge
+    if nearby(worker, edge, TOW_REACH_M) and (nearby(worker, target, 0.8) or w.time >= PANEL_TRY_S) then
+        return true, false
+    end
+    if w.time >= PANEL_MAX_S then return false, true end
+    local via = w.goal
+    if via ~= nil and (nearby(worker, via, 0.55) or w.time >= PANEL_TRY_S) then
+        w.goal, w.walk = nil, 0
+    end
+    w.walk -= dt
+    if w.walk <= 0 then
+        local next_at = w.goal or target
+        w.walk = WALK_AGAIN_S
+        if not Walking.to(worker, next_at.x, next_at.y, next_at.z, WALK, 5) then
+            Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", worker, truck, 4000, 1.4, WALK)
+        end
+    end
+    return false, false
+end
+
 local function tow(w: Work, dt: number): string?
     local r = w.ride
     local t = r.taken :: Driving.Taken
     local car, worker = w.target, r.crew[1]
-    if car == nil or not Native.exists(car) then
+    if car == nil or not Native.exists(car) or not empty(car) or car == State.now.call.vehicle
+        or car == State.now.kit.car or car == State.now.custody.car then
+        return "target_gone"
+    end
+    if not Native.exists(worker) or Native.is_dead(worker) then return "crew_lost" end
+    if w.step ~= "out" and Native.vehicle(worker) ~= nil then return "crew_lost" end
+    local approach = w.step == "out" or w.step == "walk"
+    if w.attached_to == nil and ((Driving.measured(car) or math.huge) >= 1
+        or not nearby(car, w.spot, if approach then 2.5 else 0.6)) then
+        Log.info("services: tow target moved before connection")
         return "target_gone"
     end
     if w.step == "out" then
-        if not empty(car) then
-            return "target_gone"
-        elseif Ride.get_out(r, worker, dt) then
+        if Ride.get_out(r, worker, dt) then
             go(w, "walk")
+        elseif w.time > 15 then
+            return "crew_lost"
         end
     elseif w.step == "walk" then
         local there, never = walk_to(w, worker, car, 3, dt, WALK)
-        if there or never then -- the winch reaches further than they walk
-            face(worker, car)
-            go(w, "hook")
+        if never then return missed(w, worker) end
+        if there then
+            local at = place_of(car)
+            if at == nil then return "target_gone" end
+            w.spot = at
+            if not bumper(w, worker, car) then return connect(w, worker) end
         end
-    elseif w.step == "hook" then
+    elseif w.step == "align" then
+        if w.goal ~= nil and not nearby(worker, w.goal, 0.28) and w.time < 5 then return nil end
+        return connect(w, worker)
+    elseif w.step == "hook" or w.step == "controls" then
+        if w.step == "hook" and not in_reach(w, worker) then return missed(w, worker) end
         local model, truck_model = Native.model(car), Native.model(t.car)
         local a, b = nil :: Point?, nil :: Point?
         local ta, tb = nil :: Point?, nil :: Point?
@@ -187,9 +367,17 @@ local function tow(w: Work, dt: number): string?
             return "target_gone"
         end
         local y = ta.y * 0.45
-        w.deck = w.deck or deck(t.car, y, tb.z)
-        if w.time < HOOK_S or (w.deck == nil and w.time < HOOK_S + DECK_S) then
+        w.again -= dt
+        if w.deck == nil and w.again <= 0 then
+            w.deck, w.again = deck(t.car, y, tb.z), 0.35
+        end
+        if w.step == "hook" and (busy(w, worker, HOOK_S, 16) or (w.deck == nil and w.time < HOOK_S + DECK_S)) then
             return nil
+        end
+        if w.step == "controls" or Settings.get("service_animation") then
+            local there, never = controls(w, worker, t.car, tb.x, ta.y, y, dt)
+            if never then return missed(w, worker) end
+            if not there then return nil end
         end
         if w.deck == nil then
             Log.info("services: tow: the flatbed's height was not found, guessing it")
@@ -210,15 +398,36 @@ local function tow(w: Work, dt: number): string?
         w.turned = if math.abs(turn) <= math.pi / 2 then 0 else math.pi
         w.yaw = (turn - w.turned + math.pi) % (2 * math.pi) - math.pi
         w.long = math.clamp(math.sqrt((w.to.x - ox) ^ 2 + (w.to.y - oy) ^ 2) / WINCH_MPS, WINCH_MIN_S, WINCH_MAX_S)
-        Ride.take(r, car)
+        w.goal = place_of(t.car)
+        if w.goal == nil then return "crew_lost" end
+        if not Ride.take(r, car, w.model) then return "target_gone" end
         Native.call("VEHICLE::BRING_VEHICLE_TO_HALT", "h,f32,i32,b,b->", t.car, 1.0, 5, false, false)
         go(w, "winch")
+        if w.controls ~= nil and Motion.start(w.motion, worker, "hook", 0.18, w.focus) then
+            w.lead = -1
+        end
     elseif w.step == "winch" then
-        local s = math.min(1, w.time / w.long)
+        local parked = w.goal
+        if parked == nil or not nearby(t.car, parked, 0.65) or not in_reach(w, worker) then
+            Log.info("services: tow: truck or operator moved during winching")
+            return "crew_lost"
+        end
+        if w.lead < 0 then
+            -- A request for the lever does not mean the hand reached it.
+            if w.time < 2.8 and Motion.active(w.motion, worker) and not Motion.active(w.motion, worker, "rf_base") then
+                return nil
+            end
+            w.lead = w.time
+        end
+        local s = math.min(1, (w.time - w.lead) / w.long)
         -- first behind the truck, and only then up
         local up = math.max(0, (s - 0.5) * 2)
         local at = { x = w.from.x * (1 - math.min(1, s * 2)), y = w.from.y + (w.to.y - w.from.y) * s, z = w.from.z + (w.to.z - w.from.z) * up }
-        if not attach(car, t.car, at, w.turned + w.yaw * (1 - s), true) then
+        if w.attached_to ~= nil and not attached(car, t.car) then
+            Log.info("services: tow: lost the winch attachment")
+            return "crew_lost"
+        end
+        if not attach(w, car, t.car, at, w.turned + w.yaw * (1 - s), true) then
             Log.info("services: tow: the car does not stay on the winch")
             return "crew_lost"
         elseif s >= 1 then
@@ -249,11 +458,130 @@ end
 
 function Work.health(ped: string): (number?, number?)
     local ok, now = Native.call("ENTITY::GET_ENTITY_HEALTH", "h->i32", ped)
-    local ok_m, most = Native.call("ENTITY::GET_ENTITY_MAX_HEALTH", "h,b->i32", ped, false)
+    local ok_m, most = Native.call("ENTITY::GET_ENTITY_MAX_HEALTH", "h->i32", ped)
     if ok and ok_m and type(now) == "number" and type(most) == "number" and most > 0 then
         return now, most
     end
     return nil, nil
+end
+
+-- VISE 1.2.2 natives-verified-1.0.2.1 (MIT). The convenience vehicle
+-- query also returns nil on a refused read. That cannot prove an exit.
+local function seat_read(w: Work, ped: string): string
+    if w.seat == nil then
+        local read, car = Native.call("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
+        if not read or type(car) ~= "string" or #car ~= 16 then return "unknown" end
+        if car == NOBODY then return "outside" end
+        if (w.step ~= "out" and w.step ~= "walk") or not Native.exists(car) then return "changed" end
+        local id, p = Native.model(car), place_of(car)
+        if id == nil or p == nil then return "changed" end
+        w.seat = { car = car, model = id, index = -2, parked = p, route = {}, leg = 1 }
+    end
+    local s = w.seat
+    if s == nil then return "unknown" end
+    if not Native.exists(s.car) or Native.model(s.car) ~= s.model or not nearby(s.car, s.parked, 0.65) then
+        return "changed"
+    end
+    local speed = Driving.measured(s.car)
+    if speed == nil then return "unknown" end
+    if speed >= 1 then return "changed" end
+    if s.index == -2 then
+        local ok, index = Native.call("PED::GET_SEAT_PED_IS_USING", "h->i32", ped)
+        if not ok or type(index) ~= "number" or index < -1 or index % 1 ~= 0 then return "unknown" end
+        s.index = index
+    end
+    return Native.seat_state(s.car, ped, s.index)
+end
+
+-- Keep the original seat pinned across a delayed or one-sided exit.
+-- Nobody may act on a newly occupied seat or an unconfirmed vacancy.
+local function observe(w: Work, ped: string, dt: number): string
+    local state = seat_read(w, ped)
+    if state == "unknown" then
+        w.unread += dt
+        if w.unread < READ_S then return state end
+    else
+        w.unread = 0
+        if state == "seated" then
+            if w.step ~= "lift" then return state end
+        elseif state == "outside" then
+            if w.seat == nil or w.step == "exit" or w.step == "lift" then return state end
+        end
+    end
+    Log.info(string.format("services: %s seat %s during %s at %.1fs", w.ride.service, state, w.step, w.time))
+    return "changed"
+end
+
+-- Aim just outside the actual door hinge. On cars without the bone, use
+-- the model edge. Cross around an end of the car when on the wrong side.
+local function door_route(s: Seat, worker: string)
+    local p, a, b = place_of(worker), size(s.model)
+    if p == nil or a == nil or b == nil or s.index > 2 then return end
+    local side = if s.index == -1 or s.index == 1 then -1 else 1
+    local rear = s.index > 0
+    local x, y = if side < 0 then a.x else b.x, if rear then -0.7 else 0.35
+    local name = (if side < 0 then "door_dside_" else "door_pside_") .. (if rear then "r" else "f")
+    local read, bone = Native.call("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", "h,u32->i32", s.car, vise.joaat(name))
+    if read and type(bone) == "number" and bone > 0 then
+        local ok, u, v, z = Native.call("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "h,i32->v3", s.car, bone)
+        if ok and type(u) == "number" and type(v) == "number" and type(z) == "number" then
+            local got, right, ahead = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", s.car, u, v, z)
+            if got and type(right) == "number" and type(ahead) == "number" and right * side >= 0.4
+                and right * side <= 1.7 and math.abs(ahead) < 2.5 then
+                x, y = right, ahead - 0.5
+            end
+        end
+    end
+    local door = offset(s.car, x + side * 0.75, y, p.z)
+    if door == nil then return end
+    s.door = door
+    local ok, right, ahead = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", s.car, p.x, p.y, p.z)
+    if ok and type(right) == "number" and type(ahead) == "number" and right * side < -0.2 then
+        local around = if ahead < 0 then a.y - 0.85 else b.y + 0.85
+        for _, sign in { -side, side } do
+            local corner = offset(s.car, if sign < 0 then a.x - 0.8 else b.x + 0.8, around, p.z)
+            if corner ~= nil then table.insert(s.route, corner) end
+        end
+    end
+    table.insert(s.route, door)
+end
+
+local function reach_person(w: Work, worker: string, ped: string, dt: number, speed: number): (boolean, boolean)
+    local s = w.seat
+    if s == nil then return walk_to(w, worker, ped, 0.78, dt, speed) end
+    if #s.route == 0 then
+        local there, never = walk_to(w, worker, ped, 1.75, dt, speed)
+        if not there or not Settings.get("service_animation") then return there, never end
+        door_route(s, worker)
+        w.walk = 0
+    end
+    local door = s.door
+    if door == nil or nearby(worker, door, 0.55) then return true, false end
+    w.walked += dt
+    if w.walked >= WALK_MAX_S then
+        local close = nearby(worker, door, 0.95)
+        return close, not close
+    end
+    if s.leg < #s.route and nearby(worker, s.route[s.leg], 0.6) then
+        s.leg, w.walk = s.leg + 1, 0
+    end
+    w.walk -= dt
+    if w.walk <= 0 then
+        local next_at = s.route[s.leg]
+        w.walk = 3
+        if not Walking.to(worker, next_at.x, next_at.y, next_at.z, speed, 4) then
+            local close = nearby(worker, door, 0.95)
+            return close, not close
+        end
+    end
+    return false, false
+end
+
+local function by_door(w: Work, worker: string): boolean
+    local s = w.seat
+    if s == nil then return true end
+    local goal = s.door
+    return goal == nil or nearby(worker, goal, 1.05)
 end
 
 -- The one you stopped or arrested stays with you, whatever happens to them.
@@ -261,9 +589,10 @@ local function yours(ped: string): boolean
     return ped == State.now.stop.driver
 end
 
-local function treat(ped: string)
+local function treat(w: Work, ped: string)
     if Work.down(ped) then
         Native.call("PED::REVIVE_INJURED_PED", "h->", ped)
+        if w.seat ~= nil and seat_read(w, ped) ~= "seated" then return end
     end
     local now, most = Work.health(ped)
     if now ~= nil and most ~= nil and now < most then
@@ -271,92 +600,278 @@ local function treat(ped: string)
     end
 end
 
+-- The second medic approaches a separate point on the patient's flank.
+-- The lead never waits for the partner, and neither actor is moved by force.
+local function assist(w: Work, lead: string, patient: string, dt: number)
+    local helper = w.ride.crew[1]
+    if helper == lead or not Settings.get("service_animation") or w.posted[helper]
+        or not Native.exists(helper) or Native.is_dead(helper) or Native.vehicle(helper) ~= nil then return end
+    local at = place_of(patient)
+    local h = place_of(helper)
+    local l = place_of(lead)
+    if at == nil or h == nil or l == nil then return end
+    local goal = w.places[helper]
+    if goal == nil then
+        local dx, dy = l.x - at.x, l.y - at.y
+        local d = math.sqrt(dx * dx + dy * dy)
+        if d < 0.3 then return end
+        local side = if (h.x - at.x) * dy - (h.y - at.y) * dx < 0 then -1.45 else 1.45
+        local back = if w.seat ~= nil then 1.85 else 0.4
+        goal = { x = at.x + (side * dy + back * dx) / d, y = at.y + (back * dy - side * dx) / d, z = at.z }
+        w.places[helper] = goal
+    end
+    if nearby(helper, goal, 0.65) and nearby(helper, at, 3) and not nearby(helper, l, 0.92) then
+        if w.step == "treat" then
+            w.posted[helper] = true
+            Motion.start(w.motion, helper, "assist", 0.3, at)
+        end
+        return
+    end
+    w.again -= dt
+    if w.again <= 0 then
+        w.again = 3
+        Walking.to(helper, goal.x, goal.y, goal.z, RUN, 4)
+    end
+end
+
+local function attend(w: Work, medic: string, patient: string)
+    local aim = place_of(patient)
+    if aim == nil then return end
+    w.spot = aim
+    face(medic, aim)
+    go(w, "treat")
+    table.clear(w.posted)
+    local down = w.seat == nil and Work.down(patient)
+    Motion.start(w.motion, medic, if down then "stabilize" else "dress", 0.35, aim)
+end
+
 local function ems(w: Work, dt: number): string?
     local r = w.ride
     local patient, medic = w.target, r.crew[2] or r.crew[1]
-    if patient == nil or not Native.exists(patient) then
-        return "target_gone"
+    if patient == nil or not Native.exists(patient) then return "target_gone" end
+    local known, dead = Native.call("ENTITY::IS_ENTITY_DEAD", "h->b", patient)
+    if not known or dead ~= false then return "target_gone" end
+    if not Native.exists(medic) or Native.is_dead(medic) then return "crew_lost" end
+    if w.step ~= "boarding" then
+        local state = observe(w, patient, dt)
+        if state == "unknown" then return nil end
+        if state == "changed" then return "target_gone" end
     end
+    if w.step == "walk" or w.step == "treat" then assist(w, medic, patient, dt) end
     if w.step == "out" then
-        local out = true
+        local out, lead = true, false
         for _, ped in r.crew do
-            out = Ride.get_out(r, ped, dt) and out
-            if Native.vehicle(ped) ~= nil then
-                r.task = 0 -- the other one gets the order as well
-            end
+            local outside = Ride.get_out(r, ped, dt)
+            if ped == medic then lead = outside end
+            out = outside and out
         end
-        if out or (Native.vehicle(medic) == nil and w.time > 6) then
+        if out or (lead and w.time > 6) then
             go(w, "walk")
         elseif w.time > 15 then
             return "crew_lost"
         end
     elseif w.step == "walk" then
-        local there, never = walk_to(w, medic, patient, 1.2, dt, RUN)
+        local there, never = reach_person(w, medic, patient, dt, RUN)
         if there then
-            face(medic, patient)
-            go(w, "treat")
+            attend(w, medic, patient)
         elseif never then
             Log.info("services: ems: no way to the patient")
             return "crew_lost"
         end
-    elseif w.step == "treat" and w.time >= TREAT_S then
-        w.round += 1
-        treat(patient)
-        go(w, "look")
-    elseif w.step == "look" and w.time >= CHECK_S then
-        if not Work.down(patient) then
+    elseif w.step == "treat" or w.step == "look" then
+        -- Recheck after the animation. A moving driver can be on another
+        -- street by now. Never heal them or move them into a seat remotely.
+        local spot = place_of(patient)
+        if spot == nil then return "target_gone" end
+        if not nearby(medic, spot, if w.seat == nil then 1.75 else 3) or Native.vehicle(medic) ~= nil
+            or not nearby(patient, w.spot, 1.25) or not by_door(w, medic) then
+            go(w, "walk")
+            return nil
+        end
+        if w.step == "treat" then
+            if busy(w, medic, TREAT_S, 20) then return nil end
+            w.round += 1
+            treat(w, patient)
+            go(w, "look")
+            Motion.start(w.motion, medic, "reassess", 0.2, spot)
+            return nil
+        end
+        if w.time < CHECK_S then return nil end
+        local health, maximum = Work.health(patient)
+        local down = Work.down(patient)
+        Log.info(string.format("services: ems check %d health %s/%s down %s after %.1fs",
+            w.round, tostring(health), tostring(maximum), tostring(down), w.time))
+        if not down and health ~= nil and maximum ~= nil and health >= Work.HURT * maximum then
             return "treated"
         elseif w.round < ROUNDS then
-            go(w, "treat")
-        elseif yours(patient) then
-            return "treated" -- nothing more can be done here, and they are not taken from you
+            attend(w, medic, patient)
+        elseif yours(patient) or not down or w.seat ~= nil then
+            return "treatment_failed"
+        else
+            go(w, "ambulance")
         end
-        if w.round >= ROUNDS then
-            Ride.take(r, patient)
-            Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", patient, (r.taken :: Driving.Taken).car, 1)
+    elseif w.step == "ambulance" then
+        local car = (r.taken :: Driving.Taken).car
+        if yours(patient) or not Work.down(patient) or not nearby(patient, w.spot, 1.25)
+            or not nearby(medic, w.spot, 2.5) then return "treatment_failed" end
+        local free = Native.seat_state(car, patient, 1)
+        if free == "outside" and (Driving.measured(car) or math.huge) < 1 then
+            if not Ride.take(r, patient, w.model) then return "target_gone" end
+            Native.call("PED::SET_PED_INTO_VEHICLE", "h,h,i32->", patient, car, 1)
+            go(w, "boarding")
+        elseif free == "changed" or w.time >= 1.5 then
+            Log.info("services: ems patient seat not available: " .. free)
+            return "treatment_failed"
+        end
+    elseif w.step == "boarding" then
+        local car = (r.taken :: Driving.Taken).car
+        if Native.seat_state(car, patient, 1) == "seated" then
             return "hospital"
+        elseif w.time >= 3 then
+            Log.info("services: ems: patient did not board after 3s")
+            return "crew_lost"
         end
     end
     return nil
+end
+
+-- Aim for the rear opening, first clearing the nearest corner if the
+-- worker approached from the side. If straight walking is unavailable
+-- the existing go-to-vehicle path can still get them beside the van.
+local function van_doors(w: Work, worker: string, van: string)
+    if not Settings.get("service_animation") then return end
+    local id, p = Native.model(van), place_of(worker)
+    if id == nil or p == nil then return end
+    local a, b = size(id)
+    if a == nil or b == nil then return end
+    local ok, x, y = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", van, p.x, p.y, p.z)
+    if not ok or type(x) ~= "number" or type(y) ~= "number" then return end
+    w.goal = offset(van, -0.38, a.y - 0.8, p.z)
+    w.focus = offset(van, -0.38, a.y, p.z)
+    if y > a.y then
+        local side = if x < 0 then a.x - 0.7 else b.x + 0.7
+        local corner = offset(van, side, a.y - 0.8, p.z)
+        if corner ~= nil then w.places[worker] = corner end
+    end
+end
+
+local function to_van(w: Work, worker: string, van: string, dt: number): (boolean, boolean)
+    -- Corner, rear doors and fallback share the carry overlay's 45 seconds.
+    if w.time >= WALK_MAX_S then return false, true end
+    local goal = w.goal
+    if goal ~= nil and w.time < 16 then
+        if nearby(worker, goal, 0.6) then return true, false end
+        local via = w.places[worker]
+        if via ~= nil and nearby(worker, via, 0.65) then
+            w.places[worker], w.walk = nil, 0
+        end
+        w.walk -= dt
+        if w.walk > 0 then return false, false end
+        local next_at = w.places[worker] or goal
+        if Walking.to(worker, next_at.x, next_at.y, next_at.z, 1, 6) then
+            w.walk = 5
+            return false, false
+        end
+        w.goal = nil
+    end
+    w.focus = nil
+    return walk_to(w, worker, van, 3, dt, 1)
 end
 
 local function coroner(w: Work, dt: number): string?
     local r = w.ride
     local t = r.taken :: Driving.Taken
     local body, worker = w.target, r.crew[1]
-    if body == nil or not Native.exists(body) then
+    if body == nil or not Native.exists(body) or not Work.dead(body) then
         return "target_gone"
     end
+    if not Native.exists(worker) or Native.is_dead(worker) then return "crew_lost" end
+    local state = observe(w, body, dt)
+    if state == "changed" then return "target_gone" end
+    local seated, outside = state == "seated", state == "outside"
+    if w.step == "exit" and not outside and w.time >= EXIT_S then
+        Log.info(string.format("services: coroner: exit still %s after %.1fs", state, w.time))
+        return "crew_lost"
+    end
+    if state == "unknown" then return nil end
     if w.step == "out" then
         if Ride.get_out(r, worker, dt) then
             go(w, "walk")
+        elseif w.time > 15 then
+            return "crew_lost"
         end
     elseif w.step == "walk" then
-        local there, never = walk_to(w, worker, body, 1.2, dt, WALK)
+        local there, never = reach_person(w, worker, body, dt, WALK)
         if there then
-            face(worker, body)
+            local point = place_of(body)
+            if point == nil then return "target_gone" end
+            w.spot = point
+            face(worker, point)
             go(w, "examine")
+            Motion.start(w.motion, worker, if w.seat == nil then "examine" else "passenger", 0.35, point)
         elseif never then
             Log.info("services: coroner: no way to the body")
             return "crew_lost"
         end
-    elseif w.step == "examine" and w.time >= EXAMINE_S then
-        Ride.take(r, body)
-        if not attach(body, worker, { x = 0, y = 0.45, z = 0.32 }, 0, true) then
+    elseif w.step == "examine" or w.step == "exit" or w.step == "lift" then
+        if Native.vehicle(worker) ~= nil or not by_door(w, worker) then return "crew_lost" end
+        if w.step == "exit" and not outside then return nil end
+        local spot = place_of(body)
+        if spot == nil or not nearby(worker, spot, if seated then 3 else 1.9) then return "target_gone" end
+        if w.step ~= "exit" and not nearby(body, w.spot, 1.25) then return "target_gone" end
+        if w.step == "examine" and busy(w, worker, EXAMINE_S, 21) then return nil end
+        if w.step == "examine" and seated then
+            -- Only this confirmed dead occupant, once. Even an accepted
+            -- warp needs a later empty seat and an independent exit read.
+            if not Native.call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", body) then
+                Log.info("services: coroner: passenger exit refused")
+                return "crew_lost"
+            end
+            go(w, "exit")
+            return nil
+        end
+        if not outside then return "target_gone" end
+        if w.step == "exit" then
+            Log.info(string.format("services: coroner: passenger and seat clear after %.1fs", w.time))
+        end
+        if w.step ~= "lift" then
+            w.spot = spot
+            go(w, "lift")
+            Motion.start(w.motion, worker, "lift", 0.15, spot)
+            return nil
+        end
+        if busy(w, worker, 0, 5.8) then return nil end
+        w.seat = nil
+        if not Ride.take(r, body, w.model) then return "target_gone" end
+        go(w, "carry")
+        if not attach(w, body, worker, { x = 0, y = 0.45, z = 0.32 }, 0, true) then
             Log.info("services: coroner: cannot carry the body")
             return "crew_lost"
         end
         w.walked = 0
-        go(w, "carry")
-    elseif w.step == "carry" then
-        local there, never = walk_to(w, worker, t.car, 3, dt, 1)
-        if there or never then
-            Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", body, true, true)
-            if not attach(body, t.car, { x = -0.38, y = -1.4, z = 0.35 }, 0, true) then
+        van_doors(w, worker, t.car)
+        Motion.start(w.motion, worker, "carry", 0.25)
+    elseif w.step == "carry" or w.step == "load" then
+        if not attached(body, worker) or Native.vehicle(worker) ~= nil then return "crew_lost" end
+        if w.step == "carry" then
+            local there, never = to_van(w, worker, t.car, dt)
+            if never then
+                Log.info(string.format("services: coroner: no way back to the van after %.1fs", w.time))
                 return "crew_lost"
             end
-            return "work_finished"
+            if not there then return nil end
+            go(w, "load")
+            if Motion.start(w.motion, worker, "unload", 0.2, w.focus or place_of(t.car)) then return nil end
+        elseif busy(w, worker, 0, 4.5) then
+            return nil
         end
+        local van = place_of(t.car)
+        if van == nil or not nearby(worker, van, 5) then return "crew_lost" end
+        if not Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", body, true, true) then return "crew_lost" end
+        if not attach(w, body, t.car, { x = -0.38, y = -1.4, z = 0.35 }, 0, true) then
+            return "crew_lost"
+        end
+        return "work_finished"
     end
     return nil
 end
@@ -371,49 +886,101 @@ function Work.burns(entity: string): boolean
     return ok and yes == true
 end
 
+-- Stand apart, several metres back from the fire. Never order a
+-- firefighter to walk into the flames. A late partner can still join.
+local function fire_line(w: Work, dt: number): boolean
+    local r = w.ride
+    local a = w.spot
+    local truck = (r.taken :: Driving.Taken).car
+    local origin = place_of(truck)
+    local dx, dy = 0, 1
+    if origin ~= nil then
+        local x, y = origin.x - a.x, origin.y - a.y
+        local d = math.sqrt(x * x + y * y)
+        if d > 0.1 then dx, dy = x / d, y / d end
+    end
+    local ready = false
+    local elapsed = w.walked + (if w.step == "spray" then w.time else 0)
+    w.again -= dt
+    for i, ped in r.crew do
+        if not Native.exists(ped) or Native.is_dead(ped) or Native.vehicle(ped) ~= nil then
+            w.posted[ped] = nil
+            continue
+        end
+        local goal = w.places[ped]
+        if goal == nil then
+            local here = place_of(ped)
+            if here == nil then continue end
+            -- Take the nearer flank unless the first crew member has it.
+            local side = if (here.x - a.x) * dy - (here.y - a.y) * dx < 0 then -1.65 else 1.65
+            for _, other in w.places do
+                side = if (other.x - a.x) * dy - (other.y - a.y) * dx < 0 then 1.65 else -1.65
+                break
+            end
+            goal = { x = a.x + 7 * dx + side * dy, y = a.y + 7 * dy - side * dx, z = a.z }
+            w.places[ped] = goal
+        end
+        local distance = between(ped, a)
+        local in_range = distance >= 3.5 and distance <= SPRAY_FAR_M
+        if not in_range and w.posted[ped] then
+            Motion.cancel(w.motion, ped)
+            w.posted[ped] = nil
+        end
+        local set = in_range and (w.posted[ped] == true or nearby(ped, goal, 0.75)
+            or elapsed > 6 or not Settings.get("service_animation"))
+        if not set and w.again <= 0 then
+            local sent = Walking.to(ped, goal.x, goal.y, goal.z, RUN, 5)
+            set = in_range and not sent
+        end
+        if not set then continue end
+        ready = true
+        if w.step == "spray" and not w.posted[ped] then
+            w.posted[ped] = true
+            Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, 9000)
+            face(ped, a)
+            Motion.start(w.motion, ped, if i == 1 then "spray" else "cover", if i == 1 then 0.15 else 0.45, a)
+        end
+    end
+    if w.again <= 0 then w.again = WALK_AGAIN_S end
+    return ready
+end
+
 local function fire(w: Work, dt: number): string?
     local r = w.ride
     local car = w.target
     if w.step == "out" then
         local out = 0
         for _, ped in r.crew do
-            if Ride.get_out(r, ped, dt) then
-                out += 1
-            else
-                r.task = 0
-            end
+            if Ride.get_out(r, ped, dt) then out += 1 end
         end
         if out == #r.crew or (out > 0 and w.time > 6) then
             go(w, "walk")
         elseif w.time > 15 then
             return "crew_lost"
         end
-    elseif w.step == "walk" then
-        local close = false
-        w.walk -= dt
-        w.walked += dt
-        for _, ped in r.crew do
-            if between(ped, w.spot) <= SPRAY_FAR_M then
-                close = true
-            elseif w.walk <= 0 and Native.exists(ped) then
-                Walking.to(ped, w.spot.x, w.spot.y, w.spot.z, RUN)
+    elseif w.step == "walk" or w.step == "spray" then
+        if car ~= nil and Native.exists(car) and Work.burns(car) and not nearby(car, w.spot, 2.5) then
+            local latest = place_of(car)
+            if latest == nil then return "target_gone" end
+            w.spot = latest
+            go(w, "walk")
+        end
+        if w.step == "walk" then w.walked += dt end
+        local close = fire_line(w, dt)
+        if w.step == "walk" then
+            if close then
+                go(w, "spray")
+            elseif w.walked > WALK_MAX_S then
+                Log.info("services: fire: no way to it")
+                return "crew_lost"
             end
+            return nil
         end
-        if w.walk <= 0 then
-            w.walk = WALK_AGAIN_S
+        if not close then
+            go(w, "walk")
+            return nil
         end
-        if close then
-            for _, ped in r.crew do
-                if Native.exists(ped) then
-                    Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, -1)
-                end
-            end
-            go(w, "spray")
-        elseif w.walked > WALK_MAX_S then
-            Log.info("services: fire: no way to it")
-            return "crew_lost"
-        end
-    elseif w.step == "spray" and w.time >= SPRAY_S then
+        if w.time < SPRAY_S then return nil end
         w.walk -= dt
         if w.walk > 0 then
             return nil
@@ -421,7 +988,8 @@ local function fire(w: Work, dt: number): string?
         w.walk = SPRAY_AGAIN_S
         Native.call("FIRE::STOP_FIRE_IN_RANGE", "v3,f32->", w.spot.x, w.spot.y, w.spot.z, SPRAY_M)
         if car ~= nil and Native.exists(car) and Work.burns(car) then
-            Native.call("FIRE::STOP_ENTITY_FIRE", "h->", car)
+            -- VISE 1.2.2 ped-camera-world and sandbox_toys.cpp (MIT).
+            Native.call("FIRE::STOP_ENTITY_FIRE", "h,b,b->", car, true, true)
         end
         if Work.fires(w.spot, FIRE_LOOK_M) == 0 and (car == nil or not Native.exists(car) or not Work.burns(car)) then
             return "work_finished"
@@ -432,32 +1000,56 @@ end
 
 local DO: { [string]: (Work, number) -> string? } = { tow = tow, ems = ems, coroner = coroner, fire = fire }
 
--- Every tick. What is to be reported when it is over: "work_finished", "treated", "hospital", "target_gone" or "crew_lost".
+-- On cancellation release only our pending load. A completed load travels
+-- with the ride. Remove a vanished handle before the game can reuse it.
+function Work.stop(w: Work)
+    Motion.stop(w.motion)
+    if w.step == "over" then return end
+    local thing, parent = w.target, w.attached_to
+    w.step, w.attached_to = "over", nil
+    if thing == nil then return end
+    local i = table.find(w.ride.load, thing)
+    if i == nil then return end
+    table.remove(w.ride.load, i)
+    w.ride.models[thing] = nil
+    if w.model == nil or not Native.exists(thing) or Native.model(thing) ~= w.model then return end
+    -- During the lever animation the car is claimed but not yet attached.
+    -- A body that came loose may now be attached to something else.
+    if parent ~= nil and Native.exists(parent) and attached(thing, parent) then
+        Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", thing, true, true)
+    end
+    Native.let_go(thing)
+end
+
+-- Reports confirmed work or a specific failure once, then waits for release.
 function Work.tick(w: Work, dt: number): string?
     local t = w.ride.taken
-    if w.step == "over" or t == nil then
-        return nil
+    if w.step == "over" then return nil end
+    if t == nil then
+        Work.stop(w)
+        return "crew_lost"
+    end
+    local entity = w.target
+    if entity ~= nil and Native.exists(entity) and (w.model == nil or Native.model(entity) ~= w.model) then
+        Work.stop(w)
+        return "target_gone"
+    end
+    for ped, model in w.crew_models do
+        if Native.exists(ped) and Native.model(ped) ~= model then
+            Log.info("services: " .. w.ride.service .. " crew identity lost")
+            Work.stop(w)
+            return "crew_lost"
+        end
     end
     w.time += dt
+    Motion.tick(w.motion, dt)
     local what = DO[w.ride.service](w, dt)
-    if what ~= nil then
+    if what == "target_gone" or what == "crew_lost" or what == "treatment_failed" then
+        Work.stop(w)
+    elseif what ~= nil then
         go(w, "over")
     end
     return what
-end
-
--- Broken off: nothing stays hanging on somebody or half on the truck.
-function Work.stop(w: Work)
-    local thing = w.target
-    if (w.step == "winch" or w.step == "carry") and thing ~= nil and Native.exists(thing) then
-        Native.call("ENTITY::DETACH_ENTITY", "h,b,b->", thing, true, true)
-        local i = table.find(w.ride.load, thing)
-        if i ~= nil then
-            table.remove(w.ride.load, i)
-        end
-        Native.let_go(thing)
-    end
-    w.step = "over"
 end
 
 return Work

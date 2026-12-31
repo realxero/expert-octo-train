@@ -29,8 +29,8 @@ local RETRY_S = 1 -- when VISE did not take the rows
 local bridge: any = MenuBridge.new()
 
 -- state: only for ON/OFF rows. last: the row as it was last made
-type Row = { id: string, help: string, label: () -> string, state: (() -> boolean)?, last: any? }
-type Page = { id: string, title: string, help: string, rows: { Row }, clicks: any }
+type Row = { id: string, help: string, label: () -> string, state: (() -> boolean)?, last: any?, encoded: string? }
+type Page = { id: string, title: string, help: string, rows: { Row }, clicks: any, header: string }
 
 local pages: { Page } = {}
 local next_poll, retry = 0.0, 0.0
@@ -75,11 +75,16 @@ end
 -- All rows with what is true now, as VISE wants them. The names of the ON/OFF rows only change in signs, not in letters:
 -- VISE makes the id of a row for the player's own key bindings from its letters and digits.
 local function make(row: Row): any
-    local id, label, help = row.id, row.label(), row.help
+    local id, help = row.id, row.help
     local state = row.state
-    if state ~= nil then
-        local on = state()
+    local on = if state ~= nil then state() else nil
+    if on ~= nil then
         id ..= if on then ".off" else ".on"
+        -- Switches always have a fixed title and help. Their id is a complete cache key.
+        if row.last ~= nil and row.last.id == id then return row.last end
+    end
+    local label = row.label()
+    if on ~= nil then
         label = t(if on then "menu.is_on" else "menu.is_off", { name = label })
         help = t(if on then "menu.is_on.help" else "menu.is_off.help", { help = help })
     end
@@ -95,17 +100,25 @@ local function document(): (string, string?)
         for _, row in page.rows do
             local ok, item = pcall(make :: any, row)
             if ok then
-                row.last = item
+                -- The bridge escapes strings in Luau. Re-encoding every unchanged
+                -- help paragraph on one click can consume the whole tick budget.
+                local old = row.last
+                if old == nil or old.id ~= item.id or old.label ~= item.label or old.description ~= item.description then
+                    row.encoded = MenuBridge.encode_json(item)
+                    row.last = item
+                end
             else
                 wrong = row.id .. ": " .. tostring(item)
             end
-            if row.last ~= nil then
-                table.insert(items, row.last)
+            local encoded = row.encoded
+            if encoded ~= nil then
+                table.insert(items, encoded)
             end
         end
-        table.insert(menus, { id = page.id, title = page.title, description = page.help, items = items })
+        -- Only static punctuation is joined here. The bridge escapes every value.
+        table.insert(menus, page.header .. table.concat(items, ",") .. ']}')
     end
-    return MenuBridge.encode_json({ menus = menus }), wrong
+    return '{"menus":[' .. table.concat(menus, ",") .. ']}', wrong
 end
 
 -- Nothing counts as shown before VISE took it. Until then we try again.
@@ -149,7 +162,9 @@ local function on_click(page: Page, id: string, act: () -> ())
 end
 
 local function add_page(id: string, title: string, help: string): Page
-    local page: Page = { id = id, title = title, help = help, rows = {}, clicks = bridge:add_menu(id, title, help) }
+    local header = MenuBridge.encode_json({ id = id, title = title, description = help })
+    local page: Page = { id = id, title = title, help = help, rows = {}, clicks = bridge:add_menu(id, title, help),
+        header = string.sub(header, 1, -2) .. ',"items":[' }
     table.insert(pages, page)
     return page
 end
@@ -231,7 +246,6 @@ function F4Menu.start()
             Settings.set(s.id, on)
         end)
     end
-    action(options, "recorder", text("menu.recorder"), t("menu.recorder.help"), "recorder.toggle")
     publish()
     for _, event in { "duty.changed", "car.chosen", "arrow.changed", "siren.changed", "setting.changed", "keys.changed" } do
         Events.on(event, changed)

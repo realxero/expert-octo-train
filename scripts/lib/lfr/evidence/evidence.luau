@@ -29,6 +29,9 @@ export type Case = {
     permission: (string, Authority, string?) -> Permission,
     askConsent: (string, Authority) -> (ConsentResult?, string?),
     revokeConsent: (string) -> (boolean, string?),
+    acceptsTest: (string) -> boolean,
+    testScene: (string) -> string?,
+    vehicleProps: (Authority) -> { string }?,
     test: (string) -> (TestResult?, string?),
     search: (string, Authority, string?) -> (SearchResult?, string?),
     inspect: (string, boolean) -> (Inspection?, string?),
@@ -36,9 +39,10 @@ export type Case = {
     line: (string) -> (Content.Line?, string?),
     summary: () -> string,
     risk: () -> { impaired: boolean, illegal_item: boolean },
+    vehicle_scent: () -> boolean?,
     close: () -> (string, string?),
 }
-export type Engine = { begin: (string, boolean) -> (Case?, string?) }
+export type Engine = { begin: (string, boolean, string?) -> (Case?, string?) }
 type Clock = () -> number
 
 local function finite(v: any): boolean
@@ -240,6 +244,34 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
         return true, nil
     end
 
+    -- Agreeing to try is not a test result. The officer still has to
+    -- observe the test. Retrying never rolls a new answer or outcome.
+    function case.acceptsTest(testId: string): boolean
+        return not closed and hidden.refused[testId] == false
+    end
+
+    -- Visual preparation cannot allocate a public slot, establish recovery,
+    -- reveal an offense, consume a test or alter a finding.
+    function case.testScene(testId: string): string?
+        if not case.acceptsTest(testId) then return nil end
+        return if testId == "eye" and hidden.failed[testId] then "eye_signs" else testId
+    end
+
+    function case.vehicleProps(auth: Authority): { string }?
+        if not case.permission("search_vehicle", auth).allowed then return nil end
+        local labels: { string } = {}
+        for _, slot in slotOrder do
+            local def = bySlot[slot].definition
+            if def.location ~= "vehicle" then continue end
+            if def.check == "carry" or def.check == "substance" or def.check == "container" then
+                table.insert(labels, 1, def.label)
+            else
+                table.insert(labels, def.label)
+            end
+        end
+        return labels
+    end
+
     function case.test(testId: string): (TestResult?, string?)
         if closed then return nil, "closed" end
         if hidden.refused[testId] == nil then return nil, "unknown_test" end
@@ -345,6 +377,16 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
     end
 
     -- What the driver knows and you do not: only for how likely they are to run. Never show it or write it down.
+    -- A completed exterior pass can indicate a scent, never a slot, quantity, or charge.
+    function case.vehicle_scent(): boolean?
+        if closed then return nil end
+        for _, item in hidden.items do
+            local def = item.definition
+            if def.location == "vehicle" and def.category == "drugs" then return true end
+        end
+        return false
+    end
+
     function case.risk(): { impaired: boolean, illegal_item: boolean }
         local illegal = false
         for _, item in ipairs(hidden.items) do
@@ -443,13 +485,13 @@ function Evidence.new(clock: Clock, random: Facts.Random, data: any, offenses: a
     if model == nil then return nil, err end
     local validated: Content.Model = model
     local engine = {}
-    function engine.begin(personalityId: string, drivingObserved: boolean): (Case?, string?)
+    function engine.begin(personalityId: string, drivingObserved: boolean, requested: string?): (Case?, string?)
         local personality = validated.personalities[personalityId]
         if personality == nil then return nil, "unknown_personality" end
         if type(drivingObserved) ~= "boolean" then return nil, "driving_observed_required" end
         local okClock, started = pcall(clock)
         if not okClock or not finite(started) then return nil, "invalid_clock" end
-        local ok, hidden = pcall(Facts.generate, validated, personality, random)
+        local ok, hidden = pcall(Facts.generate, validated, personality, random, requested)
         if not ok then return nil, tostring(hidden) end
         return makeCase(validated, hidden, clock, started, drivingObserved), nil
     end

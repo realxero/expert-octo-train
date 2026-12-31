@@ -6,9 +6,11 @@ local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Log = require("lfr/core/log")
 local Text = require("lfr/core/text")
+local Plans = require("lfr/data/fieldwork")
 local Content = require("lfr/callouts/content")
 local Lookup = require("lfr/stop/lookup")
 local Person = require("lfr/stop/person")
+local Portrait = require("lfr/cad/portrait")
 local GameUI = require("game_ui")
 
 local t = Text.t
@@ -61,6 +63,9 @@ end
 
 -- The outcome for what you decided.
 function Interview.outcome(c: Case, decision: string): string?
+    if c.call.id == "lfr.callout.gator_queue" then
+        return if decision == "clear" then c.truth else nil
+    end
     for _, o in c.call.outcomes do
         if (cited_offense(o) ~= nil) == (decision == "cite") then
             return o.id
@@ -122,6 +127,7 @@ end
 local function show_license(c: Case)
     c.shown[slot] = true
     local p = c.people[slot]
+    Portrait.offer(p, State.now.call.with)
     Events.emit("notice", { topic = "call.id", id = "call.id", values = { name = p.name, age = p.age,
         license = t(if p.license == "license.none" or p.license == "license.not_carried" then "paper.none" else "paper.shown") }, slow = true })
     Lookup.hold(p)
@@ -147,9 +153,23 @@ local function rows_of(c: Case): { Row }
     if slot == c.scene.subject then
         local all = Interview.heard_all(c)
         local offense = if all and c.offense ~= nil then Person.offense(c.offense) else nil
-        table.insert(rows, { text = if offense ~= nil then t("call.row.cite", { offense = offense.name }) else t("call.row.cite.none"),
-            enabled = offense ~= nil, act = function() decide("cite") end })
-        table.insert(rows, { text = t("call.row.clear"), enabled = all, act = function() decide("clear") end })
+        local plan = Plans[c.call.id]
+        if c.call.id == "lfr.callout.gator_queue" then
+            for i, suffix in { ".close", ".other" } do
+                table.insert(rows, { text = t(plan.key .. suffix), enabled = all, act = function()
+                    if c.truth == c.call.outcomes[i].id then
+                        decide("clear")
+                    else
+                        Events.emit("notice", { topic = "call.field", id = "field.wrong", slow = true })
+                    end
+                end })
+            end
+        else
+            table.insert(rows, { text = if offense ~= nil then t("call.row.cite", { offense = offense.name }) else t("call.row.cite.none"),
+                enabled = offense ~= nil, act = function() decide("cite") end })
+            table.insert(rows, { text = t(if plan ~= nil then plan.key .. ".close" else "call.row.clear"), enabled = all,
+                act = function() decide("clear") end })
+        end
     end
     if Interview.heard_all(c) then
         table.insert(rows, { text = t("call.row.compare"), enabled = true, act = compare })

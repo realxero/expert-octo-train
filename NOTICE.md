@@ -68,9 +68,11 @@ Not in this repository and not in the zip. `get-voices.ps1` downloads it from th
 - the voices of dispatch: [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) v1.0 by hexgrad (Apache-2.0), in ONNX format by the onnx-community. The script adds a description of the model to the end of the file, which the library reads
 - the voices of everybody else: [Supertonic 3](https://huggingface.co/Supertone/supertonic-3), Copyright (c) 2026 Supertone Inc., converted for sherpa-onnx. Its [licence, OpenRAIL-M](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE), allows free use but forbids certain uses, for example to deceive or to harm people. Whoever changes or passes on the voices has to keep to it. LFR says openly that its voices are AI speech
 
+Service animation identifiers and durations in `services/motion.luau` and the nozzle model name were checked against [vi-data](https://github.com/ragetools/vi-data) by ragetools, build 1.0.2.1. LFR requests these by name at runtime. No game animations, models or database files are included. The existing clip and hand-prop helpers retain the VISE and Florinida FR credits above.
+
 Added with the services (tow truck, ambulance, fire engine, coroner, helicopter, roadblock, tire strip):
 
-- the models, their versions and parts (`data/service_units.luau`), the winch and the place on the flatbed, how medics revive and heal, how a fire is put out, how a body is carried and laid into the van (`services/work.luau`), how the helicopter follows and when it sees somebody (`services/air.luau`), how a place on the road ahead is looked for (`services/route.luau`) and that the script bursts the tires where they cross the strip (`services/roadwork.luau`) follow Florinida FR 1.0.0 by ItsMK1 and contributors (GPL-3.0), rewritten in Luau; the simpler steps, the numbers not named there and all else are new
+- the models, their versions and parts (`data/service_units.luau`), the winch and the place on the flatbed, how medics revive and heal, how a fire is put out, how a body is carried and laid into the van (`services/work.luau`), how the helicopter follows and when it sees somebody (`services/air.luau`), how a place on the road ahead is looked for (`services/route.luau`), how people who lie on the ground are found (`services/lying.luau`) and that the script bursts the tires where they cross the strip (`services/roadwork.luau`) follow Florinida FR 1.0.0 by ItsMK1 and contributors (GPL-3.0), rewritten in Luau; the simpler steps, the numbers not named there and all else are new
 
 Added with the backup:
 
@@ -91,3 +93,77 @@ The siren recordings that VIbrant ships are not included, see `scripts/lfr/siren
 Some station positions are from the GTA VI Landmarks Data by [gtadb.org](https://map.gtadb.org) and contributors (CC BY 4.0), by way of Kerosene.
 
 The mod runs on [VISE](https://github.com/letilav0/VISE) by letilav0 (MIT) and uses its Luau libraries. They come with VISE and are not part of this repository.
+
+### Appearance and ID
+
+Model IDs in `data/age_bands.luau` come from [the VISE trainer](https://github.com/letilav0/VISE/blob/v1.2.2/plugins/vise-menu/src/ped_catalog_data.hpp), using [Kerosene](https://github.com/ACDevkit/Kerosene). LFR interprets the age markers and uses single age tags checked against [vi-data](https://github.com/ragetools/vi-data). The age intervals are LFR choices. The models themselves are not included.
+
+MIT License
+
+Copyright (c) 2026 ACDevkit and the Kerosene contributors (https://github.com/ACDevkit/Kerosene, https://kerosene.gg)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+MIT License
+
+Copyright (c) 2026 letilav0
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The seat and trunk prop references in `stop/exhibits.luau` were checked by name against [vi-data](https://github.com/ragetools/vi-data) by ragetools. The object placement uses the original hand attachment helper credited above. No model files are included.
+
+The K-9 service is original LFR logic. Breed identifiers use the VISE / Kerosene trainer catalog under the MIT notices above. The sniff, sit and bark identifiers were checked in ragetools' [vi-data](https://github.com/ragetools/vi-data). The marker style follows the existing Leonida Dispatch convention. No third-party K-9 plugin code, holster code or animal assets are included.
+
+The script request layout, context IDs and readback used in `voice/ambient.luau` follow the [ambient speech notes for build 1.0.2.1](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/ambient-speech-1.0.2.1.md) in VISE by letilav0 and contributors (MIT, see the license above). No speech banks or original performances are distributed.
+
+An optional user-supplied model for synthetic civilian dialogue is [Pocket TTS](https://huggingface.co/kyutai/pocket-tts) by Kyutai, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). LFR accepts the int8 ONNX conversion documented by [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/tts/pocket.html). We used the public [2.0.4 C API example](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/c-api-examples/pocket-tts-en-c-api.c) by Xiaoyingtao Corporation (Apache-2.0) for the configuration fields. LFR does not ship or download Pocket TTS, any reference recordings or any cloned voices. Use requires explicit lawful permission from each speaker. See [Local speech](docs/LOCAL-SPEECH.md).
+
+The on-scene work in `calls/field.luau` and `calls/performance.luau` uses the game's own clips by name. Alligator, green iguana, civilian gesture, ground inspection, right-hand pickup and object names were checked against [vi-data](https://github.com/ragetools/vi-data) by ragetools and the VISE / Kerosene catalog credited above. LFR distributes no game assets. The movement and prop helpers retain the credits above.
+
+Bank and ATM exterior candidates use the names and coordinates in [VISE 1.2.2's POI catalog](https://github.com/letilav0/VISE/blob/v1.2.2/plugins/vise-menu/src/world_poi_catalog.hpp) by letilav0 (MIT), derived from shyncf-source's catalog as credited above. Additional dispatch pronunciations in `content/dispatch-pronunciation.json` are original LFR spellings for the local model. The existing misaki-js and Kokoro notices still apply.
+
+The priority call host uses original LFR game logic. The inventory sequence in `armed/kit.luau` follows LFR's duty gear and the [VISE trainer](https://github.com/letilav0/VISE) under the MIT notice above. The AI aiming, cash bags, wallet and firework box identifiers were checked in [vi-data](https://github.com/ragetools/vi-data) by ragetools. The hand surrender routine in `stop/hands.luau` keeps the Florinida FR credit. No clips, models, audio or other game files are included from those sources.
+
+Bank guard model identifiers in `armed/bank.luau` were checked against the [VISE 1.2.2 trainer catalog](https://github.com/letilav0/VISE/blob/v1.2.2/plugins/vise-menu/src/ped_catalog_data.hpp) by letilav0 and Kerosene contributors (MIT notices above). The per-actor crime and witness report requests use [VISE's law documentation](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/law-peds-world-1.0.2.1.md) and [ragetools' native reference](https://github.com/ragetools/vi-natives/blob/main/natives/LAW/_SetAllPedsIgnorePedCrimes.md). The witness suppression call signature is also documented in the [VISE 1.2.2 SDK](https://github.com/letilav0/VISE/blob/v1.2.2/sdk/include/vise_game.hpp). The guard response is original LFR code.
+
+Pull-over geometry in `stop/roadside.luau` and the stop-specific driving flags in `stop/driving.luau` follow [VISE's pathfinding reference](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/zones-pathfind-scripts-1.0.2.1.md) and [driving task reference](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/ped-flags-anims-tasks-1.0.2.1.md) by letilav0 (MIT).
+
+The escort in `services/pickup.luau` reuses the arm pose and door references from LFR’s `stop/cuffing.luau` and `stop/custody.luau`, credited above to Florinida FR by ItsMK1 and contributors (GPL-3.0).
+
+The added work clips, medical pouch, camera, and nozzle effect in `services/motion.luau` use identifiers checked against [vi-data](https://github.com/ragetools/vi-data), build 1.0.2.1. The arms-only carrying action uses LFR’s cuffing layout after Florinida FR by ItsMK1 (GPL-3.0). The named effect request, playback and cleanup follow the [VISE 1.2.2 trainer](https://github.com/letilav0/VISE/tree/v1.2.2/plugins/vise-menu/src) and verified script signatures by letilav0 (MIT, see above).
+
+The 15 responder and numbered patrol map symbols were drawn for LFR. Source is in `tools/service-icons.mjs` under GPL-3.0.
+
+The animation timing readback in `world/own_clip.luau` and fire control in `services/work.luau` use the documented native argument layouts in [VISE 1.2.2's animation reference](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/ped-flags-anims-tasks-1.0.2.1.md) and [world reference](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-shards/ped-camera-world-1.0.2.1.md) by letilav0 (MIT).

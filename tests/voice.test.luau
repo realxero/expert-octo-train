@@ -17,9 +17,15 @@ local on, heard, moved, stopped, no_sound, dumb = {}, {}, {}, 0, false, false
 Native.exists = function(h) return at[h] ~= nil end
 Native.is_dead = function(h) return dead[h] == true end
 Native.position = function(h) if at[h] == nil then return nil, nil, nil end return at[h], 0, 0 end
+local context, requests, accepting, model = 0, {}, true, "dogwood"
+Native.model = function(h) return if at[h] then model else nil end
 local face = { there = true, loaded = true, held = 0, moves = {} }
 Native.call = function(name, _, h, clip)
-    if name == "PED::IS_PED_MALE" then if dumb then return false, nil end return true, not women[h]
+    if name == "AUDIO::_GET_PLAYING_SPEECH_CONTEXT" then return true, context
+    elseif name == "AUDIO::PLAY_PED_AMBIENT_SPEECH_NATIVE" then
+        table.insert(requests, { ped = h, data = clip })
+        return true, accepting
+    elseif name == "PED::IS_PED_MALE" then if dumb then return false, nil end return true, not women[h]
     elseif string.find(name, "CAMERA::") then return true, 100, 200, 3
     elseif name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, face.there
     elseif name == "STREAMING::REQUEST_ANIM_DICT" then face.held += 1
@@ -63,6 +69,8 @@ local function fresh()
     vise.wait(0)
     State.now.player.ped, State.now.player.visible = ME, true
     Settings.set("voices", true)
+    Settings.set("native_replies", false)
+    context, requests, accepting, model = 0, {}, true, "dogwood"
     Voice.stop("test")
     Voice.set_volume(100)
     for _, list in { heard, on, moved, dead, women, asked, words } do table.clear(list) end
@@ -71,7 +79,7 @@ local function fresh()
     stopped, no_sound, dumb = 0, false, false
     face.there, face.loaded = true, true
     table.clear(face.moves)
-    State.now.stop.driver, State.now.call.with = HIM, nil
+    State.now.stop.driver, State.now.call.with, State.now.call.token = HIM, nil, nil
     off_duty() on_duty()
     table.clear(words)
 end
@@ -366,4 +374,174 @@ T.test("voice: without the clips the voice is heard all the same, and what was l
     on[1] = nil run(1)
     off_duty()
     T.equal(face.held, 0)
+end)
+
+local function courtesy(kind, line)
+    local e = { title = "", body = line or "Driver: Hello.", reply = kind }
+    Events.emit("speech", e)
+    return e.voices
+end
+
+T.test("voice: a native reply follows the officer, confirms the context and lets the game animate it", function()
+    fresh()
+    Settings.set("native_replies", true)
+    local voices = courtesy("hello", "You: Hello.\nDriver: Hello.")
+    T.equal(#asked, 1)
+    made(1); run(0.3)
+    T.equal(#requests, 0)
+    on[1] = nil; run(0.5)
+    T.equal(#requests, 1)
+    local b = requests[1].data
+    T.equal({ requests[1].ped, buffer.len(b), buffer.readu32(b, 0x10), buffer.readu32(b, 0x14),
+        buffer.readi32(b, 0x18), buffer.readu32(b, 0x44) }, { HIM, 72, 0x9C023ECA, 0, -1, 0x10101 })
+    T.equal(voices[2].spoken, false)
+    context = 0x9C023ECA; run(1.2)
+    T.equal({ #face.moves, #asked, voices[2].spoken, voices[2].over }, { 0, 1, true, false })
+    context = 0; run(0.1)
+    T.truthy(voices[2].over)
+end)
+
+T.test("voice: no helper is required for native speech, and an occupied NPC is left alone", function()
+    fresh()
+    Voice.stop("test"); run(0.2)
+    Settings.set("native_replies", true)
+    State.now.call.with = HER
+    local v = courtesy("thanks")
+    run(0.05); context = 0x697B520F; run(0.1)
+    T.equal({ #requests, requests[1].ped, v[1].spoken }, { 1, HER, true })
+    context = 0; run(0.5)
+    T.truthy(v[1].over)
+    context = 42; v = courtesy("bye"); run(0.5)
+    T.equal({ #requests, #asked, v[1].spoken, v[1].over }, { 1, 0, false, true })
+end)
+
+T.test("voice: silence or a refused request uses one synthesized fallback with facial motion", function()
+    for _, accepts in { false, true } do
+        fresh()
+        Settings.set("native_replies", true)
+        accepting = accepts
+        local v = courtesy("bye", "Driver: Goodbye.")
+        run(1.2)
+        T.equal({ #requests, #asked, asked[1].text, v[1].spoken }, { 1, 1, "Goodbye.", false })
+        made(1); run(0.3)
+        T.equal({ #heard, #face.moves, v[1].spoken }, { 1, 1, true })
+    end
+end)
+
+T.test("voice: no ambient play for an unmarked statement, disabled option, different model or new conversation", function()
+    fresh(); courtesy("hello"); run(0.05)
+    T.equal({ #requests, #asked }, { 0, 1 })
+    fresh(); Settings.set("native_replies", true)
+    courtesy("confession", "Driver: I was there."); run(0.05)
+    T.equal({ #requests, #asked }, { 0, 1 })
+    fresh(); Settings.set("native_replies", true)
+    local v = courtesy("hello")
+    model = "new"; run(0.05)
+    T.equal({ #requests, #asked, v[1].over }, { 0, 0, true })
+    fresh(); Settings.set("native_replies", true)
+    v = courtesy("hello")
+    run(0.05); context = 42; run(1)
+    T.equal({ #requests, #asked, v[1].spoken }, { 1, 0, false })
+end)
+
+T.test("voice: fresh and cached lines can carry speech spans, with no new facial task during silence", function()
+    fresh()
+    say("Driver: I'm thinking. Give me a minute.")
+    T.truthy(string.find(asked[1].id, "^face%-"))
+    answer(asked[1].id .. " 1 1 0102.wav 5000 0-1350,3200-5000")
+    run(0.3)
+    T.equal({ #face.moves, face.moves[1].clip }, { 1, SHORT })
+    run(2.7)
+    T.equal(#face.moves, 1)
+    run(0.5)
+    T.equal(#face.moves, 2)
+    fresh(); say("Driver: Hello.")
+    answer(asked[1].id .. " 1 1 0102.wav 5000 2000-500,800-6000")
+    run(0.3)
+    T.equal({ #heard, face.moves[1].clip }, { 1, LONG })
+end)
+
+T.test("voice: a delayed statement stays with the first witness until that call ends", function()
+    fresh()
+    State.now.call.token, State.now.call.with = 27, HER
+    local v = say("I saw the car turn.")
+    State.now.call.with = HIM
+    lasts(1, 6000)
+    run(0.3)
+    T.equal({ heard[1].x, face.moves[1].ped }, { at[HER], HER })
+    State.now.call.token, State.now.call.with = nil, nil
+    run(0.1)
+    T.truthy(v[1].spoken and v[1].over)
+    T.equal(stopped, 1)
+    run(4)
+    T.equal(#face.moves, 1)
+end)
+
+T.test("voice: a witness from an earlier scene cannot answer on the next call", function()
+    fresh()
+    State.now.call.token, State.now.call.with = 31, HER
+    local v = say("You: What happened?\nI heard the crash.")
+    State.now.call.with, State.now.call.token = nil, 32
+    made(1)
+    made(2)
+    run(0.15)
+    T.equal({ #heard, heard[1].x }, { 1, at[ME] })
+    on[1] = nil
+    run(0.8)
+    T.truthy(v[1].spoken and v[1].over and v[2].over and not v[2].spoken)
+    T.equal({ #heard, #face.moves }, { 1, 0 })
+end)
+
+T.test("voice: synthetic speech drops a changed model before or during playback", function()
+    for _, active in { false, true } do
+        fresh()
+        local v = say("Driver: It wasn't mine.")
+        lasts(1, 6000)
+        if active then run(0.25) end
+        model = "replacement"
+        run(4.5)
+        local n = if active then 1 else 0
+        T.equal({ #heard, stopped, #face.moves }, { n, n, n })
+        T.truthy(v[1].over)
+        T.equal(v[1].spoken, active)
+    end
+end)
+
+T.test("voice: dispatch and a traffic stop need no witness token", function()
+    fresh()
+    State.now.call.token = 41
+    local v = say("Dispatch: Copy.\nDriver: Yes.")
+    State.now.call.token = nil
+    made(1)
+    made(2)
+    run(0.2)
+    on[1] = nil
+    run(0.5)
+    T.truthy(v[1].spoken and v[2].spoken)
+    T.equal({ #heard, heard[1].x, face.moves[1].ped }, { 2, 100, HIM })
+end)
+
+T.test("voice: a short measured burst cannot start a mouth cycle across a pause", function()
+    fresh()
+    say("Driver: Oh. Give me a minute. Okay.")
+    answer(asked[1].id .. " 1 1 0102.wav 5200 0-750,1700-3200,4000-4800")
+    run(1.5)
+    T.equal({ #heard, #face.moves }, { 1, 0 })
+    run(0.5)
+    T.equal({ #face.moves, face.moves[1].clip }, { 1, SHORT })
+    run(3)
+    T.equal(#face.moves, 1)
+end)
+
+T.test("voice: no extra cycle on a short tail, but legacy one-second replies still move", function()
+    fresh()
+    say("Driver: I'll look for it.")
+    lasts(1, 4500)
+    run(4.4)
+    T.equal({ #face.moves, face.moves[1].clip }, { 1, LONG })
+    fresh()
+    say("Driver: Sure.")
+    made(1)
+    run(0.2)
+    T.equal({ #face.moves, face.moves[1].clip }, { 1, SHORT })
 end)

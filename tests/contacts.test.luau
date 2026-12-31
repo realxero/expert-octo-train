@@ -7,6 +7,8 @@ local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
 local Models = require("lfr/data/people_models")
 local Text = require("lfr/core/text")
+local Known = require("lfr/stop/known")
+local Lookup = require("lfr/stop/lookup")
 local Street = require("lfr/contacts/street")
 local GameUI = require("game_ui")
 local now, me, one, two = State.now, T.handle(1), T.handle(2), T.handle(3)
@@ -79,7 +81,8 @@ T.test("street: on request, the nearest eligible passer-by can answer three ques
     idle()
     request()
     T.equal(now.call.with, two)
-    T.equal(#list.rows, 4)
+    T.equal(#list.rows, 5)
+    T.equal(list.rows[4].enabled, false)
     local old = list.opts
     choose(1)
     T.equal(speech[1].ped, two)
@@ -93,7 +96,7 @@ T.test("street: on request, the nearest eligible passer-by can answer three ques
     T.truthy(string.find(speech[3].body, Text.t("street.thanks"), 1, true))
     T.truthy(string.find(speech[3].body, "less than a hundred yards", 1, true))
     T.equal(list.opts.highlight, 4)
-    choose(4)
+    choose(5)
     idle()
     request()
     T.equal(notices[#notices], "street.wait")
@@ -105,7 +108,7 @@ T.test("street: give distance and compass directions to the nearest station", fu
     request()
     choose(3)
     T.truthy(string.find(speech[1].body, "0.2 miles " .. Text.t("way.w"), 1, true))
-    choose(4)
+    choose(5)
     idle()
 end)
 
@@ -121,7 +124,8 @@ T.test("street: declining a conversation or declining to give a name carries no 
     choose(2)
     T.truthy(string.find(speech[1].body, Text.t("street.private"), 1, true))
     T.equal(list.rows[2].enabled, false)
-    choose(4)
+    T.equal(list.rows[4].enabled, false)
+    choose(5)
     idle()
 end)
 
@@ -131,7 +135,7 @@ T.test("street: missing answers, an officer, a mission, a vehicle or a wall cann
         actors[two][field] = if field == "seen" then false elseif field == "model" then "animal" else true
         request()
         T.equal(now.call.with, one, field)
-        choose(4)
+        choose(5)
         idle()
     end
     for _, native in { "PED::_IS_PED_A_COP", "ENTITY::IS_ENTITY_A_MISSION_ENTITY", "PED::GET_VEHICLE_PED_IS_USING",
@@ -164,6 +168,21 @@ T.test("street: recheck after a selection, close on interference and ignore an o
         T.equal(#speech, 0, why)
         idle()
     end
+end)
+
+T.test("street: voluntary ID is the same identity at the window, no file or charge on refusal", function()
+    fresh()
+    request()
+    local p = Known.of(two, actors[two].model, nil).person
+    p.license = "license.valid"
+    choose(2); choose(4)
+    T.equal(Lookup.holds(), p)
+    T.equal(Known.of(two, actors[two].model, "car").person, p)
+    choose(5); idle()
+    fresh(); request(); choose(2)
+    Street.random = function() return 0 end
+    choose(4); T.equal(Lookup.holds(), nil)
+    choose(5); idle()
 end)
 
 T.test("street: timeout, failed menu, reload and requests after unload leave no actor or buttons", function()

@@ -5,13 +5,19 @@ local Native = require("lfr/world/native")
 
 local Clips = {}
 
+local requests: { [number]: number } = {}
 local LOOP = 1 -- the animation flag
 local BLEND_IN_S, BLEND_OUT_S = 0.25, 0.25
 
 -- False when the game does not have them. Each one that was asked for has to be dropped again.
 function Clips.ask(dict: number): boolean
-    local ok, there = Native.call("STREAMING::DOES_ANIM_DICT_EXIST", "u32->b", dict)
-    return ok and there == true and Native.call("STREAMING::REQUEST_ANIM_DICT", "u32->", dict)
+    local n = requests[dict] or 0
+    if n == 0 then
+        local ok, there = Native.call("STREAMING::DOES_ANIM_DICT_EXIST", "u32->b", dict)
+        if not ok or there ~= true or not Native.call("STREAMING::REQUEST_ANIM_DICT", "u32->", dict) then return false end
+    end
+    requests[dict] = n + 1
+    return true
 end
 
 function Clips.here(dict: number): boolean
@@ -20,6 +26,13 @@ function Clips.here(dict: number): boolean
 end
 
 function Clips.drop(dict: number)
+    local n = requests[dict] or 0
+    if n == 0 then return end
+    if n > 1 then
+        requests[dict] = n - 1
+        return
+    end
+    requests[dict] = nil
     Native.call("STREAMING::REMOVE_ANIM_DICT", "u32->", dict)
 end
 

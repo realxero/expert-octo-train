@@ -127,7 +127,7 @@ local DATA={
     dui_min_roadside_tests=2,
     dui_min_observed_clues=1,
 }
-local OFFENSES={{["id"]="lfr.offense.speeding"},{["id"]="lfr.offense.red_light"},{["id"]="lfr.offense.stop_sign"},{["id"]="lfr.offense.careless_driving"},{["id"]="lfr.offense.unsafe_lane_change"},{["id"]="lfr.offense.no_signal"},{["id"]="lfr.offense.following_close"},{["id"]="lfr.offense.wrong_way"},{["id"]="lfr.offense.failure_yield"},{["id"]="lfr.offense.pedestrian_yield"},{["id"]="lfr.offense.move_over"},{["id"]="lfr.offense.school_bus"},{["id"]="lfr.offense.seat_belt"},{["id"]="lfr.offense.texting"},{["id"]="lfr.offense.headlights"},{["id"]="lfr.offense.defective_lamps"},{["id"]="lfr.offense.illegal_parking"},{["id"]="lfr.offense.open_container"},{["id"]="lfr.offense.expired_registration"},{["id"]="lfr.offense.license_not_carried"},{["id"]="lfr.offense.no_insurance_proof"},{["id"]="lfr.offense.reckless_driving"},{["id"]="lfr.offense.street_racing"},{["id"]="lfr.offense.dui"},{["id"]="lfr.offense.no_license"},{["id"]="lfr.offense.suspended_license"},{["id"]="lfr.offense.hit_run_property"},{["id"]="lfr.offense.hit_run_injury"},{["id"]="lfr.offense.fleeing"},{["id"]="lfr.offense.assault"},{["id"]="lfr.offense.battery"},{["id"]="lfr.offense.aggravated_battery"},{["id"]="lfr.offense.petit_theft"},{["id"]="lfr.offense.vehicle_theft"},{["id"]="lfr.offense.burglary"},{["id"]="lfr.offense.trespass"},{["id"]="lfr.offense.criminal_mischief"},{["id"]="lfr.offense.resist_nonviolent"},{["id"]="lfr.offense.resist_violent"},{["id"]="lfr.offense.disorderly"},{["id"]="lfr.offense.drug_possession"},{["id"]="lfr.offense.unlawful_concealed_firearm"},{["id"]="lfr.offense.false_name"},{["id"]="lfr.offense.no_insurance_coverage"},{["id"]="lfr.offense.suspended_license_unaware"}}
+local OFFENSES={{["id"]="lfr.offense.speeding"},{["id"]="lfr.offense.red_light"},{["id"]="lfr.offense.stop_sign"},{["id"]="lfr.offense.careless_driving"},{["id"]="lfr.offense.unsafe_lane_change"},{["id"]="lfr.offense.no_signal"},{["id"]="lfr.offense.following_close"},{["id"]="lfr.offense.wrong_way"},{["id"]="lfr.offense.failure_yield"},{["id"]="lfr.offense.pedestrian_yield"},{["id"]="lfr.offense.move_over"},{["id"]="lfr.offense.school_bus"},{["id"]="lfr.offense.seat_belt"},{["id"]="lfr.offense.texting"},{["id"]="lfr.offense.headlights"},{["id"]="lfr.offense.defective_lamps"},{["id"]="lfr.offense.illegal_parking"},{["id"]="lfr.offense.open_container"},{["id"]="lfr.offense.expired_registration"},{["id"]="lfr.offense.license_not_carried"},{["id"]="lfr.offense.no_insurance_proof"},{["id"]="lfr.offense.reckless_driving"},{["id"]="lfr.offense.street_racing"},{["id"]="lfr.offense.dui"},{["id"]="lfr.offense.no_license"},{["id"]="lfr.offense.suspended_license"},{["id"]="lfr.offense.hit_run_property"},{["id"]="lfr.offense.hit_run_injury"},{["id"]="lfr.offense.fleeing"},{["id"]="lfr.offense.assault"},{["id"]="lfr.offense.battery"},{["id"]="lfr.offense.aggravated_battery"},{["id"]="lfr.offense.petit_theft"},{["id"]="lfr.offense.vehicle_theft"},{["id"]="lfr.offense.burglary"},{["id"]="lfr.offense.trespass"},{["id"]="lfr.offense.criminal_mischief"},{["id"]="lfr.offense.resist_nonviolent"},{["id"]="lfr.offense.resist_violent"},{["id"]="lfr.offense.disorderly"},{["id"]="lfr.offense.drug_possession"},{["id"]="lfr.offense.unlawful_concealed_firearm"},{["id"]="lfr.offense.false_name"},{["id"]="lfr.offense.no_insurance_coverage"},{["id"]="lfr.offense.suspended_license_unaware"},{["id"]="lfr.offense.armed_robbery"},{["id"]="lfr.offense.reckless_discharge"},{["id"]="lfr.offense.unlawful_restraint"}}
 local PERSONALITIES={{["id"]="lfr.personality.friendly"},{["id"]="lfr.personality.nervous"},{["id"]="lfr.personality.hostile"},{["id"]="lfr.personality.reserved"},{["id"]="lfr.personality.hurried"},{["id"]="lfr.personality.confused"},{["id"]="lfr.personality.charming"},{["id"]="lfr.personality.by_the_book"}}
 -- END GENERATED FIXTURE
 
@@ -569,6 +569,20 @@ T.test("roadside grounds: refused breath, drug impairment and unlucky sober driv
     end
 end)
 
+T.test("agreeing to try a balance test never records it or grants a search", function()
+    local c = controlled("alcohol_over_limit", {
+        clues = {red_eyes = 0}, fail = {eye = true, walk_turn = true}, refuse = {one_leg = true},
+    })
+    c.observe(true); c.test("eye")
+    local before = c.summary()
+    T.truthy(c.acceptsTest("walk_turn")); T.truthy(c.acceptsTest("walk_turn"))
+    T.equal(c.acceptsTest("one_leg"), false); T.equal(c.acceptsTest("unknown"), false)
+    T.equal(c.summary(), before); T.equal(#c.findings(), 0); noGrounds(c)
+    T.equal(c.test("one_leg").status, "refused"); noGrounds(c)
+    T.equal(c.test("walk_turn").result, "clues_present"); bothGrounds(c, true)
+    c.close(); T.equal(c.acceptsTest("walk_turn"), false)
+end)
+
 T.test("grounds thresholds, order, refusals and one DUI finding", function()
     local full = {clues = {red_eyes = 0}, fail = {eye = true, walk_turn = true}}
     local c = controlled("alcohol_over_limit", full)
@@ -750,4 +764,48 @@ T.test("nervous innocent bonus mainly affects hands, not slurred speech or eyes"
     local friendly = controlled("sober", opts, nil, true, FRIENDLY).observe(true).clues
     T.equal(#nervous, 1); T.equal(nervous[1].id, "lfr.evidence.clue.shaking_hands")
     T.equal(#friendly, 0)
+end)
+
+T.test("an exterior indication is limited to the vehicle and never identifies a slot or proves a charge", function()
+    for _, profile in { "possession", "possession_vehicle", "sober", "stolen_property" } do
+        local c = controlled(profile, { items = { medicine_vehicle = true } })
+        T.equal(c.vehicle_scent(), profile == "possession_vehicle")
+        T.equal(#c.findings(), 0)
+        T.equal(c.permission("search_vehicle", CONTACT).allowed, false)
+        T.equal(c.permission("search_person", CONTACT).allowed, false)
+        c.close()
+        T.equal(c.vehicle_scent(), nil)
+    end
+end)
+
+T.test("props and acting cues cannot recover evidence or create grounds before completion", function()
+    local c = controlled("possession_vehicle")
+    local before = c.summary()
+    T.equal(c.vehicleProps(CONTACT), nil)
+    local props = c.vehicleProps(PC)
+    T.equal(props[1], "Small unmarked packet")
+    props[1] = "tampered"
+    T.equal(c.vehicleProps(PC)[1], "Small unmarked packet")
+    T.equal(c.inspect("item.1", true), nil)
+    T.equal(c.summary(), before)
+    noGrounds(c)
+    T.equal(#c.findings(), 0)
+    local result = c.search("search_vehicle", PC)
+    T.equal(result.already_done, false)
+    T.equal(result.items[1].label, "Small unmarked packet")
+    T.equal(c.inspect(result.items[1].slot, true).improper, false)
+    T.equal(#c.findings(), 1)
+    c.close()
+    T.equal(c.vehicleProps(PC), nil)
+    local d = controlled("alcohol_over_limit", { fail = { eye = true }, refuse = { one_leg = true } })
+    local old = d.summary()
+    T.equal(d.testScene("eye"), "eye_signs")
+    T.equal(d.testScene("breath"), "breath")
+    T.equal(d.testScene("one_leg"), nil)
+    T.equal(d.testScene("unknown"), nil)
+    T.equal(d.summary(), old)
+    T.equal(#d.findings(), 0)
+    noGrounds(d)
+    d.close()
+    T.equal(d.testScene("eye"), nil)
 end)

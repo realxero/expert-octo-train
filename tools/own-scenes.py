@@ -18,8 +18,9 @@ MOUTH_AHEAD, MOUTH_DOWN = 0.10, 0.05  # from the middle of the head: the eyes ar
 UPPER, FORE = 0.308, 0.266  # arm lengths
 THIGH, CALF = 0.458, 0.436
 FLOOR = -0.93  # the ankles of somebody who stands, seen from the middle of the body
-# The tester lies in the palm like a remote control: from the wrist to the mouthpiece, along it and across it.
-ALONG, ABOVE = 0.165, 0.028
+# The tester stands upright in the fist, its tube on top of the first finger: from the wrist to the tube's end, along the hand,
+# up and to the left. Measured on the game's own tester, see GRIP in scene-clips.py.
+ALONG, ABOVE, ASIDE = 0.159, 0.050, 0.045
 MIDDLE = 0.09  # from the mouthpiece back to the middle of the tester
 PEN_FROM_WRIST = (-0.015, 0.115, 0.055)  # from the wrist to where the fingers hold the pen: right, ahead, up
 PEN_UP = 0.115  # from there to its tip
@@ -113,7 +114,7 @@ class Scene:
 
 
 def breath():
-    near = 0.78
+    near = 0.8
     s = Scene("own_breath", near, 12.0, "remote")
     for t in s.times():
         sway = 0.002 * math.sin(t * 1.6)
@@ -134,22 +135,31 @@ def breath():
         turn = unit(mix(turn, (0, 0.985, 0.17), out))  # and to the mouth
         over = unit(tuple((0, 0, 1)[i] - turn[2] * turn[i] for i in range(3)))  # out of the palm
         left = (over[1] * turn[2] - over[2] * turn[1], over[2] * turn[0] - over[0] * turn[2], over[0] * turn[1] - over[1] * turn[0])
-        wrist = tuple(a - ALONG * v - ABOVE * u for a, v, u in zip(at, turn, over))
+        wrist = tuple(a - ALONG * v - ABOVE * u - ASIDE * w for a, v, u, w in zip(at, turn, over, left))
         officer = person(1.8, 0.02 + 0.05 * out, -sway, {"r": wrist})
-        real = tuple(w + ALONG * v + ABOVE * u for w, v, u in zip(officer["r_hand"], turn, over))
+        real = tuple(p + ALONG * v + ABOVE * u + ASIDE * w for p, v, u, w in zip(officer["r_hand"], turn, over, left))
         if 4.2 <= t <= 8.0:
             s.worst = max(s.worst, math.dist(real, mouth))
         s.add(t, (officer, (0, 0), 0), (driver, (0, near), math.pi), (tuple(p - MIDDLE * v for p, v in zip(real, turn)), turn, left))
     return s, "the mouthpiece from the mouth"
 
 
-def eye():
+def drunk_eye():
+    return eye("own_eye_drunk", 0.028)
+
+
+def eye(name="own_eye", drunk=0.0):
+    """drunk: how much the driver sways to the sides, per metre of height, and half of it ahead and back. The pen does not follow that."""
     near = 1.0
-    s = Scene("own_eye", near, 16.0, "pen")
+    s = Scene(name, near, 16.0, "pen")
     for t in s.times():
         sway = 0.002 * math.sin(t * 1.3)
         driver = person(1.75, 0.02, sway)
         head = world(driver["head"], (0, near), math.pi)
+        if drunk:
+            on = ease(t, 0, 1.5) - ease(t, 14.5, 16.0)
+            driver = person(1.75, 0.02 + on * drunk * (0.5 * math.sin(t * 1.9) + 0.4 * math.sin(t * 0.83)),
+                            sway + on * drunk * (0.7 * math.sin(t * 1.27) + 0.3 * math.sin(t * 2.3)))
         up = ease(t, 0.5, 1.6) - ease(t, 14.6, 15.8)
         # to one side and to the other, twice, two seconds from the middle to the end
         side = 0.19 * math.sin((min(max(t, 2.4), 14.4) - 2.4) * math.tau / 6) if t < 14.4 else 0
@@ -241,7 +251,7 @@ def walk():
 def main():
     folder = sys.argv[1] if len(sys.argv) > 1 else "."
     os.makedirs(folder, exist_ok=True)
-    for make in (breath, eye, one_leg, walk):
+    for make in (breath, eye, drunk_eye, one_leg, walk):
         s, what = make()
         path = os.path.join(folder, s.name + ".log")
         with open(path, "w", encoding="utf-8") as f:

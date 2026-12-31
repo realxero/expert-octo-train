@@ -43,7 +43,7 @@ local function personId(id: any): boolean
     return type(id)=="string" and #id==11 and id~="p-000000000" and string.match(id,"^p%-%d%d%d%d%d%d%d%d%d$")~=nil
 end
 
-function Dispatch.new(store: History.Store,clock: Clock,random: Radio.Random,input: Content.Input)
+function Dispatch.new(store: History.Store,clock: Clock,random: Radio.Random,input: Content.Input,allowed: ((string) -> boolean)?)
     local history=History.new(store)
     local loader,problem=Content.prepare(input)
     local index: Content.Index?=nil
@@ -200,7 +200,7 @@ function Dispatch.new(store: History.Store,clock: Clock,random: Radio.Random,inp
         local oldestRank=0
         local feasible=0
         for _,c in ipairs(content.calls) do
-            if ctx.location_types[c.location_type] then
+            if ctx.location_types[c.location_type] and (allowed == nil or allowed(c.id)) then
                 feasible=feasible+1
                 local rank=recent[c.id]
                 if rank==nil then
@@ -250,6 +250,7 @@ function Dispatch.new(store: History.Store,clock: Clock,random: Radio.Random,inp
         if not content then return nil,"loading" end
         local c=content.byId[id]
         if not c then return nil,"unknown_callout" end
+        if allowed and not allowed(c.id) then return nil,"disabled_callout" end
         if not ctx.location_types[c.location_type] then return nil,"location_unavailable" end
         local time,err=now()
         if not time then return nil,err end

@@ -6,6 +6,7 @@ local Pursuit = {}
 
 export type Frame = {
     distance: number, driver_speed: number, officer_speed: number, visible: boolean,
+    driver_confirmed: boolean?, -- positive seat readback, required to resume driving after a foot pursuit
     damage: number, in_vehicle: boolean, -- at the wheel of the driver's own vehicle, not a passenger
     caught: boolean?, surrendered: boolean?, flight_observed: boolean?, obstruction_observed: boolean?,
     lawful_order: boolean?, aware: boolean?, vehicle_eluding_context: boolean?, lawful_duty: boolean?, identity_confirmed: boolean?,
@@ -33,7 +34,7 @@ type Clock = () -> number
 
 local TERMINAL: { [string]: boolean } = {ended=true, vehicle_lost=true, foot_lost=true, foot_caught=true}
 local CLOSE_REASONS: { [string]: boolean } = {called_off=true, off_duty=true, death=true, reload=true, ownership_lost=true, stop_complete=true}
-local FRAME_FLAGS = {"caught", "surrendered", "flight_observed", "obstruction_observed", "lawful_order",
+local FRAME_FLAGS = {"driver_confirmed", "caught", "surrendered", "flight_observed", "obstruction_observed", "lawful_order",
     "aware", "vehicle_eluding_context", "lawful_duty", "identity_confirmed"}
 
 local function finite(v: any, hi: number): boolean
@@ -77,7 +78,7 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
     local function enter(nextState: string, nextAction: string, now: number)
         state, action = nextState, nextAction
         deadline = now + (model.limits[nextState] or 0)
-        if nextState == "vehicle_fleeing" then deadline = math.min(deadline, now + plan.vehicle_seconds) end
+        if nextState == "vehicle_fleeing" then deadline = math.min(deadline, (chaseStart or now) + plan.vehicle_seconds) end
         if nextState == "foot_running" then deadline = math.min(deadline, now + plan.foot_seconds) end
         if nextState == "resisting" then deadline = math.min(deadline, now + model.behavior.resistance_compliance_seconds) end
         local begin = chaseStart
@@ -316,6 +317,14 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
             lose(frame, now, "lost"); return case.status(), nil
         end
 
+        if isFoot() and frame.in_vehicle and frame.driver_confirmed == true then
+            -- Keep the original chase clock and findings. A seat change must
+            -- not inherit a foot surrender deadline or a previous stall.
+            stationarySince = nil
+            incidentMode = "vehicle"
+            enter("vehicle_fleeing", "drive_off", now)
+            return case.status(), nil
+        end
         if isVehicle() and not frame.in_vehicle then
             -- Host confirmed the actual exit. A bail request alone is not an exit,
             -- and a driver stepping out during surrender does not restart a chase.
@@ -334,14 +343,17 @@ local function makeCase(model: Content.Model, plan: Intent.Plan, clock: Clock, s
             else stationarySince = nil end
             local stationary = stationarySince
             local stuck = stationary ~= nil and now - stationary >= b.stationary_seconds
-            -- So soon nobody gives up: a car that stands or is wrecked only makes them run on foot.
+            -- Traffic alone must not end a pursuit. A full minute without
+            -- movement counts as immobilized. A timed finish is a surrender.
             local leaves = plan.bail or (begin ~= nil and now - begin < b.early_flight_seconds)
-            if stuck then
+            if now >= deadline then
+                enter("vehicle_slowing", "slow_down", now)
+            elseif stuck then
                 if leaves then enter("vehicle_bailing", "exit_vehicle", now)
                 else enter("vehicle_stopped", "surrender", now) end
-            elseif (leaves and frame.damage >= b.bail_damage) or (plan.bail and now >= deadline) then
+            elseif leaves and frame.damage >= b.bail_damage then
                 enter("vehicle_bailing", if frame.driver_speed <= b.stop_speed then "exit_vehicle" else "slow_to_exit", now)
-            elseif frame.damage >= b.bail_damage or now >= deadline then enter("vehicle_slowing", "slow_down", now)
+            elseif frame.damage >= b.bail_damage then enter("vehicle_slowing", "slow_down", now)
             elseif plan.risk and frame.distance <= b.risk_distance and frame.driver_speed >= frame.officer_speed + b.risk_relative_speed then
                 action = "take_risks" -- abstract request only, no driving tactics
             else action = "drive_off" end

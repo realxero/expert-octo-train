@@ -105,7 +105,7 @@ int main(int argc, char **argv)
         const ULONGLONG from = GetTickCount64();
         ask("say 1 s5 98 There was a gator between me and my fries. Nobody ever told me to leave.");
         ask("say 2 k0 105 Copy, VCPD 12. That call is yours.");
-        ask("say 3 s0 100 It\\u2019s in my pocket, officer.");
+        ask("say face-3 s0 100 It\\u2019s in my pocket, officer.");
         ask("say 4 q9 100 There is no such voice.");
         CHECK(wait(5, 90));
         std::printf("three lines took %llu ms\n", static_cast<unsigned long long>(GetTickCount64() - from));
@@ -115,6 +115,10 @@ int main(int argc, char **argv)
             size_t part = 0, parts = 0, ms = 0;
             CHECK(static_cast<bool>(line >> id >> part >> parts >> name >> ms));
             std::error_code ec;
+            if (i == 3) {
+                std::string timings;
+                CHECK(id == "face-3" && (line >> timings) && timings.find('-') != std::string::npos);
+            }
             CHECK(ms > 800 && ms < 9000 && std::filesystem::file_size(made / name, ec) > lfr::WAV_HEAD + ms * 40);
         }
         CHECK(answers.size() == 5 && answers.back() == "4 failed");

@@ -70,10 +70,12 @@ Native.call = function(name, _, ...)
     elseif name == "VEHICLE::SET_VEHICLE_ENGINE_ON" then o.engine = a[2]
     elseif name == "VEHICLE::BRING_VEHICLE_TO_HALT" then if not o.rolls then o.halt = true end
     elseif name == "VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT" then o.halt = nil
+    elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD" or name == "PATH::IS_POINT_ON_ROAD" then return true, true
+    elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, false
     elseif name == "PATH::GET_POSITION_BY_SIDE_OF_ROAD" then
         buffer.writef32(a[5], 0, 3.5); buffer.writef32(a[5], 4, a[2])
         return true, true
-    elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then things[a[2]].goal = a[4]
+    elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then things[a[2]].goal, things[a[2]].curb = a[4], a[3]
     elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then things[a[2]].goal, things[a[2]].top = nil, 12
     elseif name == "TASK::TASK_VEHICLE_MISSION" or name == "TASK::TASK_VEHICLE_MISSION_PED_TARGET" then
         T.equal(a[4], 8); T.equal(a[3], if name == "TASK::TASK_VEHICLE_MISSION" then MINE else ME)
@@ -119,7 +121,7 @@ Events.on("chase.over", function(how) over = how end)
 Events.on("stop.booked", function(e) table.insert(bookings, e.charges) end)
 local new_checks, drawn = Checks.new, 0
 Checks.random = function() drawn += 1; return if drawn == 1 then 0 else 0.999 end -- sober, with nothing to hide
-Checks.new = function(personality) drawn = 0; return new_checks(personality) end
+Checks.new = function(personality, profile) drawn = 0; return new_checks(personality, profile) end
 
 local follow = true -- you stay behind them
 local function run(s)
@@ -132,6 +134,10 @@ local function run(s)
                     elseif o.goal then math.clamp(o.goal - o.y, 0, 8) else o.top
                 o.v = if want > o.v then math.min(want, o.v + 0.5) else math.max(want, o.v - 0.9)
                 if o.stuck then o.v = 0 end
+                if o.goal and o.curb and o.v > 0 then
+                    local travel = math.min(1, 0.1 * o.v / math.max(0.1, o.goal - o.y))
+                    o.x += (o.curb - o.x) * travel
+                end
                 o.y += o.v * 0.1
             elseif o.riders == nil and o.seat == nil and h ~= ME then
                 o.v = if o.flees then 4 else 0
@@ -152,7 +158,7 @@ local function plan(kind, moment, o)
     for _ = 1, 5 do table.insert(d, if o.signs then 0 else 0.99) end
     for _ = 1, 5 do table.insert(d, if o.calm then 0 else 0.99) end
     table.insert(d, 0) -- after 4 s
-    table.insert(d, 0) -- short: 12 to 28 s in the car, 5 to 12 s on foot
+    table.insert(d, 0) -- shortest configured vehicle and foot bands
     table.insert(d, 0); table.insert(d, 0); table.insert(d, 0.99)
     table.insert(d, if o.bail then 0 else 0.99); table.insert(d, 0.99)
     local i = 0
@@ -241,12 +247,22 @@ T.test("odds: raised, somebody runs who would not have, and only that draw chang
     Chase.odds = 1
 end)
 
+T.test("test page: the next driver runs from the lights, the one after that does as you say", function()
+    Chase.sure = true
+    world(); Chase.random = function() return 0.5 end
+    key(); run(20); T.equal(State.now.stop.chase, "vehicle"); T.equal(Chase.sure, false); key(); key(); run(1)
+    world(); key(); run(20); T.equal(State.now.stop.chase, nil); key(); key(); run(1)
+end)
+
 T.test("lights: they drive off, slow down in the end, and it ends in the arrest with fleeing as a charge", function()
     plan("flee", 1); world(); key(); run(6)
     T.truthy(has("chase.car")); T.equal(stages[#stages], "chase"); T.equal(State.now.stop.chase, "vehicle")
     run(5); T.truthy(things[CAR].v > 15); T.equal(things[CAR].brake, false)
     T.truthy(#spoken >= 2) -- the shout and the radio
     run(45)
+    T.equal(State.now.stop.chase, "vehicle")
+    T.truthy(things[CAR].v > 15)
+    run(150)
     T.equal(over, "surrendered"); T.truthy(has("chase.caught")); T.equal(State.now.stop.chase, nil); T.equal(stages[#stages], "arrest")
     T.truthy(things[CAR].v < 1)
     T.truthy(table.find(to_booking(), "lfr.offense.fleeing"))
@@ -254,7 +270,7 @@ end)
 
 T.test("a surrender without observed flight resumes the stop without inventing resistance", function()
     plan("flee", 1); world(); State.now.lights.flashing = false
-    key(); run(56)
+    key(); run(206)
     T.truthy(has("chase.no_arrest")); T.equal(State.now.stop.chase, nil)
     T.equal(stages[#stages], "parked"); T.truthy(not has("arrest.begin"))
     near(DRIVER); run(1); T.equal(prompt.text, "TALK")
@@ -317,7 +333,7 @@ T.test("approach: they drive off as you stand at the window, and the threat is y
     run(5)
     T.equal(State.now.stop.chase, "vehicle"); T.equal(list, nil); T.truthy(prompt.gone)
     T.truthy(table.find(calls, "TASK::TASK_VEHICLE_MISSION_PED_TARGET"))
-    sit(ME, MINE, -1); run(40)
+    sit(ME, MINE, -1); run(190)
     T.truthy(has("chase.caught")); T.truthy(table.find(to_booking(), "lfr.offense.fleeing"))
 end)
 
@@ -339,6 +355,22 @@ T.test("bailing out: they leave the car, run, and are caught on foot by you or b
     end
 end)
 
+T.test("bailing out: returning to the wheel resumes the vehicle pursuit", function()
+    plan("flee", 1, { bail = true }); world(); key(); run(6)
+    things[CAR].wreck = true; run(5)
+    T.equal(State.now.stop.chase, "foot")
+    things[CAR].wreck = false
+    sit(DRIVER, CAR, -1)
+    things[CAR].v = 28
+    run(1)
+    T.equal(State.now.stop.chase, "vehicle")
+    T.truthy(has("chase.drives_again"))
+    T.equal(things[CAR].brake, false)
+    key(); key(); run(8)
+    T.equal(over, "called_off")
+    clean()
+end)
+
 T.test("parked: they drive off although they were told to wait, and are still running long after five seconds", function()
     plan("flee", 2); parked(); T.truthy(things[DRIVER].waits)
     near(DRIVER); run(5); T.equal(State.now.stop.chase, "vehicle")
@@ -353,16 +385,59 @@ T.test("an order the game drops is given again before anybody leaves the car", f
 end)
 
 T.test("boxed in: nobody gives up right away, they leave the car, run, and give up tired", function()
-    plan("flee", 1); world(); key(); run(3.5); things[CAR].stuck = true; run(12)
+    plan("flee", 1); world(); key(); run(3.5); things[CAR].stuck = true; run(42)
+    T.equal(State.now.stop.chase, "vehicle")
+    run(25)
     T.equal(State.now.stop.chase, "foot"); T.truthy(has("chase.bails")); T.truthy(not has("chase.caught"))
     run(30)
     T.truthy(has("chase.caught")); to_booking()
 end)
 
-T.test("a car that never stops rolling still ends in the arrest", function()
-    plan("flee", 1); world(); things[CAR].rolls = true; key(); run(95)
+T.test("a refused halt can still coast to a verified stop before custody", function()
+    plan("flee", 1); world(); things[CAR].rolls = true; key(); run(245)
     T.truthy(has("chase.caught")); T.truthy(things[DRIVER].seat == nil)
+    T.truthy(things[CAR].v < 1)
     to_booking()
+end)
+
+local function still_driving()
+    plan("flee", 1); world()
+    things[CAR].rolls = true
+    refuse["TASK::TASK_VEHICLE_TEMP_ACTION"] = true
+    key(); run(245)
+    T.truthy(things[CAR].v > 15)
+    T.equal(things[DRIVER].seat, CAR)
+    T.equal(State.now.stop.chase, "vehicle")
+    T.truthy(not has("chase.caught") and not has("arrest.begin"))
+    T.equal(#bookings, 0)
+end
+
+T.test("pursuit: a car that ignores every order is never booked at speed even after the deadline", function()
+    still_driving()
+    things[CAR].stuck = true
+    run(3)
+    T.equal(over, "surrendered")
+    T.truthy(has("chase.caught"))
+    T.equal(things[CAR].v, 0)
+    to_booking()
+end)
+
+T.test("pursuit: a driver still rolling out of sight is lost, not surrendered", function()
+    still_driving()
+    follow, sight = false, false
+    run(15)
+    T.equal(over, "lost")
+    T.truthy(not has("chase.caught") and not has("arrest.begin"))
+    clean()
+end)
+
+T.test("pursuit: a refused speed reading cannot prove a stop", function()
+    still_driving()
+    refuse["ENTITY::GET_ENTITY_SPEED"] = true
+    run(8)
+    T.equal(over, "lost")
+    T.truthy(not has("chase.caught") and not has("arrest.begin"))
+    clean()
 end)
 
 T.test("step out: they get out and run, tire, and stand with their hands up", function()
@@ -506,7 +581,7 @@ end)
 T.test("a game that takes none of the orders still ends the chase", function()
     for _, name in { "TASK::TASK_VEHICLE_MISSION", "TASK::TASK_FLEE_PED", "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY",
         "VEHICLE::GET_VEHICLE_ENGINE_HEALTH", "VEHICLE::IS_VEHICLE_DRIVEABLE", "VEHICLE::BRING_VEHICLE_TO_HALT" } do
-        plan("flee", 1, { bail = true }); world(); refuse[name] = true; key(); run(160)
+        plan("flee", 1, { bail = true }); world(); refuse[name] = true; key(); run(310)
         T.equal(State.now.stop.chase, nil, name); if name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY" then
             T.truthy(has("chase.no_arrest") or has("chase.lost"), name)
             T.truthy(not has("arrest.begin"))
@@ -520,4 +595,131 @@ T.test("setting: with it off every driver does as you say", function()
     plan("flee", 1); world(); Settings.set("runners", false); key(); run(20)
     T.equal(stages[#stages], "parked"); T.truthy(not has("chase.car"))
     Settings.set("runners", true); key(); run(8)
+end)
+
+-- Follow a dispatched lane report into the existing stop. The actual key,
+-- target selection, roadside, evidence rules, records and booking are used.
+local Lane = require("lfr/calls/lane")
+local Cues = require("lfr/armed/cues")
+local Roads = require("lfr/backup/roads")
+local Person = require("lfr/stop/person")
+local Talk = require("lfr/stop/talk")
+local File = require("lfr/stop/case_file")
+local function reported(roll)
+    world()
+    State.now.call.priority = true
+    leave(DRIVER)
+    local who = Person.make(function() return 0.6 end)
+    who.personality = "lfr.personality.reserved"
+    Lane.random = function() return roll end
+    local r = Lane.new(Cues.new("Lane"), DRIVER, "0xD", CAR, "0xE", who, HELP)
+    T.truthy(r)
+    T.equal(Lane.tick(r, ME, 0.1), "driving")
+    return r
+end
+local function watch(r, duration)
+    for i = 1, math.ceil(duration * 10) do
+        run(0.1)
+        if i % 4 == 0 then T.wait(0) end
+        T.equal(Lane.tick(r, ME, 0.1), nil)
+    end
+end
+local function pull(r)
+    key()
+    T.truthy(r.adopted)
+    T.equal(State.now.stop.driver, DRIVER)
+    run(10)
+    T.equal(stages[#stages], "parked")
+    near(DRIVER)
+    run(0.7)
+    local case = File.case()
+    T.equal(case.person, r.who)
+    Talk.meet(case)
+    return case
+end
+local function resolved(r, n)
+    T.equal(Lane.tick(r, ME, 0.1), "traffic")
+    T.equal(r.outcome, n)
+    T.truthy(r.contact ~= nil)
+    T.equal(File.book().recent(1)[1].id, r.contact.person)
+    Lane.stop(r)
+    State.now.call.priority = false
+    run(8)
+    clean()
+end
+
+T.test("lane: cannot use a report to stop a different car or an unseen one", function()
+    local r = reported(0.9)
+    key()
+    T.equal(State.now.stop.driver, nil)
+    sight = false
+    watch(r, 3)
+    T.equal(r.ready, false)
+    sight = true
+    watch(r, 2.5)
+    T.truthy(r.ready)
+    T.equal(Lane.adopt(r, ME, MINE, DRIVER), nil)
+    T.equal(Lane.adopt(r, ME, CAR, ME), nil)
+    T.equal(r.adopted, false)
+    local case = pull(r)
+    T.equal(table.find(case.found, "lfr.offense.careless_driving"), nil)
+    key()
+    resolved(r, 4)
+end)
+
+T.test("lane: a medical report is only treated by the matching crew result", function()
+    local r = reported(0.1)
+    watch(r, 3)
+    local case = pull(r)
+    T.equal(State.now.stop.patient, DRIVER)
+    T.truthy(has("lane.medic"))
+    T.equal(Checks.risk(case.checks).impaired, false)
+    Events.emit("services.treated", { ped = HELP, model = "0xD" })
+    Events.emit("services.treated", { ped = DRIVER, model = "0xB" })
+    T.equal(r.treated, false)
+    Events.emit("services.treated", { ped = DRIVER, model = "0xD" })
+    T.truthy(r.treated and has("lane.helped"))
+    T.equal(State.now.stop.patient, nil)
+    key()
+    resolved(r, 1)
+end)
+
+T.test("lane: real measured deviations support careless driving and a single linked citation", function()
+    local original = Roads.closest
+    Roads.closest = function(x, y, z) return { x = x, y = y, z = z, heading = 0 } end
+    local r = reported(0.9)
+    watch(r, 5)
+    Roads.closest = original
+    T.equal(r.drifts, 2)
+    local case = pull(r)
+    T.truthy(table.find(case.found, "lfr.offense.careless_driving"))
+    T.equal(case.proof["lfr.offense.careless_driving"], { "observation" })
+    table.insert(case.cited, { id = "lfr.offense.careless_driving", fine = 100 })
+    key()
+    resolved(r, 3)
+end)
+
+T.test("lane: dispatch does not charge DUI, the completed test and booking do", function()
+    local r = reported(0.5)
+    watch(r, 3)
+    local case = pull(r)
+    local id = "lfr.offense.dui"
+    T.equal(table.find(Checks.found(case.checks), id), nil)
+    T.truthy(Checks.risk(case.checks).impaired)
+    local breath = case.checks.case.test("breath")
+    T.truthy(breath and breath.over_limit)
+    T.truthy(table.find(Checks.found(case.checks), id))
+    case.on_arrest({ id })
+    T.equal(r.outcome, nil)
+    local booked = to_booking()
+    T.equal(booked, { id }, "the prisoner search must not add the same breath-test finding twice")
+    T.equal(has("records.no_stop"), false)
+    T.equal(has("records.no_close"), false)
+    T.truthy(r.ended and r.contact ~= nil)
+    resolved(r, 2)
+    local person = File.book().getPerson(r.contact.person)
+    local stop = person.history[#person.history]
+    T.equal(stop.id, r.contact.stop)
+    T.equal(stop.status, "completed")
+    T.equal(stop.outcome.charges, { id })
 end)

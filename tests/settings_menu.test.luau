@@ -84,6 +84,7 @@ T.test("menu: there and back, for all of them", function()
     for _, s in List do
         if s.locked then continue end
         for _ = 1, 2 do
+            T.wait(0) -- each simulated click starts a fresh VISE callback
             local before = Settings.get(s.id)
             click(s.id)
             run(0.2)

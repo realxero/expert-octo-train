@@ -40,6 +40,8 @@ local GameUI = require("game_ui")
 
 local t = Text.t
 
+local Lane = require("lfr/calls/lane")
+
 local Stop: Types.Module = { name = "stop" }
 
 local MPH = 2.23694
@@ -61,6 +63,7 @@ local SURE_S = 6 -- to press the key a second time, which sets a prisoner free
 local COLOR, WAYPOINT = 0x333FC632, 0x85C4987B -- the colour and the kind of marker, as Leonida Dispatch has them: it is blue (seen)
 
 type Current = {
+    lane: Lane.Run?,
     taken: Driving.Taken,
     case: Talk.Case,
     parked: boolean,
@@ -114,7 +117,7 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
         return nil, false
     end
     now = nil -- first, so that nothing below can end it twice
-    State.now.stop.driver, State.now.stop.chase = nil, nil
+    State.now.stop.driver, State.now.stop.chase, State.now.stop.patient = nil, nil, nil
     Gaze.drop()
     if s.chase ~= nil then
         Chase.close(s.chase, if why == "chase.called_off" then "called_off" elseif not duty.on then "off_duty" else "stop_complete")
@@ -137,7 +140,11 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
     end
     Yield.resume()
     Talk.close()
+    local record = if s.lane ~= nil then CaseFile.current() else nil
     local stop, warrant = CaseFile.close(s.case, by_you == true)
+    if s.lane ~= nil then
+        Lane.complete(s.lane, s.case, if record ~= nil then record.person else nil, stop, by_you == true)
+    end
     if s.case.met and s.case.checks ~= nil then
         Log.info("stop: checks " .. Checks.summary(s.case.checks))
     end
@@ -232,12 +239,17 @@ local function look_at_gun(s: Current, me: string, far: number?, dt: number)
     end
 end
 
-local function act_out(s: Current, scene: string, done: () -> ())
+local function act_out(s: Current, scene: string, done: (completed: boolean) -> ())
     local me = player.ped
     if me == nil then
-        done()
+        done(false)
     else
-        Acting.start(scene, me, s.taken.driver, s.taken.car, s.taken.car_model, s.custody ~= nil or s.case.out, done)
+        if scene == "prisoner" and s.custody ~= nil then
+            Custody.wait(s.custody)
+        end
+        local checks = s.case.checks
+        Acting.start(scene, me, s.taken.driver, s.taken.car, s.taken.car_model, s.custody ~= nil or s.case.out, done,
+            if scene == "vehicle" and checks ~= nil then checks.vehicle_items else nil)
         State.now.stop.acting = Acting.is_on()
     end
 end
@@ -253,7 +265,7 @@ local function arrest(charges: { string })
     Gaze.drop()
     local k = s.case.checks
     local c = Custody.begin(s.taken, who_is(s), charges, if k ~= nil and Checks.can_search_prisoner(k)
-        then function() Talk.search_prisoner(s.case, charges) end else nil,
+        then function(retry: () -> ()) Talk.search_prisoner(s.case, charges, retry) end else nil,
         function(moment: string)
             if moment == "cuffing" then
                 s.hands = false
@@ -269,15 +281,17 @@ local function arrest(charges: { string })
     tell("arrest.begin", { name = c.name })
 end
 
-local function begin(me: string)
+local function begin(me: string, report: Lane.Run?)
     local mine = Native.vehicle(me)
     if mine == nil or Native.driver(mine) ~= me then
         tell("stop.in_car")
         return
     end
-    local found = Target.ahead(me, mine, Yield.has)
+    local found = Target.ahead(me, mine, function(car: string): boolean
+        return (report ~= nil and report.car == car) or Yield.has(car)
+    end)
     if found == nil then
-        tell("stop.nobody")
+        tell(if report == nil then "stop.nobody" else "lane.wrong")
         return
     end
     local mph = math.floor(Driving.speed(found.car) * MPH + 0.5)
@@ -287,14 +301,20 @@ local function begin(me: string)
     if reading ~= nil and limit ~= nil then
         mph = reading.mph
     end
-    local taken = Driving.take(found.car, found.driver)
+    local taken: Driving.Taken?
+    local identity: CaseFile.Known? = nil
+    if report == nil then
+        taken = Yield.adopt(found.car, found.driver) or Driving.take(found.car, found.driver)
+    else
+        taken, identity = Lane.adopt(report, me, found.car, found.driver)
+    end
     if taken == nil then
-        tell("stop.nobody")
+        tell(if report == nil then "stop.nobody" else "lane.wrong")
         return
     end
     Yield.pause(taken.car)
     Plates.ask(taken.car)
-    local who = Known.of(taken.driver, taken.driver_model, taken.car_model)
+    local who = identity or Known.of(taken.driver, taken.driver_model, taken.car_model)
     local case = Talk.new_case(who.person, if limit ~= nil or mph >= SPEEDING_MPH then { SPEEDING } else {})
     if limit ~= nil then
         Talk.prove(case, SPEEDING, "measurement")
@@ -302,8 +322,10 @@ local function begin(me: string)
     if pace >= (if limit ~= nil then limit + PACE_MPH else SPEEDING_MPH) then
         Talk.prove(case, SPEEDING, "observation")
     end
+    if report ~= nil then Lane.notice(report, case) end
+    local claimed = taken
     case.on_meet = function()
-        CaseFile.meet(case, who, taken.car_model, Plates.of(taken.car))
+        CaseFile.meet(case, who, claimed.car_model, Plates.of(claimed.car))
     end
     case.on_act = function()
         CaseFile.acted(case)
@@ -313,9 +335,9 @@ local function begin(me: string)
         who.checks = Checks.new(who.person.personality)
     end
     case.checks = who.checks
-    now = { taken = taken, case = case, parked = false, marker = nil, prompt = Prompt.new(), outside = nil, custody = nil, sure = 0,
+    now = { taken = taken, lane = report, case = case, parked = false, marker = nil, prompt = Prompt.new(), outside = nil, custody = nil, sure = 0,
         check = CHECK_S, mark = 0, away = 0, armed = false, calm = 0, aimed = 0, hinted = false, seeks = false, at_gun = false,
-        chase = Chase.new(taken, who.person, who.checks), runs = nil, resists = false, approached = false, out_again = false, hands = false }
+        chase = if report ~= nil then nil else Chase.new(taken, who.person, who.checks), runs = nil, resists = false, approached = false, out_again = false, hands = false }
     local s = now :: Current
     local ch = s.chase
     if ch ~= nil then
@@ -325,8 +347,9 @@ local function begin(me: string)
             ch.case.choose("talk_down")
         end
     end
-    case.play = function(scene: string, done: () -> ()) act_out(s, scene, done) end
+    case.play = function(scene: string, done: (completed: boolean) -> ()) act_out(s, scene, done) end
     State.now.stop.driver = taken.driver
+    Events.emit("k9.bind", { taken = taken, checks = case.checks })
     CaseFile.stopped(case, who, taken.car_model, taken.car)
     Events.emit("stop.stage", "pulling_over")
     tell(if limit ~= nil then "stop.pulling_over.over" else "stop.pulling_over", { mph = mph, limit = limit, key = Keybinds.label("stop", State.now.pad) })
@@ -373,7 +396,12 @@ local function on_key()
     elseif not duty.on then
         tell("car.off_duty")
     elseif me ~= nil and player.visible and not Native.is_dead(me) then
-        begin(me)
+        local report = Lane.pending()
+        if State.now.call.priority and report == nil then
+            tell("incident.active")
+            return
+        end
+        begin(me, report)
     end
 end
 
@@ -451,7 +479,7 @@ end
 
 local function booked(s: Current, c: Custody.Custody)
     s.case.charges, s.case.booked = c.charges, true
-    local stop, warrant = finish("arrest.booked", { name = c.name, charges = names_of(c.charges, Talk.wanted(s.case)) }, nil, true)
+    local stop, warrant = finish(if c.transferred then "pickup.complete" else "arrest.booked", { name = c.name, charges = names_of(c.charges, Talk.wanted(s.case)) }, nil, true)
     Events.emit("stop.booked", { stop = stop, warrant = warrant, charges = c.charges, improper = improper(s.case) })
 end
 
@@ -612,6 +640,9 @@ local function turn(s: Current, ch: Chase.Chase, what: string)
     local c = s.custody
     if what == "flees" then
         runs(s, ch, Chase.mode(ch) or "foot")
+    elseif what == "drives_again" then
+        s.runs, State.now.stop.chase = "vehicle", "vehicle"
+        tell("chase.drives_again", { name = who_is(s) })
     elseif what == "bails" then
         s.runs, State.now.stop.chase = "foot", "foot"
         Chase.radio(ch, "bailing_out")
@@ -708,6 +739,9 @@ function Stop.start()
     Checks.start()
     Chase.start()
     Events.on("key.stop", on_key)
+    Events.on("services.treated", function(e: any)
+        if type(e) == "table" then Lane.helped(e.ped, e.model) end
+    end)
     Events.on("key.order", order)
     Events.on("duty.changed", function(e: any)
         if not e.on then
@@ -768,6 +802,7 @@ function Stop.tick(dt: number)
         Driving.hold(s.taken, dt)
         if me ~= nil then
             local far = distance(me, s.taken.driver)
+            if s.lane ~= nil and far ~= nil and far <= TALK_M and Native.vehicle(me) == nil then Lane.at_window(s.lane) end
             if s.chase ~= nil and not s.approached and far ~= nil and far <= TALK_M and Native.vehicle(me) == nil then
                 s.approached = true
                 Chase.moment(s.chase, "approach")

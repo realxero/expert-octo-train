@@ -9,6 +9,7 @@ local Schema = require("lfr/records/schema")
 local Checks = require("lfr/stop/checks")
 local Lines = require("lfr/stop/lines")
 local Person = require("lfr/stop/person")
+local Portrait = require("lfr/cad/portrait")
 local GameUI = require("game_ui")
 
 local t = Text.t
@@ -52,7 +53,7 @@ export type Case = {
     on_out: (() -> ())?, -- you tell them to step out. The talk is over by then
     ran: { [string]: boolean }, -- "plate", "name": what you have run by computer or radio
     resume: string?, -- the page to open the next talk on
-    play: ((scene: string, done: () -> ()) -> ())?, -- acts a test or a search out
+    play: ((scene: string, done: (completed: boolean) -> ()) -> ())?, -- acts a test or a search out
     acting: boolean, -- one is being acted out: the list waits
     can_calm: (() -> boolean)?, -- they look as if they might run, see stop/chase
     on_calm: (() -> ())?,
@@ -113,7 +114,8 @@ local function say(c: Case, stage: string, about: string?)
         table.insert(parts, t("talk.driver", { line = driver }))
     end
     if #parts > 0 then
-        Events.emit("speech", { title = title(c), body = table.concat(parts, "\n") })
+        Events.emit("speech", { title = title(c), body = table.concat(parts, "\n"),
+            reply = if driver ~= nil then Lines.reply(stage) else nil })
     end
 end
 
@@ -132,15 +134,15 @@ end
 
 local function stage_for(c: Case): Checks.Stage
     return {
-        play = function(scene: string, done: () -> ())
+        play = function(scene: string, done: (completed: boolean) -> ())
             if c.play == nil then
-                done()
+                done(false)
                 return
             end
             c.acting = true
-            c.play(scene, function()
+            c.play(scene, function(completed: boolean)
                 c.acting = false
-                done()
+                done(completed)
             end)
         end,
         say = function(stage: string) say_only(c, stage) end,
@@ -240,14 +242,20 @@ local function learn_checks(c: Case): { Types.Offense }
 end
 
 -- The search of somebody under arrest. What is found on them is added to the charges.
-function Talk.search_prisoner(c: Case, charges: { string })
+function Talk.search_prisoner(c: Case, charges: { string }, retry: () -> ())
     local k = c.checks
     if k == nil then
         return
     end
     Checks.search_prisoner(k, title(c), stage_for(c), function()
+        if Checks.can_search_prisoner(k) then
+            retry()
+            return
+        end
         for _, offense in learn_checks(c) do
-            if offense.arrest and #charges < room(c) then
+            -- A test used to make the arrest can also be in the findings
+            -- returned after the prisoner search. Never book it twice.
+            if offense.arrest and table.find(charges, offense.id) == nil and #charges < room(c) then
                 table.insert(charges, offense.id)
                 Log.info("arrest: also for " .. offense.id)
                 notice("arrest.added", { offense = offense.name })
@@ -295,6 +303,7 @@ local function ask_papers(c: Case)
     say(c, "id_request")
     c.papers = true
     local p = c.person
+    Portrait.offer(p, State.now.stop.driver)
     local no_license = p.license == "license.none" or p.license == "license.not_carried"
     local no_insurance = p.insurance == "insurance.none" or p.insurance == "insurance.no_proof"
     notice("talk.papers", { name = p.name, age = p.age, license = t(if no_license then "paper.none" else "paper.shown"),

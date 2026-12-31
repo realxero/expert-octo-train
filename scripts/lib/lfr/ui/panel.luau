@@ -205,6 +205,8 @@ local function open()
         Log.info(string.format("panel: did not open, screen %d x %d, %s", view_w, view_h, draw_error or "no error"))
         return
     end
+    look()
+    Rows.context(k.menu.pages, facts)
     drawn_at, refresh, quiet = now.clock, 0, true
     Input.settle()
 end

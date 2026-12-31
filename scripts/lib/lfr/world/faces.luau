@@ -50,13 +50,15 @@ function Faces.begin()
     wait = 0
 end
 
--- Every tick while they are heard. left: how much longer.
-function Faces.talk(ped: string, left: number, dt: number)
+-- Leave measured pauses clear. Even the shortest stock talking clip lasts
+-- 1.333s. Keep the single mouth movement on brief replies from older helpers
+-- that provide only the length of the whole sentence.
+function Faces.talk(ped: string, left: number, dt: number, unmarked_seconds: number?)
     wait -= dt
-    if wait > 0 or left < SHORT_S or not asked or not Clips.here(DICT) then
-        return
-    end
+    if wait > 0 or left < SHORT_S or not asked then return end
     local pick = TALKS[#TALKS]
+    if left + OVER_S < pick.seconds and (unmarked_seconds == nil or unmarked_seconds >= pick.seconds) then return end
+    if not Clips.here(DICT) then return end
     for _, t in TALKS do
         if t.seconds <= left + OVER_S then
             pick = t

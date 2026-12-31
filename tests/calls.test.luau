@@ -6,6 +6,9 @@ local Events = require("lfr/core/events")
 local Store = require("lfr/core/store")
 local History = require("lfr/callouts/history")
 local Native = require("lfr/world/native")
+local Text = require("lfr/core/text")
+local Plans = require("lfr/data/fieldwork")
+local Walking = require("lfr/world/walking")
 local Nearby = require("lfr/world/nearby")
 local Settings = require("lfr/core/settings")
 local Places = require("lfr/data/callout_places")
@@ -24,11 +27,26 @@ local world = { me = { x = 0, y = 0, z = 4 }, car = nil, dead = false, people = 
 local told, spoken, list, prompt, blips, routes = {}, {}, nil, nil, {}, 0
 
 local GATOR, GATOR_2 = "0xD824844D21A18524", "0x2BAC3FDB15AB81A9" -- vise-validate: model-hash
+local reptiles = { [GATOR] = true, [GATOR_2] = true }
+for _, info in Things do
+    for _, item in info do
+        if item.kind == "animal" then
+            for _, model in item.models do reptiles[model] = true end
+        end
+    end
+end
+Walking.to = function(h, x, y, z)
+    local o = world.people[h]
+    if not o or o.gator or world.stuck then return false end
+    world.walks += 1
+    o.x, o.y, o.z = x, y, z
+    return true
+end
 local function get(h) return world.people[h] or world.things[h] end
 Native.exists = function(h) return h == ME or get(h) ~= nil end
 Native.delete = function(h) world.people[h] = nil; world.things[h] = nil end
 Native.is_dead = function(h) return if h == ME then world.dead else world.people[h].dead == true end
-Native.model = function(h) return get(h) and get(h).model end
+Native.model = function(h) return if h == ME then "officer" else get(h) and get(h).model end
 Native.vehicle = function() return world.car end
 Native.position = function(h)
     local o = if h == ME then world.me else get(h)
@@ -45,6 +63,17 @@ Native.call = function(name, _, ...)
     if name == "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then
         buffer.writef32(a[4], 0, world.ground + (if world.slope then a[1] * 0.3 % 1.9 else 0))
         return true, true
+    elseif name == "STREAMING::DOES_ANIM_DICT_EXIST" or name == "STREAMING::HAS_ANIM_DICT_LOADED" then return true, true
+    elseif name == "TASK::PLAY_ENTITY_SCRIPTED_ANIM" then world.clips += 1
+    elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then return true, not (a[1] == ME and world.drop_gesture)
+    elseif name == "PED::IS_PED_RAGDOLL" then return true, a[1] == ME and world.fell == true
+    elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, 4
+    elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" and a[1] == ME then
+        return true, world.me.x - (world.hand or 1.2), world.me.y, world.ground
+    elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then o.held = a[2]; world.held += 1
+    elseif name == "ENTITY::DETACH_ENTITY" then o.held = nil
+    elseif name == "ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY" then return true, o.held == a[2]
+    elseif name == "ENTITY::GET_ENTITY_ATTACHED_TO" then return true, o.held
     elseif name == "PED::IS_PED_SHOOTING" then return true, world.shooting == true
     elseif name == "TASK::TASK_FLEE_PED" then o.runs = a[2]
     elseif name == "PATH::IS_POINT_ON_ROAD" then return true, world.road
@@ -67,7 +96,7 @@ Native.call = function(name, _, ...)
         if world.busy > 0 then world.busy -= 1 return true, 0 end
         if not world.never then
             world.made += 1
-            world.people[T.handle(100 + world.made)] = { x = a[2] + 1, y = a[3], z = a[4], model = a[1], gator = a[1] == GATOR or a[1] == GATOR_2 }
+            world.people[T.handle(100 + world.made)] = { x = a[2] + 1, y = a[3], z = a[4], model = a[1], gator = reptiles[a[1]] == true }
         end
         return true, 1
     elseif name == "VISE::_CREATE_VEHICLE" or name == "VISE::_CREATE_OBJECT" then
@@ -109,6 +138,11 @@ GameUI.prompt_on = function(ped, text, _, press)
     prompt = p
     return p
 end
+GameUI.prompt_at = function(x, y, z, text, press)
+    local p = GameUI.prompt_on(nil, text, nil, press)
+    p.x, p.y, p.z = x, y, z
+    return p
+end
 GameUI.blip = function() table.insert(blips, true) return #blips end
 GameUI.remove_blip = function(id) blips[id] = false return true end
 Events.on("notice", function(e) table.insert(told, e.id) end)
@@ -116,10 +150,12 @@ Events.on("speech", function(e) table.insert(spoken, e.body) end)
 local over = nil -- how the last call ended
 Events.on("call.over", function(e) over = e end)
 
+local IdRadio = require("lfr/stop/lookup")
 local function run(s)
     for i = 1, math.ceil(s / 0.05) do
         now.clock += 0.05
         CaseFile.tick()
+        IdRadio.tick(0.05)
         Calls.tick(0.05)
         if i % 20 == 0 then T.wait(1) end
     end
@@ -145,6 +181,7 @@ end
 now.player.ped, now.player.visible = ME, true
 now.duty.on, now.duty.agency = true, "vcpd"
 CaseFile.start()
+require("lfr/community/packs").start()
 Calls.start()
 
 -- Asks for a call at a certain kind of place: you stand 500 m from the first one, and nothing else is near.
@@ -155,6 +192,8 @@ for _, s in Scenes do
 end
 local function title(id) for _, c in Callouts do if c.id == id then return c.title end end return nil end
 local function offer(kind, id)
+    world.hand, world.stuck, world.walks, world.clips, world.held = nil, false, 0, 0, 0
+    world.fell, world.drop_gesture = false, false
     table.clear(told); table.clear(spoken); table.clear(world.people); table.clear(world.things); prompt = nil
     world.room, world.stand, world.slope, world.tilt, world.taken, world.shooting = nil, nil, false, false, nil, false
     world.wall, world.no_things, world.physics, world.absent, world.collision = false, false, true, nil, true
@@ -188,8 +227,35 @@ local function arrive(place)
     run(0.5)
     T.equal(now.call.stage, "on_scene")
 end
+local function fieldwork()
+    world.car = nil
+    for i = 1, 120 do
+        run(0.25)
+        if i % 4 == 0 then T.wait(0) end
+        T.equal(now.call.stage, "on_scene")
+        local p = prompt
+        if p ~= nil and p.x ~= nil and not p.gone then
+            local distance = 1.2
+            for _, plan in Plans do
+                for step, a in plan.actions do
+                    if p.text == Text.t(plan.key .. "." .. step) then
+                        if a.op == "watch" or a.op == "cordon" then distance = 9
+                        elseif a.op == "pass" then distance = -2.2 end
+                    end
+                end
+            end
+            world.me = { x = p.x + distance, y = p.y, z = 4 }
+            p.press()
+            run(0.25)
+            T.wait(0)
+        end
+        if now.call.pending.field == nil and i > 4 and world.clips > 0 then return end
+    end
+    error("field action not completed " .. tostring(now.call.pending.field))
+end
 local function walk_to(text)
     world.car = nil
+    if now.call.pending.field ~= nil or world.clips == 0 then fieldwork() end
     for _, o in world.people do
         if o.ours and not o.gator then
             world.me = { x = o.x + 0.5, y = o.y, z = 4 }
@@ -245,7 +311,15 @@ for _, scene in Scenes do
             arrive(place)
             Interview.new_case = new_case
             T.equal(ours(), 2); T.equal(marks(), 1); T.equal(routes, 0)
+            fieldwork()
             for _, o in world.people do T.equal(o.visible, true) end
+            for _, o in world.things do T.equal(o.held, nil) end
+            T.truthy(world.clips > 0)
+            for _, a in Plans[scene.id].actions do
+                if a.op == "move" then T.truthy(world.walks >= 1)
+                elseif a.op == "cordon" then T.equal(world.walks, 2)
+                elseif a.op == "tag" then T.truthy(world.held >= 1) end
+            end
             local before = #CaseFile.book().recent(32)
             local other
             for id in scene.titles do if id ~= scene.subject then other = id end end
@@ -282,10 +356,20 @@ for _, scene in Scenes do
             pick(4)
             walk_to("TALK: " .. scene.titles[scene.subject])
             prompt.press()
-            T.equal(list.rows[3].enabled, truth == 2)
+            local wildlife = scene.id == "lfr.callout.gator_queue"
+            T.equal(list.rows[3].enabled, wildlife or truth == 2)
             T.equal(list.rows[4].enabled, true)
-            pick(if truth == 2 then 3 else 4)
-            T.truthy(was(if truth == 2 then "call.cited" else "call.cleared"))
+            if wildlife then
+                pick(if truth == 1 then 4 else 3)
+                run(0.5)
+                T.truthy(was("field.wrong"))
+                T.equal(now.call.stage, "on_scene")
+                pick(if truth == 1 then 3 else 4)
+                T.truthy(was("field.verified") and not was("call.cited"))
+            else
+                pick(if truth == 2 then 3 else 4)
+                T.truthy(was(if truth == 2 then "call.cited" else "call.cleared"))
+            end
             T.truthy(string.match(over.stop, "^s%-%d+$"))
             T.equal(over, { id = scene.id, result = "resolved", fits = true, stop = over.stop })
             clean()
@@ -293,8 +377,8 @@ for _, scene in Scenes do
             T.equal(#recent, math.min(before + 1, 32))
             local stop = recent[1].history[1]
             T.equal(stop.status, "completed"); T.equal(stop.vehicle_id, nil)
-            T.equal(#stop.outcome.citations, truth - 1)
-            if truth == 2 then T.equal(stop.outcome.citations[1].id, call.outcomes[2].record_updates[1].offense_ids[1]) end
+            T.equal(#stop.outcome.citations, if wildlife then 0 else truth - 1)
+            if truth == 2 and not wildlife then T.equal(stop.outcome.citations[1].id, call.outcomes[2].record_updates[1].offense_ids[1]) end
         end)
     end
 end
@@ -388,10 +472,10 @@ T.test("calls: the alligator lies there, bites nobody, and goes once you are far
     for _, o in world.people do
         if not o.gator then T.truthy(math.sqrt((o.x - gators[1].x) ^ 2 + (o.y - gators[1].y) ^ 2) >= 3) end
     end
-    gators[1].dead = true -- somebody shot it: the call goes on
+    gators[1].dead = true -- a dead animal cannot be certified as a contained live one
     run(1)
-    T.equal(now.call.stage, "on_scene")
-    Events.emit("key.decline"); Events.emit("key.decline")
+    T.truthy(was("field.missing"))
+    T.equal(was("call.cited"), false)
     clean()
     run(3)
     T.equal(#things("gator"), 1) -- not before your eyes
@@ -526,7 +610,7 @@ T.test("calls: a shot near the people makes them run and ends the call", functio
     world.car = nil
     local _, one = anybody()
     world.me = { x = one.x + 0.5, y = one.y, z = 4 }
-    run(0.6)
+    run(4)
     T.truthy(prompt ~= nil and not prompt.gone)
     world.shooting = true
     run(0.1)
@@ -560,6 +644,8 @@ end)
 
 T.test("calls: every object lies on the ground, as far from its person as it should be", function()
     for id, list in Things do
+        -- Priority props have their own dispatch and custody coverage below.
+        if require("lfr/data/incidents")[id] ~= nil then continue end
         for _, thing in list do
             if thing.kind == "object" and thing.only == nil then
                 local kind
@@ -597,15 +683,16 @@ T.test("calls: a car that comes only after the call is over does not stay behind
     T.equal(#things("car"), 0)
 end)
 
-T.test("calls: without a free place or when the game makes none, the call goes on without its things", function()
+T.test("calls: no invented impact or incident report without a real car", function()
     for _, wrong in { "wall", "no_things" } do
         local place = offer("shopping_center")
         world[wrong] = true
-        arrive(place)
-        run(30)
+        Events.emit("key.accept")
+        world.me = { x = place.x + 20, y = place.y, z = 4 }
+        run(50)
         T.equal(#things("car"), 0)
-        walk_to("TALK: Driver")
-        Calls.stop("reload")
+        T.truthy(was("field.missing"))
+        T.truthy(not was("call.cleared") and not was("call.cited"))
         clean()
     end
 end)
@@ -746,6 +833,7 @@ T.test("calls: without records the call ends and no citation is claimed", functi
     local open_contact = CaseFile.open_contact
     CaseFile.open_contact = function() return nil end
     pick(4)
+    if now.call.stage ~= nil then run(0.5); pick(3) end
     CaseFile.open_contact = open_contact
     T.truthy(was("call.no_record")); T.truthy(not was("call.cleared"))
     clean()
@@ -810,7 +898,7 @@ T.test("calls: a refused finish records no citation and the next call can file e
     local filed = 0
     Events.on("case.closed", function() filed += 1 end)
     for _, refuse in { true, false } do
-        local place = offer("drive_through")
+        local place = offer("gas_station", "lfr.callout.unpaid_pump")
         local new_case = Interview.new_case
         Interview.new_case = function(c, s)
             local case = new_case(c, s, math.random)
@@ -820,8 +908,8 @@ T.test("calls: a refused finish records no citation and the next call can file e
         end
         arrive(place)
         Interview.new_case = new_case
-        walk_to("TALK: Manager"); prompt.press(); pick(1); run(0.5); pick(3)
-        walk_to("TALK: Customer"); prompt.press(); pick(1); run(0.5)
+        walk_to("TALK: Clerk"); prompt.press(); pick(1); run(0.5); pick(1); run(0.5); pick(3)
+        walk_to("TALK: Customer"); prompt.press(); pick(1); run(0.5); pick(1); run(0.5)
         T.wait(0)
         local book = CaseFile.book()
         local finish, attempts = book.finish, 0
@@ -864,6 +952,7 @@ T.test("calls: CAD keeps the offer details and only the people still to be heard
     arrive(place)
     T.equal(call.token, token)
     T.equal(call.deadline, nil)
+    fieldwork()
     T.equal(call.pending, { customer = "Customer", manager = "Manager" })
     walk_to("TALK: Manager"); prompt.press(); pick(1)
     T.equal(call.pending, { customer = "Customer" })
@@ -871,6 +960,7 @@ T.test("calls: CAD keeps the offer details and only the people still to be heard
     walk_to("TALK: Customer"); prompt.press(); pick(1)
     T.equal(next(call.pending), nil)
     run(0.5); pick(4)
+    if now.call.stage ~= nil then run(0.5); pick(3) end
     clean()
     T.equal(call.token, nil); T.equal(call.place, nil)
     T.equal(call.line, nil); T.equal(call.deadline, nil)
@@ -880,4 +970,643 @@ T.test("calls: CAD keeps the offer details and only the people still to be heard
     clean()
     T.equal(call.token, nil); T.equal(call.place, nil)
     T.equal(call.line, nil); T.equal(call.deadline, nil)
+end)
+
+T.test("calls: a test call is the one asked for, close by, and the next one is an ordinary call again", function()
+    T.wait(0)
+    local place = offer("drive_through")
+    Events.emit("key.decline"); run(0.1); T.wait(0)
+    local id = wanted.gas_station
+    T.truthy(id)
+    table.clear(told); table.clear(Places) -- there is no such place around here
+    run(1.1)
+    local call_native = Native.call
+    Native.call = function(name, ...)
+        if name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, 0, 1, 0 end
+        return call_native(name, ...)
+    end
+    world.car = nil
+    Events.emit("call.test", id)
+    T.equal(now.call.stage, "offered"); T.equal(now.call.title, title(id))
+    Events.emit("call.test", id); T.truthy(was("call.busy"))
+    local x, y = world.me.x, world.me.y
+    Events.emit("key.accept"); run(6)
+    local _, one = anybody()
+    T.truthy(one)
+    local far = math.sqrt((one.x - x) ^ 2 + (one.y - y) ^ 2)
+    T.truthy(far >= 9 and far <= 50)
+    world.me = { x = one.x + 10, y = one.y, z = 4 }; run(0.5)
+    T.equal(now.call.stage, "on_scene")
+    Events.emit("key.decline"); Events.emit("key.decline"); run(0.5); clean()
+    Native.call = call_native
+    now.duty.on = false; table.clear(told)
+    Events.emit("call.test", id); T.equal(now.call.stage, nil); T.truthy(was("car.off_duty"))
+    now.duty.on = true; run(0.5)
+    table.insert(Places, place); run(1.1); T.wait(0)
+    Events.emit("call.request")
+    T.equal(now.call.place, place.name)
+    Events.emit("key.decline"); run(0.1); clean()
+end)
+
+T.test("calls: wildlife needs distance, a real retreat and a live animal even between presses", function()
+    T.wait(0)
+    arrive(offer("drive_through"))
+    world.car = nil
+    run(1)
+    local animal = things("gator")[1]
+    local p = prompt
+    T.truthy(p and p.x)
+    world.me = { x = animal.x, y = animal.y, z = 4 }
+    p.press()
+    run(0.5)
+    T.equal(world.walks, 0)
+    T.truthy(was("field.distance"))
+    world.me.x += 9
+    run(0.5)
+    world.stuck = true
+    local stale = prompt.press
+    stale()
+    run(0.75)
+    T.truthy(was("field.blocked"))
+    T.equal(now.call.stage, "on_scene")
+    world.stuck = false
+    stale(); run(0.25)
+    T.equal(world.walks, 0)
+    prompt.press(); animal.dead = true
+    run(0.25)
+    T.equal(world.walks, 0)
+    T.truthy(was("field.missing"))
+    clean()
+end)
+
+T.test("calls: a fall during a bag inspection restores the bag and the prompt", function()
+    T.wait(0)
+    arrive(offer("beach_parking", "lfr.callout.beach_bag"))
+    world.car = nil
+    run(1)
+    local p = prompt
+    world.me = { x = p.x + 1.2, y = p.y, z = 4 }
+    p.press()
+    run(0.65)
+    T.truthy(world.held >= 1)
+    world.fell = true
+    run(2.5)
+    T.equal(now.call.acting, nil)
+    for _, o in world.things do T.equal(o.held, nil) end
+    world.fell = false
+    run(0.4)
+    T.equal(prompt.text, p.text)
+    fieldwork()
+    T.equal(now.call.pending.field, nil)
+    now.duty.on = false
+    Events.emit("duty.changed", { on = false })
+    clean()
+    now.duty.on = true
+end)
+
+T.test("calls: a missed hand contact leaves both beach bags on the ground", function()
+    T.wait(0)
+    arrive(offer("beach_parking", "lfr.callout.beach_bag"))
+    world.hand = 0
+    fieldwork()
+    T.equal(world.held, 0)
+    for _, o in world.things do T.equal(o.held, nil) end
+    now.duty.on = false
+    Events.emit("duty.changed", { on = false })
+    clean()
+    now.duty.on = true
+end)
+
+T.test("calls: a disappearing prop is not replaced by an unrelated entity with the same handle", function()
+    T.wait(0)
+    arrive(offer("beach_parking", "lfr.callout.beach_bag"))
+    world.car = nil
+    run(1)
+    local p = prompt
+    world.me = { x = p.x + 1, y = p.y, z = 4 }
+    p.press()
+    for _, o in world.things do o.model = "different" end
+    run(0.5)
+    T.truthy(was("field.missing"))
+    T.equal(world.held, 0)
+    T.equal(was("call.cited"), false)
+    clean()
+end)
+
+-- Integrated dispatch, actual decision engine, in-world goals, custody prompts and case filing.
+-- Only the game calls, cuff clip and the station entrance are simulated.
+local Priority = require("lfr/calls/priority")
+local Foot = require("lfr/armed/foot")
+local Cuffing = require("lfr/stop/cuffing")
+local Stations = require("lfr/duty/places")
+local WalkIn = require("lfr/stop/walk_in")
+local active, arsenal, closed, bookings = nil, {}, {}, {}
+Events.on("case.closed", function(e) table.insert(closed, e) end)
+Events.on("stop.booked", function(e) table.insert(bookings, e) end)
+
+local function priority_world()
+    local actual = Native.call
+    Native.call = function(name, sig, ...)
+        local a = { ... }
+        local ped = a[1]
+        if name == "LAW::_SET_ALL_PEDS_IGNORE_PED_CRIMES" then
+            T.equal(ped, ME)
+            world.bank = a[2]
+            return true
+        elseif name == "LAW::_SUPPRESS_WITNESS_REPORTS_FOR_PED" then
+            world.suppressed[ped] = a[2]
+            return true
+        elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, 0, 1, 0
+        elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY" then return true, not world.wall
+        elseif name == "WEAPON::HAS_PED_GOT_WEAPON" then return true, arsenal[ped] == a[2]
+        elseif name == "VISE::_GIVE_ITEM_TO_PED" then
+            if ped == ME then error("player inventory") end
+            if not world.refuse then arsenal[ped] = a[2] end
+            return true, 1
+        elseif name == "WEAPON::_GET_CURRENT_PED_WEAPON_GUID" then return true, arsenal[ped] ~= nil
+        elseif name == "WEAPON::_GET_WEAPONTYPE_OF_PED_WEAPON_GUID" then return true, arsenal[ped]
+        elseif name == "WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON" then return true, 14
+        elseif name == "WEAPON::GET_PED_AMMO_BY_TYPE" then return true, 6
+        elseif name == "WEAPON::SET_AMMO_IN_CLIP" then return true, a[3] <= 6
+        elseif name == "WEAPON::MAKE_PED_DROP_WEAPON" or name == "WEAPON::_REMOVE_WEAPON_FROM_PED_BY_GUID" then
+            arsenal[ped] = nil
+            return true, nil
+        elseif name == "TASK::TASK_COMBAT_PED" then
+            error("no combat during a surrender")
+        end
+        return actual(name, sig, ...)
+    end
+    local new = Priority.new
+    Priority.new = function(...)
+        active = new(...)
+        if active ~= nil then
+            active.harmless = world.harmless == true
+            active.conflicting = world.conflicting == true
+        end
+        return active
+    end
+    Foot.random = function() return 0 end
+    Stations.nearest = function() return nil, 1 end
+    Cuffing.start = function() return false end -- no synchronized clip available
+    WalkIn.begin = function() return false end
+end
+
+local function beat(s)
+    for _ = 1, math.ceil((s or 0.1) * 10) do
+        run(0.1)
+        T.wait(0)
+    end
+end
+
+local function launch(key, flag)
+    T.wait(0)
+    if now.call.stage == "offered" then Events.emit("key.decline") end
+    Events.emit("call.availability", false)
+    table.clear(Places); table.clear(told); table.clear(spoken); table.clear(world.people); table.clear(world.things)
+    table.clear(arsenal); table.clear(closed); table.clear(bookings)
+    active, prompt, list, over = nil, nil, nil, nil
+    world.wall, world.shooting, world.stuck, world.road, world.dead = false, false, false, false, false
+    world.car, world.room, world.stand, world.absent, world.taken = nil, nil, nil, nil, nil
+    world.never, world.collision, world.no_things, world.ground = false, true, false, 3
+    world.suppressed = {}
+    world.fell, world.drop_gesture = false, false
+    world.hand, world.late, world.busy, world.walks, world.held, world.clips = 0.8, nil, 0, 0, 0, 0
+    world.slope, world.refuse, world.harmless, world.conflicting = false, flag == "refuse", flag == "box", flag == "conflict"
+    world.me = { x = 2, y = 1, z = 4 }
+    beat(1.2)
+    Events.emit("call.test", "lfr.callout." .. key)
+    T.equal(now.call.stage, "offered")
+    Events.emit("key.accept")
+    T.equal(now.call.stage, "en_route")
+    T.truthy(now.call.priority)
+    beat(4)
+    local _, one = anybody()
+    T.truthy(one)
+    world.me = { x = one.x + 8, y = one.y, z = 4 }
+    beat(2)
+    T.equal(now.call.stage, "on_scene")
+    T.equal(routes, 0)
+    T.equal(#closed, 0)
+end
+
+local function near_actor(h)
+    local o = get(h)
+    world.me = { x = o.x + 0.8, y = o.y, z = 4 }
+    beat(0.4)
+end
+
+local function press_id(id)
+    T.truthy(prompt and not prompt.gone, id)
+    T.equal(prompt.text, Text.t(id))
+    prompt.press()
+    beat(0.2)
+end
+
+local function comply()
+    local g = active.g
+    local ped, w = g.list[1].ped, g.list[2].ped
+    T.truthy(arsenal[ped] ~= nil)
+    T.equal(arsenal[w], nil)
+    press_id("incident.orders")
+    T.truthy(list)
+    local choice = if active.def.key == "hostage" then "offer_deal" else "order_drop_weapon"
+    local i = nil
+    for at, row in list.rows do if row.text == Text.t("incident.order." .. choice) then i = at end end
+    T.truthy(i)
+    pick(i)
+    beat(if choice == "offer_deal" then 6 else 3)
+    T.equal(arsenal[ped], nil)
+    T.truthy(was("incident.approach"))
+    near_actor(ped)
+    press_id("incident.detain")
+    T.equal(active.phase, "evidence")
+    return ped, w
+end
+
+T.test("priority: opt-in by default, refusal never arms a witness or charges a suspect", function()
+    priority_world()
+    T.equal(Settings.get("priority_calls"), false)
+    launch("store_robbery", "refuse")
+    beat(6)
+    T.truthy(was("incident.unavailable"))
+    T.equal(#closed, 0)
+    T.equal(next(arsenal), nil)
+    T.equal(now.call.priority, false)
+    clean()
+end)
+
+for _, key in { "store_robbery", "bank_robbery", "atm_robbery", "knife_threat", "hostage", "shots_fired" } do
+    T.test("priority: " .. key .. " follows one summoned subject through a supported booking", function()
+        launch(key)
+        local ped, w = comply()
+        if key == "hostage" then T.truthy(active.file.separated and was("incident.separated")) end
+        near_actor(w)
+        press_id("incident.ask." .. key)
+        if active.set ~= nil then
+            local made = active.set.made[1]
+            near_actor(made.entity)
+            press_id("incident.item." .. key)
+            beat(2.6)
+            T.truthy(active.file.checked)
+            T.equal(get(made.entity).held, nil)
+            if key == "store_robbery" or key == "atm_robbery" then T.truthy(world.held >= 1) end
+            if key == "atm_robbery" then near_actor(w); press_id("incident.wallet") end
+        end
+        near_actor(ped)
+        press_id("incident.review")
+        T.equal(list.rows[1].text, Text.t("incident.order.arrest"))
+        pick(1)
+        beat(2.2)
+        T.equal(now.custody.on, true)
+        T.equal(active.custody.taken.driver, ped)
+        T.equal(#closed, 0)
+        press_id("arrest.cuff")
+        beat(0.6)
+        T.equal(#closed, 0)
+        press_id("arrest.book")
+        beat(1.5)
+        T.truthy(was("incident.booked"))
+        T.equal(#closed, 1)
+        T.equal(#bookings, 1)
+        T.equal(closed[1].charges, { active.def.offense })
+        T.truthy(table.find(closed[1].proof[active.def.offense], "witness"))
+        T.equal(bookings[1].stop, closed[1].stop)
+        T.equal(over.stop, closed[1].stop)
+        T.equal(over.result, "resolved")
+        local recent = CaseFile.book().recent(1)[1].history[1]
+        T.equal(recent.status, "completed")
+        T.equal(recent.outcome.charges, { active.def.offense })
+        T.equal(recent.vehicle_id, nil)
+        T.equal(now.custody.on, false)
+        T.equal(now.call.priority, false)
+        clean()
+    end)
+end
+
+T.test("priority: a dropped pickup leaves the store bag available for a fresh check", function()
+    launch("store_robbery")
+    local _, w = comply()
+    near_actor(w)
+    press_id("incident.ask.store_robbery")
+    local item = active.set.made[1].entity
+    near_actor(item)
+    press_id("incident.item.store_robbery")
+    beat(0.4)
+    T.equal(get(item).held, ME)
+    world.drop_gesture = true
+    beat(2.4)
+    T.equal(get(item).held, nil)
+    T.equal(active.file.checked, false)
+    T.equal(active.file.phase, "find")
+    T.equal(now.call.acting, nil)
+    world.drop_gesture = false
+    press_id("incident.item.store_robbery")
+    beat(2.6)
+    T.truthy(active.file.checked)
+    Events.emit("key.decline")
+    Events.emit("key.decline")
+    beat()
+    clean()
+end)
+
+T.test("priority: a disputed ATM report does not turn a found wallet into robbery", function()
+    launch("atm_robbery", "conflict")
+    local ped, w = comply()
+    near_actor(w)
+    press_id("incident.ask.atm_robbery")
+    near_actor(active.set.made[1].entity)
+    press_id("incident.item.atm_robbery")
+    beat(2.5)
+    near_actor(w)
+    press_id("incident.wallet")
+    near_actor(ped)
+    press_id("incident.review")
+    T.equal(#list.rows, 1)
+    T.equal(list.rows[1].text, Text.t("incident.order.release"))
+    pick(1)
+    beat()
+    T.equal(over.result, "resolved")
+    T.equal(#closed, 0)
+    T.equal(#bookings, 0)
+    clean()
+end)
+
+T.test("priority: firework carton and two statements, neither person armed", function()
+    launch("shots_fired", "box")
+    T.equal(next(arsenal), nil)
+    local f = active.file
+    near_actor(f.witness)
+    press_id("incident.ask.fireworks")
+    near_actor(active.set.made[1].entity)
+    press_id("incident.item.fireworks")
+    beat(2.6)
+    near_actor(f.ped)
+    press_id("incident.other")
+    T.equal(over.result, "resolved")
+    T.equal(#closed, 0)
+    T.equal(#bookings, 0)
+    clean()
+end)
+
+T.test("priority: withdrawn choices and a lost subject cannot open another case", function()
+    launch("bank_robbery")
+    T.equal(world.bank, true)
+    T.equal(world.suppressed[ME], true)
+    T.equal(world.suppressed[active.g.list[1].ped], true)
+    T.equal(world.suppressed[active.g.list[2].ped], nil)
+    press_id("incident.orders")
+    local late = list.opts.on_select
+    world.wall = true
+    beat()
+    T.equal(list, nil)
+    late(1)
+    beat()
+    T.equal(active.foot.calls, 0)
+    world.people[active.g.list[1].ped].model = "reused"
+    beat(0.25)
+    T.equal(world.bank, false)
+    T.equal(world.suppressed[ME], false)
+    T.truthy(was("incident.lost"))
+    T.equal(#closed, 0)
+    T.equal(now.call.priority, false)
+    T.equal(now.call.talking, false)
+    T.equal(routes, 0)
+    T.equal(marks(), 0)
+end)
+
+T.test("priority: call-off during active orders clears tasks, inventory and controls once", function()
+    launch("knife_threat")
+    press_id("incident.orders")
+    local late = list.opts.on_select
+    Events.emit("key.decline")
+    Events.emit("key.decline")
+    beat()
+    late(1)
+    T.equal(next(arsenal), nil)
+    T.equal(over.result, "abandoned")
+    T.equal(now.call.priority, false)
+    T.equal(#closed, 0)
+    clean()
+end)
+
+local Plates = require("lfr/stop/plates")
+local plate_for, reply
+local function investigate(key, harmless, unreadable)
+    plate_for, reply = nil, if unreadable then nil else "374 LFR"
+    Plates.ask = function(h) plate_for = h end
+    Plates.again = function() end
+    Plates.of = function(h) return if h == plate_for then reply else nil end
+    launch(key, if harmless then "box" else nil)
+    T.truthy(active.visit)
+    local a, b, item = active.visit.ped, active.visit.other, active.set.made[1].entity
+    T.equal(next(arsenal), nil)
+    if key == "boat_ramp" then
+        near_actor(a)
+        press_id("inquiry.separate")
+        beat(0.5)
+        T.truthy(world.walks > 0 and active.visit.separate)
+        near_actor(b)
+        press_id("incident.ask.boat_ramp")
+        near_actor(item)
+        press_id("inquiry.check_tackle")
+        beat(2.6)
+    elseif key == "store_alarm" then
+        near_actor(a)
+        press_id("incident.interview.store_alarm")
+        near_actor(item)
+        press_id("inquiry.check_tool")
+        beat(2.6)
+        T.truthy(was(if harmless then "inquiry.bucket" else "inquiry.prybar"))
+    else
+        T.equal(now.call.vehicle, item)
+        near_actor(item)
+        press_id("inquiry.check_plate")
+        beat(2.6)
+        T.truthy(was(if unreadable then "inquiry.unreadable" else "inquiry.plate"))
+    end
+    if key ~= "boat_ramp" then
+        near_actor(b)
+        press_id("incident.ask." .. key)
+    end
+    near_actor(a)
+    if key ~= "store_alarm" then press_id("incident.interview." .. key) end
+    T.equal(active.visit.phase, "review")
+    T.truthy(active.visit.checked)
+    press_id("incident.review")
+    T.equal(#bookings, 0)
+    T.equal(#closed, 0)
+    return a
+end
+
+for _, key in { "missing_sedan", "store_alarm", "boat_ramp" } do
+    T.test("investigation: " .. key .. " requires corroboration and custody before charging", function()
+        local a = investigate(key, false)
+        T.equal(list.rows[1].text, Text.t("incident.order.arrest"))
+        pick(1)
+        beat(2.1)
+        T.equal(now.custody.on, true)
+        T.equal(active.custody.taken.driver, a)
+        T.equal(now.call.vehicle, nil)
+        press_id("arrest.cuff")
+        beat(0.6)
+        T.equal(#closed, 0)
+        press_id("arrest.book")
+        beat(1.4)
+        T.equal(#bookings, 1)
+        T.equal(#closed, 1)
+        T.equal(closed[1].proof[active.def.offense], { "witness", "admission" })
+        T.equal(closed[1].charges, { active.def.offense })
+        T.equal(over.result, "resolved")
+        clean()
+    end)
+    T.test("investigation: " .. key .. " can clear an innocent subject, including the actual report slot", function()
+        investigate(key, true)
+        T.equal(#list.rows, 1)
+        T.equal(list.rows[1].text, Text.t("incident.order.release"))
+        pick(1)
+        beat(1)
+        T.truthy(was("incident.cleared"))
+        T.equal(#bookings, 0)
+        T.equal(#closed, 0)
+        T.equal(over.result, "resolved")
+        T.equal(now.call.vehicle, nil)
+        local contact = CaseFile.book().recent(1)[1].history[1]
+        T.equal(contact.outcome.charges, {})
+        T.equal(contact.status, "completed")
+        clean()
+    end)
+end
+
+T.test("investigation: no plate return leaves theft unverified even with an admission", function()
+    investigate("missing_sedan", false, true)
+    T.equal(#list.rows, 1)
+    T.equal(list.rows[1].text, Text.t("incident.order.refer"))
+    pick(1)
+    beat(1)
+    T.truthy(was("inquiry.follow"))
+    T.equal(over.result, "resolved")
+    T.equal(#closed, 0)
+    clean()
+end)
+
+T.test("investigation: moving nobody at a ramp cannot advance to taking statements", function()
+    launch("boat_ramp")
+    world.stuck = true
+    near_actor(active.visit.ped)
+    press_id("inquiry.separate")
+    beat(3)
+    T.equal(now.call.stage, nil)
+    T.equal(#closed, 0)
+    T.equal(#bookings, 0)
+    clean()
+end)
+
+local function warrant_visit()
+    launch("warrant_check")
+    local file = active.warrant
+    near_actor(file.clerk)
+    press_id("incident.ask.warrant_check")
+    near_actor(file.wallet)
+    press_id("wcheck.inspect")
+    beat(2.6)
+    T.equal(get(file.wallet).held, nil)
+    T.truthy(world.held >= 1)
+    near_actor(file.ped)
+    press_id("wcheck.show")
+    T.equal(IdRadio.holds(), file.who)
+    T.equal(CaseFile.current().car, nil)
+    press_id("wcheck.confirm")
+    T.equal(now.custody.on, false)
+    T.equal(file.phase, "wait")
+    beat(4.2)
+    return file
+end
+
+local function outstanding()
+    local b = CaseFile.book()
+    local e = b.begin({ name = "Morgan Dale", age = 27, personality = "lfr.personality.nervous", license = "license.valid" }, nil, "Patrol", nil)
+    T.truthy(e)
+    T.truthy(b.finish(e.stop_id, require("lfr/records/schema").emptyOutcome(), true))
+    T.truthy(b.setWarrant(e.person.id, { status = "active", reference = "W-47" }))
+    return b, e.person.id
+end
+
+T.test("warrant: a clerk's report alone can never create a live warrant", function()
+    local file = warrant_visit()
+    T.equal(file.phase, "clear")
+    T.equal(file.source, nil)
+    press_id("wcheck.release")
+    beat(1)
+    T.equal(over.result, "resolved")
+    T.equal(#bookings, 0)
+    T.equal(#closed, 0)
+    T.equal(CaseFile.current(), nil)
+    clean()
+end)
+
+T.test("warrant: a verified return reuses the actual record and booking serves it once without a new charge", function()
+    local b, id = outstanding()
+    local file = warrant_visit()
+    T.equal(file.phase, "serve")
+    T.equal(file.source.id, id)
+    T.equal(CaseFile.current().person, id)
+    T.equal(IdRadio.person.warrant, "active")
+    T.equal(b.getPerson(id).warrant.status, "active")
+    press_id("wcheck.decision")
+    pick(1)
+    beat(2.1)
+    press_id("arrest.cuff")
+    beat(0.6)
+    T.equal(#bookings, 0)
+    T.equal(b.getPerson(id).warrant.status, "active")
+    press_id("arrest.book")
+    beat(1.2)
+    T.equal(#bookings, 1)
+    T.truthy(bookings[1].warrant and was("wcheck.served"))
+    T.equal(#closed, 0)
+    local p = b.getPerson(id)
+    T.equal(p.warrant.status, "cleared")
+    T.equal(p.history[#p.history].outcome.warrant_arrest, true)
+    T.equal(over.result, "resolved")
+    T.equal(CaseFile.current(), nil)
+    clean()
+end)
+
+T.test("warrant: replacement while the suspect is in custody invalidates that booking", function()
+    local b, id = outstanding()
+    local file = warrant_visit()
+    T.equal(file.phase, "serve")
+    press_id("wcheck.decision")
+    pick(1)
+    beat(2.1)
+    T.truthy(now.custody.on)
+    T.truthy(b.setWarrant(id, { status = "active", reference = "W-49" }))
+    beat(1)
+    T.equal(now.custody.on, false)
+    T.equal(b.getPerson(id).warrant.reference, "W-49")
+    T.equal(b.getPerson(id).warrant.status, "active")
+    T.equal(#bookings, 0)
+    T.equal(CaseFile.current(), nil)
+    T.truthy(was("wcheck.invalid"))
+    clean()
+end)
+
+T.test("calls: a corrected getaway or lane-report car is held only by the handbrake", function()
+    local props = require("lfr/calls/things")
+    for _, key in { "drive_by", "late_night_swerve" } do
+        local set = props.new("lfr.callout." .. key, "test", { list = {} })
+        local h, model = T.handle(401), set.list[1].models[1]
+        local car = { kind = "car", model = model, x = 0, y = 1, z = 1, tilted = true, frozen = false }
+        world.things[h] = car
+        world.ground, world.slope = 3, false
+        set.step = "crash"
+        set.jobs = { { ground = 3, low = -0.6, spot = { heading = 1 } } }
+        set.made = { { entity = h, model = model, vehicle = true } }
+        props.tick(set, ME, 0.1)
+        T.equal(set.step, "done")
+        T.near(car.z, 3.6, 0.01)
+        T.truthy(car.visible and not car.tilted and car.brake)
+        T.equal(car.frozen, false)
+        world.things[h] = nil
+    end
 end)

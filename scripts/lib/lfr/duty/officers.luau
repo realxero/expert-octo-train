@@ -74,7 +74,7 @@ local function calm(me: string, ped: string)
         return
     end
     if Native.vehicle(ped) ~= nil then
-        Native.call("TASK::CLEAR_PED_TASKS", "h,b,b->", ped, true, false) -- the other one throws them out of the car
+        Native.call("TASK::CLEAR_PED_TASKS", "h,b->", ped, true) -- the other one throws them out of the car
     else
         Native.call("TASK::CLEAR_PED_TASKS_IMMEDIATELY", "h,b,b->", ped, false, false)
     end

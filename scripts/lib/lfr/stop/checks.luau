@@ -20,12 +20,14 @@ export type Checks = {
     tests: { [string]: Evidence.TestResult }, -- those done
     asked: { [string]: string }, -- the answer for "person" and "vehicle"
     searched: { [string]: boolean },
+    indicated: boolean?, -- completed exterior pass at this car only
+    vehicle_items: { string }?, -- descriptions for this authorized scene only
     weapon: boolean, -- you saw one
 }
 -- after: when it has been acted out and the result is known
 export type Row = { text: string, enabled: boolean, act: (after: () -> ()) -> () }
 -- Acts a scene out, see data/scenes, then calls back. say: you say a line of that stage, see stop/lines.
-export type Stage = { play: (scene: string, done: () -> ()) -> (), say: (stage: string) -> () }
+export type Stage = { play: (scene: string, done: (completed: boolean) -> ()) -> (), say: (stage: string) -> () }
 
 -- All of them next to the car: the game's scenes for them are of two people who stand.
 local TESTS = {
@@ -54,12 +56,14 @@ function Checks.start()
 end
 
 -- Draws what there is to find on a driver and in the car. nil: no tests and searches with this one.
-function Checks.new(personality: string): Checks?
+-- A staged traffic incident can choose its starting profile. The same
+-- clue, refusal, testing and evidence rules still decide what is provable.
+function Checks.new(personality: string, profile: string?): Checks?
     local e = engine
     if e == nil then
         return nil
     end
-    local case, err = e.begin(personality, true) -- you saw them drive
+    local case, err = e.begin(personality, true, profile) -- you saw them drive
     if case == nil then
         Log.info("checks: none for this driver: " .. tostring(err))
         return nil
@@ -140,22 +144,31 @@ local function outcome(r: Evidence.TestResult): string
 end
 
 local function test(k: Checks, id: string, name: string, title: string, stage: Stage, after: () -> ())
-    local r = k.case.test(id)
-    if r == nil then
+    local function result(r: Evidence.TestResult?)
+        if r ~= nil then
+            k.tests[id] = r
+            tell("check." .. id, if r.bac ~= nil then "check.breath.told" else "check.told", { what = t(name), state = outcome(r) })
+        end
         after()
+    end
+    -- Only a refusal is an immediate answer. A preview picks the eye
+    -- movement without recording clues or a breath reading.
+    local scene = k.case.testScene(id)
+    if scene == nil then
+        local r = k.case.test(id)
+        if r ~= nil then speak(k, title, id, "test_refuse") end
+        result(r)
         return
     end
-    k.tests[id] = r
-    speak(k, title, id, if r.status == "refused" then "test_refuse" else id .. "_driver")
-    local function result()
-        tell("check." .. id, if r.bac ~= nil then "check.breath.told" else "check.told", { what = t(name), state = outcome(r) })
-        after()
-    end
-    if r.status == "refused" then
-        result()
-    else
-        stage.play(if id == "eye" and r.result == "clues_present" then "eye_signs" else id, result)
-    end
+    speak(k, title, id, id .. "_driver")
+    stage.play(scene, function(completed: boolean)
+        if completed then
+            result((k.case.test(id)))
+        else
+            tell("check." .. id, "check.interrupted", { what = t(name) })
+            after()
+        end
+    end)
 end
 
 local function ask(k: Checks, target: string, title: string)
@@ -167,7 +180,7 @@ local function ask(k: Checks, target: string, title: string)
 end
 
 local function authority(k: Checks, arrested: boolean): Evidence.Authority
-    return { lawful_contact = true, protective_frisk = k.weapon, lawful_arrest = arrested }
+    return { lawful_contact = true, protective_frisk = k.weapon, lawful_arrest = arrested, vehicle_probable_cause = k.indicated == true }
 end
 
 local function finds(k: Checks, r: Evidence.SearchResult, title: string)
@@ -197,16 +210,24 @@ local function search(k: Checks, action: string, title: string, arrested: boolea
         after()
         return
     end
-    local r = k.case.search(action, may)
-    if r == nil then
-        after()
-        return
-    end
-    k.searched[action] = true
     local scene = if arrested then "prisoner" elseif action == "search_vehicle" then "vehicle" else "person"
     stage.say(if arrested then "search_prisoner" elseif action == "search_vehicle" then "search_vehicle" else "search_person")
-    stage.play(scene, function()
-        finds(k, r, title)
+    if action == "search_vehicle" then k.vehicle_items = k.case.vehicleProps(may) end
+    stage.play(scene, function(completed: boolean)
+        k.vehicle_items = nil
+        -- Only a completed, still authorized search recovers the items.
+        local current = authority(k, arrested)
+        if not completed or not k.case.permission(action, current).allowed then
+            local label = if action == "search_vehicle" then "check.vehicle" elseif action == "pat_down" then "check.frisk"
+                else "check.person"
+            tell("check." .. action, "check.interrupted", { what = t(label) })
+        else
+            local r = k.case.search(action, current)
+            if r ~= nil then
+                k.searched[action] = true
+                finds(k, r, title)
+            end
+        end
         after()
     end)
 end
@@ -231,6 +252,7 @@ local function search_row(k: Checks, action: string, name: string, out: boolean,
     local state = if k.searched[action] then "check.done"
         elseif not may.allowed then "check.no_reason"
         elseif not out then "check.out_first"
+        elseif action == "search_vehicle" and may.reason == "probable_cause" and k.indicated then "check.indication"
         else REASONS[may.reason]
     return row(name, if state ~= nil then t(state) else nil, open, function(after: () -> ()) search(k, action, title, false, stage, after) end)
 end

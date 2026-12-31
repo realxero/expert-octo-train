@@ -442,6 +442,33 @@
         "record": 7
       },
       "advice": "documents"
+    },
+    {
+      "id": "lfr.offense.armed_robbery",
+      "code": 46,
+      "weights": {
+        "witness": 5,
+        "observation": 3
+      },
+      "advice": "witness"
+    },
+    {
+      "id": "lfr.offense.reckless_discharge",
+      "code": 47,
+      "weights": {
+        "observation": 6,
+        "witness": 3
+      },
+      "advice": "witness"
+    },
+    {
+      "id": "lfr.offense.unlawful_restraint",
+      "code": 48,
+      "weights": {
+        "witness": 5,
+        "observation": 3
+      },
+      "advice": "witness"
     }
   ],
   "lines": [

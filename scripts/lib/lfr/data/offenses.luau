@@ -48,6 +48,9 @@ local list: { Types.Offense } = {
     { id = "lfr.offense.false_name", name = "Giving police a false name", severity = "misdemeanor", category = "public order", fine_min = 100, fine_max = 500, warning = false, citation = true, arrest = true },
     { id = "lfr.offense.no_insurance_coverage", name = "Driving without insurance coverage", severity = "infraction", category = "documents", fine_min = 100, fine_max = 300, warning = true, citation = true, arrest = false },
     { id = "lfr.offense.suspended_license_unaware", name = "Driving on a suspended license without knowing it", severity = "infraction", category = "documents", fine_min = 75, fine_max = 200, warning = true, citation = true, arrest = false },
+    { id = "lfr.offense.armed_robbery", name = "Armed robbery", severity = "felony", category = "violent", fine_min = 500, fine_max = 5000, warning = false, citation = false, arrest = true },
+    { id = "lfr.offense.reckless_discharge", name = "Reckless discharge of a firearm", severity = "felony", category = "weapons", fine_min = 500, fine_max = 5000, warning = false, citation = false, arrest = true },
+    { id = "lfr.offense.unlawful_restraint", name = "Unlawful restraint", severity = "felony", category = "violent", fine_min = 500, fine_max = 5000, warning = false, citation = false, arrest = true },
 }
 
 return list

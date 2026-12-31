@@ -86,6 +86,9 @@ local data: Data = {
         {["id"]="lfr.offense.false_name",["code"]=43,["advice"]="documents"},
         {["id"]="lfr.offense.no_insurance_coverage",["code"]=44,["weights"]={["record"]=7},["advice"]="documents"},
         {["id"]="lfr.offense.suspended_license_unaware",["code"]=45,["weights"]={["record"]=7},["advice"]="documents"},
+        {["id"]="lfr.offense.armed_robbery",["code"]=46,["weights"]={["witness"]=5,["observation"]=3},["advice"]="witness"},
+        {["id"]="lfr.offense.reckless_discharge",["code"]=47,["weights"]={["observation"]=6,["witness"]=3},["advice"]="witness"},
+        {["id"]="lfr.offense.unlawful_restraint",["code"]=48,["weights"]={["witness"]=5,["observation"]=3},["advice"]="witness"},
     },
     ["lines"] = {
         {["id"]="lfr.court.filed.1",["situation"]="filed",["text_en"]="The case has been filed with the court."},

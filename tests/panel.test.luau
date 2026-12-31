@@ -156,7 +156,7 @@ end)
 T.test("panel: the button that opened it does not move the marker, and works no key when it closes", function()
     fresh()
     T.pad_hold("RB") run(0.1) T.pad_hold("DPAD_DOWN") run(1)
-    local at_first = menu_is_open() and sees("1 / 11") -- ten rows plus Close menu
+    local at_first = menu_is_open() and sees("1 / 10") -- nine applicable rows plus Close menu
     open() -- closed by key, while the pad button is still down
     local held = Panel.has_buttons()
     T.pad_release("DPAD_DOWN") T.pad_release("RB") run(0.5)
@@ -393,7 +393,8 @@ T.test("panel: the radio page asks for a call, takes it and turns it down", func
     local function radio_page()
         fresh()
         open()
-        for _ = 1, 4 do key("DOWN") end
+        local n = if now.call.stage == "offered" then 6 else 4
+        for _ = 1, n do key("DOWN") end
         key("RETURN")
         T.truthy(sees(Text.t("panel.radio.request")))
     end
@@ -428,21 +429,24 @@ T.test("panel: the computer has a row that opens it, only in a car", function()
     fresh()
     car = nil
     open()
-    for _ = 1, 6 do key("DOWN") end
-    key("RETURN")
+    T.equal(sees(Text.t("key.computer")), false)
     T.equal(got, {})
 end)
 
-T.test("panel: talking to a pedestrian closes the menu and only starts on foot", function()
+T.test("panel: pedestrian contact is offered only on foot and never replaces a selected computer", function()
     fresh()
     open()
-    for _ = 1, 9 do key("DOWN") end
-    T.truthy(sees(Text.t("panel.contact")) and sees("10 / 11"))
+    for _ = 1, 6 do key("DOWN") end
+    T.equal(sees(Text.t("panel.contact")), false)
+    car = nil
+    run(0.2)
     key("RETURN")
     T.equal(got, {})
     T.truthy(menu_is_open())
-    car = nil
-    run(0.2)
+    open() open()
+    -- Career is in Duty. On foot the contact row immediately follows Settings.
+    for _ = 1, 7 do key("DOWN") end
+    T.truthy(sees(Text.t("panel.contact")) and sees("8 / 10"))
     key("RETURN")
     T.equal(got, { "contact.request" })
     T.equal(menu_is_open(), false)
@@ -477,4 +481,68 @@ T.test("panel: it does not open over the computer", function()
     open()
     T.equal(menu_is_open(), false)
     now.computer = false
+end)
+
+T.test("panel: act on the offer directly, never abandon a call that is already accepted", function()
+    fresh()
+    now.call.stage, now.call.title = "offered", "Test"
+    open()
+    T.truthy(sees(Text.t("panel.radio.accept")))
+    key("RETURN")
+    T.equal(got, { "key.accept" })
+    fresh()
+    open()
+    key("DOWN")
+    now.call.stage = "en_route"
+    run(0.2)
+    key("RETURN")
+    T.equal(got, {})
+    T.truthy(menu_is_open())
+    now.call.stage, now.call.title = nil, nil
+end)
+
+T.test("panel: backup and air support lead a chase menu and go stale when it ends", function()
+    fresh()
+    now.stop.driver, now.stop.chase = T.handle(42), "vehicle"
+    open()
+    T.truthy(sees(Text.t("panel.radio.backup")) and sees(Text.t("services.helicopter")))
+    key("DOWN")
+    now.stop.driver, now.stop.chase = nil, nil
+    run(0.2)
+    key("RETURN")
+    T.truthy(menu_is_open())
+    T.equal(got, {})
+end)
+
+T.test("panel: full dispatch and the sixth unit share a compact selector, stale orders expire", function()
+    local Rows = require("lfr/ui/panel_rows")
+    local Backup = require("lfr/backup/backup")
+    local oldView, oldOn, oldCount = Backup.view, State.now.duty.on, State.now.backup.units
+    local token, dispatched, target = 620, 0, nil
+    State.now.duty.on, State.now.backup.units = true, 0
+    Events.on("backup.full", function() dispatched += 1 end)
+    Events.on("backup.command", function(e) target = e.token end)
+    Backup.view = function(slot)
+        if slot == 6 then return { token = token, ready = true, held = false, agency = "LFR", stage = "on_scene" } end
+        return nil
+    end
+    local radio = Rows.pages(function() end).radio_page
+    local facts = { vehicle = false, lights = false }
+    local values = Rows.values(radio, facts)
+    T.truthy(values["backup_full.enabled"])
+    Rows.act("backup_full", nil)
+    T.equal(dispatched, 1)
+    State.now.backup.units = 6
+    Rows.act("backup_slot", 6)
+    values = Rows.values(radio, facts)
+    T.equal(values["backup_full.enabled"], false)
+    T.equal(values.backup_slot, 6)
+    T.truthy(values["unit.hold.enabled"])
+    token = 621
+    Rows.act("unit.hold", nil)
+    T.equal(target, nil)
+    Rows.values(radio, facts)
+    Rows.act("unit.hold", nil)
+    T.equal(target, 621)
+    Backup.view, State.now.duty.on, State.now.backup.units = oldView, oldOn, oldCount
 end)

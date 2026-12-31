@@ -2,6 +2,7 @@
 -- A voluntary conversation with an ordinary passer-by. We never claim a person, stop them from walking,
 -- create a record, or infer anything about their identity or conduct from a refusal.
 local Types = require("lfr/core/types")
+local Settings = require("lfr/core/settings")
 local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Text = require("lfr/core/text")
@@ -10,7 +11,9 @@ local Nearby = require("lfr/world/nearby")
 local Places = require("lfr/duty/places")
 local Agencies = require("lfr/data/agencies")
 local Models = require("lfr/data/people_models")
-local Names = require("lfr/data/names")
+local Known = require("lfr/stop/known")
+local Lookup = require("lfr/stop/lookup")
+local Portrait = require("lfr/cad/portrait")
 local GameUI = require("game_ui")
 
 local Street = { name = "street", start = nil :: any, tick = nil :: any, stop = nil :: any }
@@ -25,7 +28,7 @@ for _, model in Models do civilian[model] = true end
 
 type Guest = {
     me: string, ped: string, model: string, left: number, wait: number, check: number,
-    open: boolean, ticket: number, choice: number?, asked: { [number]: boolean },
+    introduced: boolean?, open: boolean, ticket: number, choice: number?, asked: { [number]: boolean },
 }
 local guest: Guest? = nil
 local running, requested, cooldown = false, false, 0.0
@@ -97,17 +100,21 @@ local function nearest(me: string): Guest?
     return found
 end
 
-local function say(question: string, response: string)
-    Events.emit("speech", { title = t("street.person"), body = t("talk.you", { line = question }) .. "\n" .. response })
+local function say(question: string, response: string, reply: string?)
+    Events.emit("speech", { title = t("street.person"), reply = reply, body = t("talk.you", { line = question }) .. "\n" .. response })
 end
 
 local function respond(g: Guest, choice: number)
     if choice == 1 then
         say(t("street.welfare"), t(if Street.random() < 0.5 then "street.fine" else "street.heat"))
     elseif choice == 2 then
-        local r = Street.random()
-        local name = Names.first[math.min(#Names.first, math.floor(Street.random() * #Names.first) + 1)]
-        say(t("street.ask_name"), if r < 0.3 then t("street.private") else t("street.name", { name = name }))
+        if Street.random() < 0.3 then
+            say(t("street.ask_name"), t("street.private"))
+        else
+            local name = Known.of(g.ped, g.model, nil).person.name
+            g.introduced = true
+            say(t("street.ask_name"), t("street.name", { name = string.match(name, "^%S+") or name }))
+        end
     elseif choice == 3 then
         local x, y = Native.position(g.me)
         if x == nil or y == nil then finish(false); return end
@@ -119,7 +126,20 @@ local function respond(g: Guest, choice: number)
         local way = WAYS[math.floor(angle / (math.pi / 4) + 0.5) % 8 + 1]
         local line = if m < 81 then t("street.station.near", { agency = agency.name })
             else t("street.station", { agency = agency.name, way = t(way), miles = string.format("%.1f", m / 1609) })
-        say(line, t("street.thanks"))
+        say(line, t("street.thanks"), "thanks")
+    elseif choice == 4 and g.introduced then
+        local who = Known.of(g.ped, g.model, nil).person
+        if Street.random() < 0.3 then
+            say(t("street.ask_id"), t("street.private"))
+        elseif who.license == "license.none" or who.license == "license.not_carried" then
+            say(t("street.ask_id"), t("street.no_id"))
+        else
+            say(t("street.ask_id"), t("street.show_id"))
+            Lookup.hold(who)
+            Portrait.offer(who, g.ped)
+            Events.emit("notice", { topic = "call.id", id = "call.id", slow = true,
+                values = { name = who.name, age = who.age, license = t("paper.shown") } })
+        end
     end
     g.asked[choice] = true
     g.wait = 0.4
@@ -130,6 +150,7 @@ local function show(g: Guest)
         { text = t("street.welfare"), enabled = not g.asked[1] },
         { text = t("street.ask_name"), enabled = not g.asked[2] },
         { text = t("street.directions"), enabled = not g.asked[3] },
+        { text = t("street.ask_id"), enabled = g.introduced == true and not g.asked[4] },
         { text = t("street.leave"), enabled = true },
     }
     g.ticket += 1
@@ -141,7 +162,7 @@ local function show(g: Guest)
     end
     local first = 1
     while not rows[first].enabled do first += 1 end
-    local ok = GameUI.menu(rows, { highlight = first, on_select = choose, on_cancel = function() choose(4) end })
+    local ok = GameUI.menu(rows, { highlight = first, on_select = choose, on_cancel = function() choose(5) end })
     if ok then
         g.open = true
     else
@@ -179,18 +200,21 @@ function Street.tick(dt: number)
         g = nearest(me)
         if g == nil then notice("street.none"); return end
         guest = g
+        Lookup.hold(nil)
         now.call.talking, now.call.with = true, g.ped
         cooldown = AGAIN_S
         if Street.random() < 0.2 then
             say(t("street.greet"), t("street.decline"))
             finish(false)
+        elseif Settings.get("voices") and Settings.get("native_replies") then
+            Events.emit("speech", { title = t("street.person"), body = t("street.hello"), reply = "hello" })
         end
         return
     end
     if g == nil then return end
     g.left -= dt
     local choice = g.choice
-    if choice == 4 or g.left <= 0 or me == nil or me ~= g.me or not now.duty.on or not now.player.visible or now.call.stage ~= nil
+    if g.left <= 0 or me == nil or me ~= g.me or not now.duty.on or not now.player.visible or now.call.stage ~= nil
         or now.custody.on or now.stop.driver ~= nil or now.call.with ~= g.ped then
         finish(false)
         return
@@ -205,7 +229,12 @@ function Street.tick(dt: number)
         finish(false)
         return
     end
-    if choice ~= nil then
+    if choice == 5 then
+        if Settings.get("voices") and Settings.get("native_replies") then
+            Events.emit("speech", { title = t("street.person"), body = t("street.goodbye"), reply = "bye" })
+        end
+        finish(false)
+    elseif choice ~= nil then
         g.choice = nil
         respond(g, choice)
     elseif not g.open and g.wait <= 0 then

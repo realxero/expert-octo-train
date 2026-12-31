@@ -22,7 +22,7 @@ export type Engine = {
 }
 type Request = {id: string, service: string, target_id: string, target_kind: string, scene_id: string,
     stage: string, queued: boolean, attempt: number, token: number, deadline: number, fuel: number?,
-    place_id: string?, chase_id: string?, moves: number, made: boolean, road_clear: boolean,
+    place_id: string?, chase_id: string?, moves: number, made: boolean, road_clear: boolean, rolling: boolean,
     outcome: string?, reason: string?, warned_fire: boolean?,
     count: number, backup_goal: number, order: number, unit: string?, area: string?, plate: string?}
 type Target = {id: string, kind: string}
@@ -83,7 +83,10 @@ end
 local function eligibility(service: string, target: Target, s: Scene): (string?, Data.Message?)
     if not s.on_duty or not s.alive or s.far then return "not_available", nil end
     if waterBlocked(service, s) then return "water_scene", nil end
-    if roadServices[service] then return Road.allowed(service, s.chase, s.road, s.water, rules), nil end
+    if roadServices[service] then
+        if s.chase ~= nil and s.chase.rolling then return Road.stageable(service, s.chase, s.water), nil end
+        return Road.allowed(service, s.chase, s.road, s.water, rules), nil
+    end
     if service == "helicopter" then
         local c = s.chase
         if target.kind == "chase" and (c == nil or c.vehicle_id ~= target.id) then return "chase_ended", nil end
@@ -194,7 +197,8 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         if roadServices[r.service] and not r.road_clear then
             emit(out, r, "clear_road")
             r.road_clear = true
-            cooldown = math.max(cooldown, now + limits.road_cooldown_s)
+            -- No equipment touched the street during a cancelled search.
+            if not r.rolling or r.place_id ~= nil then cooldown = math.max(cooldown, now + limits.road_cooldown_s) end
         end
     end
     local function release(out: {Action}, r: Request)
@@ -226,12 +230,22 @@ function Services.new(clock: () -> number, random: () -> number): Engine
     local function depart(out: {Action}, r: Request, outcome: string, why: string?)
         if r.stage == "leaving" then return end
         if not r.made then retire(out, r, outcome, why); return end
+        local onSite = r.stage == "working" or r.stage == "on_scene"
         clearRoad(out, r)
         r.outcome, r.reason = outcome, why
         stage(r, "leaving")
         if r.service == "police" then release(out, r)
         else emit(out, r, "leave") end
-        announce(out, r, outcome)
+        if why == "road_timeout" then
+            -- The immediate notice already explains the cause. Cleanup will
+            -- report cancellation without announcing the same timeout twice.
+            r.reason = nil
+            emit(out, r, "result").result = why
+        elseif onSite and outcome == "failed" then
+            emit(out, r, "result").result = "work_failed"
+        else
+            announce(out, r, outcome)
+        end
     end
     local function clearAll(out: {Action}, why: string)
         while #requests > 0 do retire(out, requests[1], "cancelled", why) end
@@ -249,7 +263,9 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         return true
     end
     local function counts(s: Scene, skipLeaving: boolean?): (number, number, number, number)
-        local n, q, vehicles, people = 0, 0, s.backup_units, s.backup_units
+        -- The first two units share the five-vehicle service budget. Four more have dedicated patrol slots.
+        local shared = math.min(2, s.backup_units)
+        local n, q, vehicles, people = 0, 0, shared, shared
         for _, r in requests do
             if r.queued then q += 1
             elseif not skipLeaving or r.stage ~= "leaving" then
@@ -305,11 +321,10 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         if r.attempt >= limits.attempts then depart(out, r, "failed", why); return end
         -- Backup owns actual units. Do not dismiss an arriving patrol just to retry.
         if r.service ~= "police" then release(out, r) end
-        say(out, r, "delayed")
-        deploy(out, r, s)
+        deploy(out, r, s) -- without a word: "nobody is free" and then "on our way" is what you would hear
     end
     local function relocate(out: {Action}, r: Request, s: Scene): boolean
-        if r.moves >= 1 or r.attempt >= limits.attempts then return false end
+        if r.rolling or r.moves >= 1 or r.attempt >= limits.attempts then return false end
         local old = r.place_id
         local c = s.chase
         if c == nil or Road.allowed(r.service, c, s.road, s.water, rules) ~= nil then return false end
@@ -342,7 +357,13 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         if r.road_clear then return true end
         local c = s.chase
         if c == nil or c.id ~= r.chase_id or c.vehicle_id ~= r.target_id then depart(out, r, "cancelled", "chase_ended"); return false end
-        local reason = Road.allowed(r.service, c, s.road, s.water, rules)
+        if r.rolling then
+            if not c.rolling then depart(out, r, "cancelled", "chase_ended"); return false end
+            if r.stage == "requested" or r.stage == "en_route" then return true end
+        end
+        -- A live site is measured on the runner's road. An officer on the
+        -- shoulder or lagging behind does not invalidate a certified site.
+        local reason = Road.allowed(r.service, c, r.rolling or s.road, s.water, rules)
         if reason ~= nil then depart(out, r, "cancelled", reason); return false end
         local place: Scene.Place? = nil
         for _, p in c.places do if p.id == r.place_id then place = p; break end end
@@ -361,6 +382,9 @@ function Services.new(clock: () -> number, random: () -> number): Engine
             local setup = if r.stage == "setting_up" then math.max(0, r.deadline - now)
                 elseif r.stage == "on_scene" then timeouts.setting_up
                 else place.travel_time + timeouts.setting_up
+            if r.rolling then
+                setup = math.max(0, Road.DEPLOY_S - (timeouts.setting_up - setup))
+            end
             if not Road.safe(r.service, c, place, rules, setup) then
                 if not relocate(out, r, s) then depart(out, r, "cancelled", "unsafe_place") end
                 return false
@@ -430,7 +454,10 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         elseif r.deadline == math.huge then r.deadline = now + timeouts.queue_idle
         elseif now >= r.deadline then retire(out, r, "failed", "queue_timeout"); return end
         if missingFire and not r.warned_fire then say(out, r, "delayed", Data.messages.need_fire)
-        elseif first then say(out, r, "delayed", wait or Data.messages.wait_capacity) end
+        elseif first then
+            if wait == nil then emit(out, r, "result").result = "queued_capacity" end
+            say(out, r, "delayed", wait or Data.messages.wait_capacity)
+        end
         r.warned_fire = missingFire
     end
     local function safety(out: {Action}, r: Request, s: Scene): boolean
@@ -478,13 +505,21 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         if r.queued then return end -- check dependencies after all active crews step
         if r.service == "police" and pollBackup(out, r, s) then return end
         if now >= r.deadline then
-            if r.stage == "requested" or r.stage == "en_route" then retry(out, r, s, "arrival_timeout")
+            if r.rolling and r.stage == "en_route" then depart(out, r, "cancelled", "road_timeout")
+            elseif r.stage == "requested" or r.stage == "en_route" then retry(out, r, s, "arrival_timeout")
             elseif r.stage == "leaving" then retire(out, r, r.outcome or "gone", r.reason or "departure_timeout")
             elseif r.stage == "done" or r.stage == "passed" then depart(out, r, "gone", nil)
             else depart(out, r, "failed", "stage_timeout") end
             return
         end
-        if r.stage == "on_scene" then
+        if r.rolling and r.stage == "en_route" then
+            -- Only a snapshot from this tick can start placement. Preparation
+            -- stays off the road through turns, traffic and missing terrain.
+            local c = s.chase
+            if c ~= nil and Road.allowed(r.service, c, #c.places > 0, s.water, rules) == nil and choosePlace(r, s, nil) then
+                advance(out, r, "setting_up", "set_up")
+            end
+        elseif r.stage == "on_scene" then
             if roadServices[r.service] then
                 advance(out, r, "setting_up", "set_up"); say(out, r, "crew")
             elseif r.service == "police" then advance(out, r, "working", nil)
@@ -557,9 +592,10 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         local c = s.chase
         local r: Request = {id = "service-" .. tostring(serial), service = service, target_id = target.id, target_kind = target.kind,
             scene_id = s.id, stage = "requested", queued = true, attempt = 0, token = 0, deadline = math.huge,
+            rolling = roadServices[service] == true and c ~= nil and c.rolling == true,
             moves = 0, made = false, road_clear = true, count = 0, backup_goal = desired, order = serial,
             chase_id = if target.kind == "chase" and c ~= nil then c.id else nil, unit = s.unit, area = s.area, plate = s.plate}
-        if roadServices[service] and not choosePlace(r, s, nil) then return nil, "no_safe_place", out end
+        if roadServices[service] and not r.rolling and not choosePlace(r, s, nil) then return nil, "no_safe_place", out end
         wait = wait or sceneOrder(r, s)
         local admit = wait == nil and fits(s, r)
         if not admit then
@@ -568,6 +604,7 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         end
         table.insert(requests, r)
         say(out, r, "request")
+        if r.rolling then emit(out, r, "result").result = "searching_road" end
         if admit then deploy(out, r, s)
         else waitFor(out, r, s, wait, true) end
         return r.id, nil, out
@@ -625,6 +662,9 @@ function Services.new(clock: () -> number, random: () -> number): Engine
             end
         elseif not safety(out, r, s) then return false, "unsafe_scene", out end
         if (what == "blocked" or what == "crew_lost") and (r.stage == "requested" or r.stage == "en_route") then retry(out, r, s, what)
+        elseif what == "treatment_failed" and r.service == "ems" and r.stage == "working" then
+            if observed ~= r.target_id then return false, "wrong_target", out end
+            depart(out, r, "failed", what)
         elseif what == "crew_lost" or what == "target_gone" then depart(out, r, "failed", what)
         elseif standing and what == "gone" and (r.stage == "working" or r.stage == "on_scene")
             and (r.service ~= "police" or s.backup_units == 0) then gone(out, r)
@@ -633,12 +673,15 @@ function Services.new(clock: () -> number, random: () -> number): Engine
                 if not pollBackup(out, r, s) then return false, "no_stage_change", out end
             else return false, "wrong_stage", out end
         elseif what == "spawned" and r.stage == "requested" then
-            advance(out, r, "en_route", "drive_to"); say(out, r, "en_route")
+            advance(out, r, "en_route", "drive_to")
+            if r.rolling then r.deadline = now + Road.SEARCH_S
+            elseif r.attempt == 1 then say(out, r, "en_route") end
             if r.service == "helicopter" then r.fuel = now + rules.fuel_s end
-        elseif what == "arrived" and r.stage == "en_route" then
+        elseif what == "arrived" and r.stage == "en_route" and not r.rolling then
             advance(out, r, "on_scene", nil); say(out, r, "arrived")
         elseif what == "ready" and r.stage == "setting_up" then
             advance(out, r, "ready", nil)
+            if r.rolling then emit(out, r, "result").result = "road_ready" end
             if r.service == "spike_strip" and s.chase ~= nil then
                 for _, p in s.chase.places do
                     if p.id == r.place_id then r.deadline = math.min(r.deadline, now + p.police_eta - rules.safety_margin_s) end

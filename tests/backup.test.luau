@@ -18,6 +18,7 @@ local Roads = require("lfr/backup/roads")
 local Backup = require("lfr/backup/backup")
 
 local ME, MINE = T.handle(1), T.handle(2)
+local EMPTY = string.rep("\0", 16)
 local now = State.now
 local STEP = 0.05
 local world, things, blips, told, spoken, stages, orders
@@ -35,13 +36,21 @@ reset()
 Native.exists = function(h) return h == ME or things[h] ~= nil end
 Native.delete = function(h) things[h] = nil end
 Native.is_dead = function(h) return if h == ME then world.dead else things[h] ~= nil and things[h].dead == true end
-Native.model = function(h) return things[h] and things[h].model end
+Native.model = function(h)
+    if world.unreadable == h and world.misses > 0 then
+        world.misses -= 1
+        return nil
+    end
+    return things[h] and things[h].model
+end
 Native.vehicle = function(h) return if h == ME then world.car else things[h] and things[h].car end
 Native.driver = function(h)
+    if world.missed_seat == h then world.missed_seat = nil; return nil end
     for ped, o in things do if o.car == h then return ped end end
     return nil
 end
 Native.position = function(h)
+    if world.no_position == h then return nil, nil, nil end
     if h == ME then return world.x, world.y, world.z end
     local o = things[h]
     if o == nil then return nil, nil, nil end
@@ -93,7 +102,26 @@ Native.call = function(name, _, ...)
             end
         end
         return true, false
-    elseif name == "PED::SET_PED_INTO_VEHICLE" then if not world.no_seat then o.car = a[2] end
+    elseif name == "VEHICLE::GET_PED_IN_VEHICLE_SEAT" then
+        T.equal(a[2], -1)
+        if world.seat_fault == "driver" then return false end
+        if world.seat_fault == "malformed" then return true, nil end
+        return true, Native.driver(a[1]) or EMPTY
+    elseif name == "PED::GET_VEHICLE_PED_IS_USING" then
+        if world.seat_fault == "vehicle" then return false end
+        return true, Native.vehicle(a[1]) or EMPTY
+    elseif name == "VEHICLE::IS_VEHICLE_SEAT_FREE" then
+        T.equal(a[2], -1)
+        if world.seat_fault == "free" then return false end
+        if world.seat_fault == "reserved" then return true, false end
+        return true, Native.driver(a[1]) == nil
+    elseif name == "PED::SET_PED_INTO_VEHICLE" then
+        if world.watch == a[2] then
+            world.forced_in = (world.forced_in or 0) + 1
+            if world.warp == "refused" then return false end
+            if world.warp == "ignored" then return true, nil end
+        end
+        if not world.no_seat then o.car, o.entering = a[2], nil end
     elseif name == "PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING" then -- one long road to the north, at x = 0
         if world.no_road then return true, false end
         buffer.writef32(a[4], 0, 0); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[4], 8, 4)
@@ -108,33 +136,52 @@ Native.call = function(name, _, ...)
     elseif name == "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD" then return true, false
     elseif name == "ENTITY::SET_ENTITY_HEADING" then o.h = a[2]
     elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, -math.sin(o.h), math.cos(o.h), 0
-    elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, if a[1] == world.car then world.speed else o.speed
+    elseif name == "ENTITY::GET_ENTITY_SPEED" then
+        if o.unreadable_speed then return false end
+        return true, if a[1] == world.car then world.speed else o.speed
     elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.ours = true
+    elseif name == "TASK::SET_TASK_VEHICLE_CHASE_IDEAL_PURSUIT_DISTANCE" then o.gap = a[2]
     elseif name == "TASK::TASK_VEHICLE_CHASE" then
-        if world.no_chase then return false end
+        if world.no_chase then
+            world.rejected = (world.rejected or 0) + 1
+            return false
+        end
         world.chases = (world.chases or 0) + 1; things[o.car].goal = things[things[a[2]].car]; o.chases = a[2]
     elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then
         o.chases = nil
         orders += 1
         things[a[2]].goal = { x = a[3], y = a[4], v = a[6] }
-    elseif name == "VEHICLE::BRING_VEHICLE_TO_HALT" then o.goal = nil; o.speed = 0
+    elseif name == "VEHICLE::BRING_VEHICLE_TO_HALT" then
+        o.goal = nil
+        o.speed = if world.no_stop == "moving" then 12 else 0
+        o.unreadable_speed = world.no_stop == "missing"
+        world.stops = (world.stops or 0) + 1
     elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then things[a[2]].goal = nil; things[a[2]].speed = 12; o.wanders = true
     elseif name == "TASK::TASK_LEAVE_ANY_VEHICLE" then
         if not world.refuses_out then local c = things[o.car]; o.x, o.y, o.z, o.car = c.x + 2, c.y, c.z, nil end
-    elseif name == "PED::_WARP_PED_OUT_OF_VEHICLE" then local c = things[o.car]; o.x, o.y, o.z, o.car = c.x + 2, c.y, c.z, nil
+    elseif name == "PED::_WARP_PED_OUT_OF_VEHICLE" then
+        world.forced_out = (world.forced_out or 0) + 1
+        if world.warp == "refused" then return false end
+        if world.warp == "ignored" then return true, nil end
+        local c = things[o.car]
+        o.x, o.y, o.z, o.car = c.x + 2, c.y, c.z, nil
     elseif name == "TASK::TASK_STAND_STILL" then
         if world.refuse_hold then return false end
         if not world.ignore_hold then o.to, o.holding = nil, true end
     elseif name == "TASK::CLEAR_PED_TASKS" then
         if world.refuse_clear then return false end
-        o.to, o.holding = nil, false
+        o.to, o.holding, o.entering = nil, false, nil
     elseif name == "TASK::TASK_GO_TO_ENTITY" then o.to, o.stops = a[2], a[4]
     elseif name == "TASK::TASK_TURN_PED_TO_FACE_ENTITY" then o.faces = a[2]
-    elseif name == "TASK::TASK_ENTER_VEHICLE" then o.car, o.to = a[2], nil
+    elseif name == "TASK::TASK_ENTER_VEHICLE" then
+        world.entries = (world.entries or 0) + 1
+        if world.stall_entry then o.entering = a[2] else o.car, o.to = a[2], nil end
     elseif name == "VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS" then o.muted = a[2]
     elseif name == "VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS" then o.lights = a[2]
     elseif name == "VEHICLE::IS_VEHICLE_SIREN_ON" then return true, o.lights == true
-    elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then o.brake = a[2]
+    elseif name == "VEHICLE::SET_VEHICLE_HANDBRAKE" then
+        if world.no_stop and world.stops and a[2] then world.unsafe_brake = true end
+        o.brake = a[2]
     elseif name == "MAP::SET_BLIP_COORDS" then T.truthy(blips[a[1]]) end
     return true, nil
 end
@@ -165,8 +212,10 @@ local function move()
         end
     end
 end
+-- run_until calls run(0.1) repeatedly. Count across those calls as well as longer runs.
+local frames = 0
 local function run(s)
-    for i = 1, math.ceil(s / STEP) do
+    for _ = 1, math.ceil(s / STEP) do
         now.clock += STEP
         world.y += world.vy * STEP
         if world.coming_at <= now.clock then
@@ -176,7 +225,8 @@ local function run(s)
         move()
         Driving.tick(STEP)
         Backup.tick(STEP)
-        if i % 100 == 0 then T.wait(1) end
+        frames += 1
+        if frames % (if now.backup.units > 2 then 4 else 20) == 0 then T.wait(0) end
     end
 end
 local function run_until(what, most)
@@ -269,7 +319,7 @@ T.test("backup: comes with lights and siren, stands by without the siren, and le
     clean()
 end)
 
-T.test("backup: the closest department first, then another one, and never more than two", function()
+T.test("backup: the closest department first, then another one, with distinct parking positions", function()
     fresh()
     local list = Backup.departments(world.x, world.y)
     T.truthy(#list >= 2)
@@ -277,10 +327,6 @@ T.test("backup: the closest department first, then another one, and never more t
     T.equal(Backup.request(), true)
     T.equal(Backup.request(), false)
     run(1.6)
-    if now.backup.stage == "requested" then
-        T.equal(Backup.request(), false)
-        T.truthy(was("backup.busy"))
-    end
     run_until(stage("on_scene"), 60)
     T.equal(Backup.request(), true)
     T.equal(now.backup.units, 2)
@@ -289,8 +335,6 @@ T.test("backup: the closest department first, then another one, and never more t
     T.truthy(OfficerAgency[cops[1].o.model] ~= OfficerAgency[cops[2].o.model])
     T.truthy((cars[1].o.x - cars[2].o.x) ^ 2 + (cars[1].o.y - cars[2].o.y) ^ 2 > 5 ^ 2)
     run(2)
-    T.equal(Backup.request(), false)
-    T.truthy(was("backup.max"))
     Events.emit("backup.dismiss")
     run(60)
     clean()
@@ -383,6 +427,8 @@ T.test("backup: follows you while you drive, and is no trouble when it cannot ge
     fresh()
     Backup.request()
     run_until(stage("en_route"), 20)
+    -- A same-street start may now be within walking distance. Put this wall beyond 120 m.
+    units("car")[1].o.y = world.y - 160
     world.wall = true
     run_until(function() return was("backup.blocked") end, 100)
     world.wall = false
@@ -390,11 +436,45 @@ T.test("backup: follows you while you drive, and is no trouble when it cannot ge
     clean()
 end)
 
+T.test("backup: an unconfirmed stop cannot engage the handbrake or start an exit", function()
+    for _, mode in { "missing", "moving" } do
+        fresh()
+        world.no_stop = mode
+        Backup.request()
+        run_until(stage("en_route"), 20)
+        local car, cop = units("car")[1], units("ped")[1]
+        run_until(function() return was("backup.blocked") end, 60)
+        T.truthy(world.stops ~= nil and world.stops >= 2)
+        T.equal(world.unsafe_brake, nil)
+        T.equal(world.forced_out, nil)
+        T.equal(cop.o.car, car.h)
+        T.equal(table.find(stages, "on_scene"), nil)
+        clean()
+    end
+end)
+
 T.test("backup: an officer who does not get out is put out", function()
     fresh()
     world.refuses_out = true
     Backup.request()
     run_until(stage("on_scene"), 90)
+end)
+
+T.test("backup: refused and silently ignored exits free their slot after one fallback", function()
+    for _, mode in { "refused", "ignored" } do
+        fresh()
+        world.refuses_out, world.warp = true, mode
+        Backup.request()
+        run_until(stage("en_route"), 20)
+        local car, cop = units("car")[1], units("ped")[1]
+        run_until(function() return was("backup.blocked") end, 60)
+        T.equal(world.forced_out, 1)
+        T.equal(table.find(stages, "on_scene"), nil)
+        T.equal(cop.o.car, car.h)
+        T.equal(car.o.lights, false)
+        T.equal(car.o.brake, false)
+        clean()
+    end
 end)
 
 T.test("backup: the officer dies, or the car is gone", function()
@@ -488,6 +568,94 @@ T.test("chase: an officer who stands there gets back in for it, with the siren o
     over(); run_until(stage("on_scene"), 60)
 end)
 
+T.test("chase: forced re-entry needs readback, and a failed attempt frees the slot", function()
+    for _, mode in { "ignored", "refused", "works" } do
+        arrived()
+        local car, cop = units("car")[1], units("ped")[1]
+        world.watch, world.stall_entry, world.warp = car.h, true, mode
+        runs("vehicle")
+        run_until(function() return world.forced_in ~= nil end, 15)
+        T.equal(cop.o.chases, nil)
+        T.truthy(world.entries > 0 and world.entries <= 3)
+        run(3)
+        T.equal(world.forced_in, 1)
+        if mode == "works" then
+            T.equal(cop.o.car, car.h)
+            T.equal(cop.o.chases, RUNNER)
+            T.equal(was("backup.blocked"), false)
+            Backup.dismiss()
+            run(5)
+        else
+            T.truthy(was("backup.blocked"))
+            T.equal(cop.o.car, nil)
+            T.equal(cop.o.entering, nil)
+            T.equal(world.chases, nil)
+            T.equal(car.o.lights, false)
+            T.equal(car.o.brake, false)
+        end
+        clean()
+    end
+end)
+
+T.test("chase: a missing handle or failed seat check is never evidence of a free seat", function()
+    for _, reason in { "driver", "vehicle", "malformed", "free", "reserved" } do
+        arrived()
+        world.watch, world.seat_fault = units("car")[1].h, reason
+        runs("vehicle")
+        run(16)
+        T.equal(world.entries, nil)
+        T.equal(world.forced_in, nil)
+        T.truthy(was("backup.blocked"))
+        clean()
+    end
+end)
+
+T.test("chase: a transient seat failure recovers, a different car is never taken", function()
+    arrived()
+    local car, cop = units("car")[1], units("ped")[1]
+    world.watch, world.seat_fault = car.h, "driver"
+    runs("vehicle")
+    run(1)
+    T.equal(world.entries, nil)
+    world.seat_fault = nil
+    run(2)
+    T.equal(cop.o.chases, RUNNER)
+    T.equal(world.forced_in, nil)
+    arrived()
+    car, cop = units("car")[1], units("ped")[1]
+    world.watch, cop.o.car = car.h, MINE
+    runs("vehicle")
+    run(2)
+    T.equal(cop.o.car, MINE)
+    T.equal(world.entries, nil)
+    T.equal(world.forced_in, nil)
+    T.equal(world.forced_out, nil)
+    clean()
+end)
+
+T.test("backup: a driver taking the wheel cancels pending boarding during pursuit and dismissal", function()
+    for _, chase in { true, false } do
+        arrived()
+        local car, cop = units("car")[1], units("ped")[1]
+        cop.o.x, cop.o.y = car.o.x + 1, car.o.y
+        world.watch, world.stall_entry = car.h, true
+        if chase then runs("vehicle") else Backup.dismiss() end
+        run_until(function() return cop.o.entering == car.h end, 2)
+        local stranger = { kind = "other", model = "0xFF", car = car.h }
+        things[T.handle(66)] = stranger
+        run(20)
+        T.equal(world.entries, 1)
+        T.equal(world.forced_in, nil)
+        T.equal(cop.o.entering, nil)
+        T.equal(cop.o.car, nil)
+        T.equal(stranger.car, car.h)
+        T.equal(stranger.wanders, nil)
+        T.equal(stranger.holding, nil)
+        T.equal(stranger.ours, nil)
+        clean()
+    end
+end)
+
 T.test("chase: on foot the officer runs after them, and stands by you again after it", function()
     arrived(); local cop = units("ped")[1].o
     runs("foot"); run(2); T.equal(cop.to, RUNNER)
@@ -498,6 +666,9 @@ end)
 T.test("chase: a game that does not take the order has them drive to you, and sending them away works in every step", function()
     fresh(); world.no_chase = true; runs("vehicle"); Events.emit("backup.request"); run_until(stage("en_route"), 20); run(3)
     T.truthy(orders > 0); T.equal(units("ped")[1].o.chases, nil)
+    T.equal(world.rejected, 1)
+    world.no_chase = false
+    run_until(function() return units("ped")[1].o.chases == RUNNER end, 15)
     for _, how in { "vehicle", "foot" } do
         for _, wait in { 0.3, 5 } do
             arrived(); runs(how); run(wait); Backup.dismiss(); over(); run(45); clean()
@@ -591,6 +762,128 @@ end)
 local function order(token, name)
     Events.emit("backup.command", { token = token, order = name })
 end
+
+T.test("backup: six independent slots, once per wave, a seventh refused and a gap filled safely", function()
+    fresh()
+    Events.emit("backup.full")
+    T.equal(Backup.MAX, 6)
+    T.equal(now.backup.units, 6)
+    T.equal(#spoken, 1)
+    T.equal(#units("car"), 0)
+    T.truthy(was("backup.wave"))
+    local tokens = {}
+    for i = 1, 6 do
+        local u = Backup.view(i)
+        T.truthy(u and not u.ready and not tokens[u.token])
+        tokens[u.token] = true
+    end
+    T.equal(Backup.request(), false)
+    T.truthy(was("backup.max"))
+    run_until(function() return #now.backup.officers == 6 end, 150)
+    T.equal(#units("car"), 6)
+    T.equal(#units("ped"), 6)
+    local parked = units("car")
+    for i, car in parked do
+        for j = 1, i - 1 do
+            local other = parked[j].o
+            T.truthy((car.o.x - other.x)^2 + (car.o.y - other.y)^2 > 5^2,
+                string.format("units at %.1f,%.1f and %.1f,%.1f", car.o.x, car.o.y, other.x, other.y))
+        end
+    end
+    T.equal(#spoken, 3)
+    local sixth, third = Backup.view(6), Backup.view(3)
+    order(sixth.token, "hold")
+    T.truthy(Backup.view(6).held)
+    order(third.token, "dismiss")
+    T.equal(Backup.view(3), nil)
+    T.equal(now.backup.units, 5)
+    T.truthy(Backup.request())
+    T.truthy(Backup.view(3).token ~= third.token)
+    order(third.token, "dismiss")
+    T.equal(now.backup.units, 6)
+    T.equal(Backup.view(6).token, sixth.token)
+    T.truthy(Backup.view(6).held)
+    Backup.dismiss()
+    run(65)
+    clean()
+end)
+
+T.test("backup: one key request followed by all remaining units, cancelled before creation", function()
+    fresh()
+    Events.emit("key.backup")
+    local first = Backup.view(1)
+    Events.emit("backup.full")
+    T.equal(now.backup.units, 6)
+    T.equal(first.token, Backup.view(1).token)
+    order(Backup.view(2).token, "dismiss")
+    T.equal(now.backup.units, 5)
+    Backup.dismiss()
+    run(3)
+    T.equal(#units("car"), 0)
+    clean()
+end)
+
+T.test("backup: end a chase or cancel an accepted call before the six cars are made", function()
+    for _, why in { "pursuit", "call" } do
+        fresh()
+        world.car, world.loads = MINE, false
+        if why == "pursuit" then runs("vehicle") else now.call.stage = "en_route" end
+        T.truthy(Backup.full())
+        if why == "pursuit" then run(0.25) end
+        over()
+        now.call.stage, world.loads = nil, true
+        run(1)
+        T.equal(now.backup.units, 6)
+        T.equal(#units("car"), 0)
+        run(3.5)
+        clean()
+        T.equal(#units("car"), 0)
+        T.equal(#spoken, 1)
+        local n = 0
+        for _, id in told do if id == "backup.finished" then n += 1 end end
+        T.equal(n, 1)
+    end
+end)
+
+T.test("backup: a brief gap before custody preserves the pending response", function()
+    fresh()
+    world.car, world.loads = MINE, false
+    runs("vehicle")
+    T.truthy(Backup.full())
+    over()
+    run(1)
+    now.custody.on, world.loads = true, true
+    run_until(stage("en_route"), 20)
+    T.equal(now.backup.units, 6)
+    T.equal(was("backup.finished"), false)
+    Backup.dismiss()
+    run(5)
+    clean()
+end)
+
+T.test("backup: six pursuit cars receive distinct following distances and leave on duty end", function()
+    fresh()
+    runs("vehicle")
+    T.truthy(Backup.full())
+    run_until(function()
+        local n = 0
+        for _, u in units("ped") do if u.o.chases == RUNNER and u.o.gap then n += 1 end end
+        return n == 6
+    end, 100)
+    local gaps = {}
+    for _, u in units("ped") do
+        T.truthy(u.o.gap >= 15 and not gaps[u.o.gap])
+        gaps[u.o.gap] = true
+    end
+    T.equal(#units("car"), 6)
+    run(0.6)
+    T.equal(marks(), 6)
+    now.duty.on = false
+    Events.emit("duty.changed", { on = false })
+    over()
+    run(5)
+    clean()
+end)
 
 T.test("backup: hold a post during a chase, then regroup on foot", function()
     T.wait(0)
@@ -715,6 +1008,114 @@ T.test("backup: hold releases on distance, removal and loss without touching rep
     end
 end)
 
+T.test("backup: recheck one unreadable model at 38 seconds without losing a verified unit", function()
+    T.wait(0)
+    arrived()
+    local first = Backup.view(1)
+    local cop, car = units("ped")[1], units("car")[1]
+    order(first.token, "hold")
+    run(37.95)
+    for _, h in { car.h, cop.h } do
+        world.unreadable, world.misses = h, 1
+        run(0.05)
+        T.equal(world.misses, 0)
+        T.truthy(Backup.view(1).held)
+        T.equal(Backup.view(1).token, first.token)
+        T.truthy(cop.o.ours and car.o.ours and cop.o.holding)
+        T.equal(was("backup.lost"), false)
+    end
+    run(5)
+    -- With two failed reads there is no further order. The cleanup reads verify the originals.
+    world.unreadable, world.misses = cop.h, 2
+    run(1)
+    T.truthy(was("backup.lost"))
+    T.equal(cop.o.holding, false)
+    clean()
+end)
+
+T.test("backup: a missed seat read needs both an occupied car and a confirmed driver", function()
+    T.wait(0)
+    fresh()
+    Backup.request()
+    run_until(stage("en_route"), 20)
+    local car, cop = units("car")[1], units("ped")[1]
+    world.missed_seat = car.h
+    run(0.05)
+    T.equal(world.missed_seat, nil)
+    T.equal(now.backup.stage, "en_route")
+    T.equal(was("backup.lost"), false)
+    cop.o.car = nil
+    run(0.05)
+    T.truthy(was("backup.lost"))
+    clean()
+end)
+
+T.test("backup: missing positions are never proof that you drove off", function()
+    for _, hold in { false, true } do
+        T.wait(0)
+        arrived()
+        local first, cop = Backup.view(1), units("ped")[1]
+        if hold then order(first.token, "hold") end
+        world.no_position = ME
+        run(40)
+        T.equal(was("backup.left"), false)
+        T.equal(Backup.view(1).token, first.token)
+        T.equal(Backup.view(1).held, hold)
+        world.no_position = nil
+        world.car, world.y = MINE, 400
+        run(8)
+        world.no_position = cop.h
+        run(3)
+        world.no_position = nil
+        run(8)
+        T.equal(now.backup.units, 1)
+        run(3)
+        T.truthy(was("backup.left"))
+        run(60)
+        clean()
+    end
+end)
+
+T.test("backup: a chase breaks the drive-off countdown", function()
+    T.wait(0)
+    arrived()
+    world.y = 400
+    run(8)
+    runs("foot")
+    run(5)
+    over()
+    run(8)
+    T.equal(now.backup.units, 1)
+    T.equal(was("backup.left"), false)
+    run(3)
+    T.truthy(was("backup.left"))
+    run(60)
+    clean()
+end)
+
+T.test("backup: regroup after a completed call does not dismiss the officer on a stale timer", function()
+    T.wait(0)
+    arrived()
+    local token = Backup.view(1).token
+    now.call.stage = "on_scene"
+    run(1)
+    now.call.stage, world.car = nil, MINE
+    run(2)
+    order(token, "hold")
+    run(40)
+    order(token, "regroup")
+    run(5)
+    T.equal(was("backup.done"), false)
+    T.equal(Backup.view(1).token, token)
+    now.call.stage = "on_scene"
+    run(1)
+    now.call.stage = nil
+    run(4)
+    T.truthy(was("backup.done"))
+    run(60)
+    clean()
+end)
+
 T.test("backup: without a stop nobody speaks of one", function()
     local heard = 0
     for i = 1, 60 do
@@ -734,5 +1135,34 @@ T.test("backup: when the traffic stop's part fails, everything goes back and nob
     clean()
     run(2)
     T.equal(Backup.request(), false)
+    clean()
+end)
+
+T.test("arrival reservations: an ambulance and six patrol cars share a curb with separate spaces", function()
+    fresh()
+    local cars = {}
+    local spots = {}
+    for i = 1, 7 do
+        local h = T.handle(860 + i)
+        cars[i] = h
+        local preferred = Roads.scene(0, 0, 4, nil, if i == 2 then 1 else math.max(0, i - 2))
+        local got = Roads.reserve(h, preferred, false)
+        T.truthy(got ~= nil)
+        for _, s in spots do T.truthy((got.x - s.x)^2 + (got.y - s.y)^2 >= 8^2) end
+        table.insert(spots, got)
+    end
+    local car, first = cars[1], spots[1]
+    T.equal(Roads.reserve(car, first, false), first)
+    Roads.release(car)
+    T.equal(Roads.reserve(car, first, false), first)
+    for _, h in cars do Roads.release(h) end
+    T.equal(Roads.reserve(cars[2], first, false), first)
+    world.no_road = true
+    T.equal(Roads.reserve(car, first, false), nil)
+    world.no_road = false
+    local tow = Roads.reserve(car, first, true)
+    T.truthy(tow ~= nil and tow.y > first.y)
+    Roads.release(car)
+    Roads.release(cars[2])
     clean()
 end)

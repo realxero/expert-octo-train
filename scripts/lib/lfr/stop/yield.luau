@@ -13,6 +13,7 @@ local Settings = require("lfr/core/settings")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
 local Driving = require("lfr/stop/driving")
+local Roadside = require("lfr/stop/roadside")
 local Target = require("lfr/stop/target")
 
 local Yield = { name = "yield" }
@@ -27,8 +28,7 @@ local HEIGHT_M = 6
 local MOVING_MPS, HALT_S = 3, 4 -- who stands at a scene has nobody make way
 local FASTER_MPS = 3
 local BRAKE = 4 -- m/s²: how hard they brake
-local ASIDE_M = 3.5
-local AHEAD_MIN_M, AHEAD_MAX_M, AHEAD_BLIND_M = 12, 90, 40 -- blind: without the side of the road from the game
+local AHEAD_MIN_M, AHEAD_MAX_M = 12, 48
 local SLOWEST_MPS, START_MPS = 3, 5
 local ARRIVED_M, STILL_MPS = 3, 1
 local PASSED_M = 8
@@ -39,7 +39,7 @@ local MAX_LOGGED = 40
 type Car = {
     taken: Driving.Taken,
     x: number, y: number, fx: number, fy: number, -- where it was and how it stood
-    tx: number, ty: number,
+    spot: Roadside.Spot,
     top: number, -- never faster than it was
     time: number,
     stands: boolean,
@@ -79,8 +79,8 @@ function Yield.pace(left: number, top: number): number
     return math.clamp(math.sqrt(2 * BRAKE * math.max(left, 0)), SLOWEST_MPS, math.max(top, START_MPS))
 end
 
--- Where it is to stand: the side of the road where the game knows it, else a little to the right.
-local function place(x: number, y: number, z: number, fx: number, fy: number, v: number): (number, number, number, boolean)
+-- The same clearance checks as a traffic stop. Without a shoulder, leave the car to traffic.
+local function place(car: string, x: number, y: number, z: number, fx: number, fy: number, v: number): Roadside.Spot?
     local ahead = math.clamp(v + v * v / (2 * BRAKE), AHEAD_MIN_M, AHEAD_MAX_M)
     local mx, my = Driving.spot(x, y, fx, fy, ahead, 0)
     buffer.fill(out, 0, 0)
@@ -89,12 +89,13 @@ local function place(x: number, y: number, z: number, fx: number, fy: number, v:
         local sx, sy, sz = buffer.readf32(out, 0), buffer.readf32(out, 4), buffer.readf32(out, 8)
         local right = Driving.right_of(sx, sy, x, y, fx, fy)
         local along = (sx - x) * fx + (sy - y) * fy
-        if right >= 1 and right <= 7 and math.abs(along - ahead) <= 10 and along >= AHEAD_MIN_M / 2 and math.abs(sz - z) <= 5 then
-            return sx, sy, sz, true
+        if right >= 1.6 and right <= 7 and math.abs(along - ahead) <= 10 and math.abs(sz - z) <= 5
+            and Roadside.shallow(x, y, fx, fy, sx, sy) and not Roadside.crossing(sx, sy, sz) then
+            local bay = { x = sx, y = sy, z = sz, fx = fx, fy = fy, ahead = along }
+            if Roadside.clear(car, x, y, z, bay) then return bay end
         end
     end
-    local bx, by = Driving.spot(x, y, fx, fy, math.min(ahead, AHEAD_BLIND_M), ASIDE_M)
-    return bx, by, z, false
+    return nil
 end
 
 local function let(i: number, why: string, at_once: boolean?)
@@ -118,10 +119,23 @@ end
 function Yield.has(car: string): boolean
     for _, c in cars do
         if c.taken.car == car then
-            return true
+            return Driving.lost(c.taken) == nil
         end
     end
     return Driving.leaves_yield(car)
+end
+
+-- Transfer the original mission entities and the original bay together.
+-- A car already sent back into traffic has no live bay to inherit.
+function Yield.adopt(car: string, driver: string): Driving.Taken?
+    for i, c in cars do
+        if c.taken.car == car and c.taken.driver == driver then
+            local t = Driving.from_yield(c.taken, c.x, c.y, c.fx, c.fy, c.spot, c.stands)
+            if t ~= nil then table.remove(cars, i) end
+            return t
+        end
+    end
+    return nil
 end
 
 -- A traffic stop took this car: it is no longer ours, and the others drive on.
@@ -161,18 +175,20 @@ local function take(car: string, driver: string, v: number)
     if x == nil or y == nil or z == nil or fx == nil or fy == nil then
         return
     end
-    local tx, ty, tz, side = place(x, y, z, fx, fy, v)
+    local spot = place(car, x, y, z, fx, fy, v)
+    if spot == nil then return end
+    local tx, ty, tz = spot.x, spot.y, spot.z
     local taken = Driving.claim(car, driver, "yield")
     if taken == nil then
         return
     end
-    local c: Car = { taken = taken, x = x, y = y, fx = fx, fy = fy, tx = tx, ty = ty, top = v, time = 0, stands = false }
+    local c: Car = { taken = taken, x = x, y = y, fx = fx, fy = fy, spot = spot, top = v, time = 0, stands = false }
     table.insert(cars, c)
     logged += 1
     local left = (tx - x) * fx + (ty - y) * fy
     local ok = Driving.go(taken, tx, ty, tz, Yield.pace(left, v))
-    log(string.format("asked at %.1f m/s, to %.0f m ahead and %.1f m right (%s): %s", v, left,
-        Driving.right_of(tx, ty, x, y, fx, fy), if side then "side of the road" else "guess", tostring(ok)))
+    log(string.format("asked at %.1f m/s, to %.0f m ahead and %.1f m right: %s", v, left,
+        Driving.right_of(tx, ty, x, y, fx, fy), tostring(ok)))
     if not ok then
         let(#cars, "no order")
     end
@@ -226,8 +242,8 @@ end
 -- One car, every check. The reason when it may go.
 local function follow(c: Car, at: Me): string?
     c.time += CHECK_S
-    local x, y = Native.position(c.taken.car)
-    if x == nil or y == nil then
+    local x, y, z = Native.position(c.taken.car)
+    if x == nil or y == nil or z == nil then
         return "gone"
     end
     local dx, dy = x - at.x, y - at.y
@@ -241,7 +257,14 @@ local function follow(c: Car, at: Me): string?
     if c.stands then
         return nil
     end
-    local left = (c.tx - x) * c.fx + (c.ty - y) * c.fy
+    local s = c.spot
+    local left = (s.x - x) * c.fx + (s.y - y) * c.fy
+    local miss = math.abs(Driving.right_of(s.x, s.y, x, y, c.fx, c.fy))
+    local fx, fy = forward(c.taken.car)
+    if left < -ARRIVED_M or miss > math.max(1.1, left * 0.48) or fx == nil or fy == nil
+        or fx * c.fx + fy * c.fy < 0.86 or not Roadside.clear(c.taken.car, x, y, z, s) then
+        return "approach no longer clear"
+    end
     if left <= ARRIVED_M and Driving.speed(c.taken.car) < STILL_MPS then
         c.stands = true
         Driving.handbrake(c.taken.car, true) -- or it creeps back

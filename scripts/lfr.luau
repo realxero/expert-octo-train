@@ -27,6 +27,7 @@ end)
 local Log = require("lfr/core/log")
 local Keybinds = require("lfr/core/keybinds")
 local Runner = require("lfr/core/runner")
+local PatrolTest = require("lfr/core/patrol_test")
 local VERSION = require("lfr/version")
 
 -- Our own menu and HUD. Handlers for drawing are only taken while the script loads.
@@ -39,8 +40,10 @@ end)
 
 -- The order matters: a module may use what the ones above it prepared this tick.
 Runner.add(require("lfr/world/player"))
+Runner.add(require("lfr/world/in_hand").cleanup) -- final sweep after the scene owners stop
 Runner.add(require("lfr/core/device"))
 Runner.add(require("lfr/ui/notices"))
+Runner.add(require("lfr/community/packs"))
 Runner.add(require("lfr/duty/assignment"))
 Runner.add(require("lfr/duty/duty"))
 Runner.add(require("lfr/duty/officers"))
@@ -68,12 +71,15 @@ Runner.add(require("lfr/calls/calls"))
 Runner.add(require("lfr/contacts/street"))
 Runner.add(require("lfr/backup/backup"))
 Runner.add(require("lfr/services/host"))
+Runner.add(require("lfr/services/k9"))
+Runner.add(require("lfr/services/pickup"))
 Runner.add(CourtOffice) -- after the stop and the calls, whose cases it gets
 Runner.add(CareerOffice) -- after all that counts toward a shift
-Runner.add(require("lfr/stop/recorder"))
+Runner.add(require("lfr/test/stage")) -- test builds only, see there
 Runner.add(require("lfr/ui/f4_menu"))
 Runner.add(Panel)
 Runner.add(Cad) -- after the menu, which can open it
+Runner.add(PatrolTest)
 Runner.add({ name = "keybinds", tick = function(dt: number) -- last, so every module already listens
     if Panel.has_buttons() then
         Keybinds.tick_quiet("menu")
@@ -92,6 +98,7 @@ vise.on_tick(function(dt: number)
     -- a stall (loading, alt-tab) must not count as minutes of game time
     local step = if dt > 0 and dt < 0.5 then dt else 1 / 60
     State.now.clock += step
+    PatrolTest.interval = dt -- measure before the stall correction
     Runner.tick(step)
     Store.tick(step)
     Log.flush()

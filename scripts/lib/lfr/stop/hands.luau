@@ -16,9 +16,13 @@ local INTRO, LOOP, OUTRO = 0xDA8F5F53, 0x4C633D07, 0x5D40B28D
 local MOVE_S = 2.667 -- up, and down again
 local LOAD_S = 2
 
-type Up = { ped: string, dict: number, step: string, time: number, clip: number?, held: boolean }
+type Up = { ped: string, model: string, dict: number, step: string, time: number, clip: number?, held: boolean }
 
 local up: Up? = nil
+
+local function owned(u: Up): boolean
+    return Native.exists(u.ped) and Native.model(u.ped) == u.model and not Native.is_dead(u.ped)
+end
 
 -- At once: whatever comes next takes over from here.
 function Hands.drop()
@@ -27,7 +31,7 @@ function Hands.drop()
     if u == nil then
         return
     end
-    if u.clip ~= nil then
+    if u.clip ~= nil and owned(u) then
         Clips.stop(u.ped, u.dict, u.clip)
     end
     if u.held then
@@ -36,18 +40,20 @@ function Hands.drop()
 end
 
 function Hands.up(ped: string)
-    if up ~= nil and up.ped == ped and up.step ~= "outro" then
+    if up ~= nil and up.ped == ped and up.step ~= "outro" and owned(up) then
         return
     end
     Hands.drop()
+    local model = if Native.exists(ped) then Native.model(ped) else nil
+    if model == nil or Native.is_dead(ped) or Native.vehicle(ped) ~= nil then return end
     local ok, male = Native.call("PED::IS_PED_MALE", "h->b", ped)
     local dict = if ok and male == false then WOMAN else MAN
-    up = { ped = ped, dict = dict, step = "loads", time = 0, clip = nil, held = Clips.ask(dict) }
+    up = { ped = ped, model = model, dict = dict, step = "loads", time = 0, clip = nil, held = Clips.ask(dict) }
 end
 
 -- True from the order on, also when the game shows nothing.
 function Hands.are_up(ped: string): boolean
-    return up ~= nil and up.ped == ped and up.step ~= "outro"
+    return up ~= nil and up.ped == ped and up.step ~= "outro" and owned(up)
 end
 
 local function go(u: Up, step: string, clip: number?, seconds: number?)
@@ -59,17 +65,25 @@ end
 
 function Hands.down()
     local u = up
-    if u ~= nil and u.clip ~= nil and u.step ~= "outro" then
-        go(u, "outro", OUTRO, MOVE_S)
-    elseif u ~= nil and u.clip == nil then
+    if u == nil or u.step == "outro" then return end
+    if u.clip == nil or not owned(u) or Native.vehicle(u.ped) ~= nil then
         Hands.drop()
+        return
     end
+    -- An accepted outro can be ignored. End the indefinite loop before
+    -- replacing its handle, so even a failed transition leaves no loop.
+    if u.clip == LOOP then Clips.stop(u.ped, u.dict, LOOP) end
+    go(u, "outro", OUTRO, MOVE_S)
 end
 
 -- Every tick while they live.
 function Hands.tick(dt: number)
     local u = up
     if u == nil then
+        return
+    end
+    if not owned(u) or Native.vehicle(u.ped) ~= nil then
+        Hands.drop()
         return
     end
     u.time += dt

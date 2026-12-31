@@ -37,10 +37,14 @@ type Voice = { over: boolean, spoken: boolean }
 local now = State.now
 local step, time, look = "idle", 0.0, 0.0
 local me: string? = nil
+local actor_model: string? = nil
 local prop: string? = nil
 local clip: number? = nil
 local loaded = false -- we asked for the clips and the radio
-local at: { x: number, y: number, z: number }? = nil -- where the radio is made
+type Point = { x: number, y: number, z: number }
+local pending: Point? = nil
+local remaining = 0
+local at: Point? = nil -- where the radio is made
 local left, most = 0.0, 0.0
 local voices: { Voice } = {}
 local stuck = 0.0
@@ -50,10 +54,32 @@ local function go(name: string)
     step, time, look = name, 0, LOOK_S
 end
 
+local function find(spot: { x: number, y: number, z: number }): string?
+    for _, mission in { true, false } do
+        local ok, h = Native.call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", spot.x, spot.y, spot.z, FOUND_M,
+            RADIO, 0, mission)
+        if ok and type(h) == "string" and vise.native.handle_valid(h) and Native.exists(h) and Native.model(h) == RADIO then
+            return h
+        end
+    end
+    return nil
+end
+
+-- A canceled request can materialize after the voice stops. No new
+-- request can reuse the same spot until this one is settled.
+local function collect(dt: number)
+    local spot = pending
+    if spot == nil then return end
+    remaining -= dt
+    local h = find(spot)
+    if h ~= nil then Native.delete(h) end
+    if h ~= nil or remaining <= 0 then pending = nil end
+end
+
 local function stop_clip()
     local ped, c = me, clip
     clip = nil
-    if ped ~= nil and c ~= nil and Native.exists(ped) and not Native.is_dead(ped) then
+    if ped ~= nil and c ~= nil and Native.exists(ped) and Native.model(ped) == actor_model and not Native.is_dead(ped) then
         Native.call("TASK::STOP_ANIM_TASK", "h,u32,u32,f32->", ped, DICT, c, 0.125)
     end
 end
@@ -65,20 +91,24 @@ local function put_away(why: string)
     end
     Log.info("radio: " .. why)
     stop_clip()
-    if prop ~= nil then
-        Native.delete(prop)
+    local h = prop
+    if h ~= nil then
+        if Native.exists(h) and Native.model(h) == RADIO then Native.delete(h) end
         prop = nil
+    elseif at ~= nil then
+        pending, remaining = at, math.max(0, FIND_S - time)
+        collect(0)
     end
     if loaded then
         loaded = false
         Native.call("STREAMING::REMOVE_ANIM_DICT", "u32->", DICT)
         Native.call("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", RADIO)
     end
-    me, at, voices, left, stuck = nil, nil, {}, 0, 0
+    me, actor_model, at, voices, left, stuck = nil, nil, nil, {}, 0, 0
     go("idle")
 end
 
-local function play(ped: string, name: number, seconds: number?)
+local function play(ped: string, name: number, seconds: number?): boolean
     local b = buffer.create(0x90)
     buffer.writeu32(b, 0x08, DICT)
     buffer.writeu32(b, 0x0C, name)
@@ -92,8 +122,9 @@ local function play(ped: string, name: number, seconds: number?)
     buffer.writeu32(b, 0x40, 1) -- next to walking, not instead of it
     buffer.writef32(b, 0x50, -1)
     buffer.writeu32(b, 0x84, 2)
+    if not Native.call("TASK::PLAY_ENTITY_SCRIPTED_ANIM", "h,sbuf->", ped, b) then return false end
     clip = name
-    Native.call("TASK::PLAY_ENTITY_SCRIPTED_ANIM", "h,sbuf->", ped, b)
+    return true
 end
 
 local function plays(ped: string): boolean
@@ -109,7 +140,8 @@ end
 -- On foot, with nothing else to do.
 local function may(ped: string): boolean
     return now.player.visible and Native.exists(ped) and not Native.is_dead(ped) and Native.vehicle(ped) == nil
-        and not now.kit.changing and not now.custody.on and not now.stop.acting and not armed(ped)
+        and not now.kit.changing and not now.custody.on and not now.stop.acting
+        and now.call.acting ~= ped and not armed(ped)
 end
 
 local function bone(ped: string): number?
@@ -124,15 +156,18 @@ end
 
 local function take_out()
     local ped = now.player.ped
-    if off or step ~= "idle" or ped == nil or not Settings.get("radio_animation") or not may(ped) then
+    if off or pending ~= nil or step ~= "idle" or ped == nil or not Settings.get("radio_animation") or not may(ped) then
         return
     end
     local ok, there = Native.call("STREAMING::DOES_ANIM_DICT_EXIST", "u32->b", DICT)
-    if not ok or there ~= true then
+    if not ok or type(there) ~= "boolean" then return end
+    if not there then
         off = true
         Log.info("radio: the clips are not in this version of the game")
         return
     end
+    actor_model = Native.model(ped)
+    if actor_model == nil then return end
     me, loaded, most, left = ped, true, MOST_S, 0
     Native.call("STREAMING::REQUEST_ANIM_DICT", "u32->", DICT)
     Native.call("STREAMING::REQUEST_MODEL", "u64->", RADIO)
@@ -146,17 +181,6 @@ local function ready(): boolean
 end
 
 -- The game does not say what it made: it is the one of that model right where it was asked for.
-local function find(spot: { x: number, y: number, z: number }): string?
-    for _, mission in { true, false } do
-        local ok, h = Native.call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", spot.x, spot.y, spot.z, FOUND_M,
-            RADIO, 0, mission)
-        if ok and type(h) == "string" and vise.native.handle_valid(h) and Native.exists(h) and Native.model(h) == RADIO then
-            return h
-        end
-    end
-    return nil
-end
-
 local function make(ped: string): boolean
     local index = bone(ped)
     if index == nil then
@@ -171,16 +195,18 @@ local function make(ped: string): boolean
         return false
     end
     local asked, taken = Native.call("VISE::_CREATE_OBJECT", "u64,v3,b->i32", RADIO, x, y, z, false)
+    if not asked or taken ~= 1 then return false end
     at = spot
-    return asked and taken == 1
+    return true
 end
 
-local function hold(ped: string, h: string)
+local function hold(ped: string, h: string): boolean
     local index = bone(ped)
+    if index == nil then return false end
     Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
     Native.call("ENTITY::SET_ENTITY_COLLISION", "h,b,b,b->", h, false, false, false)
-    Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", h, ped, index or 0, 0, 0, 0, 0, 0, TURN,
-        false, false, false, false, 2)
+    return (Native.call("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", h, ped, index, 0, 0, 0, 0, 0, TURN,
+        false, false, false, false, 2))
 end
 
 local function wants_to_walk(): boolean
@@ -246,6 +272,7 @@ function Handheld.start()
 end
 
 function Handheld.tick(dt: number)
+    collect(dt)
     local ped = me
     if step == "idle" or ped == nil then
         return
@@ -253,7 +280,7 @@ function Handheld.tick(dt: number)
     time += dt
     left -= dt
     most -= dt
-    if ped ~= now.player.ped or not may(ped) then
+    if ped ~= now.player.ped or not Settings.get("radio_animation") or not may(ped) or Native.model(ped) ~= actor_model then
         put_away("put away, your hands are needed")
         return
     end
@@ -272,12 +299,19 @@ function Handheld.tick(dt: number)
         local h = if at ~= nil then find(at) else nil
         if h ~= nil then
             prop = h
-            hold(ped, h)
-            play(ped, INTRO, INTRO_S)
+            if not hold(ped, h) or not play(ped, INTRO, INTRO_S) then
+                put_away("could not take out the radio")
+                return
+            end
             go("up")
         elseif time > FIND_S then
             put_away("the radio did not come")
         end
+        return
+    end
+    local held = prop
+    if held == nil or not Native.exists(held) or Native.model(held) ~= RADIO then
+        put_away("radio lost")
         return
     end
     if holds_you(ped, dt) then
@@ -285,7 +319,7 @@ function Handheld.tick(dt: number)
         return
     elseif step == "up" then
         if clip == INTRO and time >= INTRO_S then
-            play(ped, BASE, nil)
+            if not play(ped, BASE, nil) then put_away("hold refused"); return end
             look = time + LOOK_S
         elseif time >= look then
             look = time + LOOK_S
@@ -295,7 +329,10 @@ function Handheld.tick(dt: number)
             end
         end
         if clip == BASE and (all_said() or most <= 0) then
-            play(ped, OUTRO, OUTRO_S)
+            -- OUTRO can be accepted without displacing the endless BASE.
+            -- End our own loop while we still know which clip is running.
+            stop_clip()
+            if not play(ped, OUTRO, OUTRO_S) then put_away("put-away refused"); return end
             go("down")
         end
     elseif time >= OUTRO_S then
@@ -306,6 +343,7 @@ end
 function Handheld.stop(reason: string)
     if reason ~= "shutdown" then
         put_away("the mod goes away")
+        collect(FIND_S)
     end
 end
 

@@ -1,10 +1,11 @@
 --!strict
 -- What belongs to a callout besides its people: the alligator, the two cars that bumped, a bag or another object. Made one after the
--- other once the people stand there. A thing that cannot be made is only missed: the call goes on without it.
+-- other once the people stand there. Field checks the result before letting the officer close the call.
 --
 -- As with people, the game does not say what it made: it is found again by its model, close to where it was asked for.
 -- Afterwards everything stays where it is until you are far away, so nothing vanishes before your eyes.
 local Log = require("lfr/core/log")
+local Roads = require("lfr/backup/roads")
 local Ground = require("lfr/calls/ground")
 local People = require("lfr/calls/people")
 local List = require("lfr/data/callout_things")
@@ -45,7 +46,7 @@ local GONE_M, OLD_EVERY_S = 80, 1
 
 type Spot = { x: number, y: number, z: number, heading: number }
 type Job = { model: string, spot: Spot, ground: number, low: number, front: number, back: number }
-type Made = { model: string, entity: string }
+type Made = { model: string, entity: string, vehicle: boolean? }
 export type Set = {
     group: People.Group,
     list: { List.Thing },
@@ -171,7 +172,21 @@ local function try_spot(s: Set, me: string, thing: List.Thing): boolean
         end
         return true
     end
-    local alone = s.time > ONE_S
+    if thing.roadway then
+        local road = Roads.closest(x, y, street)
+        if road == nil or math.abs(road.z - street) > 3 or flat(x0, y0, road.x, road.y) > 24
+            or not (math.abs(road.heading) <= 7) then return false end
+        local fx, fy = -math.sin(road.heading), math.cos(road.heading)
+        local z = free(s, me, road.x, road.y, street, CAR_FREE_M, true)
+        if z == nil or not Ground.on_road(road.x, road.y, z) then return false end
+        for _, off in { -2.4, 2.4, 5 } do
+            local level = free(s, me, road.x + off * fx, road.y + off * fy, street, CAR_FREE_M, true)
+            if level == nil or math.abs(z - level) > 0.55 then return false end
+        end
+        s.jobs = { job(thing.models[math.random(#thing.models)], road.x, road.y, z, 0.6, road.heading) }
+        return true
+    end
+    local alone = thing.parked == true or s.time > ONE_S
     local line: { number } = if alone then ONE else LINE
     for turn = 0, 1 do -- across the view of the people, or along it
         local h = a + turn * math.pi / 2
@@ -412,7 +427,7 @@ local function find(s: Set, me: string, thing: List.Thing)
     local j = s.jobs[s.job]
     local h = found(s, me, thing.kind)
     if h ~= nil then
-        table.insert(s.made, { model = j.model, entity = h })
+        table.insert(s.made, { model = j.model, entity = h, vehicle = thing.kind == "crash" })
         settle(s, h, thing.kind)
         forget(j.model)
         if thing.kind == "crash" then
@@ -506,6 +521,20 @@ end
 
 -- No room for two: the car that was hit stands there alone, with its boot off.
 local function alone(s: Set)
+    if s.list[s.at].parked then
+        local car = s.made[#s.made]
+        local fixed = lift(car, s.jobs[1])
+        Native.call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", car.entity, true)
+        if fixed and s.list[s.at].roadway then
+            -- Collision props stay posed after lift. A driver in Lane Trouble
+            -- or the drive-by has to be able to take this vehicle away.
+            Native.freeze(car.entity, false)
+            Native.call("PHYSICS::ACTIVATE_PHYSICS", "h->", car.entity)
+        end
+        visible(car.entity, true)
+        next_thing(s)
+        return
+    end
     if s.time >= ALONE_S then
         local car = s.made[#s.made]
         lift(car, s.jobs[1])
@@ -598,6 +627,21 @@ local function remove(m: Made, me: string?)
     elseif me ~= nil and Native.vehicle(me) == m.entity then
         Native.let_go(m.entity) -- you drive it
     else
+        if m.vehicle then
+            for seat = -1, 3 do
+                if Native.in_seat(m.entity, seat) ~= nil then
+                    Native.let_go(m.entity)
+                    return
+                end
+            end
+        end
+        if not m.vehicle then
+            local ok, parent = Native.call("ENTITY::GET_ENTITY_ATTACHED_TO", "h->h", m.entity)
+            if ok and type(parent) == "string" and vise.native.handle_valid(parent) then
+                Native.let_go(m.entity)
+                return
+            end
+        end
         Native.delete(m.entity)
     end
 end
@@ -619,7 +663,7 @@ function Things.tick_old(me: string?, dt: number)
             local j = s.jobs[s.job]
             local h = found(s, me, s.list[s.at].kind)
             if h ~= nil then
-                table.insert(s.made, { model = j.model, entity = h })
+                table.insert(s.made, { model = j.model, entity = h, vehicle = s.list[s.at].kind == "crash" })
                 settle(s, h, s.list[s.at].kind)
                 show(s)
             end

@@ -1,5 +1,6 @@
 // The rules of the helper and the plugin, without Windows, the game or a voice model. Usage: voice_test <words.txt>
 #include "../src/sound.hpp"
+#include "../src/reference.hpp"
 #include "../src/wire.hpp"
 #include "../src/words.hpp"
 
@@ -102,6 +103,49 @@ int main(int argc, char **argv)
     }
     Sound nothing(24000, 0.f), empty;
     CHECK(!trim(nothing, 24000) && !trim(empty, 24000));
+
+    // Fictional civilian slots only. No real voices, models or game data in these tests.
+    CHECK(!civilian_slot(-1) && !civilian_slot(10) && !civilian_slot(2) && !civilian_slot(8));
+    CHECK(civilian_slot(0) && civilian_slot(9));
+    const auto ref = wav(tone(180, 3.5, 24000, 0.25), 24000);
+    const auto clip = reference(ref);
+    CHECK(clip.samples.size() == 84000 && rms(clip.samples) > 0.15);
+    CHECK(!clip.key.empty() && clip.key != reference(wav(tone(240, 3.5, 24000, 0.25), 24000)).key);
+    CHECK(reference(wav(tone(200, 2.99, 24000, 0.2), 24000)).samples.empty());
+    CHECK(reference(wav(tone(200, 10.1, 24000, 0.2), 24000)).samples.empty());
+    CHECK(reference(wav(tone(200, 4, 16000, 0.2), 16000)).samples.empty());
+    CHECK(reference(wav(Sound(96000, 0.f), 24000)).samples.empty());
+    CHECK(reference(ref.substr(0, ref.size() - 1)).samples.empty());
+    for (size_t at : {0, 4, 8, 12, 16, 20, 22, 24, 28, 32, 34, 36, 40}) {
+        auto bad = ref;
+        bad[at] ^= 0x10;
+        CHECK(reference(bad).samples.empty());
+    }
+    CHECK(reference(std::string(MAX_REFERENCE_BYTES + 1, 'x')).samples.empty());
+    CHECK(!has_pocket("missing-voice-test"));
+    CHECK(local_reference("missing-voice-test", 5).samples.empty());
+    namespace fs = std::filesystem;
+    const fs::path dir = "test-voice-permission";
+    if (fs::create_directory(dir)) {
+        std::ofstream(dir / "s5.wav", std::ios::binary) << ref;
+        CHECK(local_reference(dir, 5).samples.empty());
+        std::ofstream(dir / "s5.consent.txt") << "no";
+        CHECK(local_reference(dir, 5).samples.empty());
+        std::ofstream(dir / "s5.consent.txt") << PERMISSION << '\n';
+        CHECK(local_reference(dir, 5).key == clip.key);
+        fs::remove(dir / "s5.wav");
+        fs::remove(dir / "s5.consent.txt");
+        fs::remove(dir);
+    } else {
+        CHECK(false);
+    }
+    auto speech = tone(210, 1.0, 24000, 0.2);
+    speech.resize(48000, 0.f);
+    const auto second = tone(170, 1.0, 24000, 0.2);
+    speech.insert(speech.end(), second.begin(), second.end());
+    CHECK(speech_marks(wav(speech, 24000)) == "0-1059,1970-3000");
+    CHECK(speech_marks(wav(Sound(96000, 0.f), 24000)).empty());
+    CHECK(speech_marks("bad").empty());
 
     // the plugin's words
     CHECK(text_of("\"say 1 s5 98 \\\"Hi\\\" it\\u2019s\\nme\"") == "say 1 s5 98 \"Hi\" it\u2019s me");

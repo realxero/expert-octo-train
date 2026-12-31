@@ -16,6 +16,7 @@ local Records = require("lfr/records/records")
 local Schema = require("lfr/records/schema")
 local Checks = require("lfr/stop/checks")
 local Person = require("lfr/stop/person")
+local Age = require("lfr/data/age_bands")
 local Plates = require("lfr/stop/plates")
 local Talk = require("lfr/stop/talk")
 
@@ -43,7 +44,7 @@ export type Closed = {
     stop: string, person: string, name: string, citations: { { id: string, fine: number } }, charges: { string },
     proof: { [string]: { string } }, checks: Checks.Checks?,
 }
-type Open = { stop: string, case: Talk.Case, person: string, car: string?, confirmed: string? }
+type Open = { stop: string, case: Talk.Case, person: string, car: string?, confirmed: string?, identity: Known? }
 
 local book: Book? = nil
 local lookouts: typeof(Board.new(Store))? = nil
@@ -64,11 +65,10 @@ end
 
 -- The stop that is on, from the moment the car pulls over.
 function CaseFile.case(): (Talk.Case?, Known?)
-    local a = ahead
-    if a == nil then
-        return nil, nil
-    end
-    return a.case, a.known
+    local a, o = ahead, open
+    if a ~= nil then return a.case, a.known end
+    if o ~= nil and o.identity ~= nil then return o.case, o.identity end
+    return nil, nil
 end
 
 function CaseFile.matches(known: Known, car: string, model: string): boolean
@@ -199,7 +199,7 @@ end
 
 -- Somebody from the records for the car you are about to stop, or nil: then it is somebody new.
 -- is_here: that person already sits in another car around you.
-function CaseFile.returning(car_model: string, is_here: (string) -> boolean): Known?
+function CaseFile.returning(car_model: string, is_here: (string) -> boolean, model: string?): Known?
     local b = book
     if b == nil then
         return nil
@@ -207,6 +207,10 @@ function CaseFile.returning(car_model: string, is_here: (string) -> boolean): Kn
     local p = b.pickRepeat()
     if p == nil or is_here(p.id) then
         return nil
+    end
+    if model ~= nil then
+        local lo, hi = Age.range(model)
+        if p.age < lo or p.age > hi then return nil end -- leave the old file intact for a plausible match
     end
     local known: Known = { ped = "", model = "", record = p.id, person = nil :: any }
     local last = p.history[#p.history]
@@ -357,21 +361,9 @@ local function begin(b: Book, known: Known, car_model: string, on_car: string?):
     return b.begin(candidate, vehicle, officer(), id)
 end
 
--- You talk to the driver for the first time in this stop. Fills in what the records say about them.
--- plate: what it says on the car, nil when it cannot be read.
-function CaseFile.meet(case: Talk.Case, known: Known, car_model: string, plate: string?)
-    local b = book
-    if b == nil or open ~= nil then
-        return
-    end
-    local ok, met, why = pcall(begin, b, known, car_model, plate)
-    if not ok or met == nil then
-        Log.info("records: this stop is not recorded: " .. tostring(if ok then why else met))
-        Events.emit("notice", { topic = "records", id = "records.no_stop", slow = true })
-        return
-    end
-    local e = met :: Records.Encounter
-    open = { stop = e.stop_id, case = case, person = e.person.id, car = if e.vehicle ~= nil then e.vehicle.id else nil }
+local function attach(b: Book, e: Records.Encounter, case: Talk.Case, known: Known, car_model: string?)
+    open = { stop = e.stop_id, case = case, person = e.person.id, identity = if car_model == nil then known else nil,
+        car = if e.vehicle ~= nil then e.vehicle.id else nil }
     case.check_warrant = function()
         local o = open
         if o == nil or o.case ~= case or o.confirmed == nil then
@@ -396,6 +388,43 @@ function CaseFile.meet(case: Talk.Case, known: Known, car_model: string, plate: 
     end
     case.before = if before.stops > 0 then before else nil
     Log.info(string.format("records: %s, %s, %d stops before", e.stop_id, e.person.id, before.stops))
+end
+
+-- You talk to the driver for the first time in this stop. Fills in what the records say about them.
+-- plate: what it says on the car, nil when it cannot be read.
+function CaseFile.meet(case: Talk.Case, known: Known, car_model: string, plate: string?)
+    local b = book
+    if b == nil or open ~= nil then
+        return
+    end
+    local ok, met, why = pcall(begin, b, known, car_model, plate)
+    if not ok or met == nil then
+        Log.info("records: this stop is not recorded: " .. tostring(if ok then why else met))
+        Events.emit("notice", { topic = "records", id = "records.no_stop", slow = true })
+        return
+    end
+    attach(b, met :: Records.Encounter, case, known, car_model)
+end
+
+-- A willing person presents an ID at a call. Reuse the live records and
+-- radio confirmation path without inventing a plate or a vehicle.
+function CaseFile.identify(known: Known): Talk.Case?
+    local b, p = book, known.person
+    if b == nil or open ~= nil or ahead ~= nil then return nil end
+    if known.record ~= nil then
+        local old = b.getPerson(known.record)
+        if old == nil or old.name ~= p.name or old.age ~= p.age then return nil end
+    end
+    local ok, met, why = pcall(b.begin, { name = p.name, age = p.age, personality = p.personality, license = p.license },
+        nil, officer(), known.record)
+    if not ok or met == nil then
+        Log.info("records: ID check refused: " .. tostring(if ok then why else met))
+        return nil
+    end
+    local case = Talk.new_case(p, {})
+    case.met, case.papers = true, true
+    attach(b, met :: Records.Encounter, case, known, nil)
+    return case
 end
 
 export type Contact = { person: string, stop: string }
@@ -424,12 +453,16 @@ function CaseFile.open_contact(p: Types.Person): Contact?
 end
 
 -- A matching finish is terminal even on refusal. Never submit the same contact a second time.
-function CaseFile.close_contact(c: Contact, citations: { { id: string, fine: number } }, completed: boolean): boolean
+function CaseFile.close_contact(c: Contact, citations: { { id: string, fine: number } }, completed: boolean,
+    charges: { string }?, sources: { [string]: { string } }?): boolean
     local b = book
     if b == nil then
         return false
     end
     local o = Schema.emptyOutcome()
+    if completed and charges ~= nil then
+        for _, id in charges do table.insert(o.charges, id) end
+    end
     for _, x in citations do
         table.insert(o.citations, { id = x.id, fine = x.fine })
     end
@@ -438,15 +471,16 @@ function CaseFile.close_contact(c: Contact, citations: { { id: string, fine: num
         Log.info("records: contact not closed: " .. tostring(if ok then why else saved))
         return false
     end
+    if not completed then return false end
     local p = b.getPerson(c.person)
-    local proof: { [string]: { string } } = {}
+    local proof: { [string]: { string } } = sources or {}
     for _, x in citations do
         proof[x.id] = { "witness", "admission" } -- in every scene with an offense both of them say so
     end
     if p == nil then
         return false
     end
-    to_court({ stop = c.stop, person = p.id, name = p.name, citations = citations, charges = {}, proof = proof, checks = nil })
+    to_court({ stop = c.stop, person = p.id, name = p.name, citations = citations, charges = o.charges, proof = proof, checks = nil })
     return true
 end
 

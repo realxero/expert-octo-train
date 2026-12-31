@@ -78,6 +78,15 @@ function Screen.commands(w: number, h: number, look: Look): { Paint.Command }
         text(gx + 30, y + 19, t("cad.tab." .. id), 19, SIDE - 50, if i == look.tab then C.ink else C.muted, if i == look.tab then 2 else 1)
     end
 
+    local photo = look.view.portrait
+    if photo ~= nil then
+        local edge = 176
+        local bx, by = gx + (SIDE - edge) / 2, gy + gh - FOOT - edge - 34
+        rect(bx - 4, by - 4, edge + 8, edge + 8, C.rim, 4)
+        table.insert(out, { kind = "image", text = photo, x = (X + bx) * s, y = (Y + by) * s,
+            w = edge * s, h = edge * s, color = { 1, 1, 1, 1 } })
+    end
+
     local px, pw = gx + SIDE + PAD, gw - SIDE - 2 * PAD
     local rows = look.view.rows
     text(px, gy + TOP + 17, look.view.title, 22, pw - 160, C.ink, 2)

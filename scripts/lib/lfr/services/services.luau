@@ -434,7 +434,10 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         elseif r.deadline == math.huge then r.deadline = now + timeouts.queue_idle
         elseif now >= r.deadline then retire(out, r, "failed", "queue_timeout"); return end
         if missingFire and not r.warned_fire then say(out, r, "delayed", Data.messages.need_fire)
-        elseif first then say(out, r, "delayed", wait or Data.messages.wait_capacity) end
+        elseif first then
+            if wait == nil then emit(out, r, "result").result = "queued_capacity" end
+            say(out, r, "delayed", wait or Data.messages.wait_capacity)
+        end
         r.warned_fire = missingFire
     end
     local function safety(out: {Action}, r: Request, s: Scene): boolean

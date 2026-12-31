@@ -46,6 +46,26 @@ local stop_car: string? = nil
 local fire: { id: string, at: Point, car: string?, seen: number }? = nil
 local chase: { id: string, since: number, car: string }? = nil
 
+-- The stop can be cleared as soon as its driver dies. Retain only the
+-- most recent driver for a short time, never in storage or across shifts.
+local recent: string? = nil
+local recent_model: string? = nil
+local last_seen = 0
+function Scan.remember(driver: string?)
+    if driver ~= nil then
+        if driver ~= recent and Native.exists(driver) then
+            recent, recent_model = driver, Native.model(driver)
+        end
+        last_seen = State.now.clock
+    elseif State.now.clock - last_seen > 45 then
+        recent, recent_model = nil, nil
+    end
+end
+
+function Scan.reset_driver()
+    recent, recent_model = nil, nil
+end
+
 local function name(handle: string): string
     local id = names[handle]
     if id == nil then
@@ -185,6 +205,7 @@ local function people(me: string, at: Point, ours: { [string]: boolean }, vehicl
             return
         end
         local car = Native.vehicle(ped)
+        if held == nil and car ~= nil and (not Native.exists(car) or speed(car) >= 1) then return end
         local id: string? = nil
         for _, v in vehicles do
             if car ~= nil and v.id == names[car] then
@@ -207,8 +228,10 @@ local function people(me: string, at: Point, ours: { [string]: boolean }, vehicl
     local around = Nearby.people(me)
     local known = Lying.known()
     table.move(known, 1, #known, #around + 1, around)
-    local driver = State.now.stop.driver
-    if driver ~= nil and Native.exists(driver) then table.insert(around, driver) end
+    local driver = recent
+    if driver ~= nil and recent_model ~= nil and Native.exists(driver) and Native.model(driver) == recent_model then
+        table.insert(around, driver)
+    end
     for _, ped in around do
         local far = far_from(at, ped)
         if far <= PEOPLE_M and ped ~= me and not ours[ped] then

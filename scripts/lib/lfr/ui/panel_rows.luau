@@ -281,11 +281,33 @@ local function fill_services(page: Menu.Page)
     service("fire", t("services.fire"), t("services.fire.help"), false)
     service("coroner", t("services.coroner"), t("services.coroner.help"), false)
     service("helicopter", t("services.helicopter"), t("services.helicopter.help"), false)
-    service("roadblock", t("services.roadblock"), t("services.roadblock.help"), true)
-    service("spike_strip", t("services.spike_strip"), t("services.spike_strip.help"), true)
+    if Stage.shown then
+        service("roadblock", t("services.roadblock"), t("services.roadblock.help"), true)
+        service("spike_strip", t("services.spike_strip"), t("services.spike_strip.help"), true)
+    end
     row(page, "services_dismiss", "button", t("services.dismiss"), t("services.dismiss.help"), {
         enabled = function() return Services.busy() end, act = emit("services.dismiss"), closes = true,
     })
+    row(page, "casualties", "button", t("services.find"), t("services.find.help"), {
+        enabled = on_duty, act = function() Services.search() end,
+        text = function() return if Services.stage("list") ~= nil then t("services.searching") else "" end,
+    })
+    local fixed = #page.rows
+    local previous: { string }? = nil
+    updates[page] = function()
+        local shown = Services.options()
+        if previous == shown then return end
+        previous = shown
+        while #page.rows > fixed do
+            actions[page.rows[#page.rows].id] = nil
+            table.remove(page.rows)
+        end
+        for i, label in shown do
+            row(page, "casualty_" .. i, "button", label, t("services.choose.help"), {
+                enabled = on_duty, closes = true, act = function() Services.choose(i, shown) end,
+            })
+        end
+    end
 end
 
 -- The career. Its rows are for reading, so their text is made again while you look at them.

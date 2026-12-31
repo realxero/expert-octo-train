@@ -44,7 +44,7 @@ local NOTHING: { [string]: string } = {
     tow = "services.no.car", ems = "services.no.patient", coroner = "services.no.body", fire = "services.no.fire",
 }
 local STAGE: { [string]: string } = {
-    requested = "services.stage.coming", en_route = "services.stage.coming", on_scene = "services.stage.there", working = "services.stage.there",
+    requested = "services.stage.requesting", en_route = "services.stage.coming", on_scene = "services.stage.there", working = "services.stage.there",
     setting_up = "services.stage.there", ready = "services.stage.ready", passed = "services.stage.leaving", done = "services.stage.leaving",
     leaving = "services.stage.leaving",
 }
@@ -74,6 +74,15 @@ local look, mark = 0.0, 0.0
 local off = false
 local waiting_for: { string } = {} -- asked for, but first it is looked who lies around you
 local said: { string } = {}
+-- Only labels and a temporary selection number leave the host.
+type Choice = { service: string, ped: string, model: string }
+local choices: { Choice } = {}
+local labels: { string } = {}
+local until_time = 0
+local function forget_choices()
+    choices, labels = {}, {}
+    until_time = 0
+end
 
 local perform: (actions: { Services.Action }) -> ()
 
@@ -289,7 +298,9 @@ local function act(a: Services.Action)
     elseif a.kind == "spawn" then
         spawn(a)
     elseif a.kind == "result" or a.kind == "state" then
-        if a.result == "work_failed" then
+        if a.result == "queued_capacity" then
+            Events.emit("notice", { topic = "services", id = "services.queued", slow = true })
+        elseif a.result == "work_failed" then
             Events.emit("notice", { topic = "services", id = "services.incomplete", slow = true })
         end
         Log.info(string.format("services: %s: %s", a.service, tostring(a.result)))
@@ -354,7 +365,50 @@ local function nobody(service: string, now: Scene.Input): string
         else NOTHING[service]
 end
 
-local send: (service: string) -> boolean
+local function list_people(me: string)
+    forget_choices()
+    local scene = snapshot()
+    local x, y, z = Native.position(me)
+    if scene == nil or x == nil or y == nil or z == nil then return end
+    local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", me)
+    for _, p in scene.people do
+        local ped = Scan.handle(p.id)
+        if ped == nil or Scan.called[ped] ~= nil or Scan.held[ped] ~= nil then continue end
+        local model = Native.model(ped)
+        local u, v, w = Native.position(ped)
+        if model == nil or u == nil or v == nil or w == nil then continue end
+        local service = if p.dead then "coroner" else "ems"
+        local dx, dy = u - x, v - y
+        local far = math.sqrt(dx ^ 2 + dy ^ 2 + (w - z) ^ 2)
+        local where = ""
+        if ok and type(fx) == "number" and type(fy) == "number" then
+            local ahead, right = fx * dx + fy * dy, fy * dx - fx * dy
+            where = if math.abs(right) > math.abs(ahead) then (if right > 0 then t("services.right") else t("services.left"))
+                elseif ahead >= 0 then t("services.ahead") else t("services.behind")
+        end
+        local label = t("services.person", { unit = t(MARKER[service]), metres = tostring(math.floor(far + 0.5)), side = where })
+        table.insert(choices, { service = service, ped = ped, model = model })
+        table.insert(labels, label)
+    end
+    until_time = State.now.clock + 20
+    Log.info("services: selectable casualties " .. #choices)
+    if #choices == 0 then tell("services.none_found") end
+end
+
+function Host.search()
+    local me = State.now.player.ped
+    if off or not State.now.duty.on or me == nil or not Native.exists(me) or Native.is_dead(me) then return end
+    if table.find(waiting_for, "list") ~= nil then return end
+    forget_choices()
+    if #waiting_for == 0 then Lying.start(me) end
+    table.insert(waiting_for, "list")
+end
+
+function Host.options(): { string }
+    return labels
+end
+
+local send: (service: string, choice: Choice?) -> boolean
 
 -- True when somebody is on the way, or waits until they can come, or it is still looked for whom.
 function Host.request(service: any): boolean
@@ -380,15 +434,29 @@ function Host.request(service: any): boolean
         end
         return true
     end
-    return send(service)
+    return send(service, nil)
 end
 
-function send(service: string): boolean
+function send(service: string, choice: Choice?): boolean
     local now = snapshot()
     if now == nil then
         return false
     end
+    if choice ~= nil then
+        for _, p in now.people do
+            if Scan.handle(p.id) == choice.ped and Native.model(choice.ped) == choice.model
+                and ((service == "ems" and p.hurt and not p.dead) or (service == "coroner" and p.dead)) then
+                now.target_id = p.id
+                break
+            end
+        end
+        if now.target_id == nil then
+            tell("services.changed")
+            return false
+        end
+    end
     local id, why, actions = engine.request(service, now)
+    now.target_id = nil
     perform(actions)
     if id == nil then
         Log.info(string.format("services: %s refused: %s", service, tostring(why)))
@@ -400,7 +468,22 @@ function send(service: string): boolean
     return true
 end
 
+function Host.choose(index: number, shown: { string })
+    local choice = choices[index]
+    if off or not State.now.duty.on or choice == nil or shown ~= labels or State.now.clock >= until_time then
+        tell("services.changed")
+        return
+    end
+    if Host.stage(choice.service) ~= nil then
+        tell("services.already")
+        return
+    end
+    forget_choices()
+    send(choice.service, choice)
+end
+
 function Host.dismiss()
+    forget_choices()
     local searching = #waiting_for > 0
     table.clear(waiting_for)
     Lying.stop()
@@ -431,6 +514,8 @@ function Host.busy(): boolean
 end
 
 local function drop_all()
+    Scan.reset_driver()
+    forget_choices()
     table.clear(waiting_for)
     Lying.stop()
     engine.clear() -- what it returns is done here, and nobody speaks any more
@@ -514,12 +599,16 @@ function Host.tick(dt: number)
         return
     end
     local me = State.now.player.ped
+    if State.now.duty.on then Scan.remember(State.now.stop.driver) else Scan.reset_driver() end
     if State.now.stop.chase == "vehicle" and me ~= nil and State.now.duty.on then
         Roadwork.seek(me, dt)
     else
         Roadwork.forget()
     end
     Roadwork.clean(me, dt)
+    if #choices > 0 and (State.now.clock >= until_time or not State.now.duty.on or me == nil or not Native.exists(me) or Native.is_dead(me)) then
+        forget_choices()
+    end
     if #waiting_for > 0 and (me == nil or not State.now.duty.on or not Native.exists(me) or Native.is_dead(me)) then
         drop_all()
         return
@@ -528,10 +617,10 @@ function Host.tick(dt: number)
         local list = table.clone(waiting_for)
         table.clear(waiting_for)
         for _, service in list do
-            send(service)
+            if service == "list" then list_people(me) else send(service, nil) end
         end
     end
-    if not Host.busy() and next(sent) == nil then
+    if #engine.list() == 0 and next(sent) == nil then
         return
     end
     if me == nil or not Native.exists(me) or Native.is_dead(me) or not State.now.duty.on then

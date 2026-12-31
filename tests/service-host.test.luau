@@ -161,7 +161,7 @@ Native.call = function(name, _, ...)
         s.asked += 1
         if s.asked == 1 then return true, 1 end
         for h, one in things do
-            if one.kind == 2 and one.car == nil and math.abs(one.x - s.x) <= s.r and one.y >= s.y1 - s.r and one.y <= s.y2 + s.r then
+            if not world.no_hits and one.kind == 2 and one.car == nil and math.abs(one.x - s.x) <= s.r and one.y >= s.y1 - s.r and one.y <= s.y2 + s.r then
                 buffer.writeu8(a[2], 0, 1)
                 buffer.writestring(a[5], 0, h)
             end
@@ -176,7 +176,9 @@ Native.call = function(name, _, ...)
     elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, false
     elseif name == "ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY" then return true, true
     elseif name == "ENTITY::SET_ENTITY_HEADING" then o.h = a[2]
-    elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, -math.sin(o.h), math.cos(o.h), 0
+    elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then
+        if a[1] == ME then return true, 0, 1, 0 end
+        return true, -math.sin(o.h), math.cos(o.h), 0
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, if o ~= nil then o.speed else 0
     elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.ours = true
     elseif name == "ENTITY::SET_ENTITY_VISIBLE" then o.hidden = not a[2]
@@ -320,7 +322,7 @@ T.test("services: the tow truck takes the closest empty car along", function()
     local taken = add(1, 3, 3)
     add(2, 3, 3, { car = taken, seat = -1 })
     ask("tow")
-    T.equal(Host.stage("tow"), "services.stage.coming")
+    T.equal(Host.stage("tow"), "services.stage.requesting")
     T.truthy(#spoken > 0)
     run_until(stage("tow", "services.stage.there"), 60)
     local truck, o = of(Units.tow.model)
@@ -534,7 +536,7 @@ T.test("services: who lies on the ground is found, though the game's list leaves
         ped.fallen = true
         ask(service)
         run(1.1)
-        T.equal(Host.stage(service), "services.stage.coming")
+        T.truthy(Host.stage(service) == "services.stage.requesting" or Host.stage(service) == "services.stage.coming")
         run_until(over, 150)
         T.truthy(if service == "ems" then ped.health == 100 else ped.on ~= nil)
         clean()
@@ -546,6 +548,59 @@ T.test("services: who lies on the ground is found, though the game's list leaves
     run(1.1)
     T.truthy(was("services.no.only_dead"))
     T.equal(Host.busy(), false)
+end)
+
+T.test("services: the selected person gets the ambulance even when somebody else is closer", function()
+    fresh()
+    local _, first = add(2, 2, 1, { health = 20 })
+    local _, second = add(2, -8, 6, { health = 30, fallen = true })
+    add(2, 41, 0, { health = 5 })
+    local Rows = require("lfr/ui/panel_rows")
+    local page = Rows.pages(function() end).services_page
+    Rows.act("casualties", nil)
+    run(1.1)
+    local options = Host.options()
+    T.equal(#options, 2)
+    T.truthy(string.find(options[2], "10 m left", 1, true))
+    Rows.values(page, {})
+    T.equal(page.rows[#page.rows].label, options[2])
+    Rows.act("casualty_2", nil)
+    run_until(over, 150)
+    T.equal(first.health, 20)
+    T.equal(second.health, 100)
+    clean()
+end)
+
+T.test("services: stale selections never dispatch to a different casualty", function()
+    fresh()
+    local h = add(2, 2, 1, { health = 20 })
+    add(2, 8, 6, { health = 30 })
+    Host.search()
+    run(1.1)
+    local options = Host.options()
+    things[h] = nil
+    Host.choose(1, options)
+    T.truthy(was("services.changed"))
+    T.equal(Host.busy(), false)
+    Host.search()
+    run(1.1)
+    Host.choose(1, options)
+    T.equal(Host.busy(), false)
+    run(21)
+    T.equal(#Host.options(), 0)
+end)
+
+T.test("services: a death ending custody is still found when the ground query misses", function()
+    fresh()
+    local h, ped = add(2, 4, 3, { fallen = true })
+    now.stop.driver, now.custody.on = h, true
+    run(0.2)
+    now.stop.driver, now.custody.on = nil, false
+    world.no_hits, ped.dead = true, true
+    ask("coroner")
+    run_until(over, 150)
+    T.truthy(ped.on ~= nil)
+    clean()
 end)
 
 T.test("services: a hidden casualty across the street beats a farther visible patient", function()

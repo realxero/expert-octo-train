@@ -151,31 +151,24 @@ local function test(k: Checks, id: string, name: string, title: string, stage: S
         end
         after()
     end
-    -- A balance test can be interrupted before the driver even moves.
-    -- case.test records evidence, so wait until both parts have played.
-    if (id == "walk_turn" or id == "one_leg") and k.case.acceptsTest(id) then
-        speak(k, title, id, id .. "_driver")
-        stage.play(id, function(completed: boolean)
-            if completed then
-                result((k.case.test(id)))
-            else
-                tell("check." .. id, "check.interrupted", { what = t(name) })
-                after()
-            end
-        end)
-        return
-    end
-    local r = k.case.test(id)
-    if r == nil then
-        after()
-        return
-    end
-    speak(k, title, id, if r.status == "refused" then "test_refuse" else id .. "_driver")
-    if r.status == "refused" then
+    -- Only a refusal is an immediate answer. A preview picks the eye
+    -- movement without recording clues or a breath reading.
+    local scene = k.case.testScene(id)
+    if scene == nil then
+        local r = k.case.test(id)
+        if r ~= nil then speak(k, title, id, "test_refuse") end
         result(r)
-    else
-        stage.play(if id == "eye" and r.result == "clues_present" then "eye_signs" else id, function(_: boolean) result(r) end)
+        return
     end
+    speak(k, title, id, id .. "_driver")
+    stage.play(scene, function(completed: boolean)
+        if completed then
+            result((k.case.test(id)))
+        else
+            tell("check." .. id, "check.interrupted", { what = t(name) })
+            after()
+        end
+    end)
 end
 
 local function ask(k: Checks, target: string, title: string)
@@ -217,28 +210,24 @@ local function search(k: Checks, action: string, title: string, arrested: boolea
         after()
         return
     end
-    local r = k.case.search(action, may)
-    if r == nil then
-        after()
-        return
-    end
-    k.searched[action] = true
     local scene = if arrested then "prisoner" elseif action == "search_vehicle" then "vehicle" else "person"
     stage.say(if arrested then "search_prisoner" elseif action == "search_vehicle" then "search_vehicle" else "search_person")
-    if action == "search_vehicle" then
-        local labels: { string } = {}
-        for _, item in r.items do
-            if item.check == "carry" or item.check == "substance" or item.check == "container" then
-                table.insert(labels, 1, item.label)
-            else
-                table.insert(labels, item.label)
+    if action == "search_vehicle" then k.vehicle_items = k.case.vehicleProps(may) end
+    stage.play(scene, function(completed: boolean)
+        k.vehicle_items = nil
+        -- Only a completed, still authorized search recovers the items.
+        local current = authority(k, arrested)
+        if not completed or not k.case.permission(action, current).allowed then
+            local label = if action == "search_vehicle" then "check.vehicle" elseif action == "pat_down" then "check.frisk"
+                else "check.person"
+            tell("check." .. action, "check.interrupted", { what = t(label) })
+        else
+            local r = k.case.search(action, current)
+            if r ~= nil then
+                k.searched[action] = true
+                finds(k, r, title)
             end
         end
-        k.vehicle_items = labels
-    end
-    stage.play(scene, function(_: boolean)
-        k.vehicle_items = nil
-        finds(k, r, title)
         after()
     end)
 end

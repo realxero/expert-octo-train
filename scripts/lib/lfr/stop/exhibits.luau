@@ -25,13 +25,13 @@ export type Group = { items: { Item }, car: string, model: string, hand: boolean
 -- go in the trunk. Match our authored targets to the measured hinge, cargo
 -- floor and side. The right front scene is mirrored, including the working hand.
 function Exhibits.begin(labels: { string }, me: string, car: string, model: string,
-    door: number, wide: number, back: number, shift: { x: number, y: number }?, floor: number?): Group
+    door: number, wide: number, back: number, shift: { x: number, y: number }?, floor: number?, sole: boolean?): Group
     local group: Group = { items = {}, car = car, model = model, hand = false, failed = false,
         left = shift ~= nil and door == 2 }
     local trunk = door == 5
     for i, label in labels do
         local object = models[label]
-        if object == nil or trunk ~= (label == "Portable speaker" or i % 2 == 0) then continue end
+        if object == nil or (not sole and trunk ~= (label == "Portable speaker" or i % 2 == 0)) then continue end
         local n = #group.items
         local x = if trunk then (n % 3 - 1) * 0.26 else (if door < 2 then -1 else 1) * math.clamp(wide * 0.57, 0.35, 0.72)
         local y = if trunk then back + 0.45 + 0.22 * (n // 3) else (if door == 1 or door == 3 then -0.66 else 0.25) - n * 0.18

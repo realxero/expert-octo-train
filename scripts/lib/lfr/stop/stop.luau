@@ -265,7 +265,7 @@ local function arrest(charges: { string })
     Gaze.drop()
     local k = s.case.checks
     local c = Custody.begin(s.taken, who_is(s), charges, if k ~= nil and Checks.can_search_prisoner(k)
-        then function() Talk.search_prisoner(s.case, charges) end else nil,
+        then function(retry: () -> ()) Talk.search_prisoner(s.case, charges, retry) end else nil,
         function(moment: string)
             if moment == "cuffing" then
                 s.hands = false

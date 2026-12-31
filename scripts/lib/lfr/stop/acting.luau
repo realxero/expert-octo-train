@@ -84,6 +84,7 @@ type Scene = {
     measured: boolean,
     told: number, -- when the log heard last where the driver walks
     live: boolean, -- both requested parts have actually begun
+    visited: boolean, -- at least one door or the trunk has been searched
     began: number, -- your clip, in the time of this step
     short: boolean, -- it ended early and that was logged
     open: number?, -- the door that is open
@@ -211,10 +212,18 @@ local function ask_all(s: Scene): boolean
     return true
 end
 
+-- A missing dictionary may still need the older manual interaction.
+-- A played but interrupted search or test never uses this fallback.
+local function unavailable(s: Scene, why: string)
+    local manual = s.at == 1 and s.name ~= "walk_turn" and s.name ~= "one_leg"
+        and (s.step == "loads" or (s.step == "plays" and not s.live and (s.name == "eye" or s.name == "eye_signs" or s.name == "breath")))
+    over(s, why .. (if manual then ", manual fallback" else ""), manual)
+end
+
 -- It cannot go on. Early on the older scene takes the place of ours, later it ends here. again: ours may be tried the next time.
 local function fail(s: Scene, why: string, again: boolean?)
     if not s.ours then
-        over(s, why)
+        unavailable(s, why)
         return
     end
     Acting.spoiled[s.name] = Acting.spoiled[s.name] or not again
@@ -229,11 +238,11 @@ local function fail(s: Scene, why: string, again: boolean?)
         s.thing = nil
     end
     s.ours, s.steps, s.at, s.swings, s.slide = false, Scenes[s.name], 1, false, nil
+    go(s, "loads")
     if ask_all(s) then
         hands_first(s)
-        go(s, "loads")
     else
-        over(s, "is not in this game")
+        unavailable(s, "is not in this game")
     end
 end
 
@@ -248,7 +257,7 @@ function Acting.start(name: string, me: string, driver: string, car: string, car
     end
     local s: Scene = { name = name, steps = steps, me = me, driver = driver, car = car, car_model = car_model, outside = outside,
         done = done, at = 1, step = "loads", time = 0, look = 0, dicts = {}, spot = nil, via = nil, theirs_at = nil, door = nil,
-        been = {}, slide = nil, measured = false, told = 0, live = false, began = 0, short = false, open = nil, mine = nil, theirs = nil,
+        been = {}, slide = nil, measured = false, told = 0, live = false, visited = false, began = 0, short = false, open = nil, mine = nil, theirs = nil,
         thing = nil, arm = nil, released = false, swings = false, ours = false, righted = false, moved = nil, runs = {}, tries = 0 }
     if Settings.get("search_props") then s.contents = contents end
     now = s
@@ -261,7 +270,7 @@ function Acting.start(name: string, me: string, driver: string, car: string, car
         end
         Cuffing.put_weapon_away(me)
     elseif not ask_all(s) then
-        over(s, "is not in this game")
+        unavailable(s, "is not in this game")
         return
     end
     hands_first(s)
@@ -751,7 +760,8 @@ local function play(s: Scene)
         local wide, back = size(s)
         if wide ~= nil and back ~= nil then
             s.exhibits = Exhibits.begin(s.contents, s.me, s.car, s.car_model, s.door, wide, back,
-                if s.ours then s.moved else nil, buffer.readf32(low, 8))
+                if s.ours then s.moved else nil, buffer.readf32(low, 8),
+                if s.door == TRUNK then not s.visited else not has_door(s, TRUNK))
         end
     end
     s.began, s.short, s.measured, s.told, s.arm = 0, false, false, 0, nil
@@ -793,8 +803,13 @@ local function swing(s: Scene, times: { number }, t: number)
 end
 
 local function next_step(s: Scene)
+    if s.step == "plays" and s.live and s.open ~= nil then s.visited = true end
     s.at += 1
     if s.steps[s.at] == nil then
+        if s.name == "vehicle" and not s.visited then
+            over(s, "no accessible door")
+            return
+        end
         over(s, "played to the end", true)
     else
         begin_step(s)
@@ -920,17 +935,21 @@ function Acting.tick(me: string, dt: number)
             s.via, s.time, s.been, s.look = nil, 0, {}, STUCK_S
             walk_to(s, s.me, s.spot)
         elseif step.walk ~= "driver" and s.spot == nil then
-            next_step(s) -- no such door
+            if s.ours and step.walk == "door" and beside(s, "door") ~= nil then
+                fail(s, "using another door", true)
+            else
+                next_step(s) -- no such door
+            end
         elseif there or s.time >= WALK_S or stuck(s) then
             if not there then
                 Log.info(string.format("stop: scene %s, did not get there after %.1f s, %.1f m from the driver", s.name, s.time,
                     (apart(s.me, s.driver))))
-                if balance(s) then
-                    fail(s, "could not reach the test positions")
+                if balance(s) or (step.walk == "driver" and apart(s.me, s.driver) > (step.near or 1) + SLIDE_M) then
+                    over(s, "could not reach the test positions")
                     return
                 end
                 if step.walk ~= "driver" and s.spot ~= nil and off(s, s.me, s.spot) > AT_DOOR_M then
-                    next_step(s)
+                    over(s, "could not reach the car")
                     return
                 end
             end

@@ -30,6 +30,8 @@ export type Case = {
     askConsent: (string, Authority) -> (ConsentResult?, string?),
     revokeConsent: (string) -> (boolean, string?),
     acceptsTest: (string) -> boolean,
+    testScene: (string) -> string?,
+    vehicleProps: (Authority) -> { string }?,
     test: (string) -> (TestResult?, string?),
     search: (string, Authority, string?) -> (SearchResult?, string?),
     inspect: (string, boolean) -> (Inspection?, string?),
@@ -246,6 +248,28 @@ local function makeCase(model: Content.Model, hidden: Facts.Hidden, clock: Clock
     -- observe the test. Retrying never rolls a new answer or outcome.
     function case.acceptsTest(testId: string): boolean
         return not closed and hidden.refused[testId] == false
+    end
+
+    -- Visual preparation cannot allocate a public slot, establish recovery,
+    -- reveal an offense, consume a test or alter a finding.
+    function case.testScene(testId: string): string?
+        if not case.acceptsTest(testId) then return nil end
+        return if testId == "eye" and hidden.failed[testId] then "eye_signs" else testId
+    end
+
+    function case.vehicleProps(auth: Authority): { string }?
+        if not case.permission("search_vehicle", auth).allowed then return nil end
+        local labels: { string } = {}
+        for _, slot in slotOrder do
+            local def = bySlot[slot].definition
+            if def.location ~= "vehicle" then continue end
+            if def.check == "carry" or def.check == "substance" or def.check == "container" then
+                table.insert(labels, 1, def.label)
+            else
+                table.insert(labels, def.label)
+            end
+        end
+        return labels
     end
 
     function case.test(testId: string): (TestResult?, string?)

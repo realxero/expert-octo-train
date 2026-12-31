@@ -242,12 +242,16 @@ local function learn_checks(c: Case): { Types.Offense }
 end
 
 -- The search of somebody under arrest. What is found on them is added to the charges.
-function Talk.search_prisoner(c: Case, charges: { string })
+function Talk.search_prisoner(c: Case, charges: { string }, retry: () -> ())
     local k = c.checks
     if k == nil then
         return
     end
     Checks.search_prisoner(k, title(c), stage_for(c), function()
+        if Checks.can_search_prisoner(k) then
+            retry()
+            return
+        end
         for _, offense in learn_checks(c) do
             -- A test used to make the arrest can also be in the findings
             -- returned after the prisoner search. Never book it twice.

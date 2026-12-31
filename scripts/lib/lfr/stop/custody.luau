@@ -85,7 +85,7 @@ export type Custody = {
     at_station: boolean,
     prompt: Prompt.Prompt,
     pair: Cuffing.Pair?, -- the animation of the cuffing
-    search: (() -> ())?, -- until they have been searched
+    search: ((retry: () -> ()) -> ())?, -- until they have been searched
     moment: ((string) -> ())?, -- told "step_out", "cuffing" and "transport" as they begin
 }
 
@@ -176,7 +176,7 @@ local function put_out(ped: string)
     Native.call("PED::_WARP_PED_OUT_OF_VEHICLE", "h->", ped)
 end
 
-function Custody.begin(taken: Driving.Taken, name: string, charges: { string }, search: (() -> ())?,
+function Custody.begin(taken: Driving.Taken, name: string, charges: { string }, search: ((retry: () -> ()) -> ())?,
     moment: ((string) -> ())?): Custody
     local c: Custody = { taken = taken, name = name, charges = charges, step = "out", time = 0, check = 0, warped = false,
         grip = { me = nil, model = nil, age = 0, retry = 0, walk = 0, seen = false },
@@ -262,7 +262,9 @@ local function search(c: Custody)
     end
     c.search = nil
     Prompt.drop(c.prompt)
-    look()
+    look(function()
+        if c.step == "follows" and c.search == nil then c.search = look end
+    end)
 end
 
 local function open_door(c: Custody, car: string)

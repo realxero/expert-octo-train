@@ -1949,10 +1949,12 @@ T.test("own clips: whatever is missing, the result comes, and a truck is searche
     end)
 end)
 
-T.test("acting: walking away cuts it short with the result, the stick you held already does not", function()
+T.test("acting: a held stick does not cancel, walking away cancels without a breath result", function()
     game_has(true); out_there("sober"); anim.stick = 1; tap("Breath test"); run(4); T.equal(things[ME].clip, OFFICER_ACTS)
-    anim.stick = 0; run(0.2); anim.stick = -0.6; run(0.1); calm(); T.equal(told[#told], "check.breath.told")
-    anim.stick = 0; run(0.6); T.truthy(row("Breath test: 0.000")); let_go(); game_has(false)
+    anim.stick = 0; run(0.2); anim.stick = -0.6; run(0.1); calm(); T.equal(told[#told], "check.interrupted")
+    T.equal(table.find(told, "check.breath.told"), nil)
+    anim.stick = 0; run(0.6); T.truthy(row("Breath test").enabled)
+    tap("Breath test"); run(20); T.truthy(row("Breath test: 0.000")); let_go(); game_has(false)
 end)
 
 T.test("acting: for a search they turn away with the hands up and you are right behind them", function()
@@ -1981,6 +1983,19 @@ T.test("acting: a packet really goes from the car to the hand, before the findin
     T.equal(table.find(told, "check.list"), nil)
     run(7); calm(); T.truthy(table.find(told, "check.list"))
     let_go(); game_has(false)
+end)
+
+T.test("acting: walking away from a visible packet clears it without a charge and a retry can finish", function()
+    game_has(true); out_there("possession_vehicle")
+    pick("Ask to search the car"); tap("Search the car"); run(1.6)
+    T.equal(things[THING].on, CAR)
+    anim.stick = -0.7; run(0.1); anim.stick = 0; run(0.6)
+    T.equal(things[THING], nil); T.equal(things[CAR].door, nil)
+    T.equal(table.find(told, "check.list"), nil); T.equal(table.find(told, "talk.can_arrest"), nil)
+    T.equal(told[#told], "check.interrupted"); T.truthy(row("Search the car").enabled)
+    pick("Back"); grey("Arrest the driver"); pick("Sobriety tests and searches")
+    tap("Search the car"); run(12); T.truthy(table.find(told, "check.list"))
+    T.equal(told[#told], "talk.can_arrest"); calm(); let_go(); game_has(false)
 end)
 
 T.test("acting: stopping a vehicle search removes its object and never gives a weapon", function()
@@ -2017,11 +2032,15 @@ T.test("acting: a reaching clip that ends early starts over, one that never play
     pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
 end)
 
-T.test("acting: who cannot get to the car does not search the air, and the result comes soon", function()
+T.test("acting: a blocked approach never searches from a distance and the same permission can be retried", function()
     game_has(true); out_there("possession_vehicle"); things[ME].clumsy = true; things[ME].x = things[CAR].x - 4
     pick("Ask to search the car"); tap("Search the car")
     for _ = 1, 50 do run(0.1); T.truthy(things[ME].clip ~= REACHES); T.equal(things[CAR].door, nil) end
-    T.truthy(table.find(told, "check.list")); things[ME].clumsy = nil; calm(); let_go(); game_has(false)
+    T.equal(table.find(told, "check.list"), nil); T.equal(told[#told], "check.interrupted")
+    things[ME].clumsy = nil; calm()
+    T.truthy(row("Search the car: they agreed").enabled); grey("Search the driver")
+    pick("Back"); grey("Arrest the driver"); pick("Sobriety tests and searches")
+    tap("Search the car"); run(14); T.truthy(table.find(told, "check.list")); calm(); let_go(); game_has(false)
 end)
 
 T.test("acting: before the walking test they step out from the car, and you stand clear of their way", function()
@@ -2075,6 +2094,18 @@ T.test("acting: a car door that does not swing open is opened at once", function
     game_has(true); out_there("possession_vehicle"); things[CAR].stiff = true; pick("Ask to search the car")
     tap("Search the car"); run(0.8); T.equal(things[CAR].door, nil); run(1); T.equal(things[CAR].door, 1); run(8); calm()
     pick("Back"); pick("Let the driver go"); run(6); clean(); game_has(false)
+end)
+
+T.test("acting: an interrupted prisoner search leaves cuffs on and restores the search prompt", function()
+    game_has(false); arrest_of("possession"); step_up(); game_has(true)
+    prompt.press(); run(3); T.equal(things[ME].clip, REACHES)
+    anim.stick = 0.9; run(0.1); anim.stick = 0; run(0.8)
+    T.equal(things[DRIVER].cuffs, true)
+    T.equal(table.find(told, "arrest.added"), nil)
+    T.truthy(not prompt.gone)
+    prompt.press(); run(12)
+    T.truthy(table.find(told, "arrest.added"))
+    key(); key(); run(20); free(); game_has(false)
 end)
 
 T.test("acting: a prisoner is searched in cuffs, does not walk off meanwhile, and the find is charged after it", function()

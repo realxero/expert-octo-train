@@ -115,3 +115,20 @@ T.test("exhibits: missing data, a miss, or attachment refusal leaves the item in
         T.equal(remove, 1)
     end
 end)
+
+T.test("exhibits: one usable opening receives both sets of objects exactly once", function()
+    local labels = { "Handgun", "Opened beer can", "Small unmarked packet", "Portable speaker" }
+    for _, door in { 0, 2, 5 } do
+        local group = Exhibits.begin(labels, me, car, "sedan", door, 1, -2, nil, nil, true)
+        T.equal(#group.items, #labels)
+        local found = {}
+        for _, item in group.items do
+            local thing = item.thing
+            T.equal(found[thing.model], nil)
+            found[thing.model] = true
+            T.equal(thing.mount.car, car)
+            T.equal(thing.mount.y < -1, door == 5)
+        end
+        Exhibits.stop(group)
+    end
+end)

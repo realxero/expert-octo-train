@@ -30,7 +30,7 @@ local MAX_ASKED = 3 -- for the car, and again for the officer
 local AHEAD_S, AHEAD_M, CLIMB = 1.5, 30, 0.2 -- so far ahead of you, by your speed, and higher by this much of it
 local ANY_CAR = 71 -- as VISE asks for a car it just made
 local BELOW_M, AROUND_M = 10, 20 -- where they are looked for, as they fall
-local CLEAR_M = 60 -- it is not put down closer to you than this
+local CLEAR_M = 60 -- ordinary starts, outside the special screened recovery
 local MAX_SEARCHES = 3
 local SEAT_AGAIN_S, SEAT_S = 0.5, 4
 local PRESET_S, PARTS_S = 0.4, 1.2 -- as in duty/fitting
@@ -69,6 +69,7 @@ export type Maker = {
     again: number,
     search: Roads.Search?,
     landing: number, -- in search.found
+    tried_near: boolean?,
     why: string?, -- it failed
 }
 
@@ -295,6 +296,18 @@ end
 
 local function land(m: Maker, me: string, car: string): Driving.Taken?
     local s = m.search
+    local scene = m.extra.scene
+    if s ~= nil and scene ~= nil and not m.tried_near and m.again == 0 and (m.landing > 1 or #s.found == 0 or s.found[1].seen) then
+        m.tried_near = true
+        local target = scene()
+        if target ~= nil then
+            local nearby = Roads.recovery(target, me)
+            if #nearby > 0 then
+                Log.info("backup: trying a screened start on the final street")
+                for i = #nearby, 1, -1 do table.insert(s.found, m.landing, nearby[i]) end
+            end
+        end
+    end
     local place = if s ~= nil then s.found[m.landing] else nil
     if place == nil or m.landing > MAX_LANDINGS then
         if m.passed and m.searches < MAX_SEARCHES then
@@ -310,7 +323,7 @@ local function land(m: Maker, me: string, car: string): Driving.Taken?
         return nil
     end
     local spot = place.spot
-    if too_close(me, spot) then
+    if (not place.near and too_close(me, spot)) or (place.near and m.again == 0 and not Roads.hidden(spot, me)) then
         m.passed = true
         m.landing += 1
         go(m, "land")

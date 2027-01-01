@@ -99,6 +99,13 @@ class LocalUpdate(unittest.TestCase):
         for bad in ("unit_7", "unit_16", "my_icon", "unit_1/extra"):
             self.assertFalse(self.m.owned(f"scripts/lfr/icons/{bad}.png"))
 
+    def test_doctor_stays_outside_the_game(self):
+        self.assertEqual((self.build / "lfr-doctor.py").read_bytes(), (ROOT / "tools/lfr-doctor.py").read_bytes())
+        self.assertEqual((self.build / "LFR-Diagnostics.md").read_bytes(), (ROOT / "docs/DIAGNOSTICS.md").read_bytes())
+        self.update(install=True)
+        self.assertEqual(self.state(), {**self.before, **self.files})
+        self.assertFalse(any(path.endswith(("lfr-doctor.py", "LFR-Diagnostics.md")) for path in self.state()))
+
     def test_read_only_then_update_and_restore(self):
         self.assertEqual(self.m.COMMIT, SHA)
         self.assertEqual(self.m.DIGEST, sha256(self.archive.read_bytes()).hexdigest())

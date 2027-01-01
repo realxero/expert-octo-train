@@ -37,7 +37,7 @@ local COAST_GUARD = "uscg" -- comes only when it is your own
 local SAYS: { [string]: string } = { left = "backup.left", walks = "backup.walks", waits = "backup.waits", done = "backup.done" }
 
 type Wave = { moving: boolean, arrived: boolean, finished: boolean }
-type Sent = { unit: Unit.Unit, marker: number?, token: number, wave: Wave? }
+type Sent = { unit: Unit.Unit, marker: number?, token: number, wave: Wave?, requested_at: number }
 export type View = { token: number, stage: string, agency: string, held: boolean, ready: boolean }
 
 local serial = 0 -- session-local, never give a replacement the previous unit's order
@@ -239,7 +239,7 @@ local function request(full: boolean): boolean
         local officers = Officers[agency.id]
         local unit = Unit.new(agency, (Garage.chosen(agency.id)), officers[math.random(#officers)], slot - 1)
         serial += 1
-        table.insert(sent, { unit = unit, marker = nil, token = serial, wave = wave })
+        table.insert(sent, { unit = unit, marker = nil, token = serial, wave = wave, requested_at = State.now.clock })
         Log.info(string.format("backup: unit %d requested, %s token %d", slot, agency.id, serial))
         count += 1
         if not full then break end
@@ -303,7 +303,10 @@ end
 
 local function happened(s: Sent, what: string)
     local agency, wave = s.unit.agency, s.wave
-    Log.info(string.format("backup: unit %d %s token %d", s.unit.place + 1, what, s.token))
+    -- Measure from the request, including time queued behind other cars.
+    local elapsed = State.now.clock - s.requested_at
+    Log.info(string.format("backup: unit %d %s token %d%s", s.unit.place + 1, what, s.token,
+        if elapsed >= 0 then string.format(" after %.1f s", elapsed) else ""))
     if what == "en_route" then
         if wave ~= nil and wave.moving then return end
         if wave ~= nil then wave.moving = true end

@@ -11,9 +11,9 @@ local Units = require("lfr/data/service_units")
 local Maker = require("lfr/backup/maker")
 local Roads = require("lfr/backup/roads")
 local Signal = require("lfr/backup/unit")
-local Ground = require("lfr/calls/ground")
 local Driving = require("lfr/stop/driving")
 local Native = require("lfr/world/native")
+local Towable = require("lfr/services/towable")
 
 local Ride = {}
 
@@ -24,8 +24,8 @@ local BRAKE_S, BRAKE_MIN_M, BRAKE_MAX_M = 1.0, 4, 20
 local CLOSER_M, STUCK_S, MAX_TRIES = 2, 8, 3
 local DETOUR_S = 10 -- allow a turn around the block before trying another approach
 local WRONG_WAY_M = 24 -- so much further away than it was: it goes somewhere else
-local CLEAR_M = 70 -- keep relocations away from the officer and outside the camera
-local WALK_M, FAR_WALK_M = 35, 80 -- it gets no closer: the crew walks this far at once, and further when nothing helps
+local WALK_M: { [string]: number } = { tow = 4, transport = 24, ems = 24, coroner = 24, fire = 32 }
+local REORDER_S, ORDER_LIMIT = 0.8, 3
 local STILL_MPS, HALT_MAX_S = 1, 12
 local SAME_M = 25
 local BOARD_AGAIN_S, BOARD_S, VERIFY_S = 4, 10, 1.5
@@ -54,6 +54,9 @@ export type Ride = {
     pending: string?, -- a loaded ride must move before reporting a transfer
     departure: Departure?,
     missing: number,
+    uncertain: number, -- time waiting for a readable vehicle or crew model
+    subject: string?, -- the passenger or casualty, distinct from the assigned bay
+    refused: number, retry_order: number,
     goal: Goal?,
     target: Goal?, -- the unadjusted curb, before separating vehicles
     slow: boolean,
@@ -77,7 +80,7 @@ local function prepare(service: string, spec: Units.Unit, aim: () -> Goal?, patr
             return if goal ~= nil then { x = goal.x, y = goal.y, z = goal.z } else nil
         end })
     return { service = service, spec = spec, aim = aim, step = "making", time = 0, check = 0, maker = maker, taken = nil, crew = {}, load = {},
-        models = {}, exits = {}, boarding = {}, pending = nil, departure = nil, missing = 0,
+        models = {}, exits = {}, boarding = {}, pending = nil, departure = nil, missing = 0, uncertain = 0, refused = 0, retry_order = 0,
         goal = nil, slow = false, best = math.huge, stuck = 0, still = 0, used = {}, relocated = nil, search = nil, tries = 0, task = 0, from = { x = 0, y = 0 } }
 end
 
@@ -110,8 +113,14 @@ local function order(r: Ride, t: Driving.Taken, goal: Goal)
     Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
     Driving.handbrake(t.car, false)
     Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
-    Native.call("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->", t.driver, t.car, goal.x, goal.y, goal.z,
-        if r.slow then SLOW_MPS else r.spec.mps, 1, 0, if r.spec.siren then HURRY else CALM, STOP_RANGE_M, 0.0)
+    local ok = Native.call("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->", t.driver, t.car, goal.x, goal.y, goal.z,
+        if r.slow then (if r.service == "tow" then 5.0 else SLOW_MPS) else r.spec.mps, 1, 0,
+        if r.spec.siren then HURRY else CALM, if r.service == "tow" then 1.5 else STOP_RANGE_M, 0.0)
+    r.refused = if ok then 0 else r.refused + 1
+    r.retry_order = REORDER_S
+    if not ok then
+        Log.info(string.format("services: %s approach order refused %d at %.1fs", r.service, r.refused, r.time))
+    end
 end
 
 local function halt(t: Driving.Taken, speed: number)
@@ -121,24 +130,23 @@ end
 -- Puts it on a road closer to the scene, when nobody sees it here or there. True when it stands there.
 local function bring_closer(r: Ride, t: Driving.Taken, me: string, s: Roads.Search): boolean
     local x, y, z = Native.position(t.car)
-    local mx, my = Native.position(me)
-    if x == nil or y == nil or z == nil or mx == nil or my == nil
+    if x == nil or y == nil or z == nil
         or Roads.visible({ x = x, y = y, z = z }) then
         return false
     end
     local current = math.sqrt((x - s.x) ^ 2 + (y - s.y) ^ 2)
     local wrong_level = math.abs(z - s.z) > 5
-    for _, place in s.found do
+    local choices = Roads.recovery(s, me)
+    for _, start in s.found do table.insert(choices, start) end
+    for _, place in choices do
         local spot = place.spot
-        local far = (spot.x - mx) ^ 2 + (spot.y - my) ^ 2
         local left = math.sqrt((spot.x - s.x) ^ 2 + (spot.y - s.y) ^ 2)
         if place.seen or (left >= current - CLOSER_M and not (wrong_level and left <= 115)) or math.abs(spot.z - s.z) > 5 then continue end
         local again = false
         for _, u in r.used do
             again = again or (spot.x - u.x) ^ 2 + (spot.y - u.y) ^ 2 < SAME_M ^ 2
         end
-        if not again and far >= CLEAR_M ^ 2 and not Roads.visible(spot)
-            and not Ground.taken(spot.x, spot.y, spot.z + 1, 5, me) and Ground.at(spot.x, spot.y, spot.z) ~= nil then
+        if not again and Roads.hidden(spot, me) then
             table.insert(r.used, { x = spot.x, y = spot.y })
             Native.place(t.car, spot.x, spot.y, spot.z + 0.5)
             r.relocated = spot
@@ -147,6 +155,17 @@ local function bring_closer(r: Ride, t: Driving.Taken, me: string, s: Roads.Sear
         end
     end
     return false
+end
+
+-- Measure from the actual person too. Reserved bays can shift along a crowded curb.
+-- A fire crew has hose reach. A winch needs a much closer and aligned stop.
+local function reachable(r: Ride, goal: Goal, x: number, y: number, z: number): boolean
+    if math.abs(z - goal.z) > 5 or (x - goal.x)^2 + (y - goal.y)^2 > (WALK_M[r.service] or 24)^2 then return false end
+    local subject = r.subject
+    if subject == nil or r.service == "fire" or r.service == "tow" then return true end
+    local px, py, pz = Native.position(subject)
+    local radius = if r.service == "transport" then 36 else 34
+    return px ~= nil and py ~= nil and pz ~= nil and math.abs(z - pz) <= 4 and (x - px)^2 + (y - py)^2 <= radius^2
 end
 
 local function drive(r: Ride, t: Driving.Taken, me: string, dt: number, v: number): string?
@@ -204,6 +223,12 @@ local function drive(r: Ride, t: Driving.Taken, me: string, dt: number, v: numbe
         order(r, t, goal)
         Log.info(string.format("services: %s drives to %.0f, %.0f, %.0f m", r.service, goal.x, goal.y, math.sqrt((x - goal.x) ^ 2 + (y - goal.y) ^ 2)))
     end
+    if r.refused > 0 then
+        r.retry_order -= dt
+        if r.refused >= ORDER_LIMIT then return "blocked" end
+        if r.retry_order <= 0 then order(r, t, goal) end
+        return nil
+    end
     local left = math.sqrt((x - goal.x) ^ 2 + (y - goal.y) ^ 2)
     if left < r.best - CLOSER_M then
         r.best, r.stuck = left, 0
@@ -212,35 +237,27 @@ local function drive(r: Ride, t: Driving.Taken, me: string, dt: number, v: numbe
     end
     r.still = if v < STILL_MPS then r.still + dt else 0
     local level = math.abs(z - goal.z) <= 5
-    -- If they passed the scene, stop before the next junction sends them round the block.
-    local passed = r.best <= WALK_M and left > r.best + 9
-    if level and (passed or left <= math.clamp(v * BRAKE_S, BRAKE_MIN_M, BRAKE_MAX_M) or (r.stuck >= STUCK_S and left <= WALK_M)) then
+    local close = reachable(r, goal, x, y, z)
+    local radius = WALK_M[r.service] or 24
+    local passed = r.best <= radius and left > r.best + 6
+    local wrong = left > r.best + WRONG_WAY_M or (not level and left <= SLOW_M and r.stuck >= 3)
+    local stalled = r.still >= STUCK_S or r.stuck >= DETOUR_S
+    local braking = math.clamp(v * BRAKE_S, BRAKE_MIN_M, BRAKE_MAX_M)
+    if level and ((close and (passed or stalled or left <= braking)) or (r.service == "tow" and left <= braking and v >= 2)) then
         halt(t, v)
         go(r, "stopping")
-    elseif not r.slow and left <= SLOW_M then
-        r.slow = true
-        order(r, t, goal)
-    elseif r.still >= STUCK_S or r.stuck >= DETOUR_S or left > r.best + WRONG_WAY_M or (not level and left <= SLOW_M and r.stuck >= 3) then
+    elseif stalled or wrong or (passed and not close) then
         r.tries += 1
         Log.info(string.format("services: %s comes no closer than %.0f m, now %.0f m at %.1f m/s, try %d", r.service, r.best, left, v, r.tries))
-        if level and left <= FAR_WALK_M and (left > r.best + WRONG_WAY_M or r.stuck >= DETOUR_S) then
-            halt(t, v)
-            go(r, "stopping")
-            return nil
-        end
         if r.tries > MAX_TRIES then
-            if level and left <= FAR_WALK_M then
-                halt(t, v)
-                go(r, "stopping")
-                return nil
-            end
             Log.info(string.format("services: %s gets no closer than %.0f m", r.service, r.best))
             return "blocked"
         end
-        r.goal, r.slow = nil, left <= SLOW_M
-        if left > FAR_WALK_M or not level then
-            r.search = Roads.search(goal.x, goal.y, goal.z, true, goal)
-        end
+        r.goal, r.slow = nil, false
+        r.search = Roads.search(goal.x, goal.y, goal.z, true, goal)
+    elseif not r.slow and left <= SLOW_M then
+        r.slow = true
+        order(r, t, goal)
     end
     return nil
 end
@@ -254,12 +271,26 @@ local function same(h: string, expected: string?): boolean
     return model ~= nil and (model == expected or string.upper(model) == string.upper(expected))
 end
 
-local function original(r: Ride, t: Driving.Taken): boolean
-    if t.left or not same(t.car, t.car_model) or t.driver ~= r.crew[1] or #r.crew ~= #r.spec.crew then return false end
+-- A refused read is different from a confirmed replacement. While uncertain
+-- no work, boarding, steering, speech or load handoff may advance.
+local function identity(h: string, expected: string?): string?
+    if expected == nil then return "missing claim" end
+    local model = if Native.exists(h) then Native.model(h) else nil
+    if model == nil then return "unreadable" end
+    if model ~= expected and string.upper(model) ~= string.upper(expected) then return "replaced" end
+    return nil
+end
+
+local function original(r: Ride, t: Driving.Taken): (string?, number)
+    if t.left or t.driver ~= r.crew[1] or #r.crew ~= #r.spec.crew then return "claim changed", 0 end
+    local issue = identity(t.car, t.car_model)
+    if issue ~= nil then return issue, 0 end
     for i, ped in r.crew do
-        if not same(ped, r.spec.crew[i]) or Native.is_dead(ped) then return false end
+        local why = identity(ped, r.spec.crew[i])
+        if why ~= nil then return why, i end
+        if Native.is_dead(ped) then return "dead", i end
     end
-    return true
+    return nil, 0
 end
 
 local function seated(r: Ride, t: Driving.Taken): boolean
@@ -311,12 +342,7 @@ local function cargo(r: Ride, t: Driving.Taken): boolean
             if Native.seat_state(t.car, thing, 1) ~= "seated" then return false end
         else
             if not attached(thing, t.car) then return false end
-            if r.service == "tow" then
-                for seat = -1, 3 do
-                    local ok, who = Native.call("VEHICLE::GET_PED_IN_VEHICLE_SEAT", "h,i32->h", thing, seat)
-                    if not ok or who ~= string.rep("\0", 16) then return false end
-                end
-            end
+            if r.service == "tow" and Towable.occupants(thing) ~= 0 then return false end
         end
     end
     return true
@@ -587,13 +613,19 @@ function Ride.tick(r: Ride, me: string, dt: number): string?
         end
         return nil
     end
-    if not original(r, t) then
-        Log.info("services: " .. r.service .. " crew lost: identity or health")
+    local issue, member = original(r, t)
+    if issue ~= nil then
+        if issue == "unreadable" then
+            r.uncertain += dt
+            if r.uncertain < VERIFY_S then return nil end
+        end
+        Log.info(string.format("services: %s crew lost: %s member %d during %s after %.2fs", r.service, issue, member, r.step, r.time))
         -- While at work the host first stops the animation and detaches any
         -- unfinished load. Never release the same passenger or load twice.
         if r.step ~= "there" and r.pending == nil then Ride.drop(r) end
         return "crew_lost"
     end
+    r.uncertain = 0
     r.check += dt
     if r.check < CHECK_S then
         return nil
@@ -628,9 +660,16 @@ function Ride.tick(r: Ride, me: string, dt: number): string?
         if v < STILL_MPS then
             local x, y, z = Native.position(t.car)
             local goal = r.goal
-            if x == nil or y == nil or z == nil or goal == nil or math.abs(z - goal.z) > 5
-                or (x - goal.x)^2 + (y - goal.y)^2 > FAR_WALK_M^2 then
-                return "blocked"
+            if x == nil or y == nil or z == nil or goal == nil then
+                return if r.time >= HALT_MAX_S then "blocked" else nil
+            end
+            if not reachable(r, goal, x, y, z) then
+                Log.info(string.format("services: %s stopped outside working reach, %.1fm from bay", r.service, math.sqrt((x-goal.x)^2 + (y-goal.y)^2)))
+                r.tries += 1
+                if r.tries > MAX_TRIES then return "blocked" end
+                r.goal, r.slow = nil, true
+                go(r, "en_route")
+                return nil
             end
             Driving.handbrake(t.car, true)
             Native.call("VEHICLE::SET_VEHICLE_KEEP_ENGINE_ON_WHEN_ABANDONED", "h,b->", t.car, true)

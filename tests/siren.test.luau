@@ -55,9 +55,13 @@ T.test("siren: plays while it is on, follows the car, starts over at the end, an
     Siren.tick(0.1)
     T.equal(#sounds, 0)
     lights.car, lights.siren = CAR, true
+    T.truthy(Siren.custom())
+    T.equal(Siren.playing_for(CAR), false)
     for _ = 1, 5 do Siren.tick(0.1) end
     T.equal(#sounds, 1)
     T.equal(moved, 4)
+    T.truthy(Siren.playing_for(CAR))
+    T.equal(Siren.playing_for(T.handle(9)), false)
     active[ids[1]] = nil
     Siren.tick(0.1)
     T.equal(#sounds, 2)
@@ -65,6 +69,7 @@ T.test("siren: plays while it is on, follows the car, starts over at the end, an
     Siren.tick(0.1)
     T.equal(stopped[ids[2]], 1)
     T.equal(next(active), nil)
+    T.equal(Siren.playing_for(CAR), false)
 end)
 
 T.test("siren: the next round starts before the last one ends, without stopping it", function()
@@ -131,6 +136,7 @@ T.test("siren: changing tone stops both overlapping handles immediately", functi
     Events.emit("siren.next")
     both_stopped(a, b)
     T.equal(Siren.tone(), "siren.sweep")
+    T.equal(Siren.playing_for(CAR), false)
     lights.siren, first.round = false, round
     for _ = 1, 4 do Events.emit("siren.next") end
     T.equal(Siren.tone(), "siren.wail")
@@ -140,6 +146,7 @@ T.test("siren: unload stops both handles, even if the siren is still requested",
     local first, round, a, b = overlap()
     Siren.stop("removed")
     both_stopped(a, b)
+    T.equal(Siren.playing_for(CAR), false)
     Siren.stop("removed")
     both_stopped(a, b)
     lights.siren, first.round = false, round
@@ -158,6 +165,7 @@ T.test("siren: failed next playback stops every owned handle before fallback", f
     Siren.tick(2)
     both_stopped(a, b)
     T.truthy(checked)
+    T.equal(Siren.playing_for(CAR), false)
     T.equal(Siren.custom(), false)
     Siren.tick(0.02)
     both_stopped(a, b)

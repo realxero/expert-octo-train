@@ -76,6 +76,56 @@ class Doctor(unittest.TestCase):
         self.assertEqual(stats["voice"]["max_generation_s"], 0.6)
         self.assertEqual(stats["backup"]["move_unconfirmed"], 1)
 
+    def test_safe_refusal_categories_and_approach_recovery(self):
+        self.log.write_text("""services: tow refused: no_eligible_target
+services: tow scan: seats_unreadable at -1m
+services: tow scan: SECRET at 3m
+services: tow refused: SECRET
+services: tow rechecking SECRET
+services: tow rechecking dimensions_unreadable
+services: tow recheck accepted
+services: tow refused: seats_unreadable
+services: transport approach failed: out of reach 54.1m after 18.0s
+services: transport approach order refused 1 at 0.5s
+services: ems crew lost: unreadable member 2 during there after 1.50s
+services: coroner crew lost: SECRET member 1 during there after 1.50s
+services: tow: approach_failed
+""", encoding="utf-8")
+        data = doctor.summary(self.src)
+        self.assertNotIn("SECRET", json.dumps(data))
+        services = data["metrics"]["services"]
+        self.assertEqual(services["tow"], {"refused": 3, "refused_no_eligible_target": 1,
+                                          "recheck_dimensions_unreadable": 1, "recheck_accepted": 1,
+                                          "refused_seats_unreadable": 1,
+                                          "refused_other": 1, "scan_seats_unreadable": 1, "approach_failed": 1})
+        self.assertEqual(services["transport"], {"stopped_too_far": 1, "drive_orders_refused": 1})
+        self.assertEqual(services["ems"], {"crew_unreadable": 1})
+
+    def test_carry_winch_pursuit_and_speech_timing(self):
+        self.log.write_text("""services: ems transfer pair, 12.2m to rear, 2 legs, animation true
+services: ems contact 0.24m after 1.05s
+services: coroner transfer load failed after 3.1s: SECRET
+services: tow alignment failed: range, 1.0m across 27.0m behind
+services: tow winch failed: path blocked
+services: tow deck confirmed after 7.10s
+services: tow winch failed: SECRET
+backup: pursuit slot 6 catch-up after 4.0s gap 120m unit 23.5m/s target 27.0m/s
+backup: pursuit slot 6 rejoined after 10.5s gap 42m unit 31.2m/s target 26.0m/s
+backup: pursuit slot 1 SECRET after 2.0s gap 923m unit 4.2m/s target 18.0m/s
+voice: dispatcher heard after 6.3 s, made in 1.1 s
+voice: skipped radio superseded
+""", encoding="utf-8")
+        stats = doctor.summary(self.src)["metrics"]
+        self.assertNotIn("SECRET", json.dumps(stats))
+        self.assertEqual(stats["services"]["ems"], {"two_responders": 1, "contact_confirmed": 1, "max_contact_cm": 24})
+        self.assertEqual(stats["services"]["coroner"], {"transfer_failed_load": 1})
+        self.assertEqual(stats["services"]["tow"], {"alignment_range": 1, "winch_path_blocked": 1, "deck_confirmed": 1})
+        self.assertEqual(stats["backup"], {"pursuit_catch_up": 1, "pursuit_rejoined": 1,
+                                           "max_pursuit_gap_m": 120, "latest_rejoin_s": 10.5})
+        self.assertEqual(stats["voice"]["ready_wait_at_least_2s"], 1)
+        self.assertEqual(stats["voice"]["skipped_radio_superseded"], 1)
+        self.assertEqual(stats["voice"]["max_ready_wait_s"], 5.2)
+
     def test_pullovers_and_road_equipment(self):
         self.log.write_text("""stop: taken at 12.0 m/s, at a red light
 stop: no place here (other side or level / bay occupied), it drives on first: true
@@ -127,6 +177,8 @@ services: animation refused hook rf_enter
 services: animation unavailable spray idle_a
 services: spray water effect confirmed
 services: spray prop attachment lost
+services: spray prop attachment lost after 0.53s, read false
+services: spray prop regrip requested
 services: k9 checked 4 at 1.2m, sniff clip true
 services: transport escort arm playing at 0.32 right 0.27 ahead
 services: animation SECRET clip playing after 0.20s
@@ -159,7 +211,8 @@ armed: bank witnesses SECRET unread
         self.assertEqual(clips["crew_stabilize"], {"playing": 1, "last_start_s": 0.47,
                          "peak_turn_degrees": 8, "absent": 1, "load_timeout": 1})
         self.assertEqual(clips["crew_hook"], {"refused": 1})
-        self.assertEqual(clips["crew_spray"], {"unavailable": 1, "water_effect_confirmed": 1, "prop_attachment_lost": 1})
+        self.assertEqual(clips["crew_spray"], {"unavailable": 1, "water_effect_confirmed": 1, "prop_attachment_lost": 2,
+                                              "prop_read_refused": 1, "prop_regrip_requested": 1})
         self.assertEqual(clips["k9"], {"sniff_seen": 1})
         self.assertEqual(clips["transport"], {"arm_playing": 1})
         self.assertEqual(clips["vehicle"], {"in_hand": 1})
@@ -198,6 +251,209 @@ stop: opening a gap at 6.1 m/s behind SECRET, cruise 3.1: true
                          "departure_worst_s": 8.1})
         self.assertEqual(stats["services"]["coroner"], {"exit_unconfirmed": 2, "exit_confirmed": 1,
                          "exit_worst_s": 1.2, "seat_unverified": 1})
+
+    def test_original_log_distinguishes_cancellation_from_cleanup(self):
+        self.log.write_text("""calls: lfr.callout.atm_robbery offered
+calls: lfr.callout.atm_robbery accepted
+calls: lfr.callout.atm_robbery en_route
+calls: lfr.callout.atm_robbery on_scene
+calls: lfr.callout.atm_robbery cancelled, entity_lost
+armed: atm_robbery closed at confront 32.6 s
+calls: lfr.callout.beach_bag offered
+calls: lfr.callout.beach_bag accepted
+calls: lfr.callout.beach_bag on_scene
+calls: lfr.callout.beach_bag cancelled, player_cancelled
+""" + ("calls: lfr.callout.pool_float offered\ncalls: lfr.callout.pool_float expired, offer_timeout\n" * 5),
+                            encoding="utf-8")
+        stats = doctor.summary(self.src, "incidents")["metrics"]["incidents"]
+        self.assertEqual([stats[k] for k in ("offered", "accepted", "expired", "on_scene", "cancelled")],
+                         [7, 2, 5, 2, 2])
+        self.assertEqual(stats["atm_robbery_closed"], 1)
+        self.assertNotIn("resolved", stats)
+        row = stats["by_call"]["atm_robbery"]
+        self.assertEqual(row, {"offered": 1, "accepted": 1, "en_route": 1, "on_scene": 1, "cancelled": 1,
+                               "reason_entity_lost": 1, "cleanup_confront": 1, "max_cleanup_s": 32.6})
+        self.assertEqual(stats["by_call"]["beach_bag"], {"offered": 1, "accepted": 1, "on_scene": 1,
+                                                        "cancelled": 1, "reason_player_cancelled": 1})
+
+    def test_cancellation_context_and_resolutions_require_explicit_evidence(self):
+        self.log.write_text("""calls: lfr.callout.atm_robbery cancelled, entity_lost, from on_scene, detail priority_medical
+calls: lfr.callout.atm_robbery resolved, lfr.callout.atm_robbery.outcome.01
+calls: lfr.callout.atm_robbery resolved, lfr.callout.atm_robbery.outcome.02
+calls: lfr.callout.atm_robbery resolved, lfr.callout.bank_robbery.outcome.02
+calls: lfr.callout.pool_float resolved, lfr.callout.pool_float.outcome.02
+calls: lfr.callout.gator_queue cancelled, player_cancelled, from en_route, detail left_area
+calls: lfr.callout.store_alarm cancelled, player_cancelled, from on_scene, detail confirmed_decline
+calls: lfr.callout.hidden_secret cancelled, hidden_secret, from hidden_secret, detail hidden_secret
+calls: lfr.callout.bank_robbery cancelled, off_duty, from offered
+armed: atm_robbery closed at hidden_secret 12345.0 s
+armed: hidden_secret closed at custody 12345.0 s
+""", encoding="utf-8")
+        stats = doctor.summary(self.src)["metrics"]["incidents"]
+        self.assertNotIn("hidden_secret", json.dumps(stats))
+        self.assertNotIn("12345", json.dumps(stats))
+        rows = stats["by_call"]
+        self.assertEqual(rows["atm_robbery"], {"cancelled": 1, "reason_entity_lost": 1, "from_on_scene": 1,
+                                              "detail_priority_medical": 1, "resolved": 3, "booked": 1,
+                                              "cleared_without_booking": 1})
+        self.assertNotIn("booked", rows["pool_float"])
+        self.assertEqual(rows["other"], {"cancelled": 1, "reason_unknown": 1})
+        self.assertEqual(rows["gator_queue"]["detail_left_area"], 1)
+        self.assertEqual(rows["store_alarm"]["detail_confirmed_decline"], 1)
+        self.assertEqual(rows["bank_robbery"], {"cancelled": 1, "reason_off_duty": 1, "from_offered": 1})
+
+    def test_queue_recovery_and_legacy_setup_misses_never_infer_a_call_or_expose_details(self):
+        self.log.write_text("""calls: lfr.callout.beach_bag on_scene
+calls: object queued after 3 busy replies in 0.90 s
+calls: object queued after 1 busy replies in 0.35 s
+calls: object recovered by local list
+calls: person queued after 2 busy replies in 0.55 s
+calls: no animal here, no free ground: private_name 4
+calls: nobody is there, the game makes no people: private_name
+calls: nobody is there, somebody was asked for and did not come
+calls: nobody is there, somebody did not stay where they were put
+calls: no crash here, the model private_name did not come
+calls: no object here, it was asked for and did not come
+calls: no object here, spawn queue stayed busy
+calls: no object here, no baseline
+calls: no object here, multiple matching objects
+calls: no object here, private_name
+calls: private_name queued after 4 busy replies in 12345.0 s
+calls: no private_name here, a car is gone
+""", encoding="utf-8")
+        stats = doctor.summary(self.src, "incidents")["metrics"]["incidents"]
+        self.assertEqual(stats["by_call"], {"beach_bag": {"on_scene": 1}})
+        self.assertEqual(stats["object_queue_recovered"], 2)
+        self.assertEqual(stats["object_queue_busy_replies"], 4)
+        self.assertEqual(stats["object_queue_max_s"], 0.9)
+        for key in ("object_local_recovery", "person_queue_recovered", "animal_setup_no_ground",
+                    "person_setup_refused", "person_setup_unconfirmed", "person_setup_displaced",
+                    "crash_setup_model_timeout", "object_setup_unconfirmed", "object_setup_queue_busy",
+                    "object_setup_baseline_unknown", "object_setup_ambiguous", "object_setup_unknown"):
+            self.assertEqual(stats[key], 1, key)
+        self.assertNotIn("cancelled", stats)
+        self.assertNotIn("private_name", json.dumps(stats))
+        self.assertNotIn("12345", json.dumps(stats))
+
+    def test_equipment_diagnostics_and_retries_do_not_imply_a_charge_or_an_ending(self):
+        self.log.write_text("""armed: atm_robbery equipment give_refused after 5.03 s
+armed: atm_robbery property inquiry
+armed: store_robbery equipment not_delivered after 8.05 s
+armed: private_name equipment give_refused after 12345.0 s
+armed: bank_robbery equipment private_name after 12345.0 s
+armed: hostage property inquiry
+calls: field lfr.callout.gator_queue blocked step 1 try 2
+calls: boat_ramp moving 1.8s -> separate
+calls: waiting for approach to vehicle lfr.callout.parking_lot_bump
+""", encoding="utf-8")
+        stats = doctor.summary(self.src, "incidents")["metrics"]["incidents"]
+        self.assertEqual(stats, {"by_call": {
+            "atm_robbery": {"equipment_give_refused": 1, "max_equipment_wait_s": 5.03, "property_inquiry": 1},
+            "store_robbery": {"equipment_not_delivered": 1, "max_equipment_wait_s": 8.05},
+            "gator_queue": {"action_blocked": 1}, "boat_ramp": {"action_blocked": 1},
+            "parking_lot_bump": {"vehicle_approach": 1}}})
+
+    def test_call_names_and_armed_outcome_numbers_follow_stock_content(self):
+        data = json.loads(Path("content/callouts.json").read_text(encoding="utf-8"))
+        self.assertEqual(doctor.CALLOUTS, {c["id"].split(".")[-1] for c in data["callouts"]})
+        for call in data["callouts"]:
+            if call["id"].split(".")[-1] in doctor.PRIORITY:
+                clear, booking = call["outcomes"]
+                self.assertEqual(clear["id"], call["id"] + ".outcome.01")
+                self.assertEqual(clear["record_updates"], [])
+                self.assertEqual(booking["id"], call["id"] + ".outcome.02")
+                self.assertEqual([u["disposition"] for u in booking["record_updates"]], ["arrest"])
+
+    def test_normal_responses_and_pursuit_changes(self):
+        def change(before, after, wheel="true"):
+            return (f"chase: {before} -> {after}, 0 s in, they do 0.0 m/s, 20 m away, seen true, "
+                    f"damage 0.00, at the wheel {wheel}\n")
+        pairs = change("contact", "pending") + change("pending", "contact")
+        self.log.write_text(pairs * 2, encoding="utf-8")
+        stats = doctor.summary(self.src)["metrics"]["chases"]
+        self.assertEqual(stats, {"contact_to_pending": 2, "pending_to_contact": 2, "last_transition_s": 0,
+                                 "responses_without_flight": 2})
+        flight = (change("pending", "vehicle_fleeing") + change("vehicle_fleeing", "vehicle_bailing")
+                  + change("vehicle_bailing", "foot_running", "false") + change("foot_running", "foot_tiring", "false")
+                  + change("foot_tiring", "foot_giving_up", "false") + change("foot_giving_up", "vehicle_fleeing")
+                  + change("vehicle_slowing", "vehicle_stopped") + change("pending", "foot_running", "false")
+                  + change("hidden_secret", "foot_running"))
+        self.log.write_text(flight, encoding="utf-8")
+        stats = doctor.summary(self.src)["metrics"]["chases"]
+        self.assertEqual(stats["flight_starts"], 2)
+        self.assertEqual(stats["vehicle_bailing_to_foot_running"], 1)
+        self.assertEqual(stats["foot_tiring_to_foot_giving_up"], 1)
+        self.assertEqual(stats["vehicle_slowing_to_vehicle_stopped"], 1)
+        self.assertNotIn("hidden_secret", json.dumps(stats))
+        self.assertNotIn("foot_while_driving", stats)
+
+    def test_police_reports_separate_from_shared_vehicle_starts(self):
+        self.log.write_text("backup: starts at 802321, 702567, cost 1, 7 places\n" * 11 + """backup: unit 1 requested, hidden_secret token 933333
+backup: unit 1 en_route token 933333
+backup: unit 1 on_scene token 933333
+backup: unit 1 on_scene token 933333
+backup: unit 1 requested, vcpd token 933334
+backup: unit 1 on_scene token 933333 after 999.0 s
+backup: unit 1 en_route token 933334 after 5.2 s
+backup: unit 1 on_scene token 933334 after 19.4 s
+backup: unit 1 on_scene token 933334 after 55.3 s
+backup: unit 2 requested, vcpd token 933335
+backup: unit 2 blocked token 933335 after 40.3 s
+backup: unit 6 lost token 933336
+backup: unit 3 none token 933337
+backup: unit 8 hidden_secret token 933338
+backup: unit 7 en_route token 933339
+""", encoding="utf-8")
+        stats = doctor.summary(self.src, "backup")["metrics"]["backup"]
+        self.assertEqual(stats, {"starts": 11, "police_requested": 3, "police_en_route": 2, "police_on_scene": 5,
+                                 "police_blocked": 1, "police_lost": 1, "police_none": 1, "first_arrivals": 2,
+                                 "max_first_arrival_s": 19.4, "max_dispatch_s": 5.2})
+
+    def test_matching_stays_in_one_session_and_window(self):
+        self.log.write_text("""backup: unit 3 requested, vcpd token 288001
+calls: list of recent calls: new
+backup: unit 3 on_scene token 288001 after 51.0 s
+backup: unit 5 requested, vcpd token 588002
+""" + "unrelated\n" * 7000 + """test: MARK 2
+backup: unit 5 on_scene token 588002 after 12.0 s
+armed: atm_robbery down confirmed
+armed: atm_robbery closed at confront 13.3 s
+""", encoding="utf-8")
+        all_data = doctor.summary(self.src)["metrics"]
+        self.assertEqual(all_data["backup"]["first_arrivals"], 1)
+        self.assertEqual(all_data["backup"]["max_first_arrival_s"], 12)
+        marked = doctor.summary(self.src, mark=2)["metrics"]
+        self.assertEqual(marked["backup"], {"police_on_scene": 1})
+        self.assertEqual(marked["incidents"]["by_call"]["atm_robbery"],
+                         {"down_confirmed": 1, "cleanup_confront": 1, "max_cleanup_s": 13.3})
+        self.assertNotIn("resolved", marked["incidents"])
+        self.assertNotIn("cancelled", marked["incidents"])
+
+    def test_mcp_incidents_and_cli_see_the_same_private_summary(self):
+        self.log.write_text("""[test] lfr: calls: lfr.callout.atm_robbery on_scene
+[test] lfr: calls: lfr.callout.atm_robbery cancelled, entity_lost, from on_scene, detail priority_medical
+[test] lfr: armed: atm_robbery closed at confront 24.0 s
+[test] lfr: calls: lfr.callout.hidden_secret cancelled, hidden_secret, from hidden_secret, detail hidden_secret
+[test] lfr: backup: unit 1 requested, vcpd token 304871
+""", encoding="utf-8")
+        args = [sys.executable, "-I", "-B", str(TOOL), "--log", str(self.log)]
+        data = subprocess.run(args + ["--section", "incidents"], timeout=10, capture_output=True, check=True)
+        payload = [request(1, "initialize", protocolVersion="2025-11-25"),
+                   {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                   request(2, "tools/call", name="lfr_incidents", arguments={}),
+                   request(3, "tools/call", name="lfr_patrol", arguments={})]
+        result = subprocess.run(args + ["--stdio"], input=("\n".join(map(json.dumps, payload)) + "\n").encode(),
+                                timeout=10, capture_output=True, check=True)
+        for private in (b"hidden_secret", b"304871", b"SECRET"):
+            self.assertNotIn(private, data.stdout + result.stdout)
+        hello, incident, patrol = map(json.loads, result.stdout.splitlines())
+        self.assertEqual(hello["result"]["serverInfo"]["version"], "1.2.1")
+        section = json.loads(incident["result"]["content"][0]["text"])
+        self.assertEqual(section, json.loads(data.stdout))
+        full = json.loads(patrol["result"]["content"][0]["text"])["metrics"]
+        self.assertEqual(section["metrics"], {"incidents": full["incidents"]})
+        self.assertEqual(full["incidents"]["by_call"]["atm_robbery"]["detail_priority_medical"], 1)
+        self.assertEqual(full["backup"], {"police_requested": 1})
 
     def test_stdio(self):
         init = request(1, "initialize", protocolVersion="2025-11-25", capabilities={}, clientInfo={"name": "t", "version": "1"})

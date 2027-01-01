@@ -41,6 +41,12 @@ local REFUSED: { [string]: string } = {
     capacity_full = "services.no.capacity", occupied_vehicle = "services.no.occupied", protected_vehicle = "services.no.car",
     evidence_not_released = "services.no.evidence", water_scene = "services.no.water",
 }
+local TOW_CAUSE: { [string]: string } = {
+    moving = "services.no.moving", too_large = "services.no.size", unsupported_model = "services.no.unsupported",
+    model_unreadable = "services.no.verify", speed_unreadable = "services.no.verify", seats_unreadable = "services.no.verify",
+    dimensions_unreadable = "services.no.verify", evidence_not_released = "services.no.evidence",
+    protected_vehicle = "services.no.protected", out_of_range = "services.no.range",
+}
 local NOTHING: { [string]: string } = {
     tow = "services.no.car", ems = "services.no.patient", coroner = "services.no.body", fire = "services.no.fire",
 }
@@ -88,6 +94,35 @@ local off = false
 local swept = false
 local waiting_for: { string } = {} -- asked for, but first it is looked who lies around you
 local said: { string } = {}
+-- A newer status supersedes an unplayed update for this service only.
+-- The voice queue and captions share these short-lived markers.
+type Radio = { current: boolean, expires: number }
+local tags: { Radio } = {}
+local requests: { [string]: Radio } = {}
+local replies: { [string]: Radio } = {}
+
+local function retire_radio(service: string)
+    local question, reply = requests[service], replies[service]
+    if question ~= nil then question.current = false end
+    if reply ~= nil then reply.current = false end
+    requests[service], replies[service] = nil, nil
+end
+
+local function radio_tag(a: Services.Action): Radio
+    local service = a.service
+    local question = a.speaker == "officer" and a.stage == "requested"
+    local marker = { current = true, expires = State.now.clock + (if question then 4.5 else 6) }
+    if question then
+        retire_radio(service)
+        requests[service] = marker
+    else
+        if a.stage ~= "en_route" and a.stage ~= "requested" then retire_radio(service) end
+        local previous = replies[service]
+        if previous ~= nil then previous.current = false end
+        replies[service] = marker
+    end
+    return marker
+end
 -- Only labels and a temporary selection number leave the host.
 type Choice = { service: string, entity: string, model: string }
 export type Shortcut = { service: string, label: string, dispatch: () -> () }
@@ -276,7 +311,8 @@ local function spawn(a: Services.Action)
                 s.at, s.entity = Scan.fire(a.target_id)
             end
         end
-        s.ride = Ride.new(a.service, aim(s))
+        local ride = Ride.new(a.service, aim(s))
+        ride.subject, s.ride = s.entity, ride
     end
 end
 
@@ -311,6 +347,7 @@ local function act(a: Services.Action)
         local text = a.text
         if text ~= nil then
             Log.info(string.format("services: %s %s %.2fs %s: %s", a.request_id, a.service, State.now.clock, tostring(a.speaker), text))
+            table.insert(tags, radio_tag(a))
             table.insert(said, if a.speaker == "officer" then t("talk.you", { line = text })
                 elseif a.speaker == "crew" then t("call.crew", { line = text })
                 else t("call.dispatch", { line = text }))
@@ -318,6 +355,8 @@ local function act(a: Services.Action)
     elseif a.kind == "spawn" then
         spawn(a)
     elseif a.kind == "result" or a.kind == "state" then
+        if a.kind == "result" and (a.result == "work_failed" or a.result == "approach_failed" or a.result == "crew_failed"
+            or a.result == "road_timeout") then retire_radio(a.service) end
         if a.result == "queued_capacity" then
             Events.emit("notice", { topic = "services", id = "services.queued", slow = true })
         elseif a.result == "searching_road" then
@@ -326,6 +365,10 @@ local function act(a: Services.Action)
             Events.emit("notice", { topic = "services", id = "services.no.place", slow = true })
         elseif a.result == "road_ready" then
             Events.emit("notice", { topic = "services", id = "services.in_place", slow = true })
+        elseif a.result == "approach_failed" then
+            Events.emit("notice", { topic = "services", id = "services.approach_failed", slow = true })
+        elseif a.result == "crew_failed" then
+            Events.emit("notice", { topic = "services", id = "services.crew_failed", slow = true })
         elseif a.result == "work_failed" then
             Events.emit("notice", { topic = "services", id = "services.incomplete", slow = true })
         end
@@ -368,8 +411,8 @@ function perform(actions: { Services.Action })
     end
     depth -= 1
     if depth == 0 and #said > 0 then
-        Events.emit("speech", { title = t("call.radio"), body = table.concat(said, "\n") })
-        table.clear(said)
+        Events.emit("speech", { title = t("call.radio"), body = table.concat(said, "\n"), radio = tags })
+        said, tags = {}, {}
     end
 end
 
@@ -440,7 +483,54 @@ function Host.options(): { string }
     return labels
 end
 
-local send: (service: string, choice: Choice?) -> boolean
+local send: (service: string, choice: Choice?, rechecked: boolean?) -> boolean
+type TowCheck = { choice: Choice, me: string, x: number, y: number, z: number, again: number, deadline: number }
+local checking: TowCheck? = nil
+
+local function transient(why: string): boolean
+    return why == "speed_unreadable" or why == "dimensions_unreadable" or why == "seats_unreadable"
+end
+
+local function wait_for_tow(why: string, car: string?): boolean
+    local me = State.now.player.ped
+    if car == nil or me == nil or not transient(why) or not Native.exists(car) then return false end
+    local model = Native.model(car)
+    local x, y, z = Native.position(car)
+    if model == nil or x == nil or y == nil or z == nil or Work.burns(car) then return false end
+    local clock = State.now.clock
+    checking = { choice = { service = "tow", entity = car, model = model }, me = me,
+        x = x, y = y, z = z, again = clock + 0.25, deadline = clock + 1.5 }
+    Log.info("services: tow rechecking " .. why)
+    return true
+end
+
+-- Never switch to a newer or more convenient car while waiting for a read.
+local function check_tow(pending: TowCheck, me: string)
+    local choice = pending.choice
+    local car = choice.entity
+    local clock = State.now.clock
+    checking = nil
+    if me ~= pending.me or not Native.exists(car) or Native.model(car) ~= choice.model then
+        tell("services.changed")
+        return
+    end
+    local x, y, z = Native.position(car)
+    if x == nil or y == nil or z == nil or (x-pending.x)^2 + (y-pending.y)^2 + (z-pending.z)^2 > 1.5^2 then
+        tell("services.changed")
+        return
+    end
+    local why = Scan.tow_check(car)
+    if why == nil then
+        if send("tow", choice, true) then Log.info("services: tow recheck accepted") end
+    elseif transient(why) and clock < pending.deadline then
+        pending.again = clock + 0.25
+        checking = pending
+    else
+        Log.info("services: tow refused: " .. why)
+        Log.info("services: tow scan: " .. why .. " at -1m")
+        tell(TOW_CAUSE[why] or REFUSED[why] or "services.no.verify")
+    end
+end
 
 -- True when somebody is on the way, or waits until they can come, or it is still looked for whom.
 function Host.request(service: any): boolean
@@ -469,7 +559,7 @@ function Host.request(service: any): boolean
     return send(service, nil)
 end
 
-function send(service: string, choice: Choice?): boolean
+function send(service: string, choice: Choice?, rechecked: boolean?): boolean
     local now = snapshot()
     if now == nil then
         return false
@@ -498,13 +588,20 @@ function send(service: string, choice: Choice?): boolean
             return false
         end
     end
-    if choice ~= nil then timestamp(service) end
+    if choice ~= nil and not rechecked then timestamp(service) end
     local id, why, actions = engine.request(service, now)
     now.target_id = nil
     perform(actions)
     if id == nil then
+        local message = if why == "no_eligible_target" and NOTHING[service] ~= nil then nobody(service, now) else REFUSED[why or ""] or "services.no.now"
+        if service == "tow" then
+            local detail, metres, car = Scan.tow_reason(why, now.vehicles)
+            if choice == nil and wait_for_tow(detail, car) then return true end
+            Log.info(string.format("services: tow scan: %s at %dm", detail, metres))
+            message = TOW_CAUSE[detail] or message
+        end
         Log.info(string.format("services: %s refused: %s", service, tostring(why)))
-        tell(if why == "no_eligible_target" and NOTHING[service] ~= nil then nobody(service, now) else REFUSED[why or ""] or "services.no.now")
+        tell(message)
         return false
     else
         Log.info(string.format("services: %s %s %s, %d people, %d vehicles, %d fires", id, service, tostring(Host.stage(service)), #now.people, #now.vehicles, #now.fires))
@@ -528,7 +625,8 @@ end
 
 function Host.dismiss()
     forget_choices()
-    local searching = #waiting_for > 0
+    local searching = #waiting_for > 0 or checking ~= nil
+    checking = nil
     table.clear(waiting_for)
     swept = false
     Lying.stop()
@@ -546,7 +644,7 @@ end
 
 -- What the menu shows about it. nil: nobody was asked for.
 function Host.stage(service: string): string?
-    if table.find(waiting_for, service) ~= nil then return "services.searching" end
+    if (service == "tow" and checking ~= nil) or table.find(waiting_for, service) ~= nil then return "services.searching" end
     for _, v in engine.list() do
         if v.service == service then
             if not v.queued and (service == "roadblock" or service == "spike_strip")
@@ -599,11 +697,15 @@ function Host.shortcuts(): { Shortcut }
 end
 
 function Host.busy(): boolean
-    return K9.busy() or #waiting_for > 0 or #engine.list() > 0
+    return K9.busy() or checking ~= nil or #waiting_for > 0 or #engine.list() > 0
 end
 
 local function drop_all()
+    for service in table.clone(requests) do retire_radio(service) end
+    for service in table.clone(replies) do retire_radio(service) end
+    said, tags = {}, {}
     Scan.reset_driver()
+    checking = nil
     forget_choices()
     table.clear(waiting_for)
     swept = false
@@ -673,7 +775,7 @@ local function units(me: string, dt: number)
         local ride, air, road = s.ride, s.air, s.road
         if ride ~= nil then
             what = Ride.tick(ride, me, dt)
-            if what == nil and s.work ~= nil and ride.step == "there" then
+            if what == nil and s.work ~= nil and ride.step == "there" and ride.uncertain == 0 then
                 what = Work.tick(s.work, dt)
                 if (what == "work_finished" or what == "hospital") and #ride.load > 0 then
                     Ride.loaded(ride, what)
@@ -681,7 +783,11 @@ local function units(me: string, dt: number)
                 end
             end
         elseif air ~= nil then
-            what = Air.tick(air, me, dt)
+            if (air.step == "making" or air.step == "launch" or air.step == "en_route") and elapsed(s.service) >= 45 then
+                what = "air_timeout" -- all attempts share one dispatch clock
+            else
+                what = Air.tick(air, me, dt)
+            end
         elseif road ~= nil then
             what = Roadwork.tick(road, me, dt)
         end
@@ -715,7 +821,7 @@ function Host.tick(dt: number)
     if #choices > 0 and (State.now.clock >= until_time or not State.now.duty.on or me == nil or not Native.exists(me) or Native.is_dead(me)) then
         forget_choices()
     end
-    if #waiting_for > 0 and (me == nil or not State.now.duty.on or not Native.exists(me) or Native.is_dead(me)) then
+    if (#waiting_for > 0 or checking ~= nil) and (me == nil or not State.now.duty.on or not Native.exists(me) or Native.is_dead(me)) then
         drop_all()
         return
     end
@@ -731,6 +837,11 @@ function Host.tick(dt: number)
         elseif service ~= nil then
             send(service, nil)
         end
+        dispatched = true
+    end
+    local pending = checking
+    if not dispatched and me ~= nil and pending ~= nil and State.now.clock >= pending.again then
+        check_tow(pending, me)
         dispatched = true
     end
     if #engine.list() == 0 and next(sent) == nil then

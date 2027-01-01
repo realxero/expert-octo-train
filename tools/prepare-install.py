@@ -35,6 +35,11 @@ pause
 exit /b %status%
 """
     (build / "Install-LFR.cmd").write_bytes(launcher.replace("\n", "\r\n").encode("ascii"))
+    # Sidecars for the operator only. Never add a local path or bundle a log.
+    # The verified inner ZIP remains the updater's sole input.
+    source = Path(__file__).resolve().parent
+    (build / "lfr-doctor.py").write_bytes((source / "lfr-doctor.py").read_bytes())
+    (build / "LFR-Diagnostics.md").write_bytes((source.parent / "docs/DIAGNOSTICS.md").read_bytes())
     print("Test ZIP", commit, "SHA256", digest)
 
 

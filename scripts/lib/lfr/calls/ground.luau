@@ -63,6 +63,13 @@ function Ground.taken(x: number, y: number, z: number, m: number, me: string): b
     return ok and taken == true
 end
 
+-- Placing a truck on a nearby street requires a positive answer that it is empty.
+-- An unavailable query must not be treated as an empty stretch of road.
+function Ground.vacant(x: number, y: number, z: number, m: number, me: string): boolean
+    local ok, taken = Native.call("MISC::IS_POSITION_OCCUPIED", "v3,f32,b,b,b,b,b,h,b->b", x, y, z, m, false, true, true, false, false, me, false)
+    return ok and taken == false
+end
+
 -- No wall between somebody and that point.
 function Ground.clear(from: string, x: number, y: number, z: number): boolean
     local ok, clear = Native.call("ENTITY::HAS_ENTITY_CLEAR_LOS_TO_COORD", "h,v3,b,b->b", from, x, y, z, true, false)

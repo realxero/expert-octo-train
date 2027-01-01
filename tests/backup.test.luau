@@ -57,7 +57,11 @@ Native.position = function(h)
     if o.car ~= nil then o = things[o.car] end
     return o.x, o.y, o.z
 end
-Native.place = function(h, x, y, z) local o = things[h]; o.x, o.y, o.z = x, y, z end
+Native.place = function(h, x, y, z)
+    local o = things[h]
+    if world.flee ~= nil and o.ours then world.relocated = true end
+    o.x, o.y, o.z = x, y, z
+end
 Native.freeze = function(h, on) things[h].frozen = on end
 Native.let_go = function(h) if things[h] ~= nil then things[h].ours = false end end
 local function near(kind)
@@ -124,7 +128,7 @@ Native.call = function(name, _, ...)
         if not world.no_seat then o.car, o.entering = a[2], nil end
     elseif name == "PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING" then -- one long road to the north, at x = 0
         if world.no_road then return true, false end
-        buffer.writef32(a[4], 0, 0); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[4], 8, 4)
+        buffer.writef32(a[4], 0, 0); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[4], 8, world.road_z or 4)
         buffer.writef32(a[5], 0, 0)
         return true, true
     elseif name == "PATH::GET_POSITION_BY_SIDE_OF_ROAD" then
@@ -140,14 +144,31 @@ Native.call = function(name, _, ...)
         if o.unreadable_speed then return false end
         return true, if a[1] == world.car then world.speed else o.speed
     elseif name == "ENTITY::SET_ENTITY_AS_MISSION_ENTITY" then o.ours = true
+    elseif name == "VEHICLE::GET_VEHICLE_ESTIMATED_MAX_SPEED" then return true, world.top
     elseif name == "TASK::SET_TASK_VEHICLE_CHASE_IDEAL_PURSUIT_DISTANCE" then o.gap = a[2]
     elseif name == "TASK::TASK_VEHICLE_CHASE" then
         if world.no_chase then
             world.rejected = (world.rejected or 0) + 1
             return false
         end
-        world.chases = (world.chases or 0) + 1; things[o.car].goal = things[things[a[2]].car]; o.chases = a[2]
+        local patrol, suspect = things[o.car], things[things[a[2]].car]
+        world.chases = (world.chases or 0) + 1
+        if world.ignore_chase then return true end
+        if world.flee ~= nil and patrol.routes and o.gap and suspect.y - patrol.y <= o.gap + 40 then
+            patrol.rejoined = true
+        end
+        patrol.goal, o.chases = suspect, a[2]
     elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then
+        if world.flee ~= nil and now.stop.chase == "vehicle" then
+            local patrol = things[a[2]]
+            patrol.routes = (patrol.routes or 0) + 1
+            patrol.fastest = math.max(patrol.fastest or 0, a[6])
+            patrol.target = a[4]
+            T.equal(a[9], 0x00104003)
+            T.equal(a[5], 4)
+            T.truthy(a[4] < world.flee.y)
+            if world.refuse_route then return false end
+        end
         o.chases = nil
         orders += 1
         things[a[2]].goal = { x = a[3], y = a[4], v = a[6] }
@@ -218,6 +239,10 @@ local function run(s)
     for _ = 1, math.ceil(s / STEP) do
         now.clock += STEP
         world.y += world.vy * STEP
+        if world.flee ~= nil then
+            world.flee.y += world.flee.speed * STEP
+            things[MINE].y = world.y
+        end
         if world.coming_at <= now.clock then
             for h, o in world.coming do things[h] = o end
             table.clear(world.coming)
@@ -547,6 +572,157 @@ local function runs(how)
 end
 local function over() now.stop.chase, now.stop.driver = nil, nil end
 
+-- Normal chase AI in this fixture does 20 m/s. The suspect and player
+-- travel separately from the assigned cars. Keep moving them between all
+-- orders, including refusals, so a stale coordinate can never catch up.
+local function moving(pace)
+    fresh()
+    Backup.request()
+    run_until(stage("en_route"), 20)
+    runs("vehicle")
+    world.flee, world.car, world.speed, world.vy = things[THEIRS], MINE, pace, pace
+    world.flee.speed = pace
+    local car = units("car")[1].o
+    car.y = -100
+    return car, units("ped")[1].o
+end
+
+T.test("chase: six moving units close real gaps, resume individual distances and retain their map shields", function()
+    fresh()
+    runs("vehicle")
+    world.top = 42
+    Backup.full()
+    run_until(function()
+        local count = 0
+        for _, cop in units("ped") do
+            if cop.o.chases == RUNNER and cop.o.gap then count += 1 end
+        end
+        return count == 6
+    end, 100)
+    world.flee, world.car, world.speed, world.vy = things[THEIRS], MINE, 26, 26
+    world.flee.speed = 26
+    for _, cop in units("ped") do
+        local car = things[cop.o.car]
+        car.y = -cop.o.gap * 1.8
+    end
+    run(26)
+    T.equal(marks(), 6)
+    T.equal(now.backup.units, 6)
+    T.equal(#units("car"), 6)
+    T.equal(world.relocated, nil)
+    local gaps = {}
+    for _, cop in units("ped") do
+        local o = cop.o
+        local car = things[o.car]
+        T.truthy(car.rejoined and car.routes > 1 and car.routes <= 27)
+        T.truthy(car.fastest > 26 and car.fastest <= 42)
+        T.truthy(world.flee.y - car.y <= o.gap + 65)
+        T.truthy(car.lights and not car.muted)
+        T.truthy(o.gap >= 15 and not gaps[o.gap])
+        gaps[o.gap] = true
+    end
+    Backup.dismiss()
+    over()
+    run(5)
+    clean()
+end)
+
+T.test("chase: refusal tracks the fleeing driver even when the player is parked", function()
+    local car, cop = moving(25)
+    world.car, world.speed, world.vy = nil, 0, 0
+    world.no_chase, world.top = true, 32
+    run(3)
+    T.equal(world.rejected, 1)
+    T.truthy(car.target > 60 and car.routes >= 2 and car.routes <= 3)
+    T.truthy(car.fastest > 25 and car.fastest <= world.top)
+    T.equal(world.stops, nil)
+    world.no_chase = false
+    run_until(function() return cop.chases == RUNNER end, 4)
+    T.equal(cop.gap, 15)
+    T.equal(world.relocated, nil)
+    -- A foot pursuit replaces the road target, without waiting out an old refusal.
+    local prior = orders
+    now.stop.chase, things[RUNNER].car = "foot", nil
+    run(0.5)
+    T.truthy(orders > prior)
+    T.equal(cop.chases, nil)
+    Backup.stop("reload")
+    clean()
+end)
+
+T.test("chase: an ignored order with an elevated road recovers when the street is readable", function()
+    local car, cop = moving(24)
+    world.ignore_chase, world.road_z = true, 17
+    run(3)
+    T.equal(world.chases, 1)
+    T.equal(car.routes, nil)
+    world.road_z = 4
+    run(1.2)
+    T.truthy(car.routes and car.routes <= 2)
+    T.truthy(car.fastest > 24 and car.fastest <= 38)
+    world.ignore_chase = false
+    run_until(function() return car.rejoined == true end, 25)
+    T.equal(cop.chases, RUNNER)
+    T.equal(world.relocated, nil)
+    Backup.stop("reload")
+    clean()
+end)
+
+T.test("chase: missing telemetry, a changed wheel and a refused road task cannot trigger unsafe catch-up", function()
+    local car, cop = moving(22)
+    things[RUNNER].car = nil
+    run(1)
+    things[RUNNER].car, world.flee.unreadable_speed = THEIRS, true
+    run(1)
+    T.equal(world.chases, nil)
+    T.equal(car.routes, nil)
+    world.flee.unreadable_speed = nil
+    run(0.6)
+    T.equal(cop.chases, RUNNER)
+    world.refuse_route = true
+    run(4)
+    T.truthy(car.routes and car.routes <= 4)
+    T.equal(cop.chases, RUNNER)
+    world.refuse_route = false
+    run_until(function() return car.rejoined == true end, 25)
+    T.equal(world.relocated, nil)
+    Backup.stop("reload")
+    clean()
+end)
+
+T.test("chase: a blocked response is bounded even when both driving requests are refused", function()
+    local car = moving(8)
+    world.no_chase, world.refuse_route = true, true
+    run_until(function() return was("backup.blocked") end, 33)
+    T.truthy(world.rejected >= 2 and world.rejected <= 7)
+    T.truthy(car.routes >= 2 and car.routes <= 32)
+    T.equal(world.relocated, nil)
+    T.equal(world.forced_out, nil)
+    run(5)
+    clean()
+end)
+
+T.test("chase: a fleeing suspect interrupts an unconfirmed officer exit", function()
+    fresh()
+    world.refuses_out = true
+    Backup.request()
+    run_until(function()
+        local car = units("car")[1]
+        return car ~= nil and car.o.brake and car.o.muted
+    end, 30)
+    run(1)
+    runs("vehicle")
+    run(1)
+    local cop, car = units("ped")[1].o, units("car")[1].o
+    T.equal(cop.chases, RUNNER)
+    T.equal(car.brake, false)
+    T.equal(car.muted, false)
+    T.equal(world.entries, nil)
+    T.equal(world.forced_out, nil)
+    Backup.stop("reload")
+    clean()
+end)
+
 T.test("chase: a unit on its way goes after the car that runs, and comes to you when it is over", function()
     fresh(); Events.emit("backup.request"); run_until(stage("en_route"), 20)
     runs("vehicle"); run(4)
@@ -663,7 +839,7 @@ T.test("chase: on foot the officer runs after them, and stands by you again afte
     over(); run(5); T.equal(cop.to, ME)
 end)
 
-T.test("chase: a game that does not take the order has them drive to you, and sending them away works in every step", function()
+T.test("chase: a refused order still has a road response, and sending them away works in every step", function()
     fresh(); world.no_chase = true; runs("vehicle"); Events.emit("backup.request"); run_until(stage("en_route"), 20); run(3)
     T.truthy(orders > 0); T.equal(units("ped")[1].o.chases, nil)
     T.equal(world.rejected, 1)
@@ -762,6 +938,33 @@ end)
 local function order(token, name)
     Events.emit("backup.command", { token = token, order = name })
 end
+
+T.test("backup: reported response times include the wait for a second slot to start", function()
+    fresh()
+    local Log = require("lfr/core/log")
+    local saved, times = Log.info, {}
+    Log.info = function(line)
+        local slot, event, elapsed = string.match(line, "^backup: unit (%d) ([a-z_]+) token %d+ after (%d+%.%d) s$")
+        if slot and (event == "en_route" or event == "on_scene") then
+            times[slot .. event] = tonumber(elapsed)
+        end
+        saved(line)
+    end
+    local start = now.clock
+    Events.emit("backup.full")
+    run_until(function() return #now.backup.officers == 6 end, 150)
+    Log.info = saved
+    local last = 0
+    for i = 1, 6 do
+        local sent, arrived = times[i .. "en_route"], times[i .. "on_scene"]
+        T.truthy(sent and arrived and sent > last and arrived > sent)
+        T.truthy(arrived <= now.clock - start + 0.1)
+        last = sent
+    end
+    Backup.dismiss()
+    run(65)
+    clean()
+end)
 
 T.test("backup: six independent slots, once per wave, a seventh refused and a gap filled safely", function()
     fresh()

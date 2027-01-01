@@ -29,7 +29,7 @@ local list: { [string]: Unit } = {
     },
     coroner = {
         model = "0x6D2E53BDC0867BE1", -- vise-validate: model-hash
-        crew = { "0x903978ED51A7B94A" }, -- vise-validate: model-hash
+        crew = { "0x903978ED51A7B94A", "0x903978ED51A7B94A" }, -- vise-validate: model-hash
         preset = 0x557B85F9, parts = { 0x8F0467FE, 0x5ECA4156, 0x0DA1FCC2, 0x995A7B57 }, siren = false, mps = 15,
     },
     helicopter = {

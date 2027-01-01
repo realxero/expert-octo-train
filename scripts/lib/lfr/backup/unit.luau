@@ -43,9 +43,18 @@ local LEFT_M, LEFT_S = 150, 10
 local POST_M = 4 -- an accepted order to stand still may be ignored or interrupted
 local AT_CAR_M, RETURN_S = 5, 30
 local GAP_M = 15 -- behind the car they chase
-local CHASE_S, CHASE_AGAIN_S, CHASE_SLOW_MPS = 1, 5, 2 -- who is stuck is told again
+local CHASE_AGAIN_S, CHASE_SLOW_MPS = 5, 2
+local ROUTE_S, NO_GAIN_S, MISSING_S = 1, 30, 8
+-- VISE 1.2.2 driving flags (MIT, NOTICE): default traffic minus StopAtLights.
+-- Keep StopForCars, StopForPeds and ChangeLanes. No shortcut links.
+local PURSUIT_TRAFFIC = 0x00104003
 local BOARD_S, BOARD_AGAIN_S, READBACK_S = 12, 4, 1.5
 local RUN, RUN_S = 3.0, 1.5
+
+type Pursuit = {
+    who: string, car: string, mode: string, time: number, order: number, route: number, log: number,
+    best: number, stuck: number, limit: number,
+}
 
 export type Unit = {
     agency: Types.Agency,
@@ -70,8 +79,8 @@ export type Unit = {
     forced: boolean, -- at most one fallback, then read it back
     looks_at: string?,
     away: number,
-    after: string?, -- the driver they chase in the car
-    retry_chase: number, -- a refusal leaves the ordinary response order intact
+    pursuit: Pursuit?,
+    unread: number, -- no verified target or speed
     busy: boolean, -- there was a stop, an arrest or a call while it was here or on its way
     done: number,
     post: { x: number, y: number, z: number }?, -- where the officer was asked to wait
@@ -88,7 +97,7 @@ function Unit.new(agency: Types.Agency, choice: Types.Choice, officer: string, p
     return { agency = agency, step = "making", time = 0, check = 0, maker = nil, taken = nil, place = place,
         begin = function() return Maker.new(choice, officer) end,
         goal = nil, anchor = { x = 0, y = 0 }, since_order = math.huge, slow = false, best = math.huge, stuck = 0, tries = 0, siren = 0,
-        loud = true, task = 0, retry_chase = 0, change_at = nil, forced = false, looks_at = nil, away = 0, after = nil,
+        loud = true, task = 0, unread = 0, change_at = nil, forced = false, looks_at = nil, away = 0, pursuit = nil,
         busy = business(), done = 0, waits = false, post = nil }
 end
 
@@ -178,39 +187,133 @@ local function choose_goal(u: Unit, t: Driving.Taken, me: string, mine: number)
     order(u, t, goal)
 end
 
--- After the driver who runs from you, in their car. False when the game does not take the order: then it drives to you.
-local function chase(u: Unit, t: Driving.Taken, dt: number): boolean
+-- Follow the driver in their current car. An accepted chase task can
+-- still drive away or fall behind a moving target. Use actual separation
+-- to decide when to follow the fleeing car's road for a short stretch.
+local function report(u: Unit, p: Pursuit, reason: string, left: number, speed: number, pace: number)
+    Log.info(string.format("backup: pursuit slot %d %s after %.1fs gap %.0fm unit %.1fm/s target %.1fm/s",
+        u.place + 1, reason, p.time, left, speed, pace))
+    p.log = p.time + 8
+end
+
+local function follow(t: Driving.Taken, p: Pursuit, gap: number): boolean
+    Driving.handbrake(t.car, false)
+    Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
+    Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
+    Native.call("PED::SET_DRIVER_ABILITY", "h,f32->", t.driver, 1.0)
+    local ok = Native.call("TASK::TASK_VEHICLE_CHASE", "h,h,i32->", t.driver, p.who, 0)
+    if ok then
+        Native.call("TASK::SET_TASK_VEHICLE_CHASE_IDEAL_PURSUIT_DISTANCE", "h,f32->", t.driver, gap)
+    end
+    p.mode, p.order, p.route = if ok then "follow" else "refused", p.time, 0
+    return ok
+end
+
+-- A fresh road point behind the fleeing car. Don't cut across a corner
+-- or aim at the freeway overhead. The navigation task steers the car.
+local function intercept(p: Pursuit, t: Driving.Taken, gap: number, extra: number, pace: number): string
+    local x, y, z = Native.position(p.car)
+    local read, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", p.car)
+    if x == nil or y == nil or z == nil or not read or type(fx) ~= "number" or type(fy) ~= "number"
+        or not (math.abs(fx * fx + fy * fy - 1) < 0.1) then return "no heading" end
+    local back = math.max(gap * 0.55, gap - math.max(0, extra - 25) * 0.25)
+    local bx, by = x - fx * back, y - fy * back
+    local at = Roads.closest(bx, by, z)
+    if at == nil or not ((at.x - bx)^2 + (at.y - by)^2 <= 8^2 and math.abs(at.z - z) <= 3
+        and math.abs(-math.sin(at.heading) * fx + math.cos(at.heading) * fy) >= 0.8) then return "no road" end
+    -- Don't let a moving unit repeatedly brake for a stale coordinate.
+    -- Ease off near the assigned gap when the chase task itself is refused.
+    local speed = math.min(p.limit, math.max(FAST_MPS, pace + math.clamp(extra * 0.18, 4, 14)))
+    if extra < 35 then speed = math.min(speed, math.max(5, pace) + math.max(0, extra) * 0.2) end
+    local ok = Native.call("TASK::TASK_VEHICLE_DRIVE_TO_COORD", "h,h,v3,f32,i32,u64,i32,f32,f32->",
+        t.driver, t.car, at.x, at.y, at.z, speed, 1, 0, PURSUIT_TRAFFIC, STOP_RANGE_M, 0.0)
+    return if ok then "catch-up" else "route refused"
+end
+
+local function unread(u: Unit, dt: number, reason: string): (boolean, string?)
+    u.unread += dt
+    if u.unread < MISSING_S then return true, nil end
+    Log.info(string.format("backup: pursuit slot %d blocked after %.1fs without %s", u.place + 1, u.unread, reason))
+    return true, "blocked"
+end
+
+local function chase(u: Unit, t: Driving.Taken, dt: number): (boolean, string?)
     local who = State.now.stop.driver
-    if State.now.stop.chase ~= "vehicle" or who == nil or not Native.exists(who) then
-        u.retry_chase = 0
-        if u.after ~= nil then
-            u.after, u.goal, u.time = nil, nil, 0 -- to you, from here
+    if State.now.stop.chase ~= "vehicle" or who == nil then
+        u.unread = 0
+        if u.pursuit ~= nil then
+            u.pursuit, u.goal, u.time, u.since_order, u.tries = nil, nil, 0, math.huge, 0
         end
-        return false
+        return false, nil
     end
-    u.retry_chase = math.max(0, u.retry_chase - dt)
-    if u.retry_chase > 0 then return false end
-    if u.after == who then u.since_order += dt end
-    if u.after ~= who or (u.since_order >= CHASE_AGAIN_S and Driving.speed(t.car) < CHASE_SLOW_MPS) then
-        Driving.handbrake(t.car, false)
-        Native.call("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", "h->", t.car)
-        Native.call("VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", t.car, true, true, false)
-        Native.call("PED::SET_DRIVER_ABILITY", "h,f32->", t.driver, 1.0)
-        local ok = Native.call("TASK::TASK_VEHICLE_CHASE", "h,h,i32->", t.driver, who, 0)
-        if u.after ~= who then
-            Log.info(string.format("backup: %s joins the chase: %s", u.agency.short, tostring(ok)))
-        end
-        if not ok then
-            u.after, u.retry_chase = nil, CHASE_AGAIN_S
-            return false
-        end
+    -- A transient seat read must not send a chasing officer back to a
+    -- parking bay. Only route to a positively identified fleeing driver.
+    local car = if Native.exists(who) and not Native.is_dead(who) then Native.vehicle(who) else nil
+    if car == nil or car == t.car or not Native.exists(car) or Native.driver(car) ~= who then
+        return unread(u, dt, "driver confirmation")
+    end
+    local left = distance(t.car, car)
+    local speed, pace = Driving.measured(t.car), Driving.measured(car)
+    if left == nil or speed == nil or pace == nil then
+        return unread(u, dt, "speed or distance")
+    end
+    u.time, u.unread = 0, 0
+    local current = u.pursuit
+    local p: Pursuit
+    if current ~= nil and current.who == who and current.car == car then
+        p = current
+    else
         Roads.release(t.car)
-        u.goal, u.since_order = nil, 0
-        Native.call("TASK::SET_TASK_VEHICLE_CHASE_IDEAL_PURSUIT_DISTANCE", "h,f32->", t.driver, GAP_M + 7 * u.place)
-        u.after = who
+        u.goal = nil
+        local ok, top = Native.call("VEHICLE::GET_VEHICLE_ESTIMATED_MAX_SPEED", "h->f32", t.car)
+        local limit = if ok and type(top) == "number" and top > 0 and top < 200 then math.min(top, 44) else 38
+        p = { who = who, car = car, mode = "start", time = 0, order = 0, route = 0, log = 0,
+            best = left, stuck = 0, limit = limit }
+        u.pursuit = p
     end
-    u.time = 0 -- however long it takes
-    return true
+    p.time += dt
+    local gap = GAP_M + 7 * u.place
+    local extra = left - gap
+    -- Hand back to the normal chase before the next fixed point can
+    -- make a fast car brake. Keep a second, wider threshold to restart.
+    local close = math.clamp(pace * ROUTE_S + 5, 24, 45)
+    if extra <= close or (p.mode == "follow" and extra < close + 24) or left <= p.best - 4 then
+        p.best, p.stuck = left, 0
+    else
+        p.best, p.stuck = math.max(p.best, left), p.stuck + dt
+    end
+    if p.stuck >= NO_GAIN_S then
+        report(u, p, "blocked", left, speed, pace)
+        return true, "blocked"
+    end
+    local since = p.time - p.order
+    local retry = since >= CHASE_AGAIN_S
+    local rejoin = p.mode == "closing" and extra <= close
+    if p.mode == "start" or rejoin or (retry and (p.mode == "refused" or speed < CHASE_SLOW_MPS or p.stuck >= CHASE_AGAIN_S)) then
+        local prior = p.mode
+        local ok = follow(t, p, gap)
+        if prior == "start" or p.time >= p.log or (prior ~= "follow" and ok and extra <= close) then
+            report(u, p, if not ok then "chase refused" elseif prior == "closing" and extra <= close then "rejoined"
+                else "chase requested", left, speed, pace)
+        end
+        if ok then return true, nil end
+    end
+    -- Stagger a wave. Don't keep rewriting a working chase just because
+    -- the pursuing car has not yet covered the initial distance.
+    local wait = 1.5 + u.place * 0.15
+    if p.mode == "follow" and (extra < close + 24 or since < wait
+        or (p.stuck < wait and speed >= pace + 4)) then return true, nil end
+    if p.time >= p.route and extra > STOP_RANGE_M then
+        p.route = p.time + ROUTE_S
+        local result = intercept(p, t, gap, extra, pace)
+        if p.mode == "follow" and result == "catch-up" then
+            p.mode, p.order = "closing", p.time
+            report(u, p, result, left, speed, pace)
+        elseif p.time >= p.log then
+            report(u, p, result, left, speed, pace)
+        end
+    end
+    return true, nil
 end
 
 local function halt(u: Unit, t: Driving.Taken)
@@ -222,16 +325,20 @@ local function drive(u: Unit, t: Driving.Taken, me: string, dt: number): string?
     local x, y, z = Native.position(t.car)
     local mx, my, mz = Native.position(me)
     if x == nil or y == nil or z == nil or mx == nil or my == nil or mz == nil then
+        if State.now.stop.chase == "vehicle" then
+            local _, why = unread(u, dt, "patrol position")
+            return why
+        end
         return nil
     end
     local to_me = math.sqrt((x - mx) ^ 2 + (y - my) ^ 2 + (z - mz) ^ 2)
     if not (to_me < math.huge) then return nil end
-    local mine = my_speed(me)
     if to_me > TOO_FAR_M or u.time > TOO_LONG_S then
         return "blocked"
-    elseif chase(u, t, dt) then
-        return nil
     end
+    local pursuing, problem = chase(u, t, dt)
+    if pursuing then return problem end
+    local mine = my_speed(me)
     u.since_order += dt
     if (u.goal == nil and u.since_order >= 0.75) or (u.since_order >= ORDER_S and (mx - u.anchor.x) ^ 2 + (my - u.anchor.y) ^ 2 > MOVED_M ^ 2) then
         choose_goal(u, t, me, mine)
@@ -662,6 +769,17 @@ function Unit.tick(u: Unit, me: string?, dt: number, queued: boolean?): string?
         Unit.leave(u)
         return "done"
     end
+    -- If the suspect pulls away during arrival, keep a confirmed driver
+    -- in their car instead of completing an exit and then boarding again.
+    if State.now.stop.chase == "vehicle" then
+        local braking = u.step == "stopping"
+        local seated = u.step == "getting_out" and Native.seat_state(t.car, t.driver, -1) == "seated"
+        if braking or (seated and (u.change_at == nil or Native.call("TASK::CLEAR_PED_TASKS", "h,b->", t.driver, true))) then
+            u.goal, u.pursuit, u.loud = nil, nil, true
+            signal(t.car, true, true)
+            go(u, "en_route")
+        end
+    end
     if u.step == "en_route" then
         local problem = drive(u, t, me, dt)
         if problem ~= nil then
@@ -669,11 +787,6 @@ function Unit.tick(u: Unit, me: string?, dt: number, queued: boolean?): string?
         end
         return problem
     elseif u.step == "stopping" then
-        if State.now.stop.chase == "vehicle" then
-            u.goal, u.after = nil, nil
-            go(u, "en_route")
-            return nil
-        end
         if not stop_car(u, t, dt) then
             abandon(u, t)
             return "blocked"
@@ -687,7 +800,7 @@ function Unit.tick(u: Unit, me: string?, dt: number, queued: boolean?): string?
         elseif changed == nil then
             return nil
         elseif enter then
-            u.loud, u.after = true, nil
+            u.loud, u.pursuit = true, nil
             signal(t.car, true, true)
             u.goal, u.tries = nil, 0
             Driving.handbrake(t.car, false)

@@ -44,7 +44,7 @@ end
 
 local function target(j: Job, i: number): string?
     local made = j.set.made[i]
-    if made == nil or not Native.exists(made.entity) or Native.model(made.entity) ~= made.model then return nil end
+    if made == nil or not Native.same_model(made.entity, made.model) then return nil end
     return made.entity
 end
 
@@ -96,7 +96,7 @@ local function pause(j: Job)
     j.officer = nil
     for _, move in j.moves do
         for _, person in j.set.group.list do
-            if person.ped == move.ped and Native.exists(move.ped) and Native.model(move.ped) == person.model
+            if person.ped == move.ped and Native.same_model(move.ped, person.model)
                 and not Native.is_dead(move.ped) then stand(move.ped) end
         end
     end
@@ -168,7 +168,9 @@ local function blocked(j: Job): string
     pause(j)
     j.retries += 1
     Log.info("calls: field " .. j.case.call.id .. " blocked step " .. j.at .. " try " .. j.retries)
-    if j.retries >= 3 then return "failed" end
+    -- A new attempt requires another player action. Bound the angle used
+    -- by destination so the next retreat still leads away from the hazard.
+    if j.retries >= 3 then j.retries = 0 end
     phase(j, "ready")
     need(j, "field.blocked")
     return "wait"
@@ -304,7 +306,12 @@ function Field.tick(j: Job, p: Prompt.Prompt, me: string, allowed: boolean, dt: 
     j.next -= dt
     local group = j.set.group
     if j.phase == "loading" then
-        if j.set.step ~= "done" then return if j.age > 45 then "failed" else "wait" end
+        if j.set.step ~= "done" then
+            -- The cast and cars can be at opposite ends of the scene.
+            -- Waiting to get close enough to a verified car is not a failed spawn.
+            if j.set.waiting then j.timer -= dt end
+            return if j.timer > 45 then "failed" else "wait"
+        end
         if not Field.intact(j) then return "failed" end
         local ped = People.of(group, j.case.scene.subject)
         if ped == nil then return "failed" end

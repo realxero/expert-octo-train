@@ -73,6 +73,7 @@ read()
 T.test("menu: every setting says what is true, and a click asks for the opposite", function()
     for _, s in List do
         if s.locked then continue end
+        T.wait(0) -- each lookup scans the whole JSON document, unlike a single player click
         local on, word = row(s.id)
         T.equal(on, Settings.get(s.id), s.id)
         T.equal(word, if on then "off" else "on", s.id)

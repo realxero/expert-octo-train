@@ -7,6 +7,8 @@ local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Text = require("lfr/core/text")
 local Native = require("lfr/world/native")
+local Focus = require("lfr/contacts/focus")
+local Log = require("lfr/core/log")
 local Nearby = require("lfr/world/nearby")
 local Places = require("lfr/duty/places")
 local Agencies = require("lfr/data/agencies")
@@ -28,9 +30,10 @@ for _, model in Models do civilian[model] = true end
 
 type Guest = {
     me: string, ped: string, model: string, left: number, wait: number, check: number,
-    introduced: boolean?, open: boolean, ticket: number, choice: number?, asked: { [number]: boolean },
+    focused: boolean?, introduced: boolean?, open: boolean, ticket: number, choice: number?, asked: { [number]: boolean },
 }
 local guest: Guest? = nil
+local box = Focus.new()
 local running, requested, cooldown = false, false, 0.0
 
 local function notice(id: string)
@@ -40,6 +43,7 @@ end
 -- Data-only callbacks. The actor is checked again from the tick before each answer.
 local function finish(shutdown: boolean)
     local g = guest
+    Focus.drop(box, shutdown)
     requested, guest = false, nil
     if g == nil then return end
     if now.call.with == g.ped then
@@ -82,6 +86,11 @@ local function willing_candidate(me: string, ped: string): boolean
     return clear and visible == true
 end
 
+local function candidate(me: string, ped: string, model: string): Guest
+    return { me = me, ped = ped, model = model, left = TIME_S, wait = 0.25, check = 0.2,
+        open = false, ticket = 0, choice = nil, asked = {} }
+end
+
 local function nearest(me: string): Guest?
     local found: Guest? = nil
     local best = TALK_M
@@ -92,9 +101,7 @@ local function nearest(me: string): Guest?
         local model = Native.model(ped)
         if model ~= nil and civilian[model] and willing_candidate(me, ped) then
             best = d
-            local candidate: Guest = { me = me, ped = ped, model = model, left = TIME_S, wait = 0.25, check = 0.2,
-                open = false, ticket = 0, choice = nil, asked = {} }
-            found = candidate
+            found = candidate(me, ped, model)
         end
     end
     return found
@@ -171,6 +178,81 @@ local function show(g: Guest)
     end
 end
 
+local function begin(g: Guest): boolean
+    guest = g
+    Lookup.hold(nil)
+    now.call.talking, now.call.with = true, g.ped
+    cooldown = AGAIN_S
+    if Street.random() < 0.2 then
+        say(t("street.greet"), t("street.decline"))
+        finish(false)
+        return false
+    end
+    return true
+end
+
+-- The native focus is independent of the short model list used by the
+-- nearest-person menu. Verify human, non-player, civilian and line of sight.
+-- A person can walk away without leaving a record, even after answering.
+local function focus(me: string?, current: Guest?, dt: number)
+    local function cancel()
+        if current ~= nil then finish(false) else Focus.drop(box) end
+    end
+    if me == nil or not running or not now.duty.on or not now.player.visible or now.computer or now.custody.on
+        or now.stop.driver ~= nil or now.stop.chase ~= nil or now.stop.acting or now.call.stage ~= nil
+        or (current == nil and (cooldown > 0 or now.call.talking)) then cancel(); return end
+    local ped = Focus.target()
+    if ped == nil or ped == me or (current ~= nil and ped ~= current.ped) or not free(me)
+        or distance(me, ped) > TALK_M or not willing_candidate(me, ped) or GameUI.is_menu_open() then
+        cancel()
+        return
+    end
+    local human, yes = Native.call("PED::IS_PED_HUMAN", "h->b", ped)
+    local known, player = Native.call("PED::IS_PED_A_PLAYER", "h->b", ped)
+    local model = Native.model(ped)
+    if not human or yes ~= true or not known or player ~= false or model == nil
+        or (current ~= nil and (current.me ~= me or model ~= current.model or now.call.with ~= ped)) then
+        cancel()
+        return
+    end
+    local g = current or candidate(me, ped, model)
+    if current ~= nil then
+        g.left -= dt
+        if g.left <= 0 then finish(false); return end
+        g.wait -= dt
+        if g.wait > 0 then return end
+    end
+    local labels: { string }, choices: { number } = {}, {}
+    local function add(i: number, label: string)
+        if g.asked[i] then return end
+        table.insert(labels, t(label))
+        table.insert(choices, i)
+    end
+    if g.introduced then add(4, "focus.id") else add(2, "focus.name") end
+    add(1, "focus.welfare")
+    add(3, "focus.directions")
+    if current ~= nil and #labels < 3 then add(5, "focus.leave") end
+    local picked, available = Focus.poll(box, ped, model, labels, dt)
+    if not available and current ~= nil then finish(false); notice("street.unavailable"); return end
+    if picked == nil then return end
+    local choice = choices[picked]
+    if choice == nil or Focus.target() ~= ped or Native.model(ped) ~= model then cancel(); return end
+    if current == nil then
+        g.focused = true
+        if not begin(g) then return end
+    end
+    Log.info("contact: focused question " .. tostring(choice))
+    if choice == 5 then
+        if Settings.get("voices") and Settings.get("native_replies") then
+            Events.emit("speech", { title = t("street.person"), body = t("street.goodbye"), reply = "bye" })
+        end
+        finish(false)
+    else
+        respond(g, choice)
+        g.wait = 0.75
+    end
+end
+
 function Street.start()
     running = true
     Events.on("contact.request", function()
@@ -195,23 +277,22 @@ function Street.tick(dt: number)
     local me, g = now.player.ped, guest
     if requested then
         requested = false
+        Focus.drop(box)
         if me == nil or not free(me) or now.call.talking then notice("street.busy"); return end
         if cooldown > 0 then notice("street.wait"); return end
         g = nearest(me)
         if g == nil then notice("street.none"); return end
-        guest = g
-        Lookup.hold(nil)
-        now.call.talking, now.call.with = true, g.ped
-        cooldown = AGAIN_S
-        if Street.random() < 0.2 then
-            say(t("street.greet"), t("street.decline"))
-            finish(false)
-        elseif Settings.get("voices") and Settings.get("native_replies") then
+        if begin(g) and Settings.get("voices") and Settings.get("native_replies") then
             Events.emit("speech", { title = t("street.person"), body = t("street.hello"), reply = "hello" })
         end
         return
     end
-    if g == nil then return end
+    if g == nil or g.focused then
+        if Settings.get("focus_contact") then focus(me, g, dt)
+        elseif g ~= nil then finish(false)
+        elseif box.target ~= nil then Focus.drop(box) end
+        return
+    end
     g.left -= dt
     local choice = g.choice
     if g.left <= 0 or me == nil or me ~= g.me or not now.duty.on or not now.player.visible or now.call.stage ~= nil

@@ -22,7 +22,7 @@ Added in 0.3.0:
 - the looks of the departments' cars (`data/department_looks.luau`), the civilian versions (`data/cars.luau`) and the method of dressing a car from them (`duty/car.luau`) are from [Sorry Officer!](https://github.com/keiranross/SorryOfficer) by keiranross (GPL-3.0)
 - asking the game for the speed limit of one car (`world/street.luau`) is from [Sorry Officer!](https://github.com/keiranross/SorryOfficer) by keiranross (GPL-3.0)
 - the names and hashes of the speed limit signs (`world/signs.luau`) are from the object list of [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT), as VISE ships it
-- going through the objects around with the game's own item set (`world/signs.luau`) follows Florinida FR 1.0.0 (GPL-3.0)
+- going through nearby objects with the game's own item set (`world/signs.luau` and the bounded callout prop check in `calls/things.luau`) follows Florinida FR 1.0.0 by ItsMK1 and contributors (GPL-3.0)
 - the names of the flash patterns and the check which ones a car has (`duty/lights.luau`) are from [ViceNativeELS](https://github.com/paulohenriquekavasouza/vicenativeels), Copyright (c) 2026 paulohenriquekavasouza (MIT)
 - the glow around the car (`duty/glow.luau`) follows [VIbrant](https://github.com/properrrr/VIbrant) by Proper (GPL-3.0)
 - filling a weapon's magazine (`duty/gear.luau`) and restoring a car's parts follow VISE's trainer by letilav0 (MIT)
@@ -49,7 +49,7 @@ Added with the callouts:
 
 - how a person is made, found again and kept (`calls/people.luau`) and the list of their models (`data/people_models.luau`) are from Leonida First Responder (realxero), after Leonida Dispatch by Fritix, changed and translated
 - the places of the callouts (`data/callout_places.luau`) are from the place catalog of [VISE](https://github.com/letilav0/VISE) by letilav0 (MIT), which has them from [gta6-runtime-hashes](https://github.com/shyncf-source/gta6-runtime-hashes) by shyncf-source
-- the cars and bags of the callouts (`data/callout_things.luau`) are from VISE's catalogs, the names of the animals from [vi-data](https://github.com/ragetools/vi-data) by ragetools, and how an object is made and found again (`calls/things.luau`) follows its `body_prop` library, by letilav0 (MIT)
+- the cars and bags of the callouts (`data/callout_things.luau`) are from VISE's catalogs, the names of the animals from [vi-data](https://github.com/ragetools/vi-data) by ragetools, and how an object is made and found again (`calls/things.luau`) follows its [body_prop library](https://github.com/letilav0/VISE/blob/v1.2.2/scripts/lib/body_prop.luau), including how to handle a busy spawn queue, by letilav0 (MIT)
 - how the game is asked where somebody can stand (`calls/ground.luau`) is from Leonida Voices 1.10.0 (`acts_life.inc`, GPL-3.0), and that rooms are left out from Florinida FR 1.0.0 (GPL-3.0)
 - the route on the map (`calls/calls.luau`) follows VISE's notes on routes, by letilav0 and contributors (MIT)
 
@@ -72,7 +72,11 @@ Service animation identifiers and durations in `services/motion.luau` and the no
 
 Added with the services (tow truck, ambulance, fire engine, coroner, helicopter, roadblock, tire strip):
 
-- the models, their versions and parts (`data/service_units.luau`), the winch and the place on the flatbed, how medics revive and heal, how a fire is put out, how a body is carried and laid into the van (`services/work.luau`), how the helicopter follows and when it sees somebody (`services/air.luau`), how a place on the road ahead is looked for (`services/route.luau`), how people who lie on the ground are found (`services/lying.luau`) and that the script bursts the tires where they cross the strip (`services/roadwork.luau`) follow Florinida FR 1.0.0 by ItsMK1 and contributors (GPL-3.0), rewritten in Luau; the simpler steps, the numbers not named there and all else are new
+- the models, their versions and parts (`data/service_units.luau`), the winch and the place on the flatbed, how medics revive and heal, how a fire is put out, how a body is carried and laid into the van (`services/work.luau`, `services/winch.luau` and `services/carry.luau`), how the helicopter follows and when it sees somebody (`services/air.luau`), how a place on the road ahead is looked for (`services/route.luau`), how people who lie on the ground are found (`services/lying.luau`) and that the script bursts the tires where they cross the strip (`services/roadwork.luau`) follow Florinida FR 1.0.0 by ItsMK1 and contributors (GPL-3.0), rewritten in Luau; the simpler steps, the numbers not named there and all else are new
+
+The target read, lock-on controls and UI group lifecycle used in `contacts/focus.luau` follow the [VISE target read](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/ambient-speech-1.0.2.1.md), [UI kit controls](https://github.com/letilav0/VISE/blob/v1.2.2/scripts/lib/ui_kit_game.luau) and [prompt reference](https://github.com/letilav0/VISE/blob/v1.2.2/docs/ui/prompts.md) by letilav0 and contributors (MIT, see above).
+
+The car, motorcycle, bicycle and seat-count queries in `services/towable.luau` follow the [VISE vehicle reference for 1.0.2.1](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-shards/vehicles-customization-1.0.2.1.md) by letilav0 and contributors (MIT, see above).
 
 Added with the backup:
 
@@ -154,11 +158,11 @@ The on-scene work in `calls/field.luau` and `calls/performance.luau` uses the ga
 
 Bank and ATM exterior candidates use the names and coordinates in [VISE 1.2.2's POI catalog](https://github.com/letilav0/VISE/blob/v1.2.2/plugins/vise-menu/src/world_poi_catalog.hpp) by letilav0 (MIT), derived from shyncf-source's catalog as credited above. Additional dispatch pronunciations in `content/dispatch-pronunciation.json` are original LFR spellings for the local model. The existing misaki-js and Kokoro notices still apply.
 
-The priority call host uses original LFR game logic. The inventory sequence in `armed/kit.luau` follows LFR's duty gear and the [VISE trainer](https://github.com/letilav0/VISE) under the MIT notice above. The AI aiming, cash bags, wallet and firework box identifiers were checked in [vi-data](https://github.com/ragetools/vi-data) by ragetools. The hand surrender routine in `stop/hands.luau` keeps the Florinida FR credit. No clips, models, audio or other game files are included from those sources.
+The priority call host uses original LFR game logic. The inventory sequence in `armed/kit.luau` follows LFR's duty gear, the [VISE trainer](https://github.com/letilav0/VISE) and the [VISE 1.2.2 item request contract](https://github.com/letilav0/VISE/blob/v1.2.2/core/include/vise/item_give.hpp) by letilav0 under the MIT notice above. The AI aiming, cash bags, wallet and firework box identifiers were checked in [vi-data](https://github.com/ragetools/vi-data) by ragetools. The hand surrender routine in `stop/hands.luau` keeps the Florinida FR credit. No clips, models, audio or other game files are included from those sources.
 
 Bank guard model identifiers in `armed/bank.luau` were checked against the [VISE 1.2.2 trainer catalog](https://github.com/letilav0/VISE/blob/v1.2.2/plugins/vise-menu/src/ped_catalog_data.hpp) by letilav0 and Kerosene contributors (MIT notices above). The per-actor crime and witness report requests use [VISE's law documentation](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/law-peds-world-1.0.2.1.md) and [ragetools' native reference](https://github.com/ragetools/vi-natives/blob/main/natives/LAW/_SetAllPedsIgnorePedCrimes.md). The witness suppression call signature is also documented in the [VISE 1.2.2 SDK](https://github.com/letilav0/VISE/blob/v1.2.2/sdk/include/vise_game.hpp). The guard response is original LFR code.
 
-Pull-over geometry in `stop/roadside.luau` and the stop-specific driving flags in `stop/driving.luau` follow [VISE's pathfinding reference](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/zones-pathfind-scripts-1.0.2.1.md) and [driving task reference](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/ped-flags-anims-tasks-1.0.2.1.md) by letilav0 (MIT).
+Pull-over geometry in `stop/roadside.luau` and the driving flags in `stop/driving.luau`, `stop/yield.luau` and `backup/unit.luau` follow [VISE's pathfinding reference](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/zones-pathfind-scripts-1.0.2.1.md) and [driving task reference](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/ped-flags-anims-tasks-1.0.2.1.md) by letilav0 (MIT).
 
 The escort in `services/pickup.luau` reuses the arm pose and door references from LFR’s `stop/cuffing.luau` and `stop/custody.luau`, credited above to Florinida FR by ItsMK1 and contributors (GPL-3.0).
 

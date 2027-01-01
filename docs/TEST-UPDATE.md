@@ -16,6 +16,10 @@ py -3 -I -B .\Install-LFR.py --root "D:\VISE"
 py -3 -I -B .\Install-LFR.py --root "D:\VISE" --install
 ```
 
+## Optional diagnostics
+
+The outer folder also includes `lfr-doctor.py` and `LFR-Diagnostics.md`. The updater leaves both outside the game. Keep the script in a stable location for a local MCP client. The game works without that connection. The [diagnostics guide](DIAGNOSTICS.md) explains how to summarize one private log.
+
 ## What changes
 
 The updater verifies the inner ZIP's SHA-256, manifest, target game build and file names. Use the original GitHub artifact from a trusted run. The checksum detects a mismatch between files and cannot establish the source of a downloaded installer by itself. The script checks for the game and voice helper, checks the current installation and refuses redirected destinations. It uses a verified local backup under `LFR-backups` beside the VISE folder. It checks the game again before replacing files. The entry script is replaced last. An interrupted write triggers rollback of the files already changed.

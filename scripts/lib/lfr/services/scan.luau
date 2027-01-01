@@ -14,13 +14,14 @@ local Lying = require("lfr/services/lying")
 local Scene = require("lfr/services/scene")
 local Work = require("lfr/services/work")
 local Native = require("lfr/world/native")
+local Towable = require("lfr/services/towable")
 local Nearby = require("lfr/world/nearby")
 
 local t = Text.t
 
 local Scan = {}
 
-local CAR_M, PEOPLE_M, FIRE_M = 15, 40, 30
+local CAR_M, PEOPLE_M, FIRE_M = 25, 40, 30
 local LONG_M, WIDE_M, HIGH_M = 6.5, 3.0, 3.2 -- fits on the truck, from Florinida FR (GPL-3.0)
 local MAX_LISTED = 20 -- of each
 local FIRE_HOLD_S = 4 -- a fire that flickers is still one fire
@@ -115,17 +116,40 @@ local function far_from(me: Point, entity: string): number
     return if x ~= nil and y ~= nil and z ~= nil then math.sqrt((x - me.x) ^ 2 + (y - me.y) ^ 2 + (z - me.z) ^ 2) else math.huge
 end
 
-local function fits_truck(car: string): boolean
-    local model = Native.model(car)
-    if model == nil then
-        return false
-    elseif fits[model] == nil then
-        local ok, is_car = Native.call("VEHICLE::IS_THIS_MODEL_A_CAR", "u64->b", model)
-        local a, b = Work.size(model)
-        fits[model] = ok and is_car == true and a ~= nil and b ~= nil
-            and b.y - a.y <= LONG_M and b.x - a.x <= WIDE_M and b.z - a.z <= HIGH_M
+-- Only the current scan may nominate a vehicle for another read.
+-- No handle, plate or position goes into the refusal summary.
+local problem, nearest = "none_nearby", math.huge
+local missing_seats: { [string]: boolean } = {}
+local retry_car: string? = nil
+local function rejected(why: string, metres: number, car: string?)
+    if metres < nearest then
+        problem, nearest, retry_car = why, metres, car
     end
-    return fits[model]
+end
+
+function Scan.tow_reason(why: string?, vehicles: { Scene.Vehicle }): (string, number, string?)
+    if why == "occupied_vehicle" then
+        for _, v in vehicles do
+            if not v.player and not v.police and not v.evidence then
+                if missing_seats[v.id] then return "seats_unreadable", -1, Scan.handle(v.id) end
+                return "occupied_vehicle", -1, nil
+            end
+        end
+    end
+    if why ~= "no_eligible_target" then return why or "unknown", -1, nil end
+    return problem, if nearest < math.huge then math.floor(nearest + 0.5) else -1, retry_car
+end
+
+local function size_problem(car: string): string?
+    local model = Native.model(car)
+    if model == nil then return "model_unreadable" end
+    if fits[model] == nil then
+        if Towable.kind(model) == nil then return "unsupported_model" end
+        local a, b = Work.size(model)
+        if a == nil or b == nil then return "dimensions_unreadable" end
+        fits[model] = b.y - a.y <= LONG_M and b.x - a.x <= WIDE_M and b.z - a.z <= HIGH_M
+    end
+    return if fits[model] then nil else "too_large"
 end
 
 local function speed(entity: string): number
@@ -133,14 +157,18 @@ local function speed(entity: string): number
     return if ok and type(v) == "number" and v >= 0 and v < math.huge then v else math.huge
 end
 
-local function occupants(car: string): number
-    local n = 0
-    for seat = -1, 3 do
-        if Native.in_seat(car, seat) ~= nil then
-            n += 1
-        end
-    end
-    return n
+local function tow_problem(car: string): string?
+    local v = speed(car)
+    return if v == math.huge then "speed_unreadable" elseif v >= 1 then "moving" else size_problem(car)
+end
+
+-- Cheap retry between snapshots. The ordinary request must still confirm
+-- the exact vehicle in a fresh scene before a crew can be assigned.
+function Scan.tow_check(car: string): string?
+    local why = tow_problem(car)
+    if why ~= nil then return why end
+    local n = Towable.occupants(car)
+    return if n == nil then "seats_unreadable" elseif n > 0 then "occupied_vehicle" else nil
 end
 
 local function is_emergency(car: string): boolean
@@ -159,6 +187,8 @@ local function cars(me: string, at: Point, ours: { [string]: boolean }): { Scene
     else
         stop_car = nil
     end
+    problem, nearest, retry_car = "none_nearby", math.huge, nil
+    table.clear(missing_seats)
     local rows: { { row: Scene.Vehicle, cost: number } } = {}
     local listed: { [string]: boolean } = {}
     local function add(car: string, far: number, held: boolean)
@@ -166,10 +196,17 @@ local function cars(me: string, at: Point, ours: { [string]: boolean }): { Scene
             return
         end
         listed[car] = true
-        local n = if held then 0 else occupants(car)
+        local count_seated = if held then 0 else Towable.occupants(car)
+        local id = name(car)
+        if count_seated == nil then missing_seats[id] = true end
+        local n = count_seated or 1 -- never substitute an empty car for a missed seat
         local evidence = not held and ((car == stop_car and not shared.custody.on) or car == shared.call.vehicle)
-        table.insert(rows, { cost = far + (if n > 0 or evidence then 1000 else 0), row = {
-            id = name(car), player = car == mine or car == shared.kit.car or car == shared.custody.car, police = not held and is_emergency(car),
+        local player = car == mine or car == shared.kit.car or car == shared.custody.car
+        local police = not held and is_emergency(car)
+        if evidence then rejected("evidence_not_released", far)
+        elseif police and not player then rejected("protected_vehicle", far) end
+        table.insert(rows, { cost = far + (if n > 0 or evidence or police or player then 1000 else 0), row = {
+            id = id, player = player, police = police,
             occupants = n, evidence = evidence, released = false, unsafe = Work.burns(car),
         } })
     end
@@ -185,8 +222,17 @@ local function cars(me: string, at: Point, ours: { [string]: boolean }): { Scene
     end
     for _, car in Nearby.vehicles(me) do
         local far = far_from(at, car)
-        if far <= FIRE_M and not ours[car] and (Work.burns(car) or (far <= CAR_M and speed(car) < 1 and fits_truck(car))) then
+        if ours[car] or listed[car] then continue end
+        if far <= FIRE_M and Work.burns(car) then
             add(car, far, false)
+        else
+            local protected = car == mine or car == shared.kit.car or car == shared.custody.car
+            if far > CAR_M then
+                if not protected and far <= 45 then rejected("out_of_range", far) end
+                continue
+            end
+            local why = tow_problem(car)
+            if why == nil then add(car, far, false) elseif not protected then rejected(why, far, car) end
         end
     end
     table.sort(rows, function(a, b) return a.cost < b.cost end)

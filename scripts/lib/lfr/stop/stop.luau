@@ -31,6 +31,8 @@ local Outside = require("lfr/stop/outside")
 local Person = require("lfr/stop/person")
 local Plates = require("lfr/stop/plates")
 local Prompt = require("lfr/stop/prompt")
+local Focus = require("lfr/contacts/focus")
+local driverBox = Focus.new()
 local Radar = require("lfr/stop/radar")
 local Talk = require("lfr/stop/talk")
 local Target = require("lfr/stop/target")
@@ -117,6 +119,7 @@ local function finish(why: string, values: { [string]: any }?, at_once: boolean?
         return nil, false
     end
     now = nil -- first, so that nothing below can end it twice
+    Focus.drop(driverBox)
     State.now.stop.driver, State.now.stop.chase, State.now.stop.patient = nil, nil, nil
     Gaze.drop()
     if s.chase ~= nil then
@@ -449,7 +452,8 @@ end
 
 -- TALK over the driver, or at the door of a truck, while you stand next to them on foot. They open the window when you come up.
 local function offer_talk(s: Current, me: string, far: number?, dt: number)
-    if Talk.is_on() or far == nil or far > TALK_M or Native.vehicle(me) ~= nil then
+    if Talk.is_on() or Acting.is_on() or far == nil or far > TALK_M or Native.vehicle(me) ~= nil then
+        Focus.drop(driverBox)
         Prompt.drop(s.prompt)
         return
     end
@@ -457,7 +461,7 @@ local function offer_talk(s: Current, me: string, far: number?, dt: number)
     local driver = s.taken.driver
     local orders = s.armed and not Hands.are_up(driver)
     local text = if not orders then "stop.talk" elseif s.outside == nil then "stop.order_out" else "stop.order_hands"
-    Prompt.offer(s.prompt, driver, t(text), dt, function()
+    local function press()
         if now ~= s or s.custody ~= nil or Talk.is_on() then
             return
         elseif orders then
@@ -465,7 +469,24 @@ local function offer_talk(s: Current, me: string, far: number?, dt: number)
         else
             Talk.start(s.case, let_go)
         end
-    end, function() return Window.spot(s.taken.car, s.taken.driver, s.taken.car_model) end)
+    end
+    local focused = if player.visible then Focus.target() else nil
+    if focused ~= nil then
+        if focused ~= driver or not Native.exists(driver) or Native.model(driver) ~= s.taken.driver_model then
+            Focus.drop(driverBox)
+            Prompt.drop(s.prompt)
+            return
+        end
+        local chosen, shown = Focus.poll(driverBox, driver, s.taken.driver_model, { t(text) }, dt)
+        if shown then
+            Prompt.drop(s.prompt)
+            if chosen == 1 and Focus.target() == driver and Native.model(driver) == s.taken.driver_model then press() end
+            return
+        end
+    else
+        Focus.drop(driverBox)
+    end
+    Prompt.offer(s.prompt, driver, t(text), dt, press, function() return Window.spot(s.taken.car, s.taken.driver, s.taken.car_model) end)
 end
 
 local function names_of(ids: { string }, wanted: boolean?): string
@@ -789,8 +810,10 @@ function Stop.tick(dt: number)
     end
     Hands.tick(dt)
     if me ~= nil and chases(s, me, distance(me, s.taken.driver), dt) then
+        Focus.drop(driverBox)
         return
     end
+    if me == nil or c ~= nil or not s.parked then Focus.drop(driverBox) end
     if c ~= nil then
         if me ~= nil then
             hold_prisoner(s, c, me, dt)
@@ -812,6 +835,8 @@ function Stop.tick(dt: number)
             Gaze.tick(s.taken.driver, me, far, not moving and not Acting.is_on(), dt)
             if not moving then
                 offer_talk(s, me, far, dt)
+            else
+                Focus.drop(driverBox)
             end
         end
         Talk.tick(dt)
@@ -830,6 +855,7 @@ function Stop.tick(dt: number)
 end
 
 function Stop.stop(reason: string)
+    Focus.drop(driverBox, reason == "shutdown")
     if reason ~= "shutdown" then
         finish("stop.let_go", nil, true)
         Driving.stop()

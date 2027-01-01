@@ -47,7 +47,7 @@ end
 
 local function item(v: Visit): string?
     local m = v.set.made[1]
-    if m == nil or not Native.exists(m.entity) or Native.model(m.entity) ~= m.model then return nil end
+    if m == nil or not Native.same_model(m.entity, m.model) then return nil end
     return m.entity
 end
 
@@ -57,10 +57,15 @@ function Inquiry.target(v: Visit): string?
     return v.ped
 end
 
+local function separated(v: Visit): boolean
+    local distance = Motion.distance(v.ped, v.other)
+    return distance >= 4 and distance < 1e6 -- Motion has no usable distance when either position is missing
+end
+
 function Inquiry.proof(v: Visit): { string }
     local h = item(v)
     if h == nil or not v.checked or not v.account or not v.answer or v.harmless then return {} end
-    if v.key == "boat_ramp" and (not v.separate or Motion.distance(v.ped, v.other) < 4) then return {} end
+    if v.key == "boat_ramp" and (not v.separate or not separated(v)) then return {} end
     if v.key == "missing_sedan" and (v.plate == nil or Plates.of(h) ~= v.plate) then return {} end
     return { "witness", "admission" }
 end
@@ -76,9 +81,9 @@ local function separate(v: Visit, me: string, dt: number): string?
         Inquiry.stop(v)
         Cues.speak(v.c, nil, t("inquiry.order"))
         next_step(v, "moving")
-        v.waiting = 0
+        v.waiting, v.tries = 0, 0
     end
-    if Motion.distance(v.ped, v.other) >= 4 then
+    if separated(v) then
         Motion.stand(v.other)
         Motion.stand(v.ped)
         v.separate = true
@@ -87,7 +92,13 @@ local function separate(v: Visit, me: string, dt: number): string?
     end
     v.waiting -= dt
     if v.waiting <= 0 then
-        if v.tries >= 4 then return "failed" end
+        if v.tries >= 4 then
+            Motion.stand(v.ped)
+            Motion.stand(v.other)
+            next_step(v, "separate")
+            Cues.hint(v.c, "field.blocked")
+            return nil
+        end
         v.tries += 1
         Cues.hint(v.c, "inquiry.wait")
         local ok = if v.tries % 2 == 1 then Motion.retreat(v.other, v.ped, false) else Motion.retreat(v.ped, v.other, false)
@@ -147,7 +158,7 @@ function Inquiry.tick(v: Visit, me: string, dt: number): string?
     Performance.tick(v.two, dt)
     Performance.tick(v.look, dt)
     if v.phase == "separate" or v.phase == "moving" then return separate(v, me, dt) end
-    if v.key == "boat_ramp" and Motion.distance(v.ped, v.other) < 4 then
+    if v.key == "boat_ramp" and not separated(v) then
         v.separate = false
         next_step(v, "separate")
         return nil

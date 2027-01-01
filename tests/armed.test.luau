@@ -476,6 +476,32 @@ local function discover(): ({[string]: Trace}, {[string]: Trace})
     return states, work
 end
 
+T.test("armed: a visible runner stays in play, with real loss of sight and the case deadline still decisive", function()
+    local trace = assert(discover().running)
+    for _, ending in { "lost", "time" } do
+        local r, out = replay(trace)
+        acknowledge(r, out)
+        local id = trace.id
+        local row = r.frame.people[id]
+        row.visible, row.distance, row.in_car = true, 14, false
+        local _, due = r.case.status(id)
+        assert(due)
+        step(r, due - r.now + 0.1)
+        local phase, extended = r.case.status(id)
+        T.equal(phase, "running")
+        assert(extended and extended > due and extended <= limits.case_s)
+        if ending == "lost" then
+            row.visible = false
+            step(r, extended - r.now + 0.1)
+            T.equal(outcome(drain(r), id).status, "escaped")
+        else
+            step(r, limits.case_s + 1)
+            T.truthy(r.case.result())
+            finish(r)
+        end
+    end
+end)
+
 T.test("armed: every live state handles a disappearance, all exits and its individual deadline", function()
     local states = discover()
     for _, state in {"waiting", "ready", "sign", "threatening", "aiming", "shooting", "pause", "cover",
@@ -933,11 +959,13 @@ T.test("armed: a player's choices respond to distance, pressure, backup and repe
 end)
 
 T.test("armed: a thousand independent seeded scenes never hang, overrun shooting limits or leak anyone", function()
-    local random = seeded(72981)
+    -- A longer surrender in one run must not change all the later scenarios.
+    local scenes = seeded(72981)
     local combinations: {[string]: boolean} = {}
     local rounds, forceCount, failures, noReports = 0, 0, 0, 0
     local replies = {"done", "done", "done", "failed", "no_path", "no_cover", "down", "cuffed", "gone", "dead", "escaped"}
     for run = 1, 1000 do
+        local random = seeded(1 + math.floor(scenes() * 2147483646))
         local call = calls[1 + math.floor(random() * #calls)]
         local versions = Data.calls[call].versions
         local v = versions[1 + math.floor(random() * #versions)]
@@ -961,6 +989,11 @@ T.test("armed: a thousand independent seeded scenes never hang, overrun shooting
             for id, row in f.people do
                 row.distance, row.visible = random() * 38, random() < 0.7
                 row.sees_player, row.sees_officer = random() < 0.8, f.backup > 0 and random() < 0.5
+                -- Like the two hosts: some runs have direct animation readback,
+                -- others depend on a timely acknowledgement of the aim order.
+                if run % 3 == 0 then
+                    row.aiming = r.case.status(id) == "aiming" and row.weapon_visible and row.alive and row.exists and not row.down
+                end
                 row.shooting = r.firing[id] ~= nil and r.firing[id] > r.now + dt and row.exists and row.alive and not row.down
                 if turn >= 2 and not silent then
                     local loss = random()
@@ -1008,7 +1041,9 @@ T.test("armed: a thousand independent seeded scenes never hang, overrun shooting
         for _, count in r.bursts do rounds += count end
     end
     T.equal(noReports, 250)
-    T.truthy(rounds > 0 and forceCount > 0 and failures > 0)
+    T.truthy(rounds > 0, "no burst exercised in the randomized patrols")
+    T.truthy(forceCount > 0, "no player use of force recorded")
+    T.truthy(failures > 0, "no refused tasks exercised")
     for _, call in calls do
         for _, v in Data.calls[call].versions do T.truthy(combinations[call .. "." .. v.id]) end
     end

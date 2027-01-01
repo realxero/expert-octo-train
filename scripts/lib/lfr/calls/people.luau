@@ -14,6 +14,9 @@ local People = {}
 
 local RINGS = { 8, 15, 23, 30 } -- from the point
 local TURNS = { 0, 1, -1, 2, -2, 3, -3, 4 } -- eighths of a circle, from the side you come from
+-- After testing known and free ground on every ring, fill the gaps.
+-- One ring per check, including when the officer is stationary.
+local OFFSETS = { 0, 0.5, 0.25, -0.25, 0.125, -0.125, 0.375, -0.375 }
 local FROM_ME_M, SEEN_M = 10, 28 -- never closer to you, and closer than the second one only out of your sight
 local REACH_M = 45 -- the game's list of people around you ends at about 50
 local NEAR_M = 60 -- you, to the point
@@ -29,7 +32,7 @@ local OFF_M = 5 -- who stands further from their spot did not arrive
 type Spot = { x: number, y: number, z: number }
 export type Somebody = { slot: string, model: string, ped: string?, spot: Spot? }
 export type Group = { x: number, y: number, list: { Somebody }, step: string, at: number, time: number, check: number,
-    known: { [string]: boolean }, try: number }
+    known: { [string]: boolean }, try: number, retry: number?, busy: number? }
 
 function People.new(x: number, y: number, slots: { string }, random: () -> number): Group
     local left = table.clone(Models) :: { string }
@@ -80,7 +83,8 @@ local function find_spots(g: Group, me: string): boolean
         return false
     end
     local street = Ground.at(px, py, pz - 1) or pz - 1
-    local from = math.atan2(py - g.y, px - g.x)
+    local offset = OFFSETS[g.try // (2 * #RINGS) % #OFFSETS + 1]
+    local from = math.atan2(py - g.y, px - g.x) + offset * math.pi / 4
     local r, known = RINGS[g.try % #RINGS + 1], g.try % (2 * #RINGS) < #RINGS
     g.try += 1
     for _, turn in TURNS do
@@ -138,7 +142,7 @@ end
 
 local function load(g: Group, me: string, s: Somebody, spot: Spot): string?
     local ok, loaded = Native.call("STREAMING::HAS_MODEL_LOADED", "u64->b", s.model)
-    if ok and loaded == true then
+    if ok and loaded == true and g.time <= LOAD_S and g.time >= (g.retry or 0) then
         table.clear(g.known)
         for _, ped in Nearby.people(me) do
             g.known[ped] = true
@@ -147,16 +151,24 @@ local function load(g: Group, me: string, s: Somebody, spot: Spot): string?
         if not asked or (taken ~= 0 and taken ~= 1) then
             return fail(g, "the game makes no people: " .. tostring(taken))
         elseif taken == 1 then
+            if g.busy ~= nil then
+                Log.info(string.format("calls: person queued after %d busy replies in %.2f s", g.busy, g.time))
+            end
+            g.busy, g.retry = nil, nil
             go(g, "find")
             return nil
-        end -- 0: it is busy, once more
+        end
+        g.busy, g.retry = (g.busy or 0) + 1, g.time + 0.25
     end
-    return if g.time > LOAD_S then fail(g, "the model " .. s.model .. " did not come") else nil
+    if g.time > LOAD_S then
+        return fail(g, if g.busy ~= nil then "spawn queue stayed busy" else "the model " .. s.model .. " did not come")
+    end
+    return nil
 end
 
 local function find(g: Group, me: string, s: Somebody, spot: Spot): string?
     for _, ped in Nearby.people(me) do
-        if not g.known[ped] and Native.model(ped) == s.model and near(ped, spot, FOUND_M) then
+        if ped ~= me and not g.known[ped] and Native.model(ped) == s.model and near(ped, spot, FOUND_M) then
             s.ped = ped
             Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", ped, true, true)
             Native.place(ped, spot.x, spot.y, spot.z)
@@ -235,7 +247,7 @@ end
 function People.lost(g: Group): boolean
     for _, s in g.list do
         local ped = s.ped
-        if ped ~= nil and (not Native.exists(ped) or Native.model(ped) ~= s.model or Native.is_dead(ped)) then
+        if ped ~= nil and (not Native.same_model(ped, s.model) or Native.is_dead(ped)) then
             return true
         end
     end
@@ -254,7 +266,7 @@ function People.release(g: Group, from: string?)
     for _, s in g.list do
         local ped = s.ped
         s.ped = nil
-        if ped ~= nil and Native.exists(ped) and Native.model(ped) == s.model then
+        if ped ~= nil and Native.same_model(ped, s.model) then
             Native.call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", ped, false)
             Native.call("PED::SET_PED_KEEP_TASK", "h,b->", ped, false)
             if not Native.is_dead(ped) then

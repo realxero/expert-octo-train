@@ -11,11 +11,11 @@ local BOUGHT = 0xE5191663
 
 export type Item = {
     ped: string, model: string, weapon: number, requested: boolean, filled: boolean, ready: boolean,
-    dropping: boolean, gone: boolean, age: number, next: number,
+    dropping: boolean, gone: boolean, age: number, next: number, ammo: number?, problem: string?,
 }
 
 function Kit.owns(k: Item): boolean
-    return k.ped ~= State.now.player.ped and Native.exists(k.ped) and Native.model(k.ped) == k.model
+    return k.ped ~= State.now.player.ped and Native.same_model(k.ped, k.model)
 end
 
 function Kit.new(ped: string, model: string, blade: boolean): Item
@@ -41,48 +41,85 @@ function Kit.drawn(k: Item): boolean
 end
 
 -- A finite magazine even if the game refuses a later task cancellation.
+-- Follow duty/gear and the VISE trainer (MIT). Query the drawn instance,
+-- then wait for the inventory update without buying another six rounds.
 local function load_rounds(k: Item, guid: buffer): boolean
-    local ok, kind = Native.call("WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON", "h,u32->u32", k.ped, k.weapon)
-    if not ok or type(kind) ~= "number" or kind == 0 then
-        ok, kind = Native.call("WEAPON::_GET_DEFAULT_AMMO_TYPE_FOR_WEAPON", "u32->u32", k.weapon)
+    local kind = k.ammo
+    if kind == nil then
+        k.problem = "ammo_type"
+        local ok, value = Native.call("WEAPON::_GET_CURRENT_AMMO_TYPE_FROM_GUID", "h,buf->u32", k.ped, guid)
+        if not ok or type(value) ~= "number" or value == 0 then
+            ok, value = Native.call("WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON", "h,u32->u32", k.ped, k.weapon)
+        end
+        if not ok or type(value) ~= "number" or value == 0 then
+            ok, value = Native.call("WEAPON::_GET_DEFAULT_AMMO_TYPE_FOR_WEAPON", "u32->u32", k.weapon)
+        end
+        if not ok or type(value) ~= "number" or value == 0 then return false end
+        k.problem = "ammo_refused"
+        if not Native.call("WEAPON::SET_PED_AMMO_BY_TYPE", "h,u32,i32,u32->", k.ped, value, 6, BOUGHT) then return false end
+        kind, k.ammo = value, value
     end
-    if not ok or type(kind) ~= "number" or kind == 0 then return false end
-    Native.call("WEAPON::SET_PED_AMMO_BY_TYPE", "h,u32,i32,u32->", k.ped, kind, 6, BOUGHT)
+    k.problem = "ammo_unconfirmed"
     local read, count = Native.call("WEAPON::GET_PED_AMMO_BY_TYPE", "h,u32->i32", k.ped, kind)
-    if not read or type(count) ~= "number" or count < 1 or count > 6 then return false end
+    if not read or type(count) ~= "number" or not (count >= 1 and count <= 6 and count % 1 == 0) then return false end
+    k.problem = "clip_unconfirmed"
     local clip, loaded = Native.call("WEAPON::SET_AMMO_IN_CLIP", "h,buf,i32->b", k.ped, guid, count)
     return clip and loaded == true
 end
 
+-- A positive rejection (0 in VISE 1.2.2 item_give) is distinct from a
+-- delayed or unreadable result. Only the former can allow an interview.
+function Kit.empty_after_refusal(k: Item): boolean
+    if k.requested or k.problem ~= "give_refused" or not Kit.owns(k) or Native.is_dead(k.ped) or has(k) ~= false then
+        return false
+    end
+    local ok, armed = Native.call("WEAPON::IS_PED_ARMED", "h,i32->b", k.ped, 6)
+    if not ok or armed ~= false then return false end
+    local read, equipped = Native.call("WEAPON::_GET_CURRENT_PED_WEAPON_GUID", "h,buf->b", k.ped, buffer.create(16))
+    return read and equipped == false
+end
+
 -- Advance only after readback. Never refill a drawn weapon.
 function Kit.equip(k: Item, dt: number): string?
-    if not Kit.owns(k) or Native.is_dead(k.ped) or k.dropping then return "failed" end
+    if not Kit.owns(k) or Native.is_dead(k.ped) or k.dropping then
+        k.problem = "actor_lost"
+        return "failed"
+    end
     if k.ready then return "ready" end
+    if k.problem == "request_unknown" or k.problem == "preexisting" then return "failed" end
     k.age += dt
-    if k.age >= 5 then return "failed" end
-    if k.age < k.next then return nil end
+    -- A delayed delivery gets its own final read. An accepted request is
+    -- never repeated, even when the inventory reader fails.
+    local expires = if k.requested then 8 else 5
+    if k.age < k.next and k.age < expires then return nil end
     k.next = k.age + 0.25
     local present = has(k)
-    if present == nil then return nil end
-    if not k.requested then
-        if present then return "failed" end
+    if present == nil then
+        k.problem = "inventory_unreadable"
+    elseif not k.requested then
+        if present then k.problem = "preexisting"; return "failed" end
+        if k.age >= expires then return "failed" end
         local ok, taken = Native.call("VISE::_GIVE_ITEM_TO_PED", "h,u32,i32,i32->i32", k.ped, k.weapon, 1, 0)
-        k.requested = ok and taken == 1
-        return nil
-    end
-    if not present then return nil end
-    local id = held(k)
-    if id == nil then
-        Native.call("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", k.ped, k.weapon, true, 0, false, false, 4)
+        if not ok or (taken ~= 0 and taken ~= 1) then k.problem = "request_unknown"; return "failed" end
+        k.requested = taken == 1
+        k.problem = if k.requested then "not_delivered" else "give_refused"
+    elseif not present then
+        k.problem = "not_delivered"
     else
-        k.filled = k.filled or load_rounds(k, id)
-        if k.filled then
-            k.ready = true
-            Log.info(string.format("armed: inventory confirmed in %.2f s", k.age))
-            return "ready"
+        local id = held(k)
+        if id == nil then
+            k.problem = "draw_unconfirmed"
+            Native.call("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", k.ped, k.weapon, true, 0, false, false, 4)
+        else
+            k.filled = k.filled or load_rounds(k, id)
+            if k.filled then
+                k.ready, k.problem = true, nil
+                Log.info(string.format("armed: inventory confirmed in %.2f s", k.age))
+                return "ready"
+            end
         end
     end
-    return nil
+    return if k.age >= expires then "failed" else nil
 end
 
 local function remove(k: Item)

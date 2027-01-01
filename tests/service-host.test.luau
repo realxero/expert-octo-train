@@ -2,6 +2,7 @@
 -- The services in a stand-in for the game: a tow truck, medics, firefighters, the coroner, a helicopter, a roadblock and a tire strip.
 local T = require("vise_test")
 local State = require("lfr/core/state")
+local Log = require("lfr/core/log")
 local Events = require("lfr/core/events")
 local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
@@ -14,6 +15,7 @@ local Motion = require("lfr/services/motion")
 local Roadwork = require("lfr/services/roadwork")
 local Settings = require("lfr/core/settings")
 local Host = require("lfr/services/host")
+local Pickup = require("lfr/services/pickup")
 local Backup = require("lfr/backup/backup")
 
 local ME, MINE = T.handle(1), T.handle(2)
@@ -30,6 +32,16 @@ local function reset()
 end
 reset()
 
+-- Keep the last transfer milestone in assertion failures, with the precise
+-- stage and measured spacing when a crew stops short.
+local info = Log.info
+Log.info = function(line)
+    if string.match(line, "^services: ems ") or string.match(line, "^services: coroner ") then
+        if string.find(line, " transfer", 1, true) or string.find(line, " crew ", 1, true) then world.transfer = line end
+    end
+    info(line)
+end
+
 local function handle() made += 1 return T.handle(100 + made) end
 local function add(kind, x, y, more)
     local h = handle()
@@ -43,6 +55,10 @@ local function at(h)
     local o = things[h]
     if o == nil then return nil, nil, nil end
     if o.fixed then return o.fixed.x, o.fixed.y, o.fixed.z end
+    if o.on ~= nil and (o.kind == 2 or o.kind == 1) and o.offset ~= nil then
+        local x, y, z = at(o.on)
+        return x + o.offset.x, y + o.offset.y, z + o.offset.z
+    end
     if o.on ~= nil then return at(o.on) end
     if o.car ~= nil and things[o.car] ~= nil then return at(o.car) end
     return o.x, o.y, o.z
@@ -50,7 +66,10 @@ end
 Native.exists = function(h) return h == ME or things[h] ~= nil end
 Native.delete = function(h) things[h] = nil end
 Native.is_dead = function(h) return if h == ME then world.dead else things[h] ~= nil and (things[h].dead == true or things[h].dying == true) end
-Native.model = function(h) return things[h] and things[h].model end
+Native.model = function(h)
+    if h == world.blind then return nil end
+    return things[h] and things[h].model
+end
 Native.vehicle = function(h) return if h == ME then world.car else things[h] and things[h].car end
 Native.in_seat = function(h, seat)
     for ped, o in things do if o.car == h and (o.seat or -1) == seat then return ped end end
@@ -69,11 +88,15 @@ Native.position = function(h)
 end
 Native.place = function(h, x, y, z)
     local o = things[h]
+    if o.model == Units.helicopter.model and z > 55 then
+        world.launches = (world.launches or 0) + 1
+        if world.ignore_air then return end
+    end
     if o.hidden and o.kind == 1 then
         if world.gear_fault == "side" then x += 0.30 end
         if world.gear_fault == "gap" then x -= 0.09 end
     end
-    if world.track_move and o.model == Units.fire.model and o.goal ~= nil then
+    if world.track_move and (o.model == Units.fire.model or o == world.transport) and o.goal ~= nil then
         world.move_from, world.move_to = math.sqrt(o.x ^ 2 + o.y ^ 2), math.sqrt(x ^ 2 + y ^ 2)
         if world.refuse_move then return end
     end
@@ -120,14 +143,37 @@ Native.call = function(name, _, ...)
         T.truthy(o ~= nil and o.kind == 2 and o.car == nil)
         T.truthy(buffer.readi32(a[2], 0x28) > 0)
         world.clips[clip] = a[1]
-        world.playing[a[1]] = { dict, clip }
+        world.playing[a[1]] = { dict, clip, now.clock }
     elseif name == "ENTITY::IS_ENTITY_PLAYING_ANIM" then
         local p = world.playing[a[1]]
         return true, world.anim ~= "dropped" and p ~= nil and p[1] == a[2] and p[2] == a[3]
     elseif name == "TASK::STOP_ANIM_TASK" then
         local p = world.playing[a[1]]
         if p ~= nil and p[1] == a[2] and p[2] == a[3] then world.playing[a[1]] = nil end
-    elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, 4
+    elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then
+        if a[2] == vise.joaat("SKEL_R_Hand") then return true, 11 end
+        if a[2] == vise.joaat("SKEL_L_Hand") then return true, 12 end
+        if a[2] == vise.joaat("SKEL_Pelvis") then return true, 13 end
+        return true, 4
+    elseif name == "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE" then
+        if a[2] == 13 then return true, at(a[1]) end
+        if a[2] == 11 or a[2] == 12 then
+            local x, c, s = if a[2] == 11 then 0.18 else -0.18, math.cos(o.h), math.sin(o.h)
+            local z = o.z
+            local playing = world.playing[a[1]]
+            if playing and playing[2] == vise.joaat("pickup_ped1") then
+                -- The crew got out at vehicle height. Their hands go down to
+                -- the road and rise over the course of the pickup.
+                local f = math.clamp((now.clock - playing[3] - 0.85) / 1.65, 0, 1)
+                z = 3.92 + (o.z - 3.92) * f
+            end
+            return true, o.x + x * c - 0.52 * s, o.y + x * s + 0.52 * c, z
+        end
+        return false
+    elseif name == "VEHICLE::_DOES_VEHICLE_HAVE_DOOR" then return true, a[2] == 5
+    elseif name == "VEHICLE::SET_VEHICLE_DOOR_OPEN" then o.open = a[2]
+    elseif name == "VEHICLE::GET_VEHICLE_DOOR_ANGLE_RATIO" then return true, if o.open == a[2] then 1 else 0
+    elseif name == "VEHICLE::SET_VEHICLE_DOOR_SHUT" then o.open = nil
     elseif name == "TASK::TASK_LOOK_AT_ENTITY" then o.look = a[2]
     elseif name == "VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS" and a[2] then table.insert(world.lights, now.clock)
     elseif name == "STREAMING::HAS_MODEL_LOADED" then return true, true
@@ -150,12 +196,20 @@ Native.call = function(name, _, ...)
         return true, false
     elseif name == "MISC::GET_MODEL_DIMENSIONS" then
         local w, l = 1, 2.3
+        if a[1] == "0xB1CE" then
+            if world.size_pending then return false end
+            w, l = 0.45, 1.1
+        end
         if a[1] == Units.tow.model then l = 5 elseif a[1] == "0xB16" then l = 6 elseif a[1] == STRIP then w, l = 1.5, 0.3 end
         if a[1] == STRIP and world.strip_y then w, l = l, w end
         for i, v in { -w, -l, -0.6 } do buffer.writef32(a[2], (i - 1) * 4, v) end
         for i, v in { w, l, 1 } do buffer.writef32(a[3], (i - 1) * 4, v) end
-    elseif name == "VEHICLE::IS_THIS_MODEL_A_CAR" then return true, true
+    elseif name == "VEHICLE::IS_THIS_MODEL_A_CAR" then return true, a[1] ~= "0xB1CE" and a[1] ~= "0xC1CE"
+    elseif name == "VEHICLE::IS_THIS_MODEL_A_BIKE" then return true, a[1] == "0xB1CE" or a[1] == "0xC1CE"
+    elseif name == "VEHICLE::IS_THIS_MODEL_A_BICYCLE" then return true, a[1] == "0xC1CE"
+    elseif name == "VEHICLE::GET_VEHICLE_MODEL_NUMBER_OF_SEATS" then return true, if a[1] == "0xB1CE" then 2 else 5
     elseif name == "VEHICLE::GET_PED_IN_VEHICLE_SEAT" then
+        if o and o.model == "0xB1CE" and a[2] > 0 then return false end
         if world.watch == a[1] and world.missed == a[2] then return false end
         return true, Native.in_seat(a[1], a[2]) or string.rep("\0", 16)
     elseif name == "PED::GET_VEHICLE_PED_IS_USING" then return true, Native.vehicle(a[1]) or string.rep("\0", 16)
@@ -223,6 +277,7 @@ Native.call = function(name, _, ...)
         if world.unknown_traffic then return false end
         return true, world.traffic == true
     elseif name == "ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY" then return true, true
+    elseif name == "MISC::GET_HEADING_FROM_VECTOR_2D" then return true, math.atan2(-a[1], a[2])
     elseif name == "ENTITY::SET_ENTITY_HEADING" then
         if o.hidden then
             world.placing = true
@@ -258,7 +313,12 @@ Native.call = function(name, _, ...)
         buffer.writestring(a[5], 0, truck)
         return true, 2
     elseif name == "ENTITY::ATTACH_ENTITY_TO_ENTITY" then
-        if not world.no_attach then o.on, o.offset = a[2], { x = a[4], y = a[5], z = a[6] } end
+        if not world.no_attach then
+            o.on = a[2]
+            if not world.stale_offset or o.offset == nil then o.offset = { x = a[4], y = a[5], z = a[6] } end
+            if o.kind == 1 then o.max_pitch = math.max(o.max_pitch or 0, math.abs(a[7])) end
+        end
+    elseif name == "ENTITY::IS_ENTITY_ATTACHED" then return true, o.on ~= nil
     elseif name == "ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY" then return true, o.on == a[2]
     elseif name == "ENTITY::GET_ENTITY_ATTACHED_TO" then return true, o.on
     elseif name == "ENTITY::DETACH_ENTITY" then o.x, o.y, o.z = at(a[1]); o.on = nil
@@ -277,9 +337,17 @@ Native.call = function(name, _, ...)
         return true, true
     elseif name == "FIRE::STOP_FIRE_IN_RANGE" then world.fire = false
     elseif name == "FIRE::IS_ENTITY_ON_FIRE" then return true, o ~= nil and o.burns == true
-    elseif name == "TASK::TASK_HELI_CHASE" then o.flies, o.offset = a[2], { a[3], a[4], a[5] }
+    elseif name == "TASK::TASK_HELI_CHASE" then
+        world.air_orders = (world.air_orders or 0) + 1
+        if world.refuse_air then world.refuse_air = false return false end
+        o.flies, o.offset = a[2], { a[3], a[4], a[5] }
     elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY" then return true, not world.blocked
     elseif name == "TASK::TASK_VEHICLE_DRIVE_TO_COORD" then
+        if world.reject_drive then
+            world.reject_drive = false
+            world.rejected = now.clock
+            return false
+        end
         things[a[2]].goal = { x = a[3], y = a[4], v = a[6] }
         if world.joint then
             for other in world.joint do
@@ -320,7 +388,7 @@ Native.call = function(name, _, ...)
         buffer.writeu32(coords, 0, tonumber(string.sub(a[2], 11), 16))
         buffer.writeu32(coords, 4, tonumber(string.sub(a[2], 3, 10), 16))
         o.to, o.point, o.stops = nil, { x = buffer.readf32(coords, 0), y = buffer.readf32(coords, 4) }, 1
-    elseif name == "TASK::TASK_STAND_STILL" then o.point = nil
+    elseif name == "TASK::TASK_STAND_STILL" then o.point, o.to = nil, nil
     elseif name == "TASK::TASK_ENTER_VEHICLE" then
         world.entries = (world.entries or 0) + 1
         if world.stall == a[4] then o.pending = a[2]
@@ -336,7 +404,13 @@ GameUI.map = { sprite = function(_, opts) loaded_icons[opts.image] = true; retur
 GameUI.blip = function() table.insert(blips, true) return #blips end
 GameUI.remove_blip = function(id) blips[id] = false return true end
 Events.on("notice", function(e) table.insert(told, e.id) end)
-Events.on("speech", function(e) table.insert(spoken, e.body) end)
+Events.on("speech", function(e)
+    table.insert(spoken, e.body)
+    if e.radio ~= nil then
+        world.radio = world.radio or {}
+        for _, tag in e.radio do table.insert(world.radio, tag) end
+    end
+end)
 
 local function step_to(o, gx, gy, mps)
     local d = math.sqrt((gx - o.x) ^ 2 + (gy - o.y) ^ 2)
@@ -354,7 +428,7 @@ local function move()
                 local x, y = at(o.to)
                 if x ~= nil and (x - o.x) ^ 2 + (y - o.y) ^ 2 > o.stops ^ 2 then step_to(o, x, y, 2) end
             elseif o.point ~= nil then step_to(o, o.point.x, o.point.y, 2) end
-        elseif o.kind == 2 and o.flies ~= nil then
+        elseif o.kind == 2 and o.flies ~= nil and not things[o.car].frozen and not world.grounded and (not world.hold_first or world.launches > 1) then
             local x, y, z = at(o.flies)
             local heli = things[o.car]
             step_to(heli, x + o.offset[1], y + o.offset[2], 40)
@@ -431,11 +505,86 @@ T.test("services: the tow truck takes the closest empty car along", function()
     run_until(stage("tow", "services.stage.leaving"), 60)
     T.truthy(math.abs(car.offset.x) < 0.01 and math.abs(car.offset.y + 2.25) < 0.01)
     T.truthy(math.abs(car.offset.z - (0.7 + 0.6 + 0.03)) < 0.01)
+    T.truthy(car.max_pitch ~= nil and car.max_pitch > 0.1 and car.max_pitch < 0.65)
     run_until(over, 60)
     local operator = world.clips[vise.joaat("rf_base")]
     T.truthy(operator ~= nil)
     T.equal(world.clips[vise.joaat("base")], operator)
     T.equal(things[empty].on, truck)
+    clean()
+end)
+
+T.test("tow: a motorcycle with late dimensions uses only its two actual seats and reaches the deck", function()
+    fresh()
+    local h, bike = add(1, 3, 6, { model = "0xB1CE" })
+    world.size_pending = true
+    T.truthy(Host.request("tow"))
+    T.equal(Host.stage("tow"), "services.searching")
+    run(0.35)
+    world.size_pending = false
+    world.watch, world.missed = h, 0
+    run(0.4)
+    T.equal(Host.stage("tow"), "services.searching")
+    T.equal(#spoken, 0)
+    T.truthy(not was("services.no.verify"))
+    world.missed = nil
+    -- A closer car appears while waiting. Never switch the requested load.
+    local _, other = add(1, -6, 0)
+    run_until(function() return bike.on ~= nil end, 75)
+    T.equal(other.on, nil)
+    run_until(over, 80)
+    T.equal(bike.on, (of(Units.tow.model)))
+    T.equal(bike.released, 1)
+    clean()
+end)
+
+T.test("tow: refuse unresolved seats and never pass a returning passenger or redirect a cancelled check", function()
+    for _, mode in { "unreadable", "occupied", "dismissed", "replaced", "moved", "off duty", "speed" } do
+        fresh()
+        local h, bike = add(1, 3, 6, { model = "0xB1CE" })
+        if mode == "speed" then world.no_speed = h else world.watch, world.missed = h, 0 end
+        T.truthy(Host.request("tow"))
+        T.truthy(Host.busy())
+        T.equal(Host.stage("tow"), "services.searching")
+        T.truthy(Host.request("tow") and was("services.checking"))
+        if mode == "occupied" then
+            world.missed = nil
+            add(2, 3, 6, { car = h, seat = 0 })
+        elseif mode == "dismissed" then
+            Events.emit("services.dismiss")
+            world.missed = nil
+        elseif mode == "replaced" then
+            bike.model = "0x33"
+        elseif mode == "moved" then
+            bike.y, world.missed = 12, nil
+        elseif mode == "off duty" then
+            now.duty.on, world.missed = false, nil
+        end
+        add(1, 3, 3)
+        run(2)
+        T.equal(Host.busy(), false, mode)
+        T.equal(world.made[Units.tow.model], nil)
+        T.equal(#spoken, 0)
+        if mode == "occupied" then T.truthy(was("services.no.occupied"))
+        elseif mode == "dismissed" then T.truthy(was("services.cancel_search"))
+        elseif mode == "unreadable" or mode == "speed" then T.truthy(was("services.no.verify"))
+        elseif mode ~= "off duty" then T.truthy(was("services.changed")) end
+        clean()
+    end
+end)
+
+T.test("tow: a bicycle is ineligible and a rider returning during a pull interrupts it", function()
+    fresh()
+    add(1, 3, 2, { model = "0xC1CE" })
+    T.equal(Host.request("tow"), false)
+    local h, bike = add(1, 3, 5, { model = "0xB1CE" })
+    T.truthy(Host.request("tow"))
+    run_until(function() return bike.on ~= nil end, 75)
+    local person = add(2, 3, 5, { car = h, seat = -1 })
+    run_until(over, 60)
+    T.equal(bike.on, nil)
+    T.equal(things[person].car, h)
+    T.truthy(was("services.incomplete"))
     clean()
 end)
 
@@ -464,6 +613,33 @@ T.test("services: no tow truck for a car with somebody in it, a big one, your ow
     now.duty.on = false
     ask("tow")
     T.truthy(was("car.off_duty"))
+end)
+
+T.test("tow: report a specific refusal and accept an eligible car across the street", function()
+    fresh()
+    local _, car = add(1, 3, 29)
+    T.equal(Host.request("tow"), false)
+    T.truthy(was("services.no.range"))
+    car.y, car.speed = 20, 4
+    T.equal(Host.request("tow"), false)
+    T.truthy(was("services.no.moving"))
+    car.speed = 0
+    T.truthy(Host.request("tow"))
+    Events.emit("services.dismiss")
+    run_until(over, 20)
+    clean()
+end)
+
+T.test("tow: an accepted attachment that never moved cannot complete loading", function()
+    fresh()
+    local _, car = add(1, 3, 6)
+    world.stale_offset = true
+    ask("tow")
+    run_until(function() return car.on ~= nil end, 60)
+    run_until(over, 60)
+    T.truthy(was("services.incomplete"))
+    T.equal(car.on, nil)
+    clean()
 end)
 
 T.test("services: the car drives off before the truck is there, and one that does not hold is left", function()
@@ -503,7 +679,9 @@ T.test("services: who cannot be brought back is taken to the hospital, but not t
     world.hopeless = true
     ask("ems")
     run_until(over, 150)
-    T.equal(ped.car, (of(Units.ems.model)))
+    T.equal(ped.car, (of(Units.ems.model)), world.transfer)
+    T.truthy(world.clips[vise.joaat("pickup_ped1")] and world.clips[vise.joaat("putdown_ped1")])
+    T.equal(things[ped.car].open, nil)
     clean()
     fresh()
     h, ped = add(2, 5, 8, { down = true, health = 5 })
@@ -525,7 +703,9 @@ T.test("services: the coroner only comes for somebody the game says is dead", fu
     ask("coroner")
     run_until(over, 150)
     T.truthy(world.clips[vise.joaat("idle_b")] ~= nil)
-    T.equal(ped.on, (of(Units.coroner.model)))
+    T.equal(count(Units.coroner.crew[1]), 2)
+    T.equal(ped.on, (of(Units.coroner.model)), world.transfer)
+    T.equal(things[ped.on].open, nil)
     clean()
 end)
 
@@ -618,6 +798,67 @@ T.test("services: recover a wrong turn without dropping a truck into view", func
     end
 end)
 
+T.test("services: a screened approach needs a confirmed street, clear ground, an empty lane and no camera", function()
+    fresh()
+    local scene = { x = 0, y = 0, z = 4 }
+    T.equal(#Roads.recovery(scene, ME), 0)
+    world.freeway, world.freeway_heading = 145, 0
+    local approaches = Roads.recovery(scene, ME)
+    T.truthy(#approaches > 0)
+    for _, place in approaches do
+        T.truthy(place.spot.y <= -25 and place.spot.y >= -65 and place.spot.x == 0)
+    end
+    for _, key in { "visible", "traffic", "unknown_traffic", "crossing" } do
+        world[key] = true
+        T.equal(#Roads.recovery(scene, ME), 0, key)
+        world[key] = nil
+    end
+    world.deck = true
+    T.equal(#Roads.recovery(scene, ME), 0)
+end)
+
+T.test("services: a unit stranded 58 metres short cannot end its trip there", function()
+    fresh()
+    world.fire, world.freeway, world.freeway_heading = true, 144, 0
+    ask("fire")
+    run_until(function()
+        local _, truck = of(Units.fire.model)
+        return truck ~= nil and truck.goal ~= nil
+    end, 20)
+    local _, truck = of(Units.fire.model)
+    local at = truck.goal.y
+    truck.x, truck.y = 0, at - 58
+    world.track_move = true
+    world.stands = function(o) return o == truck and math.abs(o.y - (at - 58)) < 1 end
+    run_until(stage("fire", "services.stage.there"), 24)
+    T.truthy(world.move_to ~= nil and world.move_to < world.move_from)
+    T.truthy(math.abs(truck.y - at) <= 32)
+    T.equal(world.made[Units.fire.model], 1)
+    run_until(over, 75)
+    clean()
+end)
+
+T.test("services: refused drive and a short crew read gap recover without replacing the medics", function()
+    fresh()
+    local _, patient = add(2, 5, 8, { down = true, health = 5 })
+    world.reject_drive = true
+    ask("ems")
+    run_until(function() return world.rejected ~= nil end, 20)
+    run_until(function()
+        local _, truck = of(Units.ems.model)
+        return truck ~= nil and truck.goal ~= nil
+    end, 2)
+    run_until(stage("ems", "services.stage.there"), 32)
+    world.blind = of(Units.ems.crew[1])
+    run(0.8)
+    T.truthy(Host.stage("ems") == "services.stage.there" and patient.health == 5)
+    world.blind = nil
+    run_until(function() return patient.health == 100 end, 60)
+    T.equal(world.made[Units.ems.model], 1)
+    run_until(over, 60)
+    clean()
+end)
+
 T.test("services: with no road in the usual reach a start further away is looked for", function()
     fresh()
     add(1, 3, 6)
@@ -642,7 +883,7 @@ T.test("services: who lies on the ground is found, though the game's list leaves
         run(1.1)
         T.truthy(Host.stage(service) == "services.stage.requesting" or Host.stage(service) == "services.stage.coming")
         run_until(over, 150)
-        T.truthy(if service == "ems" then ped.health == 100 else ped.on ~= nil)
+        T.truthy(if service == "ems" then ped.health == 100 else ped.on ~= nil, world.transfer)
         clean()
     end
     fresh()
@@ -703,7 +944,7 @@ T.test("services: a death ending custody is still found when the ground query mi
     world.no_hits, ped.dead = true, true
     ask("coroner")
     run_until(over, 150)
-    T.truthy(ped.on ~= nil)
+    T.truthy(ped.on ~= nil, world.transfer)
     clean()
 end)
 
@@ -723,9 +964,9 @@ T.test("services: a hidden casualty across the street beats a farther visible pa
     clean()
 end)
 
-T.test("services: coroner finds an unlisted passenger outside tow range and ignores a moving car", function()
+local function coroner_passenger(x)
     fresh()
-    local parked = add(1, 22, 5)
+    local parked = add(1, x, 5)
     local moving = add(1, 5, 3, { speed = 9 })
     local _, passenger = add(2, 0, 0, { fallen = true, car = parked, seat = 1, dead = true })
     local _, other = add(2, 0, 0, { fallen = true, car = moving, dead = true })
@@ -734,12 +975,21 @@ T.test("services: coroner finds an unlisted passenger outside tow range and igno
     local examiner = world.clips[vise.joaat("idle_a")]
     T.truthy(examiner ~= nil)
     T.equal(world.clips[vise.joaat("idle_f")], examiner)
-    T.equal(world.clips[vise.joaat("putdown_ped1")], examiner)
-    T.truthy(passenger.on ~= nil)
+    T.equal(world.clips[vise.joaat("putdown_ped1")], examiner, world.transfer)
+    T.truthy(passenger.on ~= nil, world.transfer)
+    T.equal(passenger.on, (of(Units.coroner.model)))
     T.equal(passenger.car, nil)
     T.equal(Native.in_seat(parked, 1), nil)
     T.equal(other.on, nil)
     clean()
+end
+
+T.test("services: coroner finds an unlisted passenger outside tow range and ignores a moving car", function()
+    coroner_passenger(27)
+end)
+
+T.test("services: a parked car in tow range still permits coroner pickup at its rear door", function()
+    coroner_passenger(22)
 end)
 
 T.test("services: a refused speed or seat read pauses arrival until the crew is confirmed stopped", function()
@@ -875,7 +1125,7 @@ T.test("services: a medic in a wrong seat cannot leave with the patient or be wa
     local car, ambulance = of(Units.ems.model)
     world.watch = car
     run_until(over, 150)
-    T.equal(world.forced, 1) -- the patient only
+    T.equal(world.forced, 1, world.transfer) -- the patient only
     T.equal(patient.car, car)
     T.equal(patient.released, 1)
     T.equal(ambulance.driving, nil)
@@ -901,7 +1151,7 @@ local function departing(service, mode)
         return vehicle ~= nil and vehicle.orders ~= nil
     end, 160)
     local car, vehicle = of(Units[service].model)
-    T.equal(Host.stage(service), "services.stage.there")
+    T.equal(Host.stage(service), "services.stage.there", world.transfer)
     T.truthy(vehicle.ours and load.ours)
     return car, vehicle, handle, load
 end
@@ -1081,6 +1331,23 @@ T.test("services: the tow truck still comes when you walk away from the car", fu
     clean()
 end)
 
+T.test("radio: arrival retires an unheard en-route line and cancellation ends crew updates", function()
+    fresh()
+    add(1, 3, 6)
+    ask("tow")
+    run_until(function() return world.radio ~= nil and #world.radio >= 2 end, 30)
+    local first = world.radio[#world.radio]
+    T.equal(first.current, true)
+    run_until(stage("tow", "services.stage.there"), 45)
+    T.equal(first.current, false)
+    local arrived = world.radio[#world.radio]
+    T.equal(arrived.current, true)
+    Events.emit("services.dismiss")
+    T.equal(arrived.current, false)
+    run_until(over, 45)
+    clean()
+end)
+
 T.test("services: a second try says nothing, so nobody is on the way after nobody was free", function()
     fresh()
     add(1, 3, 6)
@@ -1118,6 +1385,42 @@ T.test("services: the helicopter follows whoever runs, says what it sees, and fl
     run_until(stage("helicopter", "services.stage.there"), 90)
     Events.emit("services.dismiss")
     run_until(over, 40)
+    clean()
+end)
+
+T.test("air: verify placement before orders and retry a refused flight or a stalled helicopter", function()
+    fresh()
+    world.ignore_air = true
+    ask("helicopter")
+    run_until(over, 40)
+    T.equal(world.air_orders, nil)
+    T.truthy(was("services.approach_failed"))
+    clean()
+    fresh()
+    world.refuse_air, world.hold_first = true, true
+    ask("helicopter")
+    run_until(stage("helicopter", "services.stage.there"), 32)
+    T.equal(world.made[Units.helicopter.model], 1)
+    T.equal(world.launches, 2)
+    T.truthy(world.air_orders >= 3)
+    Events.emit("services.dismiss")
+    run_until(over, 30)
+    clean()
+end)
+
+T.test("air: no visible relocation or false arrival when every flight order stalls", function()
+    fresh()
+    world.grounded = true
+    ask("helicopter")
+    run_until(function() return world.air_orders ~= nil end, 15)
+    world.visible = true
+    run(12)
+    T.equal(world.launches, 1)
+    T.truthy(Host.stage("helicopter") ~= "services.stage.there")
+    world.visible = false
+    run_until(function() return was("services.approach_failed") end, 35)
+    T.truthy(Host.stage("helicopter") ~= "services.stage.there")
+    run_until(over, 20)
     clean()
 end)
 
@@ -1586,11 +1889,16 @@ T.test("services: an unverified stopped car is unsafe for a tow or a seated exam
     local car = add(1, 4, 2)
     world.no_speed = car
     ask("tow")
-    T.equal(Host.busy(), false)
+    T.equal(Host.stage("tow"), "services.searching")
+    T.equal(#spoken, 0)
+    T.equal(world.made[Units.tow.model], nil)
     local _, patient = add(2, 4, 2, { car = car, seat = -1, health = 10 })
     ask("ems")
     run(3)
     T.equal(Host.busy(), false)
+    T.truthy(was("services.no.verify"))
+    T.equal(world.made[Units.tow.model], nil)
+    T.equal(world.made[Units.ems.model], nil)
     T.equal(patient.health, 10)
     clean()
 end)
@@ -1619,6 +1927,61 @@ T.test("services: a newly occupied car comes off the winch and stays with the dr
     T.equal(person.car, handle)
     T.truthy(was("services.incomplete"))
     clean()
+end)
+
+-- Run dispatch, the real vehicle maker, route recovery, braking and the
+-- escort's walk together. A stall is not an arrival or a transfer of custody.
+T.test("transport: recover 58 metres short without moving a visible unit or losing the prisoner", function()
+    Pickup.start()
+    for _, mode in { "hidden", "visible" } do
+        fresh()
+        now.custody.on, now.stop.acting = true, false
+        world.freeway, world.freeway_heading = 144, 0
+        local ped = add(2, 3, 6)
+        local taken = assert(Driving.on_foot(ped))
+        Pickup.bind(taken)
+        T.truthy(Pickup.available())
+        Events.emit("pickup.request")
+        local start, stalled, at = now.clock, nil, nil
+        world.stands = function(o)
+            if stalled == nil and o.y >= o.goal.y - 58 then
+                stalled, at = now.clock, o.y
+                world.track_move, world.transport, world.visible = true, o, mode == "visible"
+            end
+            if o ~= world.transport or math.abs(o.y - at) >= 1 then return false end
+            return mode == "hidden" or now.clock - stalled < 12
+        end
+        local announcements = 0
+        while now.clock - start < 45 and not was("pickup.ready") do
+            run(STEP)
+            local result = Pickup.advance(taken, ME, STEP)
+            Pickup.tick(STEP)
+            T.equal(result, "wait", mode .. " " .. table.concat(told, ", "))
+            if at ~= nil and math.abs(world.transport.y - at) < 1 then
+                T.truthy(not was("pickup.arrived") and world.exits == nil)
+            end
+            if ticks % 5 == 0 then T.wait(1) end
+        end
+        for _, id in told do if id == "pickup.driving" then announcements += 1 end end
+        T.equal(announcements, 1)
+        T.truthy(stalled ~= nil and was("pickup.arrived") and was("pickup.ready"), mode .. " " .. table.concat(told, ", "))
+        T.equal(world.made[world.transport.model], 1)
+        if mode == "visible" then
+            T.equal(world.move_from, nil)
+            T.truthy(now.clock - stalled >= 12)
+        else
+            T.truthy(world.move_to ~= nil and world.move_to < world.move_from)
+        end
+        T.equal(world.exits, 1)
+        T.truthy(Native.vehicle(ped) == nil and Driving.driver_here(taken))
+        Events.emit("pickup.request")
+        T.equal(Pickup.advance(taken, ME, STEP), "resume")
+        T.truthy(not Pickup.active() and now.custody.on and was("pickup.cancelled"))
+        Pickup.bind(nil)
+        now.custody.on = false
+        clean()
+    end
+    Pickup.stop("reload")
 end)
 
 T.test("ground response: six patrol cars share a street with a working ambulance without sharing its bay", function()

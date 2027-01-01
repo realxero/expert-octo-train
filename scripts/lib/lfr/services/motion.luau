@@ -61,7 +61,7 @@ local refs: { [number]: number } = {}
 type Session = {
     ped: string, model: string, role: string, aim: Point?, steps: { Clip }, held: { [number]: boolean },
     index: number, age: number, ready: number, sent: number?, confirmed: boolean, again: boolean, poll: number,
-    prop: InHand.Thing?, attached: boolean, fx: number?, stream: number?, tried: boolean,
+    prop: InHand.Thing?, attached: boolean, regripped: boolean?, fx: number?, stream: number?, tried: boolean, missing: number?, loose: number?,
 }
 export type Group = { Session }
 
@@ -139,7 +139,7 @@ end
 local function stow(s: Session)
     stop_water(s)
     if s.prop ~= nil then InHand.stop(s.prop) end
-    s.prop, s.attached, s.tried = nil, false, false
+    s.prop, s.attached, s.tried, s.regripped, s.loose = nil, false, false, nil, nil
 end
 
 -- Keep equipment only while its own actor still holds it. Never emit from
@@ -162,16 +162,27 @@ local function equipment(s: Session, dt: number, check: boolean)
         end
         local ok, held = Native.call("ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY", "h,h->b", h, s.ped)
         if not ok or held ~= true then
-            if s.attached or s.age - (s.sent or s.age) > 1.25 then
-                Log.info("services: " .. s.role .. " prop attachment lost")
+            local since = s.loose or s.age
+            s.loose = since
+            if prop.model == NOZZLE and (s.fx ~= nil or s.stream ~= nil) then
+                stop_water(s)
+                s.tried = false
+            end
+            if ok and held == false and s.attached and not s.regripped and InHand.regrip(prop) then
+                s.regripped, s.attached, s.loose = true, false, s.age
+                Log.info("services: " .. s.role .. " prop regrip requested")
+                return
+            end
+            if (s.attached and s.age - since >= 0.48) or (not s.attached and s.age - since > 1.25) then
+                Log.info(string.format("services: %s prop attachment lost after %.2fs, read %s", s.role, s.age - since, tostring(ok)))
                 stow(s)
             end
             return
         end
         if not s.attached then Log.info("services: " .. s.role .. " prop attached") end
-        s.attached = true
+        s.attached, s.loose = true, nil
     end
-    if prop.model == NOZZLE then water(s, h) end
+    if prop.model == NOZZLE and s.loose == nil then water(s, h) end
 end
 
 -- The same two-arm filter as stop/cuffing, after Florinida FR by ItsMK1
@@ -220,6 +231,18 @@ function Motion.active(group: Group, ped: string, playing: string?): boolean
     return false
 end
 
+-- Cargo moves only on confirmed poses. Elapsed time is measured from
+-- issuing this play request, including the time spent blending into it.
+function Motion.elapsed(group: Group, ped: string, name: string): number?
+    for _, s in group do
+        local sent = s.sent
+        if s.ped == ped and s.confirmed and s.missing == nil and sent ~= nil and s.steps[s.index].name == name then
+            return s.age - sent
+        end
+    end
+    return nil
+end
+
 function Motion.start(group: Group, ped: string, role: string, delay: number, aim: Point?): boolean
     local action = actions[role]
     if action == nil or not Settings.get("service_animation") or not available(ped) or Motion.active(group, ped) then
@@ -261,7 +284,7 @@ local function finish_clip(s: Session)
         local c = s.steps[s.index]
         Clips.stop(s.ped, c.dict, c.clip)
     end
-    s.sent, s.confirmed = nil, false
+    s.sent, s.confirmed, s.missing, s.loose = nil, false, nil, nil
 end
 
 local function release(s: Session)
@@ -337,15 +360,21 @@ local function advance(s: Session, dt: number): boolean
     if check then
         s.poll = s.age + 0.16
         if Clips.plays(ped, c.dict, c.clip) then
+            s.missing = nil
             if not s.confirmed then
                 s.confirmed = true
                 Log.info(string.format("services: animation %s %s playing after %.2fs%s", s.role, c.name, s.age, alignment(s)))
                 if c.prop ~= nil and s.prop == nil then s.prop = InHand.new(c.prop, ped, nil, false) end
             end
         elseif s.confirmed or elapsed >= 0.52 then
-            -- A walk order can land after an animation that was accepted.
-            -- Retry once, provided it was never observed playing.
-            if not s.confirmed and not s.again then
+            if s.confirmed and (s.role == "lift" or s.role == "carry" or s.role == "unload") then
+                local since = s.missing or s.age
+                s.missing = since
+                if s.age - since < 0.42 then return true end
+            end
+            -- A fresh walking order can also displace the carry overlay
+            -- after it started. Allow one recovery, within Carry's deadline.
+            if (not s.confirmed or s.role == "carry") and not s.again then
                 finish_clip(s)
                 stow(s)
                 s.ready, s.again = s.age + 0.08, true

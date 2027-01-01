@@ -23,6 +23,7 @@ local FOUND_M = 8
 local FLAT_M = 0.8 -- higher or lower than the feet of the people
 local BAG_M = 0.7 -- from the feet
 local BAG_FOUND_M = 0.3 -- it is made on the very spot
+local RETRY_S = 0.25 -- only a zero status means the request was not queued
 local FEET_M = 0.8 -- as in calls/people
 -- The crash: both cars stand in one line, and the one behind gets a push into the other. So the dents are the game's own.
 -- Far from you the game has no ground under a car and moves none: there one sank in halfway, and the push did nothing (Nate's
@@ -45,8 +46,9 @@ local ALONE_S = 1
 local GONE_M, OLD_EVERY_S = 80, 1
 
 type Spot = { x: number, y: number, z: number, heading: number }
-type Job = { model: string, spot: Spot, ground: number, low: number, front: number, back: number }
-type Made = { model: string, entity: string, vehicle: boolean? }
+type Job = { model: string, spot: Spot, ground: number, low: number, front: number, back: number,
+    retry: number?, busy: number?, listed: boolean?, direct: boolean?, ambiguous: boolean?, poll: number? }
+type Made = { model: string, entity: string, vehicle: boolean?, staging: boolean? }
 export type Set = {
     group: People.Group,
     list: { List.Thing },
@@ -55,7 +57,9 @@ export type Set = {
     job: number,
     step: string, -- spot, load, find, hold, crash, done
     time: number,
+    waiting: boolean?, -- a verified vehicle is outside the collision streaming radius
     pass: number,
+    sweep: number?,
     try: number,
     pause: number,
     made: { Made },
@@ -69,12 +73,12 @@ local old_check = 0.0
 local low, high = buffer.create(16), buffer.create(16)
 
 local function go(s: Set, step: string)
-    s.step, s.time = step, 0
+    s.step, s.time, s.waiting = step, 0, nil
 end
 
 local function next_thing(s: Set)
     s.at += 1
-    s.jobs, s.job, s.pass, s.try, s.pause = {}, 1, 1, 0, 0
+    s.jobs, s.job, s.pass, s.try, s.pause, s.sweep = {}, 1, 1, 0, 0, 0
     go(s, if s.at > #s.list then "done" else "spot")
 end
 
@@ -160,6 +164,9 @@ local function try_spot(s: Set, me: string, thing: List.Thing): boolean
     local ring, way = rings[n // WAYS + 1], n % WAYS
     -- from the side of the counter, to the left and right in turn
     local a = math.atan2(s.group.y - y0, s.group.x - x0) + (if way % 2 == 0 then 1 else -1) * ((way + 1) // 2) * 2 * math.pi / WAYS
+    -- Preserve the original four passes. On the next sweep try between
+    -- those bearings, retaining the per-tick budget and clearance checks.
+    if s.sweep == 1 then a += math.pi / WAYS end
     local x, y = x0 + math.cos(a) * ring, y0 + math.sin(a) * ring
     if thing.kind == "animal" then
         local z = free(s, me, x, y, street, 1.5, true)
@@ -273,7 +280,7 @@ local function look_for_spot(s: Set, me: string, thing: List.Thing, dt: number)
             s.try = 0
             s.pass += 1
             if s.pass > 4 then -- off the road and unseen, off the road, unseen, anywhere
-                s.pass, s.pause = 1, AGAIN_S
+                s.pass, s.pause, s.sweep = 1, AGAIN_S, 1 - (s.sweep or 0)
                 if s.time > SPOT_S then
                     local why = {}
                     for name, n in s.why do
@@ -291,16 +298,87 @@ local function same_kind(me: string, kind: string): { string }
     return if kind == "crash" then Nearby.vehicles(me) else Nearby.people(me)
 end
 
--- The closest object of that model within a hand's breadth of the spot.
-local function object_at(j: Job): string?
+-- As in world/signs, use the item set sequence credited to Florinida FR
+-- (GPL-3.0). Only use this fallback if the complete list was readable
+-- BEFORE creation as well. Never adopt a previously present world prop.
+local function listed(j: Job): { string }?
+    local ok, set = Native.call("ITEMSETS::CREATE_ITEMSET", "b->i32", true)
+    if not ok or type(set) ~= "number" then return nil end
+    local checked, valid = Native.call("ITEMSETS::IS_ITEMSET_VALID", "i32->b", set)
+    if not checked or valid ~= true then return nil end
+    local p = j.spot
+    local read = Native.call("ENTITY::_GET_ENTITIES_NEAR_POINT", "v3,f32,i32,i32->i32", p.x, p.y, p.z, 1.25, set, 3)
+    local got, size = Native.call("ITEMSETS::GET_ITEMSET_SIZE", "i32->i32", set)
+    local complete = read and got and type(size) == "number" and size >= 0 and size <= 24 and size == math.floor(size)
+    local list: { string } = {}
+    if complete then
+        for i = 0, size - 1 do
+            local indexed, item = Native.call("ITEMSETS::GET_INDEXED_ITEM_IN_ITEMSET", "i32,i32->i32", i, set)
+            if not indexed or type(item) ~= "number" then complete = false; break end
+            local found, h = Native.call("MISC::_GET_ENTITY_FROM_ITEM", "i32->h", item)
+            if not found or type(h) ~= "string" or not vise.native.handle_valid(h) then complete = false; break end
+            table.insert(list, h)
+        end
+    end
+    Native.call("ITEMSETS::DESTROY_ITEMSET", "i32->", set)
+    return if complete then list else nil
+end
+
+local function closest(j: Job, handles: { [string]: boolean }): boolean
+    local ok_both = true
     for _, mission in { true, false } do
         local ok, h = Native.call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", j.spot.x, j.spot.y, j.spot.z,
             BAG_FOUND_M, j.model, 0, mission)
-        if ok and type(h) == "string" and vise.native.handle_valid(h) and Native.exists(h) and Native.model(h) == j.model then
-            return h
-        end
+        if not ok then ok_both = false
+        elseif type(h) == "string" and vise.native.handle_valid(h) then handles[h] = true end
     end
-    return nil
+    return ok_both
+end
+
+local function baseline(s: Set, j: Job): boolean
+    local direct = closest(j, s.known)
+    local list = listed(j)
+    j.listed, j.direct = list ~= nil, direct
+    if list ~= nil then
+        for _, h in list do s.known[h] = true end
+    end
+    for _, own in s.made do s.known[own.entity] = true end
+    return direct or list ~= nil
+end
+
+-- A secondary lookup changes how we find it, never what qualifies. Match
+-- the exact model and placement in 3D and reject a prop held by somebody.
+local function object_at(s: Set, j: Job): string?
+    if j.ambiguous or s.time < (j.poll or 0) then return nil end
+    j.poll = s.time + 0.1
+    local candidates: { [string]: boolean } = {}
+    if j.direct then closest(j, candidates) end
+    local list = if j.listed then listed(j) else nil
+    if list ~= nil then
+        for _, h in list do if not candidates[h] then candidates[h] = false end end
+    end
+    local match: string? = nil
+    local p = j.spot
+    for h in candidates do
+        if s.known[h] or not Native.same_model(h, j.model) then continue end
+        local x, y, z = Native.position(h)
+        if x == nil or y == nil or z == nil or not ((x-p.x)^2 + (y-p.y)^2 + (z-p.z)^2 <= BAG_FOUND_M^2) then continue end
+        local ok, owner = Native.call("ENTITY::GET_ENTITY_ATTACHED_TO", "h->h", h)
+        if not ok then continue end
+        if type(owner) == "string" and vise.native.handle_valid(owner) then
+            s.known[h] = true
+            continue
+        end
+        if match ~= nil then
+            -- Neither initially ambiguous handle becomes ours just because
+            -- the other one vanished on a later poll.
+            j.ambiguous = true
+            return nil
+        end
+        match = h
+    end
+    if match ~= nil and not candidates[match] then Log.info("calls: object recovered by local list") end
+    return match
 end
 
 local function sane(v: number, least: number, most: number): boolean
@@ -326,20 +404,20 @@ end
 local function load(s: Set, me: string, thing: List.Thing, dt: number)
     local j = s.jobs[s.job]
     if s.time <= dt then
+        table.clear(s.known)
         Native.call("STREAMING::REQUEST_MODEL", "u64->", j.model)
     end
     local ok, loaded = Native.call("STREAMING::HAS_MODEL_LOADED", "u64->b", j.model)
-    if ok and loaded == true then
-        table.clear(s.known)
+    if ok and loaded == true and s.time >= (j.retry or 0) and s.time <= LOAD_S then
         local asked, taken
         local spot = j.spot
         if thing.kind == "object" then
             j.low = 0
             measure(j)
             spot.z = j.ground - j.low -- its lowest point stands on the ground, wherever its middle is
-            local there = object_at(j)
-            if there ~= nil then -- the game's own
-                s.known[there] = true
+            if not baseline(s, j) then
+                j.retry = s.time + RETRY_S
+                return
             end
             asked, taken = Native.call("VISE::_CREATE_OBJECT", "u64,v3,b->i32", j.model, spot.x, spot.y, spot.z, false)
         else
@@ -350,13 +428,19 @@ local function load(s: Set, me: string, thing: List.Thing, dt: number)
                 "u64,v3,f32->i32", j.model, spot.x, spot.y, spot.z, spot.heading)
         end
         if asked and taken == 1 then
+            if j.busy ~= nil then
+                Log.info(string.format("calls: %s queued after %d busy replies in %.2f s", thing.kind, j.busy, s.time))
+            end
             go(s, "find")
             return
-        elseif not asked or thing.kind == "object" or taken ~= 0 then
+        elseif not asked or taken ~= 0 then
             forget(j.model)
             miss(s, "the game does not make it: " .. tostring(taken))
             return
-        end -- 0: it is busy, once more
+        end
+        -- VISE 1.2.2 body_prop (MIT): zero means all spawn slots were
+        -- busy. Never repeat a queued, rejected or unreadable request.
+        j.retry, j.busy = s.time + RETRY_S, (j.busy or 0) + 1
     end
     if s.time > LOAD_S then
         forget(j.model)
@@ -366,15 +450,15 @@ local function load(s: Set, me: string, thing: List.Thing, dt: number)
             go(s, "load")
             return
         end
-        miss(s, "the model " .. j.model .. " did not come")
+        miss(s, if j.busy ~= nil then "spawn queue stayed busy" elseif j.retry ~= nil then "no baseline"
+            else "the model " .. j.model .. " did not come")
     end
 end
 
 local function found(s: Set, me: string, kind: string): string?
     local j = s.jobs[s.job]
     if kind == "object" then
-        local h = object_at(j)
-        return if h ~= nil and not s.known[h] then h else nil
+        return object_at(s, j)
     end
     for _, h in same_kind(me, kind) do
         if not s.known[h] and Native.model(h) == j.model then
@@ -409,6 +493,7 @@ local function settle(s: Set, h: string, kind: string)
         Native.call("TASK::TASK_STAND_STILL", "h,i32->", h, -1)
     elseif kind == "crash" then
         Native.freeze(h, true)
+        s.made[#s.made].staging = true
         visible(h, false)
         measure(j)
         j.spot.z = j.ground - j.low
@@ -443,12 +528,12 @@ local function find(s: Set, me: string, thing: List.Thing)
         end
     elseif s.time > FIND_S then
         forget(j.model)
-        miss(s, "it was asked for and did not come")
+        miss(s, if j.ambiguous then "multiple matching objects" else "it was asked for and did not come")
     end
 end
 
 local function is_there(m: Made): boolean
-    return Native.exists(m.entity) and Native.model(m.entity) == m.model
+    return Native.same_model(m.entity, m.model)
 end
 
 -- The held cars: nothing moves until the ground under them is there.
@@ -456,7 +541,8 @@ local function hold(s: Set, me: string)
     local px, py = Native.position(me)
     local spot = s.jobs[#s.jobs].spot
     local first = #s.made - #s.jobs + 1
-    if px == nil or py == nil or flat(px, py, spot.x, spot.y) > CRASH_NEAR_M then
+    s.waiting = px ~= nil and py ~= nil and flat(px, py, spot.x, spot.y) > CRASH_NEAR_M
+    if px == nil or py == nil or s.waiting then
         s.time = 0
         return
     end
@@ -472,6 +558,7 @@ local function hold(s: Set, me: string)
         end
         for i = first, #s.made do
             Native.freeze(s.made[i].entity, false)
+            s.made[i].staging = nil
             Native.call("PHYSICS::ACTIVATE_PHYSICS", "h->", s.made[i].entity)
         end
         go(s, "crash")
@@ -576,7 +663,15 @@ function show(s: Set)
     local thing = s.list[s.at]
     if thing ~= nil and thing.kind == "crash" then
         for _, m in s.made do
-            if is_there(m) then
+            if m.vehicle and is_there(m) then
+                -- Aborted before the collision started, or delivered only
+                -- after cancellation. Undo our staging freeze, never launch
+                -- a crash or disturb a vehicle already in normal service.
+                if m.staging then
+                    Native.call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", m.entity, true)
+                    Native.freeze(m.entity, false)
+                    m.staging = nil
+                end
                 visible(m.entity, true)
             end
         end

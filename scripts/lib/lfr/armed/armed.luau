@@ -438,12 +438,19 @@ local function make(scene: Intent.Scene, clock: Types.Clock, started: number, to
             if p.dropped and p.plan.relapse and not p.relapsed then
                 p.relapsed = true
                 signal(p, "relapse")
+            elseif p.dropped and r.visible == true and r.distance <= 75 and not r.shooting and not r.attacking then
+                -- The officer may still be approaching or waiting for cover.
+                -- Preserve the actual surrender, without rerolling the plan.
+                p.deadline = math.min(hardEnd, now + L.comply_s)
             else
                 resolve(p, "unresolved")
             end
         elseif state == "running" or state == "car" then
             if failed then
                 signal(p, "give_up")
+            elseif due and state == "running" and r.visible == true and r.distance <= 75 and not r.in_car then
+                -- An observed foot pursuit is still active at the next check.
+                p.deadline = math.min(hardEnd, now + L.run_s)
             elseif due then
                 resolve(p, if r.visible == false then "escaped" else "unresolved")
             end

@@ -74,6 +74,7 @@ type Now = {
     priority: Priority.Job?,
     ending: string?,
     staged: boolean,
+    guided: boolean?,
     marker: number?,
     route: boolean,
     shots: boolean, -- they run from you
@@ -256,6 +257,16 @@ local function mark(n: Now, x: number, y: number, z: number)
     n.marker = id
 end
 
+local function guide_vehicle(n: Now, set: Things.Set?)
+    if n.guided or set == nil or set.step ~= "hold" or not set.waiting then return end
+    local job = set.jobs[#set.jobs]
+    if job == nil then return end
+    n.guided = true
+    mark(n, job.spot.x, job.spot.y, job.spot.z)
+    tell("field.approach_vehicle", nil, true)
+    Log.info("calls: waiting for approach to vehicle " .. n.call.id)
+end
+
 local function stop_route(n: Now)
     if n.route then
         n.route = false
@@ -298,13 +309,24 @@ local ENDED: { [string]: string } = {
     unavailable = "call.passed",
 }
 
+-- Keep the dispatch reason for older tools. The previous stage and
+-- detail distinguish deliberate cancellation from an automatic shutdown.
+local function log_event(e: Dispatch.Event, detail: string?)
+    local extra = ""
+    if e.state == "cancelled" then
+        extra = ", from " .. (e.previous or "unknown")
+        if detail ~= nil then extra ..= ", detail " .. detail end
+    end
+    Log.info(string.format("calls: %s %s%s%s%s", e.callout_id, e.state, if e.reason ~= nil then ", " .. e.reason else "",
+        if e.outcome_id ~= nil then ", " .. e.outcome_id else "", extra))
+end
+
 -- Everything dispatch says comes through here, each event once.
-local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: string?)
+local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, _err: string?, detail: string?)
     if e == nil then
         return
     end
-    Log.info(string.format("calls: %s %s%s%s", e.callout_id, e.state, if e.reason ~= nil then ", " .. e.reason else "",
-        if e.outcome_id ~= nil then ", " .. e.outcome_id else ""))
+    log_event(e, detail)
     if e.save_error ~= nil then
         Log.once("calls.save", "calls: the list of recent calls is not saved: " .. e.save_error)
     end
@@ -384,10 +406,11 @@ local function on_event(d: typeof(assert(dispatch)), e: Dispatch.Event?, err: st
     end
 end
 
-local function cancel(reason: string)
+local function cancel(reason: string, detail: string?)
     local d, n = dispatch, now
     if d ~= nil and n ~= nil then
-        on_event(d, d.cancel(n.token, reason))
+        local e, err = d.cancel(n.token, reason)
+        on_event(d, e, err, detail)
         clean_up() -- whatever dispatch says
     end
 end
@@ -468,7 +491,7 @@ local function on_decline()
     elseif n.priority ~= nil and Priority.moving(n.priority) then
         tell("incident.park")
     elseif n.sure > 0 then
-        cancel("player_cancelled")
+        cancel("player_cancelled", "confirmed_decline")
     else
         n.sure = SURE_S
         tell("call.sure", { key = key("decline") })
@@ -683,11 +706,17 @@ local function run_priority(d: typeof(assert(dispatch)), n: Now, job: Priority.J
             if clearing ~= nil then job.bank = nil end -- only the officer and guards remain
         end
         n.ending = if result == "unfinished" then "lane.unresolved" elseif result == "revoked" then "wcheck.invalid" elseif result == "medical" then "incident.medical" elseif result == "lost" then "incident.lost"
-            elseif result == "timeout" then "incident.timeout" else "incident.unavailable"
-        cancel(if result == "failed" then "scene_unavailable" else "entity_lost")
+            elseif result == "timeout" then "incident.timeout"
+            elseif job.phase == "cast" then "incident.cast_missing"
+            elseif job.phase == "load" then "incident.prop_missing"
+            elseif job.phase == "equip" then "incident.equipment" else "incident.unavailable"
+        cancel(if result == "failed" then "scene_unavailable" else "entity_lost", "priority_" .. result)
         return
     end
-    if shared.stage ~= "on_scene" then return end
+    if shared.stage ~= "on_scene" then
+        guide_vehicle(n, job.set)
+        return
+    end
     n.check -= dt
     if n.check > 0 then return end
     n.check = 0.75
@@ -707,19 +736,19 @@ local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
     end
     local case = n.case
     if case == nil or case.scene == nil or case.scene.id ~= n.call.id or case.people[case.scene.subject] == nil then
-        cancel("scene_unavailable")
+        cancel("scene_unavailable", "scene_missing")
         return
     end
     n.sure = math.max(0, n.sure - dt)
     local g = n.group
     if g ~= nil then
         if People.lost(g) then -- every tick: nothing below may ask about somebody who is gone
-            cancel("entity_lost")
+            cancel("entity_lost", "cast_lost")
             return
         end
         local made = People.tick(g, me, dt)
         if made == "failed" then
-            cancel("scene_unavailable")
+            cancel("scene_unavailable", "cast_failed")
             return
         elseif made ~= "ready" then
             return
@@ -729,7 +758,7 @@ local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
         if ok and shooting == true and x ~= nil and y ~= nil and (far_from(x, y) or math.huge) <= SHOT_M then
             Log.info("calls: shots, the people run")
             n.shots = true
-            cancel("entity_lost")
+            cancel("entity_lost", "shots")
             return
         end
         if not n.staged then
@@ -741,7 +770,7 @@ local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
             local set = Things.new(n.call.id, case.truth, g)
             n.things = set
             if set == nil or Plans[n.call.id] == nil then
-                cancel("scene_unavailable")
+                cancel("scene_unavailable", "props_missing")
                 return
             end
             n.field = Field.new(case, set)
@@ -752,10 +781,11 @@ local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
     end
     local done = false
     if n.field ~= nil and shared.stage == "on_scene" then
+        guide_vehicle(n, n.things)
         local result = Field.tick(n.field, n.prompt, me, available(), dt)
         if result == "failed" then
             Log.info("calls: field lost or incomplete " .. n.call.id .. " step " .. n.field.at)
-            cancel("scene_unavailable")
+            cancel("scene_unavailable", "field_lost")
             return
         end
         done = result == "done"
@@ -795,18 +825,18 @@ local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
     end
     n.away = if n.group ~= nil and far > LEFT_M then n.away + step else 0
     if n.away >= LEFT_S then
-        cancel("player_cancelled")
+        cancel("player_cancelled", "left_area")
     end
 end
 
 -- Closes the call at once, without a word: the shift is over, you died, or the mod goes away.
-local function shut(reason: string)
+local function shut(reason: string, detail: string?)
     clear_bank(nil, 0)
     local d = dispatch
     if d ~= nil then
         local e = d.shutdown(reason)
         if e ~= nil then
-            Log.info("calls: " .. e.callout_id .. " cancelled, " .. reason)
+            log_event(e, detail)
         end
     end
     clean_up(true)
@@ -842,12 +872,12 @@ function Calls.start()
     Events.on("setting.changed", function(e: any)
         if (e.id == "priority_calls" or e.id == "callouts") and not e.value then clear_bank(nil, 0) end
         if e.id == "priority_calls" and not e.value and now ~= nil and Incidents[now.call.id] ~= nil then
-            if now.priority == nil or not Priority.moving(now.priority) then cancel("player_cancelled") end
+            if now.priority == nil or not Priority.moving(now.priority) then cancel("player_cancelled", "setting_disabled") end
         elseif e.id == "callouts" then
             if e.value then
                 brief(false)
             else
-                cancel(if shared.stage == "offered" then "unavailable" else "player_cancelled")
+                cancel(if shared.stage == "offered" then "unavailable" else "player_cancelled", "setting_disabled")
             end
         end
     end)
@@ -878,7 +908,7 @@ function Calls.tick(dt: number)
     local me = player.ped
     if me == nil or Native.is_dead(me) then
         if now ~= nil then
-            shut("death")
+            shut("death", if me == nil then "officer_missing" else "officer_dead")
         end
         return
     end

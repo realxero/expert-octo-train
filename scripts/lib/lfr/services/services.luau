@@ -116,11 +116,6 @@ local function eligibility(service: string, target: Target, s: Scene): (string?,
             if p.dead or not p.hurt then return "not_hurt", nil end
         elseif not p.dead or not p.death_confirmed then return "death_not_confirmed", nil end
         if #s.fires > 0 or p.trapped then return nil, Data.messages.wait_scene_fire end
-        if service == "coroner" then
-            for _, other in s.people do
-                if other.hurt and not other.dead then return nil, Data.messages.wait_medical end
-            end
-        end
     elseif service == "fire" then
         if target.kind == "fire" and Scene.fire(s, target.id) == nil then return "target_gone", nil end
         if target.kind == "person" then
@@ -243,6 +238,8 @@ function Services.new(clock: () -> number, random: () -> number): Engine
             emit(out, r, "result").result = why
         elseif onSite and outcome == "failed" then
             emit(out, r, "result").result = "work_failed"
+        elseif outcome == "failed" and (why == "blocked" or why == "arrival_timeout" or why == "crew_lost") then
+            emit(out, r, "result").result = if why == "crew_lost" then "crew_failed" else "approach_failed"
         else
             announce(out, r, outcome)
         end
@@ -414,7 +411,9 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         if (r.service == "ems" or r.service == "coroner") and pending("fire", s) then
             return Data.messages.wait_fire
         end
-        if r.service == "coroner" and pending("ems", s) then return Data.messages.wait_medical end
+        -- An unassigned injury elsewhere cannot hold up collection forever.
+        -- Stage behind a real EMS response, never cancel work for a later call.
+        if r.service == "coroner" and r.queued and pending("ems", s) then return Data.messages.wait_medical end
         if r.service == "tow" and (caringForOccupant(pending("ems", s), r, s)
             or caringForOccupant(pending("coroner", s), r, s)) then return Data.messages.wait_person end
         return nil
@@ -661,7 +660,9 @@ function Services.new(clock: () -> number, random: () -> number): Engine
                 depart(out, r, "cancelled", "chase_ended"); return false, "chase_ended", out
             end
         elseif not safety(out, r, s) then return false, "unsafe_scene", out end
-        if (what == "blocked" or what == "crew_lost") and (r.stage == "requested" or r.stage == "en_route") then retry(out, r, s, what)
+        if what == "air_timeout" and r.service == "helicopter" and (r.stage == "requested" or r.stage == "en_route") then
+            depart(out, r, "failed", "arrival_timeout")
+        elseif (what == "blocked" or what == "crew_lost") and (r.stage == "requested" or r.stage == "en_route") then retry(out, r, s, what)
         elseif what == "treatment_failed" and r.service == "ems" and r.stage == "working" then
             if observed ~= r.target_id then return false, "wrong_target", out end
             depart(out, r, "failed", what)

@@ -162,7 +162,12 @@ local function stage(j: Job, me: string, dt: number): string?
     local g = j.g
     if g == nil then return "failed" end
     j.away = if range > 110 then j.away + dt else 0
-    if j.away > 25 or j.time > 75 then return "failed" end
+    -- Loading is bounded. Once everything is present, waiting nearby for
+    -- backup or walking in cautiously is not a failure to set up the call.
+    local ready = j.phase == "load" and (j.set == nil or j.set.step == "done"
+        or j.set.step == "hold" or j.set.step == "crash")
+    if j.away > 25 then return "lost" end
+    if j.time > 75 and (not ready or range > 60) then return "failed" end
     if People.lost(g) then return "lost" end
     local done = People.tick(g, me, dt)
     if done == "failed" then return "failed" end
@@ -184,7 +189,7 @@ local function stage(j: Job, me: string, dt: number): string?
         Things.tick(set, me, dt)
         if set.step ~= "done" then return nil end
         local m = set.made[1]
-        if m == nil or not Native.exists(m.entity) or Native.model(m.entity) ~= m.model then return "failed" end
+        if m == nil or not Native.same_model(m.entity, m.model) then return "failed" end
     end
     if Motion.distance(ped, me) > 30 then return nil end
     if j.def.traffic then
@@ -217,12 +222,25 @@ end
 local function equip(j: Job, me: string, dt: number, k: Kit.Item, w: string): string?
     local ready = Kit.equip(k, dt)
     if ready == nil then return nil end
-    if ready == "failed" then return "failed" end
+    if ready == "failed" then
+        local key = j.def.key
+        Log.info(string.format("armed: %s equipment %s after %.2f s", key, k.problem or "unconfirmed", k.age))
+        if Kit.empty_after_refusal(k) and not Motion.shot(k.ped) and not Motion.down(k.ped) then
+            local inquiry = Casework.inquiry(key, j.c, k.ped, w, j.set)
+            if inquiry ~= nil then
+                j.file, j.kit = inquiry, nil
+                Log.info("armed: " .. key .. " property inquiry")
+                change(j, "evidence")
+                return nil
+            end
+        end
+        return "failed"
+    end
     if j.def.key == "drive_by" then
         local set, who = j.set, j.who
         if set == nil or who == nil then return "failed" end
         local m = set.made[1]
-        if m == nil or not Native.exists(m.entity) or Native.model(m.entity) ~= m.model then return "failed" end
+        if m == nil or not Native.same_model(m.entity, m.model) then return "failed" end
         j.run = Drive.new(j.c, k, w, m.entity, m.model, who)
         if j.run == nil then return "failed" end
         change(j, "drive")
@@ -354,9 +372,9 @@ function Priority.tick(j: Job, me: string, dt: number): string?
     local g = j.g
     if g == nil then return "failed" end
     local ped, w = g.list[1].ped, g.list[2].ped
-    if ped == nil or not Native.exists(ped) or ped == me or Native.model(ped) ~= g.list[1].model then return "lost" end
+    if ped == nil or ped == me or not Native.same_model(ped, g.list[1].model) then return "lost" end
     if Native.is_dead(ped) then return "medical" end
-    if w ~= nil and (not Native.exists(w) or w == me or Native.model(w) ~= g.list[2].model or Native.is_dead(w)) then
+    if w ~= nil and (w == me or not Native.same_model(w, g.list[2].model) or Native.is_dead(w)) then
         return "lost"
     end
     local range = Motion.distance(me, ped)

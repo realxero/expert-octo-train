@@ -404,6 +404,49 @@ T.test("stop: not off duty, not on foot, and a word when nobody is ahead", funct
     T.equal(count("ENTITY::SET_ENTITY_AS_MISSION_ENTITY"), 0)
 end)
 
+T.test("stop: the native focus prompt talks to the stopped driver only and restores the window prompt", function()
+    local Focus = require("lfr/contacts/focus")
+    local first, provider = Native.call, Focus.provider
+    local target, active, picked = MINE, nil, 0
+    Focus.provider = function()
+        return {
+            generation = function() return 1 end,
+            group = function(_, labels) active = labels; return 21 end,
+            group_close = function() active = nil end,
+            group_poll = function()
+                if picked > 0 then active = nil end
+                return picked
+            end,
+        }
+    end
+    Native.call = function(name, sig, ...)
+        local a = { ... }
+        if name == "PAD::IS_CONTROL_PRESSED" then return true, target ~= nil end
+        if name == "PAD::DISABLE_CONTROL_ACTION" then return true end
+        if name == "PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY" and target then
+            buffer.writestring(a[2], 0, target)
+            return true, true
+        end
+        if name == "ENTITY::IS_ENTITY_A_PED" then return true, true end
+        return first(name, sig, ...)
+    end
+    Settings.set("focus_contact", true)
+    world(); key(); run(8); walk_up()
+    T.equal(active, nil)
+    target = DRIVER
+    run(0.6)
+    T.truthy(active and #active == 1)
+    target = nil
+    run(0.2); T.equal(active, nil); T.truthy(prompt and not prompt.gone)
+    target = DRIVER
+    run(0.5); T.truthy(active and prompt.gone)
+    picked = 1
+    run(0.2); T.equal(active, nil); T.truthy(list); T.equal(#spoken, 1)
+    Settings.set("focus_contact", false)
+    Native.call, Focus.provider = first, provider
+    pick("Let the driver go"); run(6); clean()
+end)
+
 T.test("stop: the car goes to the right, stands, stays there, and drives on after the talk", function()
     world(); key(); run(8)
     T.equal(told, { "stop.pulling_over", "stop.parked" })

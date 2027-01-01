@@ -30,6 +30,7 @@ type Job = {
     motion: Motion.Group, prompt: Prompt.Prompt, released: boolean, leaving: boolean,
     route: { CarDoor.Spot }, at: number, guide: number, grip: number, holding: boolean, observed: boolean,
     checked: boolean, seated: boolean,
+    replacement: (() -> Ride.Ride)?, announced: boolean,
     x: number?, y: number?, station: { x: number, y: number, z: number }?,
 }
 
@@ -211,8 +212,14 @@ local function begin(taken: Driving.Taken, me: string): Job?
     end
     if aim() == nil then return nil end
     local second = pool[math.random(#pool)]
-    local ride = Ride.patrol(choice, { pool[math.random(#pool)], second }, aim)
+    local function dispatch(): Ride.Ride
+        local fresh = Ride.patrol(choice, { pool[math.random(#pool)], second }, aim)
+        fresh.subject = taken.driver
+        return fresh
+    end
+    local ride = dispatch()
     local j: Job = { source = taken, ride = ride, stage = "request", time = 0, age = 0, again = 0,
+        replacement = dispatch, announced = false,
         mark = 0, seat = 1, pressed = false, ready = 0, motion = {}, prompt = Prompt.new(), released = false, leaving = false,
         route = {}, at = 1, guide = 0, grip = 0, holding = false, observed = false, checked = false, seated = false }
     Native.call("TASK::TASK_STAND_STILL", "h,i32->", taken.driver, -1)
@@ -270,23 +277,51 @@ local function plan(j: Job, t: Driving.Taken): boolean
     return true
 end
 
+-- Only while the prisoner is still with us, before an escort steps out.
+-- One replacement shares the original deadline and makes no duplicate call.
+local function recover(j: Job, why: string): string?
+    Log.info(string.format("services: transport approach failed: %s after %.1fs", why, j.age))
+    local dispatch = j.replacement
+    if dispatch == nil or j.age > 44 or j.stage ~= "drive" then return "failed" end
+    j.replacement = nil
+    Icons.remove(j.marker)
+    j.marker, j.mark = nil, 0
+    Ride.drop(j.ride)
+    j.ride, j.escort, j.model = dispatch(), nil, nil
+    change(j, "request")
+    return nil
+end
+
 local function approach(j: Job, me: string, dt: number): string?
     local result = Ride.tick(j.ride, me, dt)
     if result == "spawned" then
         local h = j.ride.crew[2]
         if h == nil or h == me or not Native.exists(h) then return "failed" end
-        j.escort, j.model = h, Native.model(h)
+        j.escort, j.model = h, Native.model(h) or (j.ride.spec and j.ride.spec.crew[2])
         if j.model == nil then return "failed" end
         change(j, "drive")
-        tell("pickup.driving")
+        if not j.announced then
+            j.announced = true
+            tell("pickup.driving")
+        end
     elseif result == "arrived" then
         local t = j.ride.taken
-        if t == nil or helper(j) == nil or distance(t.car, j.source.driver) > 38 then return "failed" end
-        if not plan(j, t) then return "failed" end
+        if t == nil or helper(j) == nil then return recover(j, "crew") end
+        local gap = distance(t.car, j.source.driver)
+        if gap > 38 then return recover(j, string.format("out of reach %.1fm", gap)) end
+        if not plan(j, t) then
+            Log.info(string.format("services: transport approach failed: no passenger route after %.1fs", j.age))
+            return "failed"
+        end
         change(j, "meet")
         Log.info(string.format("services: transport reports arrived: ok after %.2fs", j.age))
         tell("pickup.arrived")
-    elseif result ~= nil or j.age > 65 then return "failed" end
+    elseif result == "blocked" or result == "crew_lost" then
+        return recover(j, result)
+    elseif result ~= nil or j.age > 65 then
+        Log.info(string.format("services: transport approach ended: %s after %.1fs", result or "timeout", j.age))
+        return "failed"
+    end
     return nil
 end
 

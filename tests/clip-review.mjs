@@ -58,6 +58,18 @@ for (const [index, s] of data.scenes.entries()) {
         assert(strokes >= (s.other ? 120 : 90), s.id + " frame " + i);
         frames++;
     }
+    const focus=get("focus");
+    for(const mode of ["left","right","other-left","other-right"]){
+        const unavailable=!s.other||s.id==="frisk";
+        if(mode.startsWith("other")){
+            assert.equal(get(mode).disabled,unavailable);
+            if(unavailable)continue;
+        }
+        strokes=0;
+        focus.value=mode;focus.oninput();
+        assert(strokes>=30, "missing finger joints in "+s.id+" "+mode);
+    }
+    focus.value="all";focus.oninput();
     get("play").onclick();
     events.frame(tick - 30);
     assert.equal(position.value, 0);

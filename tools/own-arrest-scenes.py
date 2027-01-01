@@ -71,7 +71,7 @@ def standing(tall):
     return 1.0 * (tall / 1.8 - 1)
 
 
-def posed(tall, hips, turn, pitch, hands, feet, elbows=(0.5, -0.6, -0.8), knees=0.05, miss=None):
+def posed(tall, hips, turn, pitch, hands, feet, elbows=(0.5, -0.6, -0.8), knees=0.05, miss=None, twist=0.0):
     """Joints in the world. hands, feet: places in the world, or for hands ("own", place seen by the leaning chest)."""
     k = tall / 1.8
     for side, h in ((-1, "l"), (1, "r")):  # the hips sink a little when a foot is far away, as in every step
@@ -80,8 +80,11 @@ def posed(tall, hips, turn, pitch, hands, feet, elbows=(0.5, -0.6, -0.8), knees=
         if flat < leg:
             hips = (hips[0], hips[1], min(hips[2], feet[h][2] + math.sqrt(leg ** 2 - flat ** 2) + 0.037 * k))
     cp, sp = math.cos(pitch), math.sin(pitch)
+    ct, st = math.cos(twist), math.sin(twist)
 
     def chest(x, y, z):
+        # Turn about the inclined spine. Keep the pelvis, soles and contact points in place.
+        x, y = x * ct - y * st, x * st + y * ct
         return world((x, y * cp + z * sp, z * cp - y * sp), hips, turn)[:2] + (hips[2] + (z * cp - y * sp) * k,)
 
     j = {"pelvis": chest(0, 0, 0.058), "spine": chest(0, -0.03, 0.241), "neck": chest(0, 0.01, 0.53), "head": chest(0, 0.04, 0.655)}
@@ -127,6 +130,41 @@ def steps(path, times, wide=0.1, take=0.4):
             feet[going[0]] = (at[0], at[1], ANKLE + 0.06 * math.sin(math.pi * p))
         out.append(feet)
     return out
+
+
+def stance(x, y, width, lead=0.0, turn=0.0):
+    """World ankle targets. Positive lead puts the left shoe a little farther forward."""
+    return {h: world((side * width / 2, -side * lead / 2, ANKLE), (x, y), turn)
+            for side, h in ((-1, "l"), (1, "r"))}
+
+
+def search_steps(t, start, moves):
+    """Each move names the first foot and the next stance. Move the outside foot
+    first on a sidestep. Give both feet time on the ground at each transfer.
+    Return the weight shift in local coordinates so it mirrors with the car."""
+    feet = dict(start)
+    shift = sink = 0.0
+    for begin, end, first, target in moves:
+        if t < begin - 0.18:
+            break
+        if t >= end + 0.18:
+            feet.update(target)
+            continue
+        duration = end - begin
+        for h, a, b in ((first, begin, begin + 0.47 * duration),
+                        ("r" if first == "l" else "l", begin + 0.54 * duration, end)):
+            p = ease(t, a, b)
+            x, y, _ = mix(feet[h], target[h], p)
+            stride = math.dist(feet[h], target[h])
+            # A low passing arc with zero vertical velocity at lift and landing.
+            lift = min(0.048, 0.012 + 0.067 * stride) * 4 * p * (1 - p)
+            if t >= a:  # anticipate a transfer without grounding the previous step early
+                feet[h] = (x, y, ANKLE + lift)
+            load = ease(t, a - 0.18, a + 0.07) - ease(t, b - 0.12, b + 0.08)
+            shift += (1 if h == "l" else -1) * min(0.033, 0.09 * stride) * load
+            # Absorb the landing in the knees before fully loading this foot.
+            sink += 0.016 * (ease(t, b - 0.21, b) - ease(t, b, b + 0.18))
+    return feet, shift, sink
 
 
 def between(p1, q1, p2, q2):
@@ -351,6 +389,37 @@ def seat():
     return s
 
 
+def leg_search(y, side, approach, right, across, centre, retreat):
+    """Approach with a staggered stance. Take two sidesteps to change legs.
+    A loaded front knee can then bend outwards without crossing the other foot."""
+    home = stance(0, -0.95, 0.26)
+    square = stance(0, y, 0.30, 0.095)
+    mid = sum(across) / 2
+    moves = [(*approach, "l", square), (*right, "r", stance(side, y, 0.34, 0.10)),
+             (across[0], mid, "l", stance(0, y, 0.30)), (mid, across[1], "l", stance(-side, y, 0.34, -0.10)),
+             (*centre, "r", square), (*retreat, "r", home)]
+    return home, moves, across
+
+
+def search_pose(t, x, y, low, bow, working, hands, travel, elbows, miss):
+    home, moves, (a, b) = travel
+    feet, shift, sink = search_steps(t, home, moves)
+    # Keep the knees bent between sides. Rising all the way up here snaps
+    # the trailing knee straight just as that foot leaves the ground.
+    across = ease(t, a - 0.36, a + 0.34) - ease(t, b - 0.34, b + 0.42)
+    low += (1 - low) * 0.15 * across
+    shift *= 1 - 0.48 * across
+    # Settle on the inside knee as the hands work down a leg. The hips move
+    # back first, then the shoulders come in closer as the search reaches the ankle.
+    ankle = ease(low, 0.55, 1.0)
+    inside = -x * ankle
+    pitch = 0.05 + 0.10 * working + 0.35 * bow + 0.62 * low
+    hips = (x + shift + 0.113 * inside, y - 0.06 * low + 0.013 * ankle - 0.05 * bow,
+            -0.60 * low - 0.10 * bow - sink - 0.015 * working * (1 - low))
+    twist = 0.18 * inside - 0.85 * shift
+    return posed(OFFICER, hips, 0, pitch, hands, feet, elbows, 0.55 * low + 0.05, miss, twist)
+
+
 def patdown():
     s = Scene("own_patdown", 0.5, 19.5, (-0.8, -0.55, 0.3, 2.4, 0, -0.2, -0.02))
     times = s.times()
@@ -358,12 +427,12 @@ def patdown():
     # From behind, then low next to the right leg, then low next to the left one
     you_at = lambda t: (0.36 * (ease(t, 6.4, 7.6) - ease(t, 11.2, 13.0)) - 0.36 * (ease(t, 11.2, 13.0) - ease(t, 16.6, 17.8)),
                         -0.95 + 0.45 * ease(t, 0.4, 1.4) - 0.45 * ease(t, 17.8, 19.0), 0)
-    you_feet = steps(you_at, times, 0.13)
-    for n, t in enumerate(times):
+    travel = leg_search(-0.50, 0.36, (0.36, 1.47), (6.4, 7.58), (11.26, 13.04), (16.65, 17.78), (17.84, 19.12))
+    for t in times:
         x, y, turn = you_at(t)
-        sway = 0.003 * math.sin(t * 1.4)
+        sway = 0.003 * math.sin(t * 1.4) - 0.025 * x
         arms = {"l": (-0.71, -0.02, 0.50), "r": (0.71, -0.02, 0.50)}
-        them = posed(OTHER, (sway, 0, -0.045), 0, 0.02, arms, wide, (0, -0.2, -1), miss=s.miss)
+        them = posed(OTHER, (sway, 0, -0.045), 0, 0.02 + 0.01 * math.sin(1.6 * t), arms, wide, (0, -0.2, -1), miss=s.miss)
         low = ease(t, 7.4, 8.8) - ease(t, 10.8, 11.9) + ease(t, 12.6, 14.0) - ease(t, 16.0, 17.1)
         hands = {}
         for side, h in ((-1, "l"), (1, "r")):
@@ -384,8 +453,9 @@ def patdown():
                 keys.append((start + 3.3, ready))
             late = behind(t, h, ((1.9, 6.1), (8.5, 10.6), (13.7, 15.8)))
             hands[h] = pressed(keyed(late, keys + [(18.0, rest)]), late, side, ((1.9, 6.1), (8.5, 10.6), (13.7, 15.8)))
-        you = posed(OFFICER, (x, y - 0.06 * low, -0.60 * low), 0, 0.05 + 0.10 * ease(t, 1.4, 2.0) * (1 - ease(t, 17.0, 18.0)) + 0.62 * low, hands,
-                    you_feet[n], (0.7, -0.4, -0.6), 0.55 * low + 0.05, s.miss)
+        working = ease(t, 0.8, 1.7) - ease(t, 17.0, 18.0)
+        bow = 0.49 * (ease(t, 3.75, 5.0) - ease(t, 6.1, 7.0))
+        you = search_pose(t, x, y, low, bow, working, hands, travel, (0.7, -0.4, -0.6), s.miss)
         s.put(t, (you, 0), (them, 0))
     return s
 
@@ -397,8 +467,8 @@ def frisk():
     apart = {"l": (-0.13, 0, ANKLE), "r": (0.13, 0, ANKLE)}
     you_at = lambda t: (0.38 * (ease(t, 4.0, 5.0) - ease(t, 7.9, 9.2)) - 0.38 * (ease(t, 7.9, 9.2) - ease(t, 12.2, 13.2)),
                         -0.95 + 0.39 * ease(t, 0.3, 1.2) - 0.39 * ease(t, 13.4, 14.4), 0)
-    you_feet = steps(you_at, times, 0.13)
-    for n, t in enumerate(times):
+    travel = leg_search(-0.56, 0.38, (0.21, 1.27), (3.97, 5.04), (7.77, 9.33), (12.24, 13.27), (13.37, 14.48))
+    for t in times:
         x, y, turn = you_at(t)
         cuffed = {"l": own_hand(-0.075, -0.225, -0.01), "r": own_hand(0.075, -0.225, -0.01)}
         them = posed(OTHER, (0.003 * math.sin(t * 1.4), 0, standing(OTHER)), 0, 0.06, cuffed, apart, (0.7, -0.9, -0.2), miss=s.miss)
@@ -422,8 +492,8 @@ def frisk():
             late = behind(t, h, ((1.7, 3.9), (5.8, 7.5), (10.0, 11.7)))
             hands[h] = pressed(keyed(late, keys + [(13.4, rest)]), late, side, ((1.7, 3.9), (5.8, 7.5), (10.0, 11.7)))
         bow = ease(t, 2.6, 3.5) - ease(t, 4.0, 4.8)
-        you = posed(OFFICER, (x, y - 0.06 * low - 0.05 * bow, -0.60 * low - 0.10 * bow), 0, 0.05 + 0.35 * bow + 0.10 * ease(t, 1.2, 1.8) * (1 - ease(t, 12.8, 13.6)) + 0.62 * low, hands,
-                    you_feet[n], (0.9, -0.5, -0.4), 0.55 * low + 0.05, s.miss)
+        working = ease(t, 0.85, 1.6) - ease(t, 12.8, 13.6)
+        you = search_pose(t, x, y, low, bow, working, hands, travel, (0.9, -0.5, -0.4), s.miss)
         s.put(t, (you, 0), (them, 0), cuffs((them["r_elbow"], them["r_hand"]), (them["l_elbow"], them["l_hand"]), (2, them["r_hand"])))
     return s
 
@@ -441,16 +511,25 @@ def front():
         x, y = keyed(t, [(1.5, (-1.34, -0.31)), (2.7, (-1.22, 0.36)), (11.4, (-1.22, 0.36)), (12.5, (-1.34, -0.31))])
         return x - 0.2 * (ease(u, 5.4, 6.3) - ease(u, 9.9, 10.8)), y, -math.pi / 2
 
-    feet = steps(you_at, times, 0.11)
-    for n, t in enumerate(times):
+    # Lead with the foot nearest the opening. Leave the rear foot clear of the
+    # sill when leaning on the seat and bring it back first to look underneath.
+    def facing(x, y, lead=0.0):
+        return stance(x, y, 0.32, lead, -math.pi / 2)
+
+    home, passing = facing(-1.34, -0.31), facing(-1.32, 0.025)
+    seat, floor = facing(-1.34, 0.36, 0.025), facing(-1.47, 0.36, 0.12)
+    travel = [(1.43, 2.11, "l", passing), (2.11, 2.84, "l", seat), (5.73, 6.55, "r", floor),
+              (9.43, 10.31, "l", seat), (11.27, 11.97, "r", passing), (11.97, 12.58, "r", home)]
+    for t in times:
         x, y, turn = you_at(t)
+        feet, shift, sink = search_steps(t, home, travel)
         u = late(t)
         rest = {h: world((d * 0.26, 0.06, -0.09), (x, y), turn) for d, h in ((-1, "l"), (1, "r"))}
         in_ = ease(u, 0.9, 2.2) - ease(u, 11.0, 12.2)
         low = ease(u, 6.3, 7.3) - ease(u, 8.9, 9.9)  # down to look under the seat
-        prop = (-0.62, 0.46, up(0.74))  # the left hand leans on the seat
+        prop = (-0.62, 0.46, up(0.765))  # the left hand leans on the seat
         panel, end = door("front_door", hinge, 1.42 * swung(t), 1.0)
-        edge = (end[0] - 0.06, end[1] - 0.03, up(0.95))
+        edge = (end[0] - 0.094 - 0.066 * (1 - swung(t)), end[1] - 0.042, up(0.95))
         if t < 2.0:  # the left hand pulls the door as far as it reaches, and pushes it shut in the end
             hold = ease(t, 0.2, DOOR[0]) - ease(t, 0.85, 1.2)
         elif t > 12.4:
@@ -459,12 +538,30 @@ def front():
             hold = 0
         left = keyed(u, [(1.6, rest["l"]), (3.0, prop), (10.6, prop), (11.8, rest["l"])])
         left = mix(left, edge, hold)
-        right = keyed(u, [(1.7, rest["r"]), (3.2, (-0.42, 0.16, up(0.74))), (4.0, (-0.30, 0.36, up(0.74))), (4.6, (-0.27, 0.24, up(0.70))),
-                          (5.2, (-0.30, 0.32, up(0.72))), (6.2, (-0.92, 0.30, up(0.80))), (7.2, (-0.74, 0.22, up(0.48))), (8.0, (-0.70, 0.16, up(0.48))), (8.8, (-0.70, 0.32, up(0.48))),
-                          (9.6, (-0.80, 0.26, up(0.80))), (10.6, (-0.55, 0.36, up(0.92))), (11.8, rest["r"])])
+        # Draw the hand back as the door sweeps past the wrist.
+        clear = ease(t, 0.78, 1.05) - ease(t, 1.10, 1.40)
+        clear += 0.4 * (ease(t, 12.91, 13.16) - ease(t, 13.19, 13.45))
+        left = (left[0] - 0.008 * clear, left[1] - 0.037 * clear, left[2])
+        # Pull the fingers clear of the cushion before reaching down beside it.
+        right = keyed(u, [(1.7, rest["r"]), (3.2, (-0.42, 0.244, up(0.762))), (4.0, (-0.30, 0.36, up(0.768))),
+                          (4.6, (-0.27, 0.24, up(0.76))), (5.2, (-0.30, 0.32, up(0.768))), (6.2, (-0.92, 0.30, up(0.80))),
+                          (6.68, (-0.93, 0.24, up(0.585))), (7.2, (-0.762, 0.22, up(0.494))), (8.0, (-0.719, 0.16, up(0.49))),
+                          (8.8, (-0.719, 0.32, up(0.49))), (9.29, (-0.920, 0.27, up(0.59))), (9.78, (-0.881, 0.26, up(0.80))),
+                          (10.6, (-0.55, 0.36, up(0.92))), (11.8, rest["r"])])
         ahead = 0.14 * (ease(u, 1.9, 3.0) - ease(u, 10.9, 11.8) - ease(u, 4.9, 6.0) + ease(u, 10.0, 10.8))
-        you = posed(OFFICER, (x + ahead, y, -0.07 * in_ - 0.28 * low), turn, 0.03 + 1.17 * in_ + 0.2 * hold, {"l": left, "r": right}, feet[n],
-                    (0.05, -0.35, -0.6), miss=s.miss)
+        # Brace on the left, follow the searching hand with the shoulders,
+        # then sit back through the legs before reaching down to the floor.
+        reach = ease(u, 3.2, 4.35) - ease(u, 4.9, 5.65)
+        brace = ease(u, 2.0, 3.1) - ease(u, 10.4, 11.7)
+        hips = (x + ahead + 0.015 * reach, y - shift + 0.022 * brace, -0.07 * in_ - 0.28 * low - sink)
+        pitch = 0.03 + 1.17 * in_ + 0.2 * hold + 0.035 * reach
+        # While ducking into the opening, bring the elbows back before the
+        # shoulders roll forward. A downward pole crosses the wrist
+        # direction at the sill and flips the bracing arm in a few frames.
+        duck = ease(t, 1.85, 2.55) - ease(t, 3.2, 3.95) + ease(t, 9.8, 10.6) - ease(t, 11.5, 12.15)
+        elbows = mix((0.05, -0.35, -0.6), (0.24, -0.75, -0.30), duck)
+        you = posed(OFFICER, hips, turn, pitch, {"l": left, "r": right}, feet, elbows,
+                    0.13 + 0.30 * in_, s.miss, 0.065 * reach - 0.105 * hold - shift)
         s.put(t, (you, turn), None, panel)
     return s
 
@@ -474,20 +571,38 @@ def trunk():
     s = Scene("own_trunk", 0.6, 12.0, (-0.8, -0.85, 0.6, 2.8, 0, -2.4, 0.05), fixed)
     times = s.times()
     you_at = lambda t: (0, -3.2 + 0.42 * (ease(t, 0.4, 1.6) - ease(t, 10.4, 11.6)), 0)
-    feet = steps(you_at, times, 0.13)
-    for n, t in enumerate(times):
+    home = stance(0, -3.2, 0.26)
+    travel = [(0.43, 1.64, "l", stance(0, -2.78, 0.35, 0.04)), (10.39, 11.61, "r", home)]
+    for t in times:
         x, y, turn = you_at(t)
+        feet, shift, sink = search_steps(t, home, travel)
         in_ = ease(t, 1.5, 2.6) - ease(t, 9.6, 10.8)
         rest = {h: (x + d * 0.26, y + 0.06, -0.09) for d, h in ((-1, "l"), (1, "r"))}
         aside = 0.36 * ease(t, 3.4, 4.6)
         bag = (-0.12 + aside, -2.05, up(0.87))
-        side = {h: (bag[0] + d * 0.30, bag[1] - 0.06, bag[2] + 0.02) for d, h in ((-1, "l"), (1, "r"))}  # both hands on its ends
-        left = keyed(t, [(1.7, rest["l"]), (3.0, side["l"]), (4.7, side["l"]), (5.5, (-0.34, -2.0, up(0.78))), (6.6, (-0.12, -1.98, up(0.78))),
-                         (7.4, (-0.40, -2.18, up(0.78))), (8.6, (-0.05, -2.18, up(0.78))), (9.6, (-0.2, -2.25, up(0.80))), (10.8, rest["l"])])
-        zip_ = (bag[0], bag[1] - 0.03, bag[2] + 0.185)
-        right = keyed(t, [(1.7, rest["r"]), (3.0, side["r"]), (4.7, side["r"]), (5.5, (zip_[0] - 0.12, zip_[1], zip_[2])),
-                          (6.6, (zip_[0] + 0.12, zip_[1], zip_[2])), (8.8, zip_), (9.6, zip_), (10.8, rest["r"])])
-        you = posed(OFFICER, (x, y + 0.12 * in_, -0.03 * in_), 0, 0.03 + 0.86 * in_, {"l": left, "r": right}, feet[n], (0.7, -0.3, -0.5), miss=s.miss)
+        # Approach the bag from outside, lift the right hand over its end,
+        # then move along the zip. Both wrists clear the lip on the way out.
+        side = {h: (bag[0] + d * 0.327, bag[1] - 0.06, bag[2] + 0.02) for d, h in ((-1, "l"), (1, "r"))}
+        # Keep the forearm outside the trailing corner while sliding the bag.
+        sweep = ease(t, 3.9, 4.49)
+        side["r"] = (side["r"][0] + 0.016 * sweep, side["r"][1] - 0.022 * sweep, side["r"][2])
+        left = keyed(t, [(1.7, rest["l"]), (2.45, (-0.5, -2.31, -0.075)), (3.0, side["l"]), (4.7, side["l"]),
+                         (5.5, (-0.34, -2.0, up(0.81))), (6.6, (-0.155, -1.98, up(0.81))), (7.4, (-0.40, -2.18, up(0.816))),
+                         (8.6, (-0.175, -2.18, up(0.81))), (9.6, (-0.2, -2.25, up(0.835))), (10.1, (-0.23, -2.52, -0.086)),
+                         (10.8, rest["l"])])
+        zip_ = (bag[0], bag[1] - 0.03, bag[2] + 0.207)
+        right = keyed(t, [(1.7, rest["r"]), (2.45, (0.29, -2.31, -0.075)), (3.0, side["r"]), (4.54, side["r"]),
+                          (5.02, (0.59, -2.135, 0.138)), (5.78, (zip_[0] - 0.12, zip_[1], zip_[2])),
+                          (6.8, (zip_[0] + 0.12, zip_[1], zip_[2])), (8.8, zip_), (9.5, zip_),
+                          (10.13, (0.28, -2.43, 0.108)), (10.8, rest["r"])])
+        # Load the front foot, shift with the bag and follow the left hand as it
+        # reaches under the bag. Keep the right wrist at the zipper.
+        follow = keyed(t, [(1.55, (0, 0)), (2.92, (-0.04, 0.0)), (4.52, (0.06, 0.0)),
+                           (5.4, (-0.035, 0.035)), (6.6, (0, 0.033)), (7.25, (-0.047, 0.0)),
+                           (8.7, (0.02, 0.0)), (9.5, (-0.02, 0.0)), (10.7, (0, 0))])
+        hips = (x + shift + follow[0], y + 0.12 * in_ + follow[1], -0.03 * in_ - sink)
+        you = posed(OFFICER, hips, 0, 0.03 + 0.86 * in_, {"l": left, "r": right}, feet,
+                    (0.7, -0.3, -0.5), 0.1, s.miss, -0.8 * follow[0] - shift)
         s.put(t, (you, 0), None, [Box("bag", "bag", bag, (0.5, 0.28, 0.26))])
     return s
 

@@ -133,63 +133,87 @@ LOOSE = [[(-0.01, 0.17, 0.24, 0.95), (0.02, 0, -0.15, 0.99), (0, 0, -0.15, 0.99)
          [(0.84, -0.07, -0.14, 0.51), (-0.06, 0.01, -0.26, 0.96), (-0.01, 0.02, -0.3, 0.95)]]
 
 
-PEN = (0.115, 0.055, -0.015)  # where the thumb and the first finger hold it, seen by the hand
-FINGER = [[(0.010, 0.040, -0.017), (0.055, 0, 0), (0.034, 0, 0)], [(0.013, 0.029, -0.006), (0.073, 0, 0), (0.048, 0, 0)]]
+# The hand axes point along the fingers (x), to the thumb (y) and out of
+# the back of the right hand (z). Offsets are the LFR preview rig in metres.
+PEN = (0.115, 0.055, -0.015)
+FINGER = [[(0.010, 0.040, -0.017), (0.055, 0, 0), (0.034, 0, 0)], [(0.013, 0.029, -0.006), (0.073, 0, 0), (0.048, 0, 0)],
+          [(0.016, 0.006, -0.009), (0.070, 0, 0), (0.050, 0, 0)], [(0.014, -0.015, -0.009), (0.065, 0, 0), (0.048, 0, 0)],
+          [(0.011, -0.036, -0.015), (0.062, 0, 0), (0.038, 0, 0)]]
 TIP = 0.024
 
 
-# Hands that lie on something are flatter than hands that hang: how much of the loose bend is left, thumb first
-FLAT = [[(x, y, z * 0.6, w) if k else (x, y, z, w) for k, (x, y, z, w) in enumerate(f)] for f in LOOSE]
-GRIP = [(0.2, 0.35, 0.3)] + [(0.55, 0.6, 0.45)] * 4  # how much further than loose the fingers bend around the tester
+def rx(a):
+    c, s = math.cos(a), math.sin(a)
+    return ((1, 0, 0), (0, c, s), (0, -s, c))
 
 
-def pinched():
-    """The thumb and the first finger bent until their ends meet at the pen, the others curled out of the way."""
-    def bent(q, rx, ry, rz):
-        f = matrix(unit(q))
-        for axis, a in ((0, rx), (1, ry), (2, rz)):
-            c, s = math.cos(a), math.sin(a)
-            f = times(f, (((1, 0, 0), (0, c, s), (0, -s, c)), ((c, 0, -s), (0, 1, 0), (s, 0, c)), ((c, s, 0), (-s, c, 0), (0, 0, 1)))[axis])
-        return f
+def ry(a):
+    c, s = math.cos(a), math.sin(a)
+    return ((c, 0, -s), (0, 1, 0), (s, 0, c))
 
-    out = [None, None] + [[quat(bent(q, 0, 0, -a)) for q, a in zip(LOOSE[f], (0.7, 0.7, 0.5))] for f in (2, 3, 4)]
-    for f, side in ((0, 0.005), (1, -0.005)):
-        goal = add(PEN, (0, 0, side if f else -side))
 
-        def chain(v):
-            return [bent(LOOSE[f][0], 0, v[0], v[1]), bent(LOOSE[f][1], 0, 0, v[2]), bent(LOOSE[f][2], 0, 0, v[3])]
+def rz(a):
+    c, s = math.cos(a), math.sin(a)
+    return ((c, s, 0), (-s, c, 0), (0, 0, 1))
 
-        def cost(v):
-            at, turned = (0, 0, 0), BODY
-            for q, place in zip(chain(v), FINGER[f]):
-                at = add(at, out_of(turned, place))
-                turned = times(turned, q)
-            return math.dist(add(at, out_of(turned, (TIP, 0, 0))), goal) + 0.002 * sum(a * a for a in v)
 
-        v, step = [0.0] * 4, 0.4
-        while step > 0.003:
-            better = min(([a + d * (i == n) for n, a in enumerate(v)] for i in range(4) for d in (step, -step)), key=cost)
-            better = [max(-1.2, min(0.9, a)) for a in better]
-            if cost(better) < cost(v) - 1e-9:
-                v = better
-            else:
-                step /= 2
-        out[f] = [quat(q) for q in chain(v)]
-        print(f"  finger {f} holds the pen, {cost(v) * 1000:.0f} mm off")
-    return out
+# Deltas from the measured relaxed right hand in degrees. Keep the long
+# bones in the palm nearly still. The two outer joints hinge on one axis.
+# The thumb pad opposes the side of the index across the pencil shaft.
+PENCIL = ((-16, -1, -11, -4), (3.5, 7.5, 16, -48), (0, -2, -17, -22),
+          (0, -3, -23, -27), (1, -4, -27, -29))
+TESTER = ((30, 2, -30, -35), (-3, 5, -3, -48), (0, 10, -5, -38),
+          (-0.5, 1, -8, -48), (4, 5.5, -28, -48))
+
+
+def holding(f, offsets):
+    a, b, c, d = map(math.radians, offsets)
+    rotations = (times(ry(a), rz(b)), rz(c), rz(d))
+    return [quat(times(matrix(unit(q)), delta)) for q, delta in zip(LOOSE[f], rotations)]
+
+
+def working(name, t):
+    # Open the hand just before touching a surface, relax between passes.
+    windows = {
+        "own_patdown": ((1.2, 6.65), (8.0, 11.0), (13.2, 16.25)),
+        "own_frisk": ((1.1, 4.35), (5.35, 7.9), (9.6, 12.15)),
+        "own_front": ((2.65, 10.8),),
+        "own_trunk": ((2.1, 4.65), (5.12, 10.1)),
+    }
+    return max((soft((t - a) / 0.52) * soft((b - t) / 0.42) for a, b in windows.get(name, ())), default=0)
+
+
+def finger_tracks(name, who, moments):
+    for side, sign in (("r", 1), ("l", -1)):
+        grip = {"own_eye": PENCIL, "own_breath": TESTER}.get(name) if who == "y" and side == "r" else None
+        for f, loose in enumerate(LOOSE):
+            joints = holding(f, grip[f]) if grip else loose
+            for k, q in enumerate(joints):
+                x, y, z, w = unit(q)
+                base = (x * sign, y * sign, z, w)
+                keys = [base]
+                if not grip and f and k:
+                    # The little finger follows the index. Share the curl
+                    # across both hinges. Keep the measured knuckle axes.
+                    keys = []
+                    for t, _, _, _ in moments:
+                        delay = 0.036 * (f - 1) + (0.065 if side == "l" else 0)
+                        contact = working(name, t - delay) if who == "y" else 0
+                        drift = soft(t / 0.8) * soft((moments[-1][0] - t) / 0.8) * wander(t, f * 0.37 + sign)
+                        bend = 1 - (0.82 - 0.025 * f) * contact + 0.10 * drift
+                        # Keep the smaller sideways components, change the
+                        # hinge angle only. Write unit quaternions even for
+                        # a nearly straight finger.
+                        a = math.atan2(z, w) * bend
+                        r = math.sqrt(max(0, 1 - x*x - y*y))
+                        keys.append((base[0], base[1], r * math.sin(a), r * math.cos(a)))
+                yield {"bone": f"skel_{side}_finger{f}{k}", "kind": "boneRotation",
+                       "keyframes": [[round(v, 6) for v in p] for p in keys]}
 
 
 def place_of(name):
     off = PLACE[name if name in PLACE else name.split("_")[-1]]
     return (off[0], off[1], -off[2]) if name.startswith("l_") else off
-
-
-def around():
-    """The right hand closed around the tester."""
-    out = []
-    for loose, bend in zip(LOOSE, GRIP):
-        out.append([quat(times(matrix(unit(q)), ((math.cos(a), -math.sin(a), 0), (math.sin(a), math.cos(a), 0), (0, 0, 1)))) for q, a in zip(loose, bend)])
-    return out
 
 
 def mirror(f):  # the same joint on the other side
@@ -216,6 +240,59 @@ def angle(a, b):
     return (a - b + math.pi) % (2 * math.pi) - math.pi
 
 
+def hand_angles(fore, palm, sign):
+    """Resolve the intended palm into forearm roll, deviation and wrist bend.
+
+    Mirror the movement into right-hand coordinates. Decompose around X, Z,
+    then Y so pronation happens on the forearm, never as a spinning wrist.
+    These are deliberately conservative animation limits for the LFR rig.
+    """
+    if not palm:
+        return -12.0, -6.0, 6.0
+    if isinstance(palm[0], tuple):
+        # A prop defines a complete frame. Preserve its orientation whenever
+        # the grip allows it, especially while the mouthpiece is in use.
+        want = frame(palm[1], cross(tuple(-sign * v for v in palm[0]), palm[1]))
+        x, y, z = seen(fore, want)
+        roll = math.atan2(sign * y[2], y[1])
+        dev = math.asin(max(-1, min(1, -y[0])))
+        flex = math.atan2(sign * z[0], x[0])
+    else:
+        # At full reach a tiny change in the closest surface used to turn
+        # the hand inside out. Prefer a neutral roll when that surface is
+        # directly in front of the wrist, or behind the back of the hand.
+        x, y, z = (dot(palm, axis) for axis in fore)
+        roll = math.atan2(y - 0.05, max(0.24, -sign * z))
+        dev = -0.08
+        flex = -math.atan2(x, max(0.55, math.hypot(y, z)))
+    return (max(-76.0, min(68.0, math.degrees(roll))),
+            max(-29.0, min(16.0, math.degrees(dev))),
+            max(-44.0, min(36.0, math.degrees(flex))))
+
+
+def settle_hands(bodies, moments):
+    """Work in angle space *before* composing and rounding joint tracks."""
+    for side, sign in (("l", -1), ("r", 1)):
+        arm, hand = f"{side}_forearm", f"{side}_hand"
+        angles = []
+        for body, (t, _, _, _) in zip(bodies, moments):
+            roll, dev, flex = body.angles[side]
+            if not body.palms.get(side):
+                idle = soft(t) * soft(moments[-1][0] - t)
+                roll += 4 * idle * wander(t, 2.3 * sign)
+                dev += 2 * idle * wander(t, sign)
+                flex += 3 * idle * wander(t, 1.4 * sign)
+            angles.append((roll, dev, flex))
+        # A search crosses from sleeve to torso to leg. Give the forearm
+        # time to turn before contact without averaging opposite quaternions.
+        curves = [smooth(smooth(col, n), n) for col, n in zip(zip(*angles), (7, 5, 5))]
+        for body, values in zip(bodies, zip(*curves)):
+            roll, dev, flex = map(math.radians, values)
+            fore = times(body.turned[arm], rx(sign * roll))
+            body.put(arm, body.parent[arm], fore)
+            body.put(hand, arm, times(fore, times(rz(dev), ry(sign * flex))))
+
+
 class Body:
     """Joint places of one moment (seen by the place on the ground somebody stands at) to turned joints."""
 
@@ -237,6 +314,7 @@ class Body:
         hips = (right, unit(cross((0, 0, 1), right)), (0, 0, 1))
         hips = blend(hips, chest, 0.35)  # in a deep bend the hips lean too
         self.turned, self.at, self.parent = {}, {}, {}
+        self.palms, self.angles = palms, {}
         self.put("pelvis", None, times(hips, STAND["pelvis"]), j["pelvis"])
         self.put("spine_root", None, times(level, STAND["spine_root"]), j["pelvis"])
         for before, name in zip(BACK, BACK[1:]):
@@ -255,19 +333,8 @@ class Body:
             upper, fore, middle, got = limb(root, wrist, 0.308 * k, 0.266 * k, elbow, False)
             self.put(f"{side}_upperarm", clavicle, upper)
             self.put(f"{side}_forearm", f"{side}_upperarm", fore)
-            palm = palms.get(side)
-            loose = frame(add(fore[0], fore[1], -0.1), fore[1])
-            if palm and isinstance(palm[0], tuple):  # as far as a wrist bends
-                want = frame(palm[1], cross(tuple(-sign * v for v in palm[0]), palm[1]))
-                off = math.acos(max(-1, min(1, dot(want[0], fore[0]))))
-                loose = blend(want, frame(fore[0], want[1]), max(0.0, 1 - 1.1 / off) if off > 0 else 0)
-            elif palm:  # the hand lies on something: the palm towards it, bent back as far as a wrist goes
-                want = unit(add(palm, unit(add(got, middle, -1)), -dot(palm, fore[0])))
-                z = tuple(-sign * v for v in want)
-                flat = frame(fore[0], cross(z, fore[0]))
-                push = max(-0.7, min(0.9, dot(palm, fore[0])))  # palm ahead of the forearm: fingers go up
-                loose = frame(add(flat[0], want, -push), flat[1])
-            self.put(f"{side}_hand", f"{side}_forearm", loose)
+            self.angles[side] = hand_angles(fore, palms.get(side), sign)
+            self.put(f"{side}_hand", f"{side}_forearm", fore)
             self.miss = max(getattr(self, "miss", 0), math.dist(got, wrist))
             root = self.reach("pelvis", f"{side}_thigh")
             thigh, calf, _, got = limb(root, j[f"{side}_foot"], 0.458 * k, 0.436 * k, j[f"{side}_knee"], True)
@@ -421,8 +488,11 @@ def palms_of(name, who, t, j, other):
         return out
     if name == "own_front" and who == "y" and 3.1 < t < 10.6 or name == "own_trunk" and who == "y" and 5.0 < t < 10.0:
         return {"l": (0, 0, -1), "r": (0, 0, -1)}
-    if name.startswith("own_eye") and who == "y" and 0.9 < t < 15.3:
-        return {"r": ((-1, 0, 0), (0, 1, 0))}  # the pen upright, the fingers towards the driver
+    if name.startswith("own_eye") and who == "y":
+        # Follow the authored lateral sweep with the forearm. The pencil
+        # remains between the same two fingers when the arm drops.
+        up, left = j["thing"]
+        return {"r": (left, cross(left, up))}
     if name == "own_breath" and who == "y":
         return {"r": (j["thing"][1], j["thing"][0])}  # the palm to the left, the hand along the tube
     if name == "own_trunk" and who == "y" and 2.4 < t <= 5.0:
@@ -462,6 +532,20 @@ def convert(name, moments, others, who):
             out = [unit(q) for q in zip(*(smooth([v[i] for v in out], 10) for i in range(3)))]
         for (_, j, _, _), v in zip(moments, out):
             j[bent] = add(tuple((a + b) / 2 for a, b in zip(j[one], j[two])), v, 0.3)
+    if who == "y" and name in ("own_breath", "own_eye", "own_eye_drunk"):
+        # Let the working elbow come away from the ribs as a tool rises.
+        # Swivel the pole around the shoulder-to-wrist axis, preserving the
+        # hand target and both bone lengths. Lead the reach on the way up.
+        eye = name != "own_breath"
+        for t, j, _, _ in moments:
+            weight = (soft((t - 0.55) / 0.92) * soft((15.65 - t) / 1.0) if eye else
+                      soft((t - 2.1) / 0.94) * soft((9.37 - t) / 1.0))
+            a = math.radians(-38 if eye else -20) * weight
+            arm = j["r_arm"]
+            axis = unit(add(j["r_hand"], arm, -1))
+            v = add(j["r_elbow"], arm, -1)
+            side = add(v, axis, -dot(v, axis))
+            j["r_elbow"] = add(add(j["r_elbow"], side, math.cos(a) - 1), cross(axis, side), math.sin(a))
     bodies = []
     ground = []
     gazes = []
@@ -475,6 +559,7 @@ def convert(name, moments, others, who):
         turn = turns[n]
         bodies.append(Body(who, j, turn, gazes[n], palms_of(name, who, t, j, other)))
         ground.append((t, j["pelvis"][0], j["pelvis"][1], turn))
+    settle_hands(bodies, moments)
     tracks = {}
     for n, b in enumerate(bodies):
         c, s = math.cos(turns[n]), math.sin(turns[n])
@@ -485,8 +570,8 @@ def convert(name, moments, others, who):
             if keys and dot(keys[-1], q) < 0:
                 q = [-v for v in q]
             keys.append([round(v, 5) for v in q])
-    # nothing jerks when a hand begins to lie on something, or when the eyes go to something right below
-    for part, reach in (("l_hand", 6), ("r_hand", 6), ("head", 10), ("neck0", 10), ("neck1", 10), ("neck2", 10)):
+    # The head leads the gaze gradually.
+    for part, reach in (("head", 10), ("neck0", 10), ("neck1", 10), ("neck2", 10)):
         for _ in range(2):
             parts = [smooth([q[i] for q in tracks[part]], reach) for i in range(4)]
             tracks[part] = [[round(v, 5) for v in unit(q)] for q in zip(*parts)]
@@ -499,12 +584,7 @@ def convert(name, moments, others, who):
     out = [{"bone": "skel_root", "kind": "boneTranslation", "keyframes": [[round(a, 4), round(b, 4), round(z, 4)] for (a, b), z in zip(way, up)]},
            {"bone": "skel_root", "kind": "boneRotation", "keyframes": [[0, 0, round(math.sin((g[3] - turn) / 2), 5), round(math.cos((g[3] - turn) / 2), 5)] for g in ground]}]
     out += [{"bone": "skel_" + part, "kind": "boneRotation", "keyframes": keys} for part, keys in sorted(tracks.items())]
-    resting = FLAT if who == "y" and name in ("own_patdown", "own_frisk") else LOOSE
-    for side, sign in (("r", 1), ("l", -1)):
-        for f, joints in enumerate((pinched() if name == "own_eye" else around() if name == "own_breath" else resting) if who == "y" and side == "r" else resting):
-            for k, (x, y, z, w) in enumerate(joints):
-                q = unit((x * sign, y * sign, z, w))
-                out.append({"bone": f"skel_{side}_finger{f}{k}", "kind": "boneRotation", "keyframes": [[round(v, 5) for v in q]]})
+    out.extend(finger_tracks(name, who, moments))
     return out, ground, bodies
 
 
@@ -538,7 +618,10 @@ def main():
             if not a.clips or title in a.clips:
                 tracks, ground, bodies = convert(name, mine, others, who)
                 made.setdefault(who, bodies)
-                clips.append({"name": title, "fps": FPS, "frames": len(mine), "tracks": tracks})
+                # Save room for moving finger joints within the VISE limit.
+                # The offline tests decode every track and bound precision loss.
+                bits = 9 if len(mine) > 500 else 10 if len(mine) > 410 else 12
+                clips.append({"name": title, "fps": FPS, "frames": len(mine), "tracks": tracks, "bits": bits})
                 paths[title], looks[title] = ground, looks_of(ground, bodies, who)
                 hand, foot = max(b.miss for b in bodies), max(b.slip for b in bodies)
                 print(f"{clips[-1]['name']}: {len(bodies) / FPS:.1f} s, hands miss at most {hand * 100:.1f} cm, feet {foot * 100:.1f} cm")
@@ -600,7 +683,7 @@ def write_luau(target, clips, paths, looks):
         for t, row in looks[c["name"]]:
             lines.append("        { " + ", ".join(number(v) for v in [t] + [v for p in row for v in p]) + " },")
         lines.append("    } },")
-    with open(target, "w", encoding="utf-8") as f:
+    with open(target, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines + ["}", "", "return clips"]) + "\n")
 
 

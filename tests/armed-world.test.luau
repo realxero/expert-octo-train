@@ -1,6 +1,8 @@
 --!nonstrict
 -- Moving-car, shot and disarm readback. All entities are simulated.
 local T = require("vise_test")
+local Events = require("lfr/core/events")
+local Data = require("lfr/armed/data")
 local State = require("lfr/core/state")
 local Native = require("lfr/world/native")
 local Person = require("lfr/stop/person")
@@ -39,6 +41,10 @@ Native.call = function(name, _, ...)
     if name == "TASK::TASK_ENTER_VEHICLE" then
         if not world.entry_failed then world.driver = ped end
     elseif name == "TASK::TASK_VEHICLE_DRIVE_WANDER" then world.moving = true
+    elseif name == "TASK::TASK_FLEE_PED" then
+        T.equal(h, ped)
+        world.flee = (world.flee or 0) + 1
+        return not world.refused
     elseif name == "ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY" then return true, not world.blocked
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, if h == car and world.moving then world.speed else 0
     elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, 0, 1, 0
@@ -225,10 +231,10 @@ end
 
 -- Run real armed decisions. A short physical stumble must not become an
 -- irreversible down report, a fresh burst or a free extension of a deadline.
-local function scene(key)
+local function scene(key, roll)
     local c = reset()
     if key == "hostage" then world[witness] = { 3, 1, 0 } end
-    Foot.random = function() return 0.999 end
+    Foot.random = function() return roll or 0.999 end
     return assert(Foot.new(c, key or "bank_robbery", loadout(), witness, 0))
 end
 
@@ -237,6 +243,60 @@ local function step(j, dt)
     State.now.clock += dt
     return Foot.tick(j, me, dt)
 end
+
+T.test("armed: only a separated hostage can give thanks, and the fleeing suspect owns the taunt", function()
+    local heard = {}
+    Events.on("speech", function(e)
+        if e.title == "test" then
+            table.insert(heard, { speaker = State.now.call.with, caption = e.body, reply = e.reply, fragment = e.fragment })
+        end
+    end)
+    local function deadline(j)
+        local _, by = j.api.status("p1")
+        T.equal(step(j, by - State.now.clock + 0.01), nil)
+    end
+    T.equal(Data.civilians.hostage[3], "I'm away from them. Thank you.")
+    for index, caption in Data.civilians.hostage do
+        table.clear(heard)
+        local j = scene("hostage", (index - 1 + 0.25) / 120)
+        step(j, 0.1)
+        deadline(j)
+        -- The walk was accepted. Separation still requires a later readback.
+        local retreat = Motion.retreat
+        Motion.retreat = function(h, from) return h == witness and from == ped end
+        deadline(j)
+        Motion.retreat = retreat
+        T.truthy(j.release)
+        step(j, 0.1)
+        T.equal(#heard, 0)
+        world[witness] = { 7, 1, 0 }
+        step(j, 0.1)
+        step(j, 0.1)
+        T.truthy(j.released)
+        T.equal(heard, { { speaker = witness, caption = caption, reply = if index == 3 then "thanks" else nil,
+            fragment = if index == 3 then true else nil } })
+        T.equal(State.now.call.with, nil)
+        Foot.stop(j)
+    end
+    for _, refused in { false, true } do
+        table.clear(heard)
+        local j = scene("bank_robbery", 47.25 / 120)
+        world.refused = refused
+        step(j, 0.1)
+        deadline(j)
+        T.equal(#heard, 0)
+        deadline(j)
+        T.equal(world.flee, 1)
+        T.equal(j.api.status("p1"), "running")
+        if refused then
+            T.equal(#heard, 0)
+        else
+            T.equal(heard, { { speaker = ped, caption = Data.tempers.guarded.lines.running[4], reply = "taunt", fragment = true } })
+        end
+        T.equal(State.now.call.with, nil)
+        Foot.stop(j)
+    end
+end)
 
 local function aiming()
     local j = scene("shots_fired")

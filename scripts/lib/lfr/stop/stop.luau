@@ -338,6 +338,7 @@ local function begin(me: string, report: Lane.Run?)
         who.checks = Checks.new(who.person.personality)
     end
     case.checks = who.checks
+    if who.checks then who.checks.binding = case.binding end
     now = { taken = taken, lane = report, case = case, parked = false, marker = nil, prompt = Prompt.new(), outside = nil, custody = nil, sure = 0,
         check = CHECK_S, mark = 0, away = 0, armed = false, calm = 0, aimed = 0, hinted = false, seeks = false, at_gun = false,
         chase = if report ~= nil then nil else Chase.new(taken, who.person, who.checks), runs = nil, resists = false, approached = false, out_again = false, hands = false }
@@ -612,7 +613,7 @@ local function runs(s: Current, ch: Chase.Chase, mode: string)
     Yield.resume()
     State.now.stop.chase = mode
     Events.emit("stop.stage", "chase")
-    Chase.say(ch, "start", who_is(s), true)
+    Chase.say(ch, "start", who_is(s), true, s.case.binding, s.case.voice_record)
     local pad = State.now.pad
     tell(if mode == "vehicle" then "chase.car" else "chase.foot",
         { name = who_is(s), key = Keybinds.label("stop", pad), backup = Keybinds.label("backup", pad) })
@@ -627,7 +628,7 @@ local function captured(s: Current, ch: Chase.Chase, how: string)
         Driving.lock(s.taken)
     end
     Talk.meet(s.case)
-    Chase.say(ch, if how == "caught" then "caught" else "giving_up", who_is(s), true)
+    Chase.say(ch, if how == "caught" then "caught" else "giving_up", who_is(s), true, s.case.binding, s.case.voice_record)
     local ids = Chase.findings(ch)
     local c = s.custody
     local charges = if c ~= nil then c.charges else {}

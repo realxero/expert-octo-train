@@ -101,9 +101,21 @@ local function make(scene: Intent.Scene, clock: Types.Clock, started: number, to
         say(nil, "dispatcher", pick(scene.definition.lines[stage], scene.offset))
     end
 
-    local function speak(p: Person, group: string)
-        say(p, "person", pick(p.plan.temper.lines[group], p.line))
+    -- Only the reviewed variants have a matching in-game reaction. Identify
+    -- them at selection, before the turn advances. Never classify a caption.
+    local function reaction(p: Person, lines: { string })
+        local variant = 1 + p.line % #lines
+        local a = say(p, "person", lines[variant])
+        if lines == Data.civilians.hostage and variant == 3 then
+            a.reply = "thanks"
+        elseif variant == 4 and (lines == Data.tempers.guarded.lines.running or lines == Data.tempers.volatile.lines.running) then
+            a.reply = "taunt"
+        end
         p.line += 1
+    end
+
+    local function speak(p: Person, group: string)
+        reaction(p, p.plan.temper.lines[group])
     end
 
     local function silence(p: Person)
@@ -363,8 +375,7 @@ local function make(scene: Intent.Scene, clock: Types.Clock, started: number, to
         if state == "safe" then
             if p.plan.role == "hostage" and freed and not greeted then
                 greeted = true
-                say(p, "person", pick(Data.civilians.hostage, p.line))
-                p.line += 1
+                reaction(p, Data.civilians.hostage)
             end
             return
         end

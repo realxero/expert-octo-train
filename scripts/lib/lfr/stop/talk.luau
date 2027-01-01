@@ -8,6 +8,7 @@ local Text = require("lfr/core/text")
 local Schema = require("lfr/records/schema")
 local Checks = require("lfr/stop/checks")
 local Lines = require("lfr/stop/lines")
+local Assigned = require("lfr/voice/assigned")
 local Person = require("lfr/stop/person")
 local Portrait = require("lfr/cad/portrait")
 local GameUI = require("game_ui")
@@ -30,6 +31,7 @@ local REASONS = {
 export type Case = {
     person: Types.Person,
     voice_record: string?, -- optional local casting key for a returning driver
+    binding: Assigned.Binding, -- scoped to this stop, never stored
     reason: string?, -- the offense you stopped them for, where there was one
     chosen: string?, -- the reason when it is known only because you picked it
     found: { string }, -- the offenses you know of
@@ -69,7 +71,7 @@ local page = "main"
 local at = 1 -- the row to stand on
 
 function Talk.new_case(person: Types.Person, seen: { string }): Case
-    return { person = person, reason = seen[1], chosen = nil, found = table.clone(seen), met = false, papers = false, warned = false,
+    return { person = person, binding = Assigned.new(), reason = seen[1], chosen = nil, found = table.clone(seen), met = false, papers = false, warned = false,
         warned_for = nil, cited = {}, charges = {}, proof = {}, check_warrant = nil, booked = false, said = 0, friendly = 0, again = nil, before = nil, on_meet = nil, on_act = nil,
         on_arrest = nil, checks = nil, out = false, on_out = nil, ran = {}, resume = nil, play = nil, acting = false,
         can_calm = nil, on_calm = nil }
@@ -104,7 +106,8 @@ local function say(c: Case, stage: string, about: string?)
     local offense = about or (if first ~= nil then first.name else nil)
     local again = if stage == "repeat_encounter" then c.again else nil
     local officer = Lines.pick("officer", stage, { tone = TONES[tone], offense = offense, again = again }, math.random)
-    local driver = Lines.pick("driver", stage, { personality = c.person.personality, offense = offense, again = again }, math.random)
+    local driver, reply, fragment = Lines.pick("driver", stage,
+        { personality = c.person.personality, offense = offense, again = again }, math.random)
     c.said += 1
     c.friendly += if TONES[tone] == "friendly" then 1 else 0
     local parts = {}
@@ -115,9 +118,9 @@ local function say(c: Case, stage: string, about: string?)
         table.insert(parts, t("talk.driver", { line = driver }))
     end
     if #parts > 0 then
-        local reply, fragment = Lines.reply(stage)
         Events.emit("speech", { title = title(c), body = table.concat(parts, "\n"),
-            voice_record = c.voice_record, reply = if driver ~= nil then reply else nil, fragment = fragment })
+            voice_record = c.voice_record, binding = c.binding, farewell = stage == "release",
+            reply = if driver ~= nil then reply else nil, fragment = fragment })
     end
 end
 
@@ -402,6 +405,10 @@ local function main_rows(c: Case): { Row }
             end
         end },
     }
+    local label, change = Assigned.option(c.binding, State.now.stop.driver)
+    if label and change then
+        table.insert(rows, (#rows), { text = label, enabled = true, act = function() change() end })
+    end
     local calm = c.on_calm
     if calm ~= nil and c.can_calm ~= nil and c.can_calm() then
         table.insert(rows, #rows, { text = t("chase.row.calm"), enabled = true, act = function() calm() end })

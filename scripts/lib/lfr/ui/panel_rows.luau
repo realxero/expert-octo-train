@@ -24,6 +24,7 @@ local Chase = require("lfr/stop/chase")
 local Lookup = require("lfr/stop/lookup")
 local Stage = require("lfr/test/stage")
 local Voice = require("lfr/voice/voice")
+local Assigned = require("lfr/voice/assigned")
 local Menu = require("lfr/ui/kit/menu")
 local KitPages = require("lfr/ui/kit/pages")
 
@@ -94,18 +95,23 @@ local function setting(page: Menu.Page, id: string)
 end
 
 local function voice_controls(page: Menu.Page)
-    -- The backup F4 menu exposes both saved switches. Show a single choice here.
+    -- The backup F4 menu exposes the saved switches. Show a single choice here.
     row(page, "voice.npc", "choice", t("voice.npc"), t("voice.npc.help"), {
         value = function()
-            return if Settings.get("native_npc_only") then 3 elseif Settings.get("native_replies") then 2 else 1
+            return if Settings.get("native_npc_only") then 3 elseif Assigned.enabled() then 4
+                elseif Settings.get("native_replies") then 2 else 1
         end,
         act = function(i: any)
-            if i ~= 1 and i ~= 2 and i ~= 3 then return end
+            if i ~= 1 and i ~= 2 and i ~= 3 and i ~= 4 then return end
             if i ~= 3 then Settings.set("native_replies", i == 2) end
+            Settings.set("assigned_replies", i == 4)
             Settings.set("native_npc_only", i == 3)
+            if i == 4 and not Assigned.available() then
+                Events.emit("notice", { topic = "voice", id = "voice.no_assignments", slow = true })
+            end
         end,
     })
-    page.rows[#page.rows].options = { t("voice.npc.local"), t("voice.npc.mixed"), t("voice.npc.game") }
+    page.rows[#page.rows].options = { t("voice.npc.local"), t("voice.npc.mixed"), t("voice.npc.game"), t("voice.npc.assigned") }
     local levels: { string } = {}
     for n = 0, 100, 10 do
         table.insert(levels, tostring(n) .. "%")
@@ -509,7 +515,7 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
         })
     end
     local elsewhere: { [string]: boolean } = { patrol_car = true, any_car = true, glow = true, callouts = true, career = true,
-        native_replies = true, native_npc_only = true }
+        native_replies = true, native_npc_only = true, assigned_replies = true }
     for _, s in List do
         if not elsewhere[s.id] then
             setting(options, s.id)

@@ -20,7 +20,9 @@
 --   station.move_here   put the nearest station's marker where the player stands
 --   notice              { topic: string, id: string, values: table?, slow: boolean? }: show this line of text, slow = give time to read
 --   speech              { title: string, body: string }: what somebody says, as it is.
---                       voice/voice adds voices: { [number]: Spoken }, for each line of body that somebody is heard saying
+--                       reply names a game reaction for the final line. fragment keeps the full caption readable.
+--                       introduction and farewell shorten its lifetime. binding is the current contact's optional
+--                       local assignment. Never persist it. voice/voice adds voices: { [number]: Spoken }.
 --   stop.stage          "pulling_over", "parked", "chase", "arrest", "transport" or nil: how far the traffic stop is
 --   stop.ended          { stop: string?, warned: boolean, citations: { { id: string, fine: number } }, reason: boolean, improper: boolean, arrested: { string }? }:
 --                       you let a driver go. reason: you knew of an offense. improper: you searched without a right to. arrested: they were

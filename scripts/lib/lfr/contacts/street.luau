@@ -8,6 +8,7 @@ local Events = require("lfr/core/events")
 local Text = require("lfr/core/text")
 local Native = require("lfr/world/native")
 local Ambient = require("lfr/voice/ambient")
+local Assigned = require("lfr/voice/assigned")
 local Focus = require("lfr/contacts/focus")
 local Log = require("lfr/core/log")
 local Nearby = require("lfr/world/nearby")
@@ -30,6 +31,7 @@ local civilian: { [string]: boolean } = {}
 for _, model in Models do civilian[model] = true end
 
 type Guest = {
+    binding: Assigned.Binding, change: (() -> ())?,
     me: string, ped: string, model: string, left: number, wait: number, check: number,
     focused: boolean?, introduced: boolean?, open: boolean, ticket: number, choice: number?, asked: { [number]: boolean },
 }
@@ -88,7 +90,7 @@ local function willing_candidate(me: string, ped: string): boolean
 end
 
 local function candidate(me: string, ped: string, model: string): Guest
-    return { me = me, ped = ped, model = model, left = TIME_S, wait = 0.25, check = 0.2,
+    return { binding = Assigned.new(), me = me, ped = ped, model = model, left = TIME_S, wait = 0.25, check = 0.2,
         open = false, ticket = 0, choice = nil, asked = {} }
 end
 
@@ -109,7 +111,9 @@ local function nearest(me: string): Guest?
 end
 
 local function say(question: string, response: string, reply: string?, fragment: boolean?)
-    Events.emit("speech", { title = t("street.person"), reply = reply, fragment = fragment,
+    local g = guest
+    Events.emit("speech", { title = t("street.person"), reply = reply, fragment = fragment, farewell = reply == "bye",
+        binding = if g then g.binding else nil,
         body = t("talk.you", { line = question }) .. "\n" .. response })
 end
 
@@ -166,6 +170,9 @@ local function show(g: Guest)
         { text = t("street.ask_id"), enabled = g.introduced == true and not g.asked[4] },
         { text = t("street.leave"), enabled = true },
     }
+    local label, change = Assigned.option(g.binding, g.ped)
+    g.change = change
+    if label and change then table.insert(rows, { text = label, enabled = true }) end
     g.ticket += 1
     local ticket = g.ticket
     local function choose(i: number)
@@ -202,7 +209,9 @@ end
 
 local function goodbye()
     if Ambient.enabled() then
-        Events.emit("speech", { title = t("street.person"), body = t("street.goodbye"), reply = "bye" })
+        local g = guest
+        Events.emit("speech", { title = t("street.person"), body = t("street.goodbye"), reply = "bye",
+            binding = if g then g.binding else nil, farewell = true })
     end
     finish(false)
 end
@@ -323,6 +332,10 @@ function Street.tick(dt: number)
     end
     if choice == 5 then
         goodbye()
+    elseif choice == 6 then
+        local change = g.change
+        g.choice, g.change, g.wait = nil, nil, 0.4
+        if change then change() end
     elseif choice ~= nil then
         g.choice = nil
         respond(g, choice)

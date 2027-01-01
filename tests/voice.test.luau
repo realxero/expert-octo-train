@@ -9,6 +9,7 @@ local Text = require("lfr/core/text")
 local Native = require("lfr/world/native")
 local Cast = require("lfr/data/voices")
 local Voice = require("lfr/voice/voice")
+local Assigned = require("lfr/voice/assigned")
 local Log = require("lfr/core/log")
 
 local ME, HIM, HER, OTHER = T.handle(1), T.handle(2), T.handle(3), T.handle(4)
@@ -19,12 +20,16 @@ Native.is_dead = function(h) return dead[h] == true end
 Native.position = function(h) if at[h] == nil then return nil, nil, nil end return at[h], 0, 0 end
 local context, requests, accepting, model = 0, {}, true, "dogwood"
 local last_context, speech_busy, sex_checks = 0, false, 0
+local response, reacting, disabled = "", nil, false
 Native.model = function(h) return if at[h] then model else nil end
 local face = { there = true, loaded = true, held = 0, moves = {} }
 Native.call = function(name, _, h, clip)
     if name == "AUDIO::_GET_PLAYING_SPEECH_CONTEXT" then return true, context
     elseif name == "AUDIO::_GET_LAST_PLAYED_SPEECH_FOR_PED" then return true, last_context
     elseif name == "AUDIO::IS_ANY_SPEECH_PLAYING" then return true, speech_busy
+    elseif name == "AUDIO::IS_AMBIENT_SPEECH_DISABLED" then return true, disabled
+    elseif name == "PED::_GET_IS_PED_SAYING_HELLO_TO_PED" then return true, h == reacting and clip == ME and response == "greet"
+    elseif name == "PED::_GET_IS_PED_INSULTING_PED" then return true, h == reacting and clip == ME and response == "provoke"
     elseif name == "AUDIO::PLAY_PED_AMBIENT_SPEECH_NATIVE" then
         table.insert(requests, { ped = h, data = clip })
         return true, accepting
@@ -61,6 +66,7 @@ local function made(i, n, of) answer(string.format("%s %d %d %016x.wav 1000", as
 Store.set("voice_volume", 70)
 Voice.start()
 local restored = Voice.volume()
+local first_mode = Settings.get("native_npc_only")
 
 local function run(s) for _ = 1, math.ceil(s / 0.05) do Voice.tick(0.05) end end
 local function say(body) local e = { title = "", body = body }; Events.emit("speech", e); return e.voices end
@@ -74,7 +80,9 @@ local function fresh()
     Settings.set("voices", true)
     Settings.set("native_replies", false)
     Settings.set("native_npc_only", false)
+    Settings.set("assigned_replies", false)
     last_context, speech_busy, sex_checks = 0, false, 0
+    response, reacting, disabled = "", nil, false
     context, requests, accepting, model = 0, {}, true, "dogwood"
     Voice.stop("test")
     Voice.set_volume(100)
@@ -85,10 +93,15 @@ local function fresh()
     face.there, face.loaded = true, true
     table.clear(face.moves)
     State.now.stop.driver, State.now.call.with, State.now.call.token = HIM, nil, nil
+    State.now.call.stage, State.now.call.talking = nil, false
     off_duty() on_duty()
     table.clear(words)
 end
 local function has(list, id) for _, v in list do if v.id == id then return true end end return false end
+
+T.test("voice: a new profile starts with the actual NPC's voice", function()
+    T.equal(first_mode, true)
+end)
 
 T.test("voice: the volume setting is restored and scales the next sentence without changing its reach", function()
     fresh()
@@ -216,7 +229,7 @@ T.test("voice: two people of one kind do not sound the same, nor like you", func
     fresh()
     say("Driver: Hi.")
     State.now.call.with = OTHER
-    say("Driver: Hi.")
+    say("Hi.")
     T.truthy(asked[1].voice ~= asked[2].voice)
     for _, sex in { "man", "woman" } do
         T.truthy(#Cast.person[sex] >= 2)
@@ -444,6 +457,606 @@ local function courtesy(kind, line)
     return e.voices
 end
 
+
+T.test("voice: Driver means the stopped driver, even with a different witness still on a call", function()
+    for _, native in { false, true } do
+        fresh()
+        Settings.set("native_npc_only", native)
+        State.now.call.token, State.now.call.with = 13, HER
+        local v = courtesy("hello")
+        if not native then
+            T.truthy(has(Cast.person.man, asked[1].voice))
+            made(1)
+        end
+        run(0.1)
+        if native then
+            T.equal({ requests[1].ped, #asked }, { HIM, 0 })
+            context = 0x9C023ECA; run(0.1)
+        else
+            T.equal({ heard[1].x, face.moves[1].ped }, { at[HIM], HIM })
+        end
+        T.truthy(v[1].spoken)
+        State.now.stop.driver = nil
+        local gone = courtesy("hello")
+        T.equal(gone[1], nil)
+        T.equal(#asked + #requests, 1)
+        -- With no witness bound, a missing statement cannot use the driver either.
+        State.now.stop.driver, State.now.call.with = HIM, nil
+        T.equal(courtesy("thanks", "Thank you.")[1], nil)
+    end
+end)
+
+T.test("voice: only a nearby owner can finish a farewell after a call clears", function()
+    for _, change in { "clear", "walk", "new_model", "dead", "new_call", "new_stop", "talking", "off", "late", "not_final" } do
+        fresh()
+        Settings.set("native_npc_only", true)
+        State.now.stop.driver = nil
+        State.now.call.token, State.now.call.with = 74, HER
+        local e = { body = "Thanks for bringing it back.", reply = "thanks", fragment = true, farewell = change ~= "not_final" }
+        Events.emit("speech", e)
+        State.now.call.token, State.now.call.with = nil, nil
+        if change == "walk" then at[HER] = 10
+        elseif change == "new_model" then model = "replacement"
+        elseif change == "dead" then dead[HER] = true
+        elseif change == "new_call" then State.now.call.token = 75
+        elseif change == "new_stop" then State.now.stop.driver = HIM
+        elseif change == "talking" then State.now.call.talking = true
+        elseif change == "off" then State.now.duty.on = false
+        elseif change == "late" then Voice.tick(5.1) end
+        run(0.1)
+        T.equal(#requests, if change == "clear" then 1 else 0, change)
+        if change == "clear" then
+            T.equal(requests[1].ped, HER)
+            context = 0x697B520F; run(0.1); context = 0; run(0.1)
+        end
+        T.equal({ #asked, e.voices[1].over, e.voices[1].spoken }, { 0, true, false })
+    end
+end)
+
+T.test("voice: no helper lets the NPC voice a greeting within a longer answer in mixed mode", function()
+    fresh()
+    Settings.set("native_replies", true)
+    answer("off voices missing")
+    local e = { body = "You: Hi.\nDriver: Hello. What's wrong?", reply = "hello", fragment = true }
+    Events.emit("speech", e)
+    run(0.05); context = 0x9C023ECA; run(0.1); context = 0; run(0.1)
+    T.equal({ #requests, #asked }, { 1, 0 })
+    T.equal({ e.voices[2].over, e.voices[2].spoken }, { true, false })
+end)
+
+T.test("voice: a short late game reply during synthesis still wins with a repeated context", function()
+    fresh()
+    Settings.set("native_replies", true)
+    last_context = 0x697B520F
+    local v = courtesy("thanks")
+    run(1.1)
+    T.equal(#asked, 1)
+    context = last_context; run(0.3); context = 0; run(0.5)
+    made(1); run(0.4)
+    T.equal({ #heard, #face.moves, v[1].spoken, v[1].over }, { 0, 0, true, true })
+end)
+
+T.test("voice: a late in-game reply takes over the face and stops the competing local line", function()
+    fresh()
+    Settings.set("native_replies", true)
+    local v = courtesy("hello")
+    run(1.1); lasts(1, 5200); run(0.05)
+    T.equal({ #heard, #face.moves }, { 1, 0 })
+    context = 0x9C023ECA; run(0.1)
+    T.equal({ stopped, #face.moves, v[1].over }, { 1, 0, false })
+    context = 0; run(0.3)
+    T.equal({ v[1].over, #heard, #face.moves }, { true, 1, 0 })
+end)
+
+T.test("voice: let the focused NPC finish their stock Greet or Provoke without a second voice", function()
+    for _, which in { "greet", "provoke", "other", "disabled" } do
+        fresh()
+        Settings.set("native_replies", true)
+        response, reacting = if which == "provoke" then "provoke" else "greet", if which == "other" then OTHER else HIM
+        disabled = which == "disabled"
+        if disabled then response = "" end
+        local v = courtesy("hello")
+        run(0.1)
+        if which == "other" then
+            T.equal({ #requests, requests[1].ped }, { 1, HIM })
+        elseif disabled then
+            T.equal({ #requests, #asked }, { 0, 1 })
+        else
+            context = if which == "greet" then 0x9123729A else 0xA2BF3AD2
+            run(0.5)
+            context, response = 0, ""
+            run(1.5)
+            T.equal({ #requests, #asked, #face.moves, v[1].over }, { 0, 0, 0, true })
+        end
+    end
+end)
+
+T.test("voice: every first stop can use this driver's own reply without inventing answers", function()
+    fresh()
+    Settings.set("native_npc_only", true)
+    local Lines = require("lfr/stop/lines")
+    local Ambient = require("lfr/voice/ambient")
+    local count, marked, openings = 0, 0, {}
+    for _, l in require("lfr/data/stop_lines") do
+        if l.speaker ~= "driver" then
+            T.equal(l.reply, nil)
+            continue
+        end
+        if l.stage == "approach" then
+            T.truthy(l.reply, l.id)
+            openings[l.personality] = (openings[l.personality] or 0) + 1
+        end
+        if l.reply ~= nil then
+            T.truthy(l.stage == "approach" or l.stage == "repeat_encounter" or l.stage == "warning"
+                or l.stage == "citation" or l.stage == "release", l.id)
+            local text, kind, fragment = Lines.pick("driver", l.stage, { personality = l.personality, again = l.again },
+                function() return 0 end, { l })
+            T.equal({ text, kind, fragment }, { l.text, l.reply, l.fragment == true })
+            T.truthy(Ambient.offer(HIM, kind), l.id)
+            marked += 1
+        end
+        count += 1
+        if count % 30 == 0 then T.wait(0) end
+    end
+    for _, p in require("lfr/data/personalities") do
+        T.truthy((openings[p.id] or 0) >= 3, p.id)
+    end
+    T.truthy(marked >= 78 and count >= 312)
+end)
+
+T.test("voice: optional variants use exactly the reviewed context and only simplify on a refusal", function()
+    for _, row in {
+        { "greet_back", 0x891C6839, 0x9C023ECA }, { "whats_up", 0x0E4F9AFF },
+        { "disappointed", 0xD8A99553 }, { "farewell", 0x18628258, 0x9AE2B3FC },
+        { "warm_thanks", 0x6BAB3DDF, 0x697B520F },
+    } do
+        for _, mode in { "match", "decline", "silent", "unknown" } do
+            fresh()
+            Settings.set("native_npc_only", true)
+            accepting = if mode == "unknown" then nil else mode ~= "decline"
+            local e = { body = "Driver: A longer reply.", fragment = true, reply = row[1] }
+            Events.emit("speech", e)
+            run(0.05)
+            T.equal({ requests[1].ped, buffer.readu32(requests[1].data, 0x10) }, { HIM, row[2] })
+            if mode == "match" then context = row[2]; run(0.2); context = 0 end
+            run(1.1)
+            if mode == "decline" and row[3] then
+                T.equal(#requests, 2)
+                T.equal({ requests[2].ped, buffer.readu32(requests[2].data, 0x10) }, { HIM, row[3] })
+            else
+                T.equal(#requests, 1)
+            end
+            T.equal({ #asked, #face.moves, e.voices[1].spoken, e.voices[1].over }, { 0, 0, false, true })
+        end
+    end
+end)
+
+T.test("voice: when the queue is almost full keep the NPC's answer and leave live radio alone", function()
+    for _, role in { "driver", "contact", "radio" } do
+        fresh()
+        Settings.set("native_npc_only", true)
+        if role == "contact" then State.now.stop.driver, State.now.call.with = nil, HER end
+        for i = 1, 5 do say("Dispatch: Traffic.") end
+        local v = if role == "radio" then say("You: Dispatch?\nDispatch: Copy.")
+            else courtesy("hello", if role == "driver" then "You: Hi.\nDriver: Hello." else "You: Hi.\nHello.")
+        if role == "radio" then
+            T.truthy(v[1] and v[2] == nil)
+            T.equal(asked[6].text, "Dispatch?")
+        else
+            T.truthy(v[1] == nil and v[2])
+            T.equal(#asked, 5)
+            for i = 1, 5 do answer(asked[i].id .. " failed") end
+            run(0.4)
+            T.equal({ #requests, requests[1].ped }, { 1, if role == "driver" then HIM else HER })
+        end
+    end
+end)
+
+local function choose_person(slots, ped)
+    local binding = Assigned.new()
+    Settings.set("native_npc_only", false)
+    Settings.set("assigned_replies", true)
+    answer("assigned " .. slots)
+    local label, apply = Assigned.option(binding, ped)
+    T.truthy(label and apply)
+    apply()
+    return binding
+end
+
+local function detail(binding, text)
+    local e = { body = text or "Driver: My wallet is right here.", binding = binding }
+    Events.emit("speech", e)
+    return if e.voices then e.voices[1] else nil
+end
+
+local function enable_assignments()
+    Settings.set("assigned_replies", true)
+    answer("assigned 15")
+    local ui = require("game_ui")
+    local pop, close = ui.menu, ui.close_menu
+    local box = {}
+    ui.menu = function(rows, opts)
+        box.rows, box.pick = rows, opts.on_select
+        return true
+    end
+    ui.close_menu = function() box.rows, box.pick = nil, nil end
+    box.restore = function() ui.menu, ui.close_menu = pop, close end
+    return box
+end
+
+local function assignment(box, slot)
+    local label = Text.t("voice.assign", { slot = slot or Text.t("voice.unassigned") })
+    for i, row in box.rows do if row.text == label and row.enabled then return i end end
+    error("No menu entry for " .. label)
+end
+
+T.test("voice: choosing a driver in the talk menu routes the next full answer to the selected profile", function()
+    fresh()
+    local Person = require("lfr/stop/person")
+    local Talk = require("lfr/stop/talk")
+    local c = Talk.new_case(Person.make(function() return 0.5 end), {})
+    Talk.meet(c)
+    local box = enable_assignments()
+    T.truthy(Talk.start(c, function() end))
+    box.pick(assignment(box))
+    Talk.tick(0.5)
+    T.truthy(assignment(box, "p5"))
+    box.pick(2)
+    T.equal(#asked, 2)
+    T.equal(asked[2].voice, "p5")
+    made(2); made(1); run(0.15)
+    on[1] = nil; run(0.5)
+    T.equal({ heard[2].x, face.moves[1].ped }, { at[HIM], HIM })
+    Talk.close()
+    box.restore()
+end)
+
+T.test("voice: assigning the first witness never casts the second witness in the same interview", function()
+    fresh()
+    local Interview = require("lfr/calls/interview")
+    local Scenes = require("lfr/data/callout_scenes")
+    local Calls = require("lfr/data/callouts")
+    local row = nil
+    for _, call in Calls do if call.id == Scenes[1].id then row = call end end
+    T.truthy(row)
+    local c = Interview.new_case(row, Scenes[1], function() return 0.5 end)
+    local shared = State.now.call
+    shared.token, shared.stage, shared.with, State.now.stop.driver = 33, "on_scene", HER, nil
+    local box = enable_assignments()
+    local first, second = row.people_involved[1].id, row.people_involved[2].id
+    local function here() return true end
+    T.truthy(Interview.start(c, first, function() end, here, HER))
+    Interview.greet(c, first, HER)
+    run(0.15)
+    T.equal(requests[1].ped, HER)
+    context = buffer.readu32(requests[1].data, 0x10)
+    run(0.1); context = 0; run(0.4)
+    box.pick(assignment(box)); Interview.tick(0.5)
+    T.truthy(assignment(box, "p1"))
+    box.pick(1)
+    T.equal({ #asked, asked[2].voice }, { 2, "p1" })
+    made(1); made(2); run(0.2)
+    on[1] = nil; run(0.5)
+    T.equal({ heard[2].x, face.moves[1].ped }, { at[HER], HER })
+    on[2] = nil; run(0.4)
+    Interview.close()
+    shared.with = HIM
+    T.truthy(Interview.start(c, second, function() end, here, HIM))
+    T.truthy(assignment(box))
+    box.pick(1)
+    T.equal(#asked, 3)
+    T.truthy(string.sub(asked[3].voice, 1, 1) ~= "p")
+    Interview.close()
+    shared.with = HER
+    T.truthy(Interview.start(c, first, function() end, here, HER))
+    T.truthy(assignment(box, "p1"))
+    Interview.close()
+    box.restore()
+end)
+
+T.test("voice: the assigned driver can answer during a pursuit only while still within earshot", function()
+    local Chase = require("lfr/stop/chase")
+    local ch = { case = { line = function(role)
+        return if role == "driver" then { text_en = "I'm stopping. I give up." } else nil
+    end } }
+    for _, where in { "near", "far", "different" } do
+        fresh()
+        local binding = choose_person("5", HIM)
+        Chase.say(ch, "giving_up", "Driver", true, binding, "case-token")
+        T.equal({ #asked, asked[1].voice, asked[1].text }, { 1, "p5", "I'm stopping. I give up." })
+        if where == "far" then at[HIM] = 40 end
+        if where == "different" then State.now.stop.driver = OTHER end
+        made(1); run(0.4)
+        T.equal(#heard, if where == "near" then 1 else 0, where)
+    end
+end)
+
+T.test("voice: a local performance yields when the same person starts speaking in the game", function()
+    for _, during in { false, true } do
+        fresh()
+        local token = detail(choose_person("5", HIM))
+        made(1)
+        if during then run(0.1) end
+        speech_busy = true
+        local count_moves = #face.moves
+        run(0.5)
+        T.equal({ #heard, stopped, #face.moves, token.over, token.spoken },
+            { if during then 1 else 0, if during then 1 else 0, count_moves, true, false })
+    end
+end)
+
+T.test("voice: final property and fireworks statements can finish nearby after the incident clears", function()
+    local Cues = require("lfr/armed/cues")
+    local File = require("lfr/armed/casework")
+    for _, scene in { "bank_robbery", "atm_robbery", "store_robbery", "fireworks" } do
+        fresh()
+        State.now.stop.driver, State.now.call.token = nil, 84
+        local f = File.new(scene, Cues.new(scene), HER, HIM, { made = { { entity = OTHER, model = model } } }, scene == "fireworks")
+        f.phase, f.statement, f.checked, f.unconfirmed = "other", true, true, scene ~= "fireworks"
+        local original = Cues.ask
+        Cues.ask = function() return true end
+        local result = File.tick(f, ME, 0.05)
+        Cues.ask = original
+        T.equal(result, "cleared")
+        State.now.call.token = nil
+        T.equal({ #asked, #requests }, { 1, 0 })
+        run(1); lasts(1, 9000); run(5.5)
+        T.equal({ #heard, stopped, heard[1] and heard[1].x }, { 1, 0, at[HER] }, scene)
+        if scene == "bank_robbery" then at[HER] = 10
+        elseif scene == "store_robbery" then State.now.call.token = 85
+        elseif scene == "atm_robbery" then State.now.stop.driver = HIM
+        else dead[HER] = true end
+        run(0.1)
+        T.equal(stopped, 1, scene)
+    end
+end)
+
+T.test("voice: final statements expire before playback and never turn into an invented game reaction", function()
+    local Cues = require("lfr/armed/cues")
+    for _, change in { "late", "ordinary", "contact", "native" } do
+        fresh()
+        Settings.set("native_npc_only", change == "native")
+        State.now.stop.driver, State.now.call.token = nil, 55
+        Cues.speak(Cues.new("Incident"), HER, Text.t("incident.box"), nil, change ~= "ordinary")
+        State.now.call.token = nil
+        if change == "late" then run(5.1) elseif change == "contact" then State.now.call.with = HIM end
+        T.equal(#asked, if change == "native" then 0 else 1)
+        if #asked > 0 then made(1) end
+        run(0.3)
+        T.equal({ #heard, #requests }, { 0, 0 }, change)
+    end
+end)
+
+T.test("voice: a long spoken question gives its own answer time to start", function()
+    fresh()
+    Settings.set("native_npc_only", true)
+    local v = courtesy("greet_back", "You: Good evening. I wanted to ask you a few questions.\nDriver: Hello.")
+    answer(asked[1].id .. " 1 1 0000000000000001.wav 10500")
+    run(9.5)
+    T.equal(#requests, 0)
+    on[1] = nil; run(0.5)
+    T.equal({ #requests, requests[1] and requests[1].ped, v[2].over }, { 1, HIM, false })
+end)
+
+T.test("voice: assigned mode uses one approved voice for the chosen driver, never a generic substitute", function()
+    fresh()
+    local Rows = require("lfr/ui/panel_rows")
+    T.wait(0)
+    local page = Rows.pages(function() end).settings_page
+    Rows.act("voice.npc", 4)
+    T.equal(Rows.values(page, { vehicle = false, lights = false })["voice.npc"], 4)
+    T.equal(detail(nil), nil)
+    local binding = choose_person("0159", HIM)
+    local token = detail(binding)
+    T.equal({ #asked, asked[1].voice, asked[1].text, asked[1].pace }, { 1, "p5", "My wallet is right here.", 100 })
+    T.truthy(string.match(asked[1].id, "^face%-%x+%-%d+$"))
+    made(1); run(0.1)
+    T.equal({ heard[1].x, face.moves[1].ped, token.spoken }, { at[HIM], HIM, true })
+    on[1] = nil; run(0.5)
+    State.now.stop.driver = OTHER
+    T.equal(detail(binding), nil)
+    State.now.stop.driver = HER
+    T.equal(detail(binding), nil)
+    State.now.stop.driver = HIM
+    T.equal(detail(Assigned.new()), nil)
+    dumb = true
+    T.equal(detail(binding), nil)
+    T.equal(#asked, 1)
+    dumb = false
+    local label, apply = Assigned.option(binding, HIM)
+    T.truthy(string.find(label, "p5", 1, true))
+    apply()
+    local v = detail(binding)
+    T.equal(asked[2].voice, "p9")
+    answer(asked[2].id .. " failed")
+    run(0.4)
+    T.equal({ #asked, #heard, v.over, v.spoken }, { 2, 1, true, false })
+    local _, clear = Assigned.option(binding, HIM)
+    clear()
+    T.equal(detail(binding), nil)
+    T.equal(#asked, 2)
+end)
+
+T.test("voice: assigned witnesses never share the wrong reference or get a generic voice after helper loss", function()
+    fresh()
+    State.now.stop.driver, State.now.call.with, State.now.call.token = nil, HER, 63
+    local binding = choose_person("159", HER)
+    local v = detail(binding, "The entrance is around the back.")
+    T.equal(asked[1].voice, "p1")
+    State.now.call.with = HIM
+    T.equal(detail(binding, "This is a different witness."), nil)
+    State.now.call.with = HER
+    answer("off helper closed")
+    made(1); run(0.4)
+    T.equal({ #heard, v.over, Assigned.available() }, { 0, true, false })
+    off_duty(); on_duty()
+    answer("assigned 159")
+    T.equal(detail(binding, "New shift."), nil)
+    T.equal(#asked, 1)
+end)
+
+T.test("voice: consent refresh, changes and switching to game only veto an assigned line even during playback", function()
+    for _, change in { "refresh", "unassign", "change", "mode", "new_model", "new_actor", "gone", "unavailable" } do
+        fresh()
+        local b = choose_person(if change == "unassign" then "5" else "59", HIM)
+        local v = detail(b)
+        lasts(1, 5200); run(0.05)
+        T.equal(#heard, 1)
+        if change == "refresh" then answer("assigned 9")
+        elseif change == "mode" then Settings.set("native_npc_only", true)
+        elseif change == "new_model" then model = "different"
+        elseif change == "new_actor" then State.now.stop.driver = OTHER
+        elseif change == "gone" then at[HIM] = nil
+        elseif change == "unavailable" then dumb = true
+        else
+            local _, action = Assigned.option(b, HIM)
+            action()
+        end
+        run(0.2)
+        T.equal({ #asked, #heard, stopped, #face.moves, v.over }, { 1, 1, 1, 0, true }, change)
+    end
+end)
+
+T.test("voice: malformed or stale assigned slots cannot expose an officer sample, invented slot or late callback", function()
+    fresh()
+    Settings.set("assigned_replies", true)
+    for _, invalid in { "", "2", "8", "0158", "10", "55", "151", "9p", "9 0", "013456799", "../s5" } do
+        answer("assigned " .. invalid)
+        T.equal(Assigned.available(), false, invalid)
+        T.equal(Assigned.option(Assigned.new(), HIM), nil)
+    end
+    answer("assigned 01")
+    T.equal(Assigned.option(Assigned.new(), HIM), nil)
+    T.equal(Assigned.option(Assigned.new(), ME), nil)
+    local b = Assigned.new()
+    local _, action = Assigned.option(b, HER)
+    T.truthy(action)
+    answer("assigned 19")
+    action()
+    T.equal(b.slot, nil)
+    T.equal(#asked, 0)
+end)
+
+T.test("voice: native courtesy first, assigned voice only for a missing reply, captions if unassigned", function()
+    for _, mode in { "normal", "missing", "changed", "none" } do
+        fresh()
+        local b = choose_person("59", HIM)
+        local e = { body = "Driver: Thanks.", reply = "thanks", binding = if mode == "none" then nil else b }
+        accepting = mode == "normal"
+        Events.emit("speech", e)
+        if mode == "changed" then
+            local _, action = Assigned.option(b, HIM)
+            action()
+        end
+        run(0.1)
+        T.equal(#requests, 1)
+        if mode == "normal" then
+            context = 0x697B520F; run(0.3); context = 0
+        elseif mode == "missing" then
+            T.equal(asked[1].voice, "p5")
+            made(1)
+        end
+        run(0.3)
+        local n = if mode == "missing" then 1 else 0
+        T.equal({ #asked, #heard, #face.moves }, { n, n, n }, mode)
+    end
+end)
+
+T.test("voice: a call greeting expires when that interview closes or another contact takes over", function()
+    for _, change in { "ok", "leave", "other", "close", "late", "stop", "new_call" } do
+        fresh()
+        Settings.set("native_npc_only", true)
+        State.now.stop.driver = nil
+        local call = State.now.call
+        call.token, call.with, call.talking, call.stage = 85, HER, true, "on_scene"
+        Events.emit("speech", { body = "Hello.", reply = "hello", introduction = true })
+        if change == "leave" then at[HER] = 9
+        elseif change == "other" then call.with = OTHER
+        elseif change == "close" then call.talking = false
+        elseif change == "late" then Voice.tick(4)
+        elseif change == "stop" then State.now.stop.driver = HIM
+        elseif change == "new_call" then call.token = 86 end
+        run(0.1)
+        T.equal(#requests, if change == "ok" then 1 else 0, change)
+        T.equal(#asked, 0)
+    end
+end)
+
+T.test("voice: a game reply belongs to the same nearby contact, even after an officer delay", function()
+    for _, change in { "driver", "walk", "missing", "off", "street", "dismissed", "new_contact", "new_stop", "timeout" } do
+        fresh()
+        Settings.set("native_npc_only", true)
+        local street = change == "street" or change == "dismissed" or change == "new_stop"
+        if street then State.now.stop.driver, State.now.call.with = nil, HIM end
+        local v = courtesy("hello", if street then "You: Hi.\nHello." else "You: Hi.\nDriver: Hello.")
+        if change == "driver" then State.now.stop.driver = OTHER
+        elseif change == "walk" then at[HIM] = 13
+        elseif change == "missing" then at[ME] = nil
+        elseif change == "off" then State.now.duty.on = false
+        elseif change == "street" then State.now.call.with = HER
+        elseif change == "dismissed" then State.now.call.with = nil
+        elseif change == "new_contact" then State.now.stop.driver, State.now.call.with = nil, HER
+        elseif change == "new_stop" then State.now.stop.driver, State.now.call.with = OTHER, nil
+        elseif change == "timeout" then run(8.2) end
+        made(1); run(0.2); on[1] = nil; run(1.5)
+        T.equal({ #requests, #asked, v[2].spoken, v[2].over }, { 0, 1, false, true }, change)
+    end
+end)
+
+T.test("voice: a goodbye may outlive the menu briefly, never a replacement, distance or a new shift", function()
+    for _, change in { "release", "farewell", "left", "replaced", "late", "off" } do
+        fresh()
+        Settings.set("native_npc_only", true)
+        if change == "farewell" then State.now.stop.driver, State.now.call.with = nil, HIM end
+        local e = { body = if change == "farewell" then "Goodbye." else "Driver: Goodbye.", reply = "bye", farewell = true }
+        Events.emit("speech", e)
+        State.now.call.with, State.now.stop.driver = nil, nil
+        if change == "left" then at[HIM] = 45
+        elseif change == "replaced" then State.now.stop.driver = OTHER
+        elseif change == "off" then State.now.duty.on = false
+        elseif change == "late" then Voice.tick(6) end
+        run(0.1)
+        T.equal(#requests, if change == "release" or change == "farewell" then 1 else 0, change)
+        T.equal(#asked, 0)
+    end
+end)
+
+T.test("voice: only a matching courtesy after a completed clean search can be spoken in game", function()
+    local Checks = require("lfr/stop/checks")
+    for i = 1, 3 do
+        fresh()
+        Settings.set("native_npc_only", true)
+        local k = { searched = {}, case = {
+            permission = function() return { allowed = true } end,
+            search = function() return { items = {} } end,
+            line = function(key) return { text_en = "Sample", id = "lfr.evidence.line." .. key .. ".0" .. i } end,
+        }}
+        local stage = { say = function() end, play = function(_, done) done(true) end }
+        Checks.search_prisoner(k, "Search", stage, function() end)
+        T.equal(#asked, 1)
+        made(1); run(0.1); on[1] = nil; run(0.5)
+        if i == 2 then T.equal(#requests, 0) else
+            T.equal(#requests, 1)
+            T.equal(buffer.readu32(requests[1].data, 0x10), 0x697B520F)
+        end
+    end
+end)
+
+T.test("voice: an armed call can use a fleeing taunt without replacing the full caption", function()
+    fresh()
+    Settings.set("native_npc_only", true)
+    State.now.call.token, State.now.call.with = 22, HER
+    State.now.stop.driver = nil
+    local e = { body = "You'll have to catch me!", reply = "taunt", fragment = true }
+    Events.emit("speech", e)
+    State.now.call.with = nil
+    run(0.05)
+    T.equal(#requests, 1)
+    T.equal({ requests[1].ped, buffer.readu32(requests[1].data, 0x10), #asked }, { HER, 0x7544FF0B, 0 })
+    context = 0x7544FF0B; run(0.1); context = 0; run(0.1)
+    T.equal({ e.voices[1].spoken, e.voices[1].over }, { false, true })
+end)
+
 T.test("voice: one NPC choice remembers the old switches and leaves other roles audible", function()
     fresh()
     local Rows = require("lfr/ui/panel_rows")
@@ -538,11 +1151,15 @@ end)
 T.test("voice: a courtesy fragment keeps the driver's full answer in captions and never voices facts", function()
     local Lines = require("lfr/stop/lines")
     local function marked(stage, suffix)
-        local body = "Hello. What's the reason for the stop?"
-        Lines.pick("driver", stage, {}, function() return 0 end, {
-            { id = "lfr.dialogue.driver." .. suffix, speaker = "driver", stage = stage, text = body },
-        })
-        local reply, fragment = Lines.reply(stage)
+        local row
+        for _, candidate in require("lfr/data/stop_lines") do
+            if candidate.id == "lfr.dialogue.driver." .. suffix then row = candidate end
+        end
+        -- Consent has no matching traffic-stop dialogue row.
+        if stage == "consent" then row = { id = "consent", speaker = "driver", stage = stage, text = "Yes." } end
+        T.truthy(row, suffix)
+        local body, reply, fragment = Lines.pick("driver", stage, { personality = row.personality }, function() return 0 end, { row })
+        T.equal(body, row.text)
         local e = { body = "Driver: " .. body, reply = reply, fragment = fragment }
         Events.emit("speech", e)
         return e
@@ -559,6 +1176,11 @@ T.test("voice: a courtesy fragment keeps the driver's full answer in captions an
         run(0.1)
     end
     T.equal({ #requests, #asked }, { 1, 0 })
+    for _, suffix in { "friendly.citation.any.02", "reserved.citation.any.03", "charming.warning.any.03" } do
+        local stage = string.split(suffix, ".")[2]
+        local thank = marked(stage, suffix)
+        T.equal({ thank.reply, thank.fragment }, { "thanks", true })
+    end
     fresh()
     Settings.set("native_replies", true)
     local full = marked("approach", "by_the_book.approach.any.01")
@@ -619,13 +1241,13 @@ T.test("voice: no helper is required for native speech, and an occupied NPC is l
     fresh()
     Voice.stop("test"); run(0.2)
     Settings.set("native_replies", true)
-    State.now.call.with = HER
-    local v = courtesy("thanks")
+    State.now.stop.driver, State.now.call.with = nil, HER
+    local v = courtesy("thanks", "Thanks.")
     run(0.05); context = 0x697B520F; run(0.1)
     T.equal({ #requests, requests[1].ped, v[1].spoken }, { 1, HER, true })
     context = 0; run(0.5)
     T.truthy(v[1].over)
-    context = 42; v = courtesy("bye"); run(0.5)
+    context = 42; v = courtesy("bye", "Bye."); run(0.5)
     T.equal({ #requests, #asked, v[1].spoken, v[1].over }, { 1, 0, false, true })
 end)
 

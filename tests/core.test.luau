@@ -10,6 +10,17 @@ local Agencies = require("lfr/data/agencies")
 
 local FRAME = 1 / 40
 
+T.test("settings: an older NPC voice preference stays mixed without an automatic save", function()
+    local before = { native_replies = true, voices = true, uniform = false }
+    vise.storage.set("settings", before)
+    local Settings = require("lfr/core/settings")
+    T.equal(Settings.get("native_replies"), true)
+    T.equal(Settings.get("native_npc_only"), false)
+    T.equal(Settings.get("uniform"), false)
+    T.equal(Store.get("settings"), before)
+    vise.storage.remove("settings")
+end)
+
 T.test("text: fills in values and keeps unknown ones visible", function()
     T.equal(Text.t("duty.on.body", { agency = "100% Police" }), "On duty with 100% Police.")
     T.equal(Text.t("duty.on.body"), "On duty with {agency}.")

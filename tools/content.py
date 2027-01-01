@@ -121,6 +121,17 @@ def memory():
             "local rules: { [string]: Rule } = {\n" + "".join(rows) + "}\n\nreturn rules\n")
 
 
+# Only non-evidentiary reactions can accompany a driver's answer. A clip
+# never supplies a fact, consent or a response to an order.
+DRIVER_REPLIES = {
+    "approach": {"hello", "friendly", "greet_back", "whats_up", "disappointed"},
+    "repeat_encounter": {"hello", "friendly", "greet_back", "disappointed"},
+    "warning": {"thanks", "warm_thanks"},
+    "citation": {"thanks", "disappointed"},
+    "release": {"thanks", "bye", "farewell"},
+}
+
+
 def lines(known):
     out = []
     for x in load("traffic-stop-dialogue.json", "lines"):
@@ -133,6 +144,14 @@ def lines(known):
         need(text(x.get("text_en")) and len(x["text_en"]) <= MAX_LINE, x, f"no text, or longer than {MAX_LINE}")
         odd = set(re.findall(r"\{(.*?)\}", x.get("text_en") or "")) - PLACEHOLDERS
         need(not odd, x, f"unknown placeholder {odd}")
+        reply, fragment = x.get("reply"), x.get("fragment")
+        if "reply" in x:
+            need(speaker == "driver" and text(reply) and text(x.get("stage"))
+                 and reply in DRIVER_REPLIES.get(x["stage"], set()), x, "unavailable NPC reply")
+            if reply not in ("hello", "friendly", "thanks", "bye") or x.get("stage") in ("citation", "repeat_encounter"):
+                need(fragment is True, x, "this reaction must leave the complete caption")
+        if "fragment" in x:
+            need(reply is not None and fragment is True, x, "fragment needs a matching NPC reply")
         topic = x.get("topic")
         need(topic in TOPICS if x.get("stage") == "lying" else topic is None or topic in TOPICS, x, f"topic {topic!r}")
         if errors:
@@ -140,7 +159,8 @@ def lines(known):
         out.append(fields([("id", lua(x["id"])), ("speaker", lua(speaker)), ("stage", lua(x["stage"]))]
                           + [(k, lua(v) if v else None) for k, v in
                              (("personality", who), ("tone", tone), ("again", x.get("repeat_context")), ("topic", topic))]
-                          + [("text", lua(x["text_en"]))]))
+                          + [("reply", lua(reply) if reply else None), ("fragment", "true" if fragment else None),
+                               ("text", lua(x["text_en"]))]))
     return write_module("Line", "traffic-stop-dialogue.json", out)
 
 
@@ -187,6 +207,14 @@ def scenes(calls):
         need(set(s.get("titles", {})) == people and all(map(text, s["titles"].values())), s, "titles do not name everybody")
         need(set(s.get("summary", {})) == set(outcomes) and all(text(x) and len(x) <= MAX_LINE for x in s["summary"].values()),
              s, "summary does not have every outcome, or is too long")
+        if "greetings" in s:
+            greetings = s["greetings"]
+            need(isinstance(greetings, dict) and set(greetings) <= people, s, "unknown witness for a greeting")
+            for slot, g in (greetings.items() if isinstance(greetings, dict) else []):
+                need(isinstance(g, dict) and set(g) == {"reply", "text_en"} and text(g["reply"])
+                     and g["reply"] in ("hello", "friendly", "greet_back", "whats_up", "disappointed", "thanks", "warm_thanks")
+                     and text(g["text_en"]) and len(g["text_en"]) <= 60
+                     and not re.search(r"[:{}\x00-\x1f\x7f]", g["text_en"]), s, f"bad greeting for {slot}")
         if "inquiry" in s:
             questions = s["inquiry"]
             need(isinstance(questions, dict) and set(questions) == people, s, "one follow-up required per person")

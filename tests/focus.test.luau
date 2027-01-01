@@ -81,6 +81,7 @@ local function run(n)
 end
 local function fresh()
     T.wait(0)
+    Settings.set("native_npc_only", false)
     Events.emit("duty.changed", {})
     Settings.set("focus_contact", false)
     Street.tick(10)

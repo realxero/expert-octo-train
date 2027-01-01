@@ -24,6 +24,7 @@ Native.model = function(h) return actors[h].model end
 Native.call = function(name, _, h, arg)
     if name == refuse then return false end
     local p = actors[h]
+    if name == "PED::IS_PED_MALE" then return true, false end
     if name == "PED::_IS_PED_A_COP" then return true, p.cop end
     if name == "ENTITY::IS_ENTITY_A_MISSION_ENTITY" then return true, p.mission end
     if name == "PED::GET_VEHICLE_PED_IS_USING" then return true, p.car or string.rep("\0", 16) end
@@ -41,7 +42,7 @@ GameUI.menu = function(rows, opts)
 end
 GameUI.close_menu = function() list = nil end
 Events.on("notice", function(e) table.insert(notices, e.id) end)
-Events.on("speech", function(e) table.insert(speech, { ped = now.call.with, body = e.body, reply = e.reply, fragment = e.fragment }) end)
+Events.on("speech", function(e) table.insert(speech, { ped = now.call.with, body = e.body, reply = e.reply, fragment = e.fragment, binding = e.binding }) end)
 for _, id in { "case.closed", "stop.booked", "stop.ended", "call.over" } do
     Events.on(id, function() table.insert(writes, id) end)
 end
@@ -49,6 +50,7 @@ Street.start()
 
 local function fresh()
     T.wait(0)
+    Settings.set("native_npc_only", false)
     Events.emit("duty.changed", { on = false })
     Street.tick(10)
     table.clear(notices); table.clear(speech)
@@ -132,6 +134,28 @@ T.test("street: game-only courtesies are aimed at the guest and never substitute
     request()
     T.equal({ #speech, speech[1].reply, speech[1].fragment }, { 1, "bye", true })
     Settings.set("native_npc_only", false)
+    idle()
+end)
+
+T.test("street: the voice menu belongs to just one encounter, including a voluntary name", function()
+    fresh()
+    local Assigned = require("lfr/voice/assigned")
+    Settings.set("assigned_replies", true)
+    Assigned.receive("15")
+    request()
+    T.equal(list.rows[6].text, Text.t("voice.assign", { slot = Text.t("voice.unassigned") }))
+    choose(6)
+    T.equal(list.rows[6].text, Text.t("voice.assign", { slot = "p1" }))
+    choose(2)
+    T.equal(Assigned.voice(speech[#speech].binding, two, actors[two].model), "p1")
+    choose(5)
+    idle()
+    fresh()
+    request()
+    T.equal(list.rows[6].text, Text.t("voice.assign", { slot = Text.t("voice.unassigned") }))
+    choose(5)
+    Assigned.reset()
+    Settings.set("assigned_replies", false)
     idle()
 end)
 

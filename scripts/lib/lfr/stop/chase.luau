@@ -19,6 +19,7 @@ local Native = require("lfr/world/native")
 local Checks = require("lfr/stop/checks")
 local Driving = require("lfr/stop/driving")
 local Hands = require("lfr/stop/hands")
+local Assigned = require("lfr/voice/assigned")
 
 local t = Text.t
 
@@ -142,7 +143,7 @@ function Chase.mode(c: Chase): string?
 end
 
 -- What you say, what they say and what goes over the radio.
-function Chase.say(c: Chase, situation: string, title: string, driver: boolean)
+function Chase.say(c: Chase, situation: string, title: string, driver: boolean, binding: Assigned.Binding?, record: string?)
     local parts = {}
     local mine = c.case.line("officer", situation)
     local theirs = if driver then c.case.line("driver", situation) else nil
@@ -153,7 +154,7 @@ function Chase.say(c: Chase, situation: string, title: string, driver: boolean)
         table.insert(parts, t("talk.driver", { line = theirs.text_en }))
     end
     if #parts > 0 then
-        Events.emit("speech", { title = title, body = table.concat(parts, "\n") })
+        Events.emit("speech", { title = title, body = table.concat(parts, "\n"), binding = binding, voice_record = record })
     end
 end
 

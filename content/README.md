@@ -7,6 +7,8 @@ The offenses, the driver personalities, the lines spoken at a traffic stop, what
 
 - **IDs are permanent.** Code and, later, saved records point at them. Never rename one or use it again for something else. Text, numbers and the count of rows may change freely.
 - A line belongs to a `speaker` (`driver` or `officer`) and a `stage`. The mod asks for a stage by name, so lines for a stage it does not know yet do no harm.
+- A driver's optional `reply` names a short game reaction. The allowed stages and words live in `DRIVER_REPLIES` in `tools/content.py`. Set `fragment` to `true` whenever it covers only part of an answer. Keep consent, identity, evidence and testimony out of these reactions.
+- An interview scene can have `greetings` keyed by its existing participant IDs. Each entry has a `reply` and a plain `text_en` caption up to 60 characters. It plays once when that person's talk menu first opens and never advances an interview.
 - `{offense}` in a line becomes the name of the offense in question. A line with it is only used when there is one.
 - `flee_chance` and `resist_chance` of the personalities are not used: who runs or resists, how often and for how long is in `pursuits.json`. After a change run `python3 -I tests/pursuit-content.py` too: the tests have a copy. `honesty` is not used yet.
 - `memory` becomes `scripts/lib/lfr/records/memory.luau`: how a stop changes the way a driver meets you again. `arrest` counts once they are booked. `rude_stop` waits for a way to be rude.

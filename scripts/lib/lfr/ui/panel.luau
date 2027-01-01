@@ -256,17 +256,26 @@ local function run_menu(k: Kit.State, dt: number)
     quiet = Kit.blockInputTick(k, Input.any_held())
 end
 
+-- Start the reading clock when this caption reaches the screen. A voice
+-- already finished behind another caption must not erase it on the next tick.
+local function begin_line()
+    local line = lines[1]
+    refresh = 0
+    if line == nil then
+        line_left = 0
+        return
+    end
+    line_left = math.max(LINE_MIN_S, #line.text * LINE_CHAR_S)
+    if line.voice ~= nil and line.voice.over then line.voice = nil end
+end
+
 local function prune_radio()
     for i = #lines, 1, -1 do
         local l = lines[i]
         local tag, voice = l.radio, l.voice
         if tag ~= nil and (not tag.current or now.clock >= tag.expires) and (voice == nil or not voice.spoken or voice.over) then
             table.remove(lines, i)
-            refresh = 0
-            if i == 1 then
-                local next_line = lines[1]
-                line_left = if next_line ~= nil then math.max(LINE_MIN_S, #next_line.text * LINE_CHAR_S) else 0
-            end
+            if i == 1 then begin_line() end
         end
     end
 end
@@ -285,9 +294,7 @@ local function run_lines(dt: number)
     end
     if gone then
         table.remove(lines, 1)
-        refresh = 0
-        local following = lines[1]
-        line_left = if following ~= nil then math.max(LINE_MIN_S, #following.text * LINE_CHAR_S) else 0
+        begin_line()
     end
 end
 
@@ -314,7 +321,10 @@ function Panel.start()
         elseif first ~= nil and e.preview then
             return
         end
-        for i, part in string.split(e.body, "\n") do
+        local parts = string.split(e.body, "\n")
+        local reply_only = #lines == MAX_LINES - 1 and e.radio == nil and Text.exchange(parts)
+        for i, part in parts do
+            if i == 1 and reply_only then continue end
             local tag = if type(e.radio) == "table" then e.radio[i] else nil
             if tag ~= nil and (not tag.current or now.clock >= tag.expires) then continue end
             if #lines < MAX_LINES then
@@ -324,9 +334,7 @@ function Panel.start()
                 local driver = who == nil or who .. ": " == t("talk.driver", { line = "" })
                 table.insert(lines, { speaker = if driver then e.title else who :: string, text = text, preview = e.preview == true,
                     radio = tag, voice = if e.voices ~= nil then e.voices[i] else nil })
-                if #lines == 1 then
-                    line_left = math.max(LINE_MIN_S, #text * LINE_CHAR_S)
-                end
+                if #lines == 1 then begin_line() end
             end
         end
         refresh = 0

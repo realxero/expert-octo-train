@@ -189,6 +189,8 @@ export type Line = {
     tone: string?, -- officers only
     again: string?, -- "good" or "bad": only for somebody who remembers you
     topic: string?, -- what it is about. nil = fits any question
+    reply: string?, -- optional native reaction, chosen with this exact text
+    fragment: boolean?, -- keep reading time for the full caption
     text: string,
 }
 

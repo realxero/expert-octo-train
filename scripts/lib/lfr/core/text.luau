@@ -26,6 +26,18 @@ function Text.t(id: string, values: { [string]: any }?): string
     end))
 end
 
+-- Officer question followed by a driver or an unprefixed contact.
+-- Audio and captions should keep the same reply when only one slot remains.
+local function prefixed(part: string, id: string): boolean
+    local prefix = Text.t(id, { line = "" })
+    return string.sub(part, 1, #prefix) == prefix
+end
+
+function Text.exchange(parts: { string }): boolean
+    return #parts == 2 and prefixed(parts[1], "talk.you") and parts[2] ~= ""
+        and not prefixed(parts[2], "talk.you") and not prefixed(parts[2], "call.dispatch") and not prefixed(parts[2], "call.crew")
+end
+
 function Text.add_language(code: string, lines: { [string]: string })
     catalogs[code] = lines
 end

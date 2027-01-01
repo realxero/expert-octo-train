@@ -120,7 +120,7 @@ local function react(j: Scene, a: Armed.Action, me: string)
         if a.speaker == "sign" then
             Cues.tell("incident.sign", a.text)
         elseif a.speaker == "person" then
-            Cues.speak(j.control, if a.person_id == "p2" then j.w else ped, a.text)
+            Cues.speak(j.control, if a.person_id == "p2" then j.w else ped, a.text, a.reply)
         elseif a.speaker == "officer" then
             Cues.speak(j.control, nil, a.text)
             if a.choice == "wait_for_backup" then Events.emit("backup.request", nil) end
@@ -158,12 +158,6 @@ local function react(j: Scene, a: Armed.Action, me: string)
         Kit.drop(j.k, 0)
     elseif move == "hands_up" or move == "kneel" then
         if j.k.gone then Hands.up(ped) end
-    elseif move == "run" then
-        quiet(j)
-        Hands.drop()
-        if not Native.call("TASK::TASK_FLEE_PED", "h,h,i32,u64->", ped, me, 0, 0) then
-            report(j, a, "no_path")
-        end
     elseif move == "hide" or move == "take_cover" then
         quiet(j)
         if not Motion.retreat(ped, me, move == "take_cover") then report(j, a, "no_cover") end
@@ -307,7 +301,19 @@ function Foot.tick(j: Scene, me: string, dt: number): string?
         interrupt(j)
         return "lost"
     end
-    for _, action in actions do react(j, action, me) end
+    -- The running line follows its task in this batch. A refused request
+    -- cannot earn a taunt, and an earlier run cannot authorize a later one.
+    local run_accepted = false
+    for _, action in actions do
+        if action.kind == "run" and action.person_id == "p1" then
+            quiet(j)
+            Hands.drop()
+            run_accepted = Native.call("TASK::TASK_FLEE_PED", "h,h,i32,u64->", ped, me, 0, 0)
+            if not run_accepted then report(j, action, "no_path") end
+        elseif action.reply ~= "taunt" or run_accepted then
+            react(j, action, me)
+        end
+    end
     if j.last ~= phase then
         Log.info(string.format("armed: %s %s at %.1f m", j.key, tostring(phase), r.distance))
         j.last = phase

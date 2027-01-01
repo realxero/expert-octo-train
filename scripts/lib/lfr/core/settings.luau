@@ -41,6 +41,11 @@ do
     local saved = Store.get("settings")
     for _, s in List do
         local v = if type(saved) == "table" then saved[s.id] else nil
+        -- Older saves have one NPC speech switch. Preserve both its
+        -- local-only and mixed choices without writing a migration.
+        if s.id == "native_npc_only" and v == nil and type(saved) == "table" and type(saved.native_replies) == "boolean" then
+            v = false
+        end
         values[s.id] = if type(v) == "boolean" then v else s.default
     end
 end

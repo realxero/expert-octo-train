@@ -19,7 +19,9 @@ local GAP_S = 1.5 -- before the next one may replace it
 local SLOW_GAP_S = 4 -- for what takes longer to read
 local MAX_WAITING = 5
 
-local waiting: { { topic: string, title: string, body: string, gap: number } } = {}
+type Radio = { current: boolean, expires: number }
+type Tip = { topic: string, title: string, body: string, gap: number, radio: { [number]: Radio }? }
+local waiting: { Tip } = {}
 local gap = 0.0
 local warned = false
 
@@ -46,12 +48,39 @@ local function one_line(text: string): string
     return table.concat(lines, " ")
 end
 
-local function show(topic: string, title: string, body: string, gap_s: number?)
-    discard(topic)
-    if #waiting >= MAX_WAITING then
-        table.remove(waiting, 1)
+-- Keep line numbers until display. One service in a radio exchange can
+-- change its status while the other lines are still current.
+local function readable(n: Tip): string?
+    local tags = n.radio
+    if tags == nil then return n.body end
+    local keep: { string } = {}
+    for i, part in string.split(n.body, "\n") do
+        local tag = tags[i]
+        if tag == nil or (tag.current and State.now.clock < tag.expires) then table.insert(keep, part) end
     end
-    table.insert(waiting, { topic = topic, title = one_line(title), body = one_line(body), gap = gap_s or GAP_S })
+    return if #keep > 0 then one_line(table.concat(keep, "\n")) else nil
+end
+
+local function priority(topic: string): number
+    return if topic == "duty" then 3 elseif topic == "speech" then 2 else 1
+end
+
+local function show(topic: string, title: string, body: string, gap_s: number?, radio: { [number]: Radio }?)
+    if topic ~= "speech" and radio == nil then discard(topic) end
+    local tip: Tip = { topic = topic, title = one_line(title), body = if radio then body else one_line(body), gap = gap_s or GAP_S, radio = radio }
+    if readable(tip) == nil then return end
+    if #waiting >= MAX_WAITING then
+        -- Under pressure retire a stale status or an ordinary tip before
+        -- losing an answer. Preserve the order of the remaining messages.
+        local at, rank = 1, math.huge
+        for i, old in waiting do
+            local r = if readable(old) == nil then 0 else priority(old.topic)
+            if r < rank then at, rank = i, r end
+        end
+        if priority(topic) < rank then return end
+        table.remove(waiting, at)
+    end
+    table.insert(waiting, tip)
 end
 
 function Notices.start()
@@ -82,7 +111,9 @@ function Notices.start()
     end)
     Events.on("speech", function(e: any)
         if not State.now.subtitles then
-            show("speech", e.title, e.body, SLOW_GAP_S)
+            local tags = if type(e.radio) == "table" then e.radio else nil
+            local topic = if tags then "speech.service" elseif e.title == t("call.radio") or e.preview then "speech.radio" else "speech"
+            show(topic, e.title, e.body, SLOW_GAP_S, tags)
         end
     end)
     Events.on("module.failed", function(name: any)
@@ -108,9 +139,15 @@ function Notices.tick(dt: number)
         return
     end
     local n = table.remove(waiting, 1)
-    if n == nil then
-        return
+    while n ~= nil do
+        local body = readable(n)
+        if body ~= nil then
+            n.body = body
+            break
+        end
+        n = table.remove(waiting, 1)
     end
+    if n == nil then return end
     gap = n.gap
     local id, err = GameUI.notice("tip", n.title, n.body, { seconds = SHOW_S })
     if not id then

@@ -14,6 +14,9 @@ local People = {}
 
 local RINGS = { 8, 15, 23, 30 } -- from the point
 local TURNS = { 0, 1, -1, 2, -2, 3, -3, 4 } -- eighths of a circle, from the side you come from
+-- After testing known and free ground on every ring, fill the gaps.
+-- One ring per check, including when the officer is stationary.
+local OFFSETS = { 0, 0.5, 0.25, -0.25, 0.125, -0.125, 0.375, -0.375 }
 local FROM_ME_M, SEEN_M = 10, 28 -- never closer to you, and closer than the second one only out of your sight
 local REACH_M = 45 -- the game's list of people around you ends at about 50
 local NEAR_M = 60 -- you, to the point
@@ -80,7 +83,8 @@ local function find_spots(g: Group, me: string): boolean
         return false
     end
     local street = Ground.at(px, py, pz - 1) or pz - 1
-    local from = math.atan2(py - g.y, px - g.x)
+    local offset = OFFSETS[g.try // (2 * #RINGS) % #OFFSETS + 1]
+    local from = math.atan2(py - g.y, px - g.x) + offset * math.pi / 4
     local r, known = RINGS[g.try % #RINGS + 1], g.try % (2 * #RINGS) < #RINGS
     g.try += 1
     for _, turn in TURNS do
@@ -235,7 +239,7 @@ end
 function People.lost(g: Group): boolean
     for _, s in g.list do
         local ped = s.ped
-        if ped ~= nil and (not Native.exists(ped) or Native.model(ped) ~= s.model or Native.is_dead(ped)) then
+        if ped ~= nil and (not Native.same_model(ped, s.model) or Native.is_dead(ped)) then
             return true
         end
     end
@@ -254,7 +258,7 @@ function People.release(g: Group, from: string?)
     for _, s in g.list do
         local ped = s.ped
         s.ped = nil
-        if ped ~= nil and Native.exists(ped) and Native.model(ped) == s.model then
+        if ped ~= nil and Native.same_model(ped, s.model) then
             Native.call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", ped, false)
             Native.call("PED::SET_PED_KEEP_TASK", "h,b->", ped, false)
             if not Native.is_dead(ped) then

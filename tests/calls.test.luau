@@ -823,6 +823,59 @@ T.test("calls: no talk while a prisoner is with you or from the car", function()
     clean()
 end)
 
+T.test("calls: the only open piece of sidewalk lies between two original search directions", function()
+    local People = require("lfr/calls/people")
+    local g = People.new(0, 0, { "subject", "witness" }, math.random)
+    local call, px, py = Native.call, math.cos(math.pi / 8) * 15, math.sin(math.pi / 8) * 15
+    world.me, world.stand, world.room = { x = 40, y = 0, z = 4 }, nil, nil
+    world.ground, world.slope = 3, false
+    Native.call = function(name, sig, ...)
+        if name == "PATH::IS_POINT_ON_ROAD" then
+            local x, y = ...
+            return true, (x - px)^2 + (y - py)^2 > 2.5^2
+        end
+        return call(name, sig, ...)
+    end
+    for i = 1, 20 do
+        People.tick(g, ME, 0.11)
+        if g.step ~= "spot" then break end
+        if i % 4 == 0 then T.wait(0) end
+    end
+    Native.call = call
+    T.equal(g.step, "ask")
+    T.truthy(g.try > 8)
+    for _, p in g.list do
+        T.truthy((p.spot.x - px)^2 + (p.spot.y - py)^2 <= 2.5^2)
+    end
+end)
+
+T.test("calls: keep the same animal search and try the gaps between occupied spots", function()
+    local Props = require("lfr/calls/things")
+    local group = { x = 1, y = 0, list = {
+        { slot = "subject", spot = { x = 0, y = 1, z = 3.8 } },
+        { slot = "witness", spot = { x = 0, y = -1, z = 3.8 } },
+    } }
+    local set = Props.new("lfr.callout.gator_queue", "test", group)
+    local call, px, py = Native.call, math.cos(math.pi / 12) * 13, math.sin(math.pi / 12) * 13
+    world.me, world.room, world.ground, world.slope = { x = 40, y = 0, z = 4 }, nil, 3, false
+    Native.call = function(name, sig, ...)
+        if name == "MISC::IS_POSITION_OCCUPIED" then
+            local x, y = ...
+            return true, (x - px)^2 + (y - py)^2 > 0.01
+        end
+        return call(name, sig, ...)
+    end
+    for i = 1, 90 do
+        Props.tick(set, ME, 0.05)
+        if set.step ~= "spot" then break end
+        if i % 4 == 0 then T.wait(0) end
+    end
+    Native.call = call
+    T.equal(set.step, "load")
+    T.near(set.jobs[1].spot.x, px, 0.01)
+    T.near(set.jobs[1].spot.y, py, 0.01)
+end)
+
 T.test("calls: only road, a roof, or nobody who comes: the call closes and nothing is left", function()
     for _, wrong in { "road", "roof", "never" } do
         local place = offer("drive_through")
@@ -1066,8 +1119,12 @@ T.test("calls: wildlife needs distance, a real retreat and a live animal even be
     run(0.5)
     world.stuck = true
     local stale = prompt.press
-    stale()
-    run(0.75)
+    for _ = 1, 4 do
+        prompt.press()
+        run(0.75)
+        T.equal(now.call.stage, "on_scene")
+        T.equal(world.walks, 0)
+    end
     T.truthy(was("field.blocked"))
     T.equal(now.call.stage, "on_scene")
     world.stuck = false
@@ -1199,7 +1256,7 @@ local function beat(s)
     end
 end
 
-local function launch(key, flag)
+local function launch(key, flag, approach)
     T.wait(0)
     if now.call.stage == "offered" then Events.emit("key.decline") end
     Events.emit("call.availability", false)
@@ -1220,9 +1277,11 @@ local function launch(key, flag)
     Events.emit("key.accept")
     T.equal(now.call.stage, "en_route")
     T.truthy(now.call.priority)
+    if approach then world.me = { x = active.x, y = active.y - 46, z = 4 } end
     beat(4)
     local _, one = anybody()
     T.truthy(one)
+    if approach then approach() end
     world.me = { x = one.x + 8, y = one.y, z = 4 }
     beat(2)
     T.equal(now.call.stage, "on_scene")
@@ -1347,6 +1406,56 @@ T.test("priority: a dropped pickup leaves the store bag available for a fresh ch
     Events.emit("key.decline")
     Events.emit("key.decline")
     beat()
+    clean()
+end)
+
+T.test("priority: arriving cautiously at an already loaded scene does not consume its setup deadline", function()
+    launch("atm_robbery", nil, function()
+        local token, ped, wallet = now.call.token, active.g.list[1].ped, active.set.made[1].entity
+        local actor = get(ped)
+        world.me = { x = actor.x + 34, y = actor.y, z = 4 }
+        run(78)
+        T.equal(now.call.stage, "en_route")
+        T.equal(now.call.token, token)
+        T.equal(active.g.list[1].ped, ped)
+        T.equal(active.set.made[1].entity, wallet)
+        T.equal(next(arsenal), nil)
+    end)
+    T.equal(active.phase, "confront")
+    Events.emit("key.decline"); Events.emit("key.decline")
+    clean()
+end)
+
+T.test("priority: retry one unreadable model but never follow a replacement actor", function()
+    launch("atm_robbery")
+    local h, model, reads = active.g.list[1].ped, Native.model, 0
+    Native.model = function(ped)
+        if ped == h then
+            reads += 1
+            if reads == 1 then return nil end
+        end
+        return model(ped)
+    end
+    beat(0.2)
+    Native.model = model
+    T.truthy(reads >= 2)
+    T.equal(now.call.stage, "on_scene")
+    local replacement, n = "other_model", 0
+    world.people[h].model = replacement
+    Native.model = function(ped)
+        if ped == h then n += 1 end
+        return model(ped)
+    end
+    T.equal(Native.same_model(h, active.g.list[1].model), false)
+    Native.model = model
+    T.equal(n, 1)
+    -- The unrelated replacement must be left alone, even during teardown.
+    world.people[h].ours = false
+    arsenal[h] = nil
+    beat(0.2)
+    T.truthy(was("incident.lost"))
+    T.equal(world.people[h].model, replacement)
+    T.equal(#bookings, 0)
     clean()
 end)
 
@@ -1583,9 +1692,18 @@ T.test("investigation: moving nobody at a ramp cannot advance to taking statemen
     near_actor(active.visit.ped)
     press_id("inquiry.separate")
     beat(3)
-    T.equal(now.call.stage, nil)
+    T.equal(now.call.stage, "on_scene")
+    T.equal(active.visit.phase, "separate")
+    T.truthy(was("field.blocked"))
+    T.truthy(not active.visit.separate and not active.visit.account)
     T.equal(#closed, 0)
     T.equal(#bookings, 0)
+    world.stuck = false
+    press_id("inquiry.separate")
+    beat(0.5)
+    T.truthy(world.walks > 0 and active.visit.separate)
+    T.equal(active.visit.phase, "witness")
+    Events.emit("key.decline"); Events.emit("key.decline")
     clean()
 end)
 

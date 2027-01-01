@@ -59,7 +59,7 @@ local function item(f: File): string?
     local set = f.set
     if set == nil then return nil end
     local h = set.made[1]
-    if h == nil or not Native.exists(h.entity) or Native.model(h.entity) ~= h.model then return nil end
+    if h == nil or not Native.same_model(h.entity, h.model) then return nil end
     return h.entity
 end
 

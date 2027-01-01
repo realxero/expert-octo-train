@@ -60,7 +60,7 @@ function Lane.stop(r: Run)
         if not r.ended and State.now.duty.on and State.now.stop.driver == r.ped then Cues.tell("lane.dismissed", nil) end
     elseif r.taken ~= nil then
         Driving.release(r.taken, true)
-    elseif Native.exists(r.car) and Native.model(r.car) == r.model then
+    elseif Native.same_model(r.car, r.model) then
         Driving.handbrake(r.car, false)
     end
 end
@@ -127,7 +127,7 @@ function Lane.tick(r: Run, me: string, dt: number): string?
         return nil
     end
     r.time += dt
-    if not Native.exists(r.car) or Native.model(r.car) ~= r.model or not Native.exists(r.ped) or Native.model(r.ped) ~= r.body
+    if not Native.same_model(r.car, r.model) or not Native.same_model(r.ped, r.body)
         or Native.is_dead(r.ped) or Native.vehicle(me) == r.car then return "lost" end
     if r.phase == "seat" then
         local driver = Native.driver(r.car)
@@ -196,8 +196,8 @@ end
 -- A reported symptom makes this specific driver eligible for EMS. Do not
 -- manufacture an injury, alter health or claim the person was treated.
 function Lane.at_window(r: Run)
-    if not r.medical or r.asked or r.closed or State.now.stop.driver ~= r.ped or not Native.exists(r.ped)
-        or Native.model(r.ped) ~= r.body or Native.is_dead(r.ped) then return end
+    if not r.medical or r.asked or r.closed or State.now.stop.driver ~= r.ped
+        or not Native.same_model(r.ped, r.body) or Native.is_dead(r.ped) then return end
     r.asked = true
     State.now.stop.patient = r.ped
     Cues.speak(r.c, r.ped, t("lane.sick"))
@@ -207,8 +207,8 @@ end
 function Lane.helped(ped: string, model: string)
     local r = active
     if r == nil or r.ended or r.closed or not r.adopted or not r.asked or r.treated or r.ped ~= ped or r.body ~= model
-        or State.now.stop.patient ~= ped or State.now.stop.driver ~= ped or not Native.exists(ped)
-        or Native.model(ped) ~= model or Work.down(ped) then return end
+        or State.now.stop.patient ~= ped or State.now.stop.driver ~= ped
+        or not Native.same_model(ped, model) or Work.down(ped) then return end
     r.treated = true
     State.now.stop.patient = nil
     Cues.hint(r.c, "lane.helped")

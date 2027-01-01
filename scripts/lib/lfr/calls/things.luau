@@ -58,6 +58,7 @@ export type Set = {
     step: string, -- spot, load, find, hold, crash, done
     time: number,
     pass: number,
+    sweep: number?,
     try: number,
     pause: number,
     made: { Made },
@@ -76,7 +77,7 @@ end
 
 local function next_thing(s: Set)
     s.at += 1
-    s.jobs, s.job, s.pass, s.try, s.pause = {}, 1, 1, 0, 0
+    s.jobs, s.job, s.pass, s.try, s.pause, s.sweep = {}, 1, 1, 0, 0, 0
     go(s, if s.at > #s.list then "done" else "spot")
 end
 
@@ -162,6 +163,9 @@ local function try_spot(s: Set, me: string, thing: List.Thing): boolean
     local ring, way = rings[n // WAYS + 1], n % WAYS
     -- from the side of the counter, to the left and right in turn
     local a = math.atan2(s.group.y - y0, s.group.x - x0) + (if way % 2 == 0 then 1 else -1) * ((way + 1) // 2) * 2 * math.pi / WAYS
+    -- Preserve the original four passes. On the next sweep try between
+    -- those bearings, retaining the per-tick budget and clearance checks.
+    if s.sweep == 1 then a += math.pi / WAYS end
     local x, y = x0 + math.cos(a) * ring, y0 + math.sin(a) * ring
     if thing.kind == "animal" then
         local z = free(s, me, x, y, street, 1.5, true)
@@ -275,7 +279,7 @@ local function look_for_spot(s: Set, me: string, thing: List.Thing, dt: number)
             s.try = 0
             s.pass += 1
             if s.pass > 4 then -- off the road and unseen, off the road, unseen, anywhere
-                s.pass, s.pause = 1, AGAIN_S
+                s.pass, s.pause, s.sweep = 1, AGAIN_S, 1 - (s.sweep or 0)
                 if s.time > SPOT_S then
                     local why = {}
                     for name, n in s.why do
@@ -355,7 +359,7 @@ local function object_at(s: Set, j: Job): string?
     local match: string? = nil
     local p = j.spot
     for h in candidates do
-        if s.known[h] or not Native.exists(h) or Native.model(h) ~= j.model then continue end
+        if s.known[h] or not Native.same_model(h, j.model) then continue end
         local x, y, z = Native.position(h)
         if x == nil or y == nil or z == nil or not ((x-p.x)^2 + (y-p.y)^2 + (z-p.z)^2 <= BAG_FOUND_M^2) then continue end
         local ok, owner = Native.call("ENTITY::GET_ENTITY_ATTACHED_TO", "h->h", h)
@@ -522,7 +526,7 @@ local function find(s: Set, me: string, thing: List.Thing)
 end
 
 local function is_there(m: Made): boolean
-    return Native.exists(m.entity) and Native.model(m.entity) == m.model
+    return Native.same_model(m.entity, m.model)
 end
 
 -- The held cars: nothing moves until the ground under them is there.

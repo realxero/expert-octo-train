@@ -15,7 +15,7 @@ export type Item = {
 }
 
 function Kit.owns(k: Item): boolean
-    return k.ped ~= State.now.player.ped and Native.exists(k.ped) and Native.model(k.ped) == k.model
+    return k.ped ~= State.now.player.ped and Native.same_model(k.ped, k.model)
 end
 
 function Kit.new(ped: string, model: string, blade: boolean): Item

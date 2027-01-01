@@ -50,7 +50,7 @@ function Drive.stop(r: Run)
         Chase.close(r.chase, "called_off")
         r.chase = nil
     end
-    local owned = Native.exists(r.car) and Native.model(r.car) == r.model
+    local owned = Native.same_model(r.car, r.model)
     if owned and Native.driver(r.car) == nil then Driving.handbrake(r.car, false) end
 end
 
@@ -115,7 +115,7 @@ function Drive.tick(r: Run, me: string, dt: number): string?
     local ped, car = r.k.ped, r.car
     r.age += dt
     r.time += dt
-    if not Native.exists(car) or Native.model(car) ~= r.model or Native.vehicle(me) == car then return "lost" end
+    if not Native.same_model(car, r.model) or Native.vehicle(me) == car then return "lost" end
     local driver = Native.driver(car)
     if r.phase == "seat" then
         if driver == ped then

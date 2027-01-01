@@ -58,7 +58,7 @@ function Warrant.new(c: Cues.Control, who: Types.Person, source: Source?, g: Peo
 end
 
 local function exists(w: Check): boolean
-    return Native.exists(w.wallet) and Native.model(w.wallet) == w.item
+    return Native.same_model(w.wallet, w.item)
 end
 
 local function put_back(w: Check)

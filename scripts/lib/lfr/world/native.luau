@@ -50,6 +50,17 @@ function Native.model(entity: string): string?
     return if ok and type(model) == "string" then "0x" .. string.upper(string.sub(model, 3)) else nil
 end
 
+-- A read can fail briefly while the scene streams. A missing handle or
+-- an actual mismatch is final. Never schedule work against a cached model.
+function Native.same_model(entity: string, expected: string): boolean
+    if not Native.exists(entity) then return false end
+    local model = Native.model(entity)
+    if model == nil and Native.exists(entity) then
+        model = Native.model(entity)
+    end
+    return model ~= nil and model == expected
+end
+
 -- The vehicle this ped sits in.
 function Native.vehicle(ped: string): string?
     local ok, car = Native.call("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)

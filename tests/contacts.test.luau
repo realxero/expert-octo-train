@@ -7,6 +7,7 @@ local Native = require("lfr/world/native")
 local Nearby = require("lfr/world/nearby")
 local Models = require("lfr/data/people_models")
 local Text = require("lfr/core/text")
+local Settings = require("lfr/core/settings")
 local Known = require("lfr/stop/known")
 local Lookup = require("lfr/stop/lookup")
 local Street = require("lfr/contacts/street")
@@ -40,7 +41,7 @@ GameUI.menu = function(rows, opts)
 end
 GameUI.close_menu = function() list = nil end
 Events.on("notice", function(e) table.insert(notices, e.id) end)
-Events.on("speech", function(e) table.insert(speech, { ped = now.call.with, body = e.body }) end)
+Events.on("speech", function(e) table.insert(speech, { ped = now.call.with, body = e.body, reply = e.reply, fragment = e.fragment }) end)
 for _, id in { "case.closed", "stop.booked", "stop.ended", "call.over" } do
     Events.on(id, function() table.insert(writes, id) end)
 end
@@ -109,6 +110,28 @@ T.test("street: give distance and compass directions to the nearest station", fu
     choose(3)
     T.truthy(string.find(speech[1].body, "0.2 miles " .. Text.t("way.w"), 1, true))
     choose(5)
+    idle()
+end)
+
+T.test("street: game-only courtesies are aimed at the guest and never substitute for ID", function()
+    fresh()
+    Settings.set("native_npc_only", true)
+    request()
+    T.equal({ speech[1].ped, speech[1].reply }, { two, "hello" })
+    Street.random = function() return 0 end
+    choose(1)
+    T.equal({ speech[2].reply, speech[2].fragment }, { "thanks", true })
+    T.truthy(string.find(speech[2].body, Text.t("street.fine"), 1, true))
+    choose(2)
+    T.equal(speech[3].reply, nil)
+    choose(3); choose(5)
+    T.equal({ speech[4].reply, speech[5].ped, speech[5].reply }, { "thanks", two, "bye" })
+    idle()
+    fresh()
+    Street.random = function() return 0 end
+    request()
+    T.equal({ #speech, speech[1].reply, speech[1].fragment }, { 1, "bye", true })
+    Settings.set("native_npc_only", false)
     idle()
 end)
 

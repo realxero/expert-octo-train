@@ -46,7 +46,8 @@ type Piece = { file: string, seconds: number, spans: { Span }? }
 type Radio = { current: boolean, expires: number }
 type Line = {
     radio: Radio?,
-    ambient: Ambient.Reply?, fallback: string?, id: string, role: string, ped: string?, model: string?, call_token: number?,
+    ambient: Ambient.Reply?, guard: Ambient.Reply?, fallback: string?, fragment: boolean?,
+    id: string, role: string, ped: string?, model: string?, call_token: number?,
     pieces: { Piece }, count: number?, at: number, late: number, asked: number, made: number?, token: Spoken,
 }
 
@@ -65,28 +66,34 @@ local volume = 100
 local sample: Spoken? = nil
 local next_sample = 0.0
 
-local chosen: { { ped: string, voice: Cast.Voice } } = {} -- who speaks in which voice, the newest one last
+type Choice = { ped: string, model: string, record: string?, voice: Cast.Voice }
+local chosen: { Choice } = {} -- local voices, most recently heard last
 
-local function sex_of(ped: string?): string
-    if ped ~= nil and Native.exists(ped) then
-        local ok, male = Native.call("PED::IS_PED_MALE", "h->b", ped)
-        if ok and type(male) == "boolean" then
-            return if male then "man" else "woman"
-        end
-        Log.once("voice.sex", "voice: the game does not say who is a man or a woman, everybody gets a man's voice")
-    end
-    return "man"
+local function sex_of(ped: string): string?
+    local ok, male = Native.call("PED::IS_PED_MALE", "h->b", ped)
+    if not ok or type(male) ~= "boolean" then return nil end
+    return if male then "man" else "woman"
 end
 
--- Somebody keeps their voice. A new face gets the one that was not heard for the longest time.
-local function voice_of(ped: string): Cast.Voice
+-- A handle can be reused. Recognize a live speaker by handle and model, or
+-- a returning driver by their LFR record. No identifier goes to the helper.
+local function voice_of(ped: string, model: string, record: string?): Cast.Voice?
     local sex = sex_of(ped)
-    local list = Cast.person[sex]
-    for i, c in chosen do
-        if c.ped == ped and table.find(list, c.voice) ~= nil then -- a handle can come to stand for somebody else
-            table.insert(chosen, table.remove(chosen, i) :: any)
+    local list = if sex then Cast.person[sex] else nil
+    for i = #chosen, 1, -1 do
+        local c = chosen[i]
+        local same = c.ped == ped and c.model == model and (record == nil or c.record == nil or record == c.record)
+        local returning = record ~= nil and record == c.record
+        if (same or returning) and (if list then table.find(list, c.voice) ~= nil else same) then
+            c.ped, c.model, c.record = ped, model, record or c.record
+            table.remove(chosen, i)
+            table.insert(chosen, c)
             return c.voice
         end
+    end
+    if list == nil or sex == nil then
+        Log.once("voice.sex", "voice: civilian voice unknown, keeping the caption")
+        return nil
     end
     local best, best_at = list[1], math.huge
     for _, v in list do
@@ -100,7 +107,7 @@ local function voice_of(ped: string): Cast.Voice
             best, best_at = v, at
         end
     end
-    table.insert(chosen, { ped = ped, voice = best })
+    table.insert(chosen, { ped = ped, model = model, record = record, voice = best })
     if #chosen > MAX_KNOWN then
         table.remove(chosen, 1)
     end
@@ -128,7 +135,7 @@ local function speaker(part: string): (string, string, string?)
     return "person", starts_with(part, "talk.driver") or part, State.now.call.with or State.now.stop.driver
 end
 
-local function voice_for(role: string, ped: string?): Cast.Voice?
+local function voice_for(role: string, ped: string?, model: string?, record: string?): Cast.Voice?
     if role == "dispatcher" then
         return dispatcher
     elseif role == "crew" then -- over the radio too, so it is the one who has no shift
@@ -136,46 +143,53 @@ local function voice_for(role: string, ped: string?): Cast.Voice?
     elseif ped == nil or not Native.exists(ped) then
         return nil
     end
-    return if role == "officer" then Cast.officer[sex_of(ped)][1] else voice_of(ped)
+    if role == "officer" then return Cast.officer[sex_of(ped) or "man"][1] end
+    return if model then voice_of(ped, model, record) else nil
 end
 
-local function say(part: string, reply: string?, radio: Radio?): Spoken?
+local function say(part: string, reply: string?, radio: Radio?, record: string?, fragment: boolean): Spoken?
     if radio ~= nil and (not radio.current or State.now.clock >= radio.expires) then return nil end
     local role, text, ped = speaker(part)
     if text == "" then
         return nil
     end
-    local ambient: Ambient.Reply? = nil
-    if role == "person" and reply ~= nil and ped ~= nil and Settings.get("native_replies") then
-        ambient = Ambient.offer(ped, reply)
-    end
-    local synth = ready and fails < MAX_FAILS
-    if not synth and ambient == nil then return nil end
-    local full = #waiting >= MAX_WAITING
-    local voice = if full then nil else voice_for(role, ped)
-    if voice == nil then
-        Log.info("voice: " .. role .. " only read, " .. (if full then "too many lines wait" else "nobody there to say it"))
+    local game_only = role == "person" and Settings.get("native_npc_only")
+    local synth = not game_only and ready and fails < MAX_FAILS
+    if #waiting >= MAX_WAITING then
+        Log.info("voice: " .. role .. " only read, too many lines wait")
         return nil
     end
+    local ambient: Ambient.Reply? = nil
+    if role == "person" and reply ~= nil and ped ~= nil and Ambient.enabled() and (not fragment or game_only) then
+        ambient = Ambient.offer(ped, reply)
+    end
+    if not synth and ambient == nil then return nil end
     -- A delayed voice belongs to the actor who gave the statement. Cues
     -- restores call.with as soon as the speech event returns, and another
     -- witness may be selected while the first sentence is still being made.
     local model: string? = nil
     local call_token: number? = nil
     if role == "person" and ped ~= nil then
+        if not Native.exists(ped) then return nil end
         model = if ambient ~= nil then ambient.model else Native.model(ped)
         if model == nil then return nil end
         if State.now.call.with == ped then call_token = State.now.call.token end
-        if ambient == nil then Faces.prepare() end
     end
+    local voice = if synth then voice_for(role, ped, model, record) else nil
+    if voice == nil and ambient == nil then
+        Log.info("voice: " .. role .. " only read, nobody there to say it")
+        return nil
+    end
+    if role == "person" and ambient == nil then Faces.prepare() end
     count += 1
     local id = (if role == "person" then "face-" else "") .. session .. "-" .. count
     local token: Spoken = { over = false, spoken = false }
-    local request = string.format("say %s %s %d %s", id, voice.id, voice.pace, text)
+    local request = if voice then string.format("say %s %s %d %s", id, voice.id, voice.pace, text) else nil
     table.insert(waiting, { id = id, role = role, ped = ped, model = model, call_token = call_token, radio = radio,
         pieces = {}, count = nil, at = 1, late = 0,
-        asked = clock, made = nil, token = token, ambient = ambient, fallback = if ambient then request else nil })
-    if ambient == nil then vise.events.emit(ASK, request) end
+        asked = clock, made = nil, token = token, ambient = ambient, fragment = fragment,
+        fallback = if ambient then request else nil })
+    if request and ambient == nil then vise.events.emit(ASK, request) end
     return token
 end
 
@@ -183,6 +197,23 @@ local function drop_line()
     local line = table.remove(waiting, 1)
     if line ~= nil then
         line.token.over = true
+    end
+end
+
+-- Losing the helper must not cancel an in-game reply. Switching to game
+-- voices only also retires old civilian audio without interrupting the radio.
+local function remove_local(civilians_only: boolean)
+    for i = #waiting, 1, -1 do
+        local line = waiting[i]
+        if civilians_only and line.role ~= "person" then continue end
+        line.fallback = nil
+        if line.ambient ~= nil then continue end
+        if i == 1 and playing ~= nil then
+            Voice.audio.stop(playing)
+            playing, left = nil, 0
+        end
+        line.token.over, line.token.spoken = true, false
+        table.remove(waiting, i)
     end
 end
 
@@ -284,7 +315,7 @@ local function answered(word: any)
     elseif string.sub(word, 1, 4) == "off " then
         Log.info("voice: " .. word)
         ready, given_up = false, true
-        hush()
+        remove_local(false)
         return
     end
     local id, rest = string.match(word, "^(%S+) (.+)$")
@@ -346,7 +377,7 @@ local function look_after_helper(dt: number)
     starts += 1
     if starts > MAX_STARTS then
         given_up = true
-        Log.info("voice: no answer from lfr_voice.asi, the lines are only read")
+        Log.info("voice: no answer from lfr_voice.asi, local speech unavailable")
         return
     end
     vise.events.emit(ASK, "start")
@@ -374,7 +405,7 @@ function Voice.start()
     -- before ui/panel, which reads who is still speaking
     Events.on("speech", function(e: any)
         if volume == 0 or not Settings.get("voices") then return end
-        if (not ready or fails >= MAX_FAILS) and (type(e.reply) ~= "string" or not Settings.get("native_replies")) then
+        if (not ready or fails >= MAX_FAILS) and (type(e.reply) ~= "string" or not Ambient.enabled()) then
             return
         end
         if sample ~= nil and not sample.over then
@@ -385,13 +416,15 @@ function Voice.start()
         local parts = string.split(e.body, "\n")
         for i, part in parts do
             e.voices[i] = say(part, if i == #parts and type(e.reply) == "string" then e.reply else nil,
-                if type(e.radio) == "table" then e.radio[i] else nil)
+                if type(e.radio) == "table" then e.radio[i] else nil,
+                if type(e.voice_record) == "string" then e.voice_record else nil, e.fragment == true)
         end
     end)
 end
 
 local function speak(dt: number)
     prune_radio()
+    if #waiting > 0 and Settings.get("native_npc_only") then remove_local(true) end
     left -= dt
     local line = waiting[1]
     if line == nil then
@@ -425,8 +458,10 @@ local function speak(dt: number)
     local reply = line.ambient
     if reply ~= nil then
         if left > 0 then return end
-        local result = if reply.asked or Settings.get("native_replies") then Ambient.tick(reply, dt) else "fallback"
-        line.token.spoken = reply.heard
+        local result = if reply.asked or Ambient.enabled() then Ambient.tick(reply, dt, State.now.player.ped) else "fallback"
+        -- A courtesy at the start of a longer answer does not replace the
+        -- remaining caption. Leave the HUD its full reading time.
+        line.token.spoken = reply.heard and not line.fragment
         if result == "wait" then return end
         if result == "done" or not ready or fails >= MAX_FAILS or line.fallback == nil then
             drop_line()
@@ -435,6 +470,7 @@ local function speak(dt: number)
         end
         Faces.prepare()
         vise.events.emit(ASK, line.fallback)
+        if reply.asked then line.guard = reply end
         line.ambient, line.fallback = nil, nil
         return
     end
@@ -454,6 +490,19 @@ local function speak(dt: number)
         return
     elseif left > 0 then
         return
+    end
+    -- The game may have started answering while the helper was busy.
+    local guard = line.guard
+    if guard ~= nil then
+        local result = Ambient.tick(guard, dt)
+        line.token.spoken = guard.heard
+        if result == "wait" then return end
+        if result == "done" then
+            drop_line()
+            left = GAP_S
+            return
+        end
+        line.guard = nil
     end
     local sound = if line.role == "dispatcher" or line.role == "crew" then RADIO else PERSON
     local options = { volume = sound.volume * volume / 100, near = sound.near, far = sound.far }
@@ -482,6 +531,7 @@ end
 
 function Voice.stop(reason: string)
     hush()
+    table.clear(chosen)
     sample, next_sample = nil, 0
     if reason ~= "shutdown" then
         Faces.drop()

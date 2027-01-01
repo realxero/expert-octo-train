@@ -2,13 +2,31 @@
 
 **Experimental on the draft branch.** The existing helper makes speech locally on the CPU. The new voice and face paths have not been played in the game. No additional voice package is required for ordinary LFR voices.
 
-## Let the NPC speak a short reply
+## Hear the person you are talking to
 
-Turn on **Spoken lines** and **NPC greetings in their own voice**. The game chooses a variation of a greeting, thanks or goodbye for that specific person. It may differ from the caption. Game audio settings control its loudness. LFR at zero volume sends no new requests. An already speaking NPC is left alone. No voice is reassigned, captured or cloned.
+In **LFR menu → Settings**, turn on **Spoken lines**, set **Voice volume** above zero and choose **NPC voice → Game only**. During a street contact, try offering directions to the station and then saying goodbye. The person can greet you, thank you and say goodbye in their own in-game voice. Some drivers also greet you at the window or thank you for a warning.
 
-This targets VISE 1.2.2 and build 1.0.2.1. The [VISE speech notes](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/ambient-speech-1.0.2.1.md) document a small set of ambient contexts. A successful request can be silent. LFR checks the current context before and after the request. Refused requests and silence use the normal helper when available. Check for `voice: ambient reply confirmed` in a private local log and verify sound and face movement in play.
+| NPC voice | What you hear |
+| --- | --- |
+| **Game only** | Only the actual NPC can speak. Their authored answers stay in captions. If the game cannot play an appropriate reply, the caption stands alone. |
+| **Game + local** | The game handles short courtesies. The local helper reads longer answers and can fill in if the game declines a reply or stays silent. |
+| **Local speech** | The local helper reads NPC dialogue. This remains the default on a fresh setup. |
 
-Names, statements, evidence, consent and case facts stay in the authored dialogue. They cannot be sent to this native as free text. For generated speech, the helper detects speech intervals in the finished audio, including cache hits. During playback the game gets talking-face clips matched to those intervals. The shortest clip lasts about 1.33 seconds and may overrun a short word. This is approximate timing, without phoneme-level lip shapes. Older helpers can still send just a duration.
+The setting affects drivers, pedestrians and people at calls. The officer, dispatch and radio crews keep using local voices. Game audio settings control the loudness of the NPC's own voice. Setting LFR voice volume to zero prevents new requests and keeps captions. LFR leaves an in-progress game conversation alone.
+
+Existing saves keep their settings. In the backup F4 menu, **Game voices only for NPCs** overrides **NPC greetings in their own voice**. Turn off the override to return to the previous setting. Selecting a different **NPC voice** in the LFR menu also changes the corresponding F4 switches.
+
+## What the game can say
+
+On VISE 1.2.2 and game build 1.0.2.1, the [VISE speech notes](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-deep/ambient-speech-1.0.2.1.md) describe requests by speech context. The game picks a variation for the current person. Exact wording and delivery can differ from the caption. LFR asks for greetings, friendly greetings, thanks and goodbyes only. In **Game only**, a driver can voice the greeting in a longer reply while the full text stays up to read. No ambient reply supplies a name, testimony, evidence or consent. The native has no free-text input. LFR never captures game audio or changes a person's in-game voice.
+
+A request can succeed and still produce no sound. LFR checks the active speech context and whether the last context changed since the request. It checks again before playing a delayed local fallback. Look for `voice: ambient reply confirmed` in a private local log, then verify the sound and face movement in play. A context read alone cannot verify what you heard.
+
+## How local speech works
+
+The helper makes synthetic dialogue on this PC. LFR remembers up to 40 recent civilian voices during a session, including returning drivers it recognizes by their record. It checks the live person's model and voice group. An unidentified new civilian keeps their captions until a voice can be matched. This does not clone their game voice.
+
+For generated speech, the helper detects speech intervals in the finished audio, including cache hits. During playback the game gets talking-face clips matched to those intervals. The shortest clip lasts about 1.33 seconds and may overrun a short word. This is approximate timing, without phoneme-level lip shapes. Older helpers can still send just a duration.
 
 ## Optional, permission-based civilian voice slots
 

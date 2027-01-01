@@ -29,6 +29,7 @@ local REASONS = {
 
 export type Case = {
     person: Types.Person,
+    voice_record: string?, -- optional local casting key for a returning driver
     reason: string?, -- the offense you stopped them for, where there was one
     chosen: string?, -- the reason when it is known only because you picked it
     found: { string }, -- the offenses you know of
@@ -114,8 +115,9 @@ local function say(c: Case, stage: string, about: string?)
         table.insert(parts, t("talk.driver", { line = driver }))
     end
     if #parts > 0 then
+        local reply, fragment = Lines.reply(stage)
         Events.emit("speech", { title = title(c), body = table.concat(parts, "\n"),
-            reply = if driver ~= nil then Lines.reply(stage) else nil })
+            voice_record = c.voice_record, reply = if driver ~= nil then reply else nil, fragment = fragment })
     end
 end
 

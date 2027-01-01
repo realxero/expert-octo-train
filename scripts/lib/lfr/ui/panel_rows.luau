@@ -94,6 +94,18 @@ local function setting(page: Menu.Page, id: string)
 end
 
 local function voice_controls(page: Menu.Page)
+    -- The backup F4 menu exposes both saved switches. Show a single choice here.
+    row(page, "voice.npc", "choice", t("voice.npc"), t("voice.npc.help"), {
+        value = function()
+            return if Settings.get("native_npc_only") then 3 elseif Settings.get("native_replies") then 2 else 1
+        end,
+        act = function(i: any)
+            if i ~= 1 and i ~= 2 and i ~= 3 then return end
+            if i ~= 3 then Settings.set("native_replies", i == 2) end
+            Settings.set("native_npc_only", i == 3)
+        end,
+    })
+    page.rows[#page.rows].options = { t("voice.npc.local"), t("voice.npc.mixed"), t("voice.npc.game") }
     local levels: { string } = {}
     for n = 0, 100, 10 do
         table.insert(levels, tostring(n) .. "%")
@@ -496,7 +508,8 @@ function Rows.pages(reset_hud: () -> ()): Menu.Pages
             act = function() Keybinds.next_key(id) end,
         })
     end
-    local elsewhere: { [string]: boolean } = { patrol_car = true, any_car = true, glow = true, callouts = true, career = true }
+    local elsewhere: { [string]: boolean } = { patrol_car = true, any_car = true, glow = true, callouts = true, career = true,
+        native_replies = true, native_npc_only = true }
     for _, s in List do
         if not elsewhere[s.id] then
             setting(options, s.id)

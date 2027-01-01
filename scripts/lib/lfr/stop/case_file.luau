@@ -373,6 +373,7 @@ local function attach(b: Book, e: Records.Encounter, case: Talk.Case, known: Kno
         return p ~= nil and CaseFile.warrant(p) == "active"
     end
     known.record = e.person.id
+    case.voice_record = known.record
     if e.vehicle ~= nil then
         known.car, known.car_model = e.vehicle.id, car_model
     end

@@ -47,7 +47,7 @@ end
 -- Only these short courtesies can be answered by the game's ambient speech.
 -- Questions, observations, consent, orders and case details must stay verbatim.
 local natural: { [string]: string } = {
-    ["friendly.approach.any.01"] = "hello",
+    ["friendly.approach.any.01"] = "friendly",
     ["reserved.approach.any.01"] = "hello",
     ["reserved.approach.any.02"] = "hello",
     ["friendly.warning.any.01"] = "thanks",
@@ -58,13 +58,42 @@ local natural: { [string]: string } = {
     ["friendly.release.any.01"] = "thanks",
     ["reserved.release.any.01"] = "bye",
     ["reserved.release.any.03"] = "bye",
+    ["friendly.release.any.02"] = "bye",
+    ["charming.release.any.01"] = "thanks",
+    ["by_the_book.release.any.03"] = "thanks",
 }
 
-function Lines.reply(stage: string): string?
+-- In Game only we can speak the courtesy and leave the whole statement up
+-- to read. In mixed mode these lines must be spoken in full by the helper.
+-- Never infer consent, an answer, or a case fact from a speech context.
+local opening: { [string]: string } = {
+    ["friendly.approach.any.02"] = "friendly",
+    ["friendly.approach.any.03"] = "friendly",
+    ["nervous.approach.any.01"] = "hello",
+    ["confused.approach.any.01"] = "hello",
+    ["charming.approach.any.02"] = "friendly",
+    ["by_the_book.approach.any.01"] = "hello",
+    ["friendly.repeat_encounter.good.01"] = "friendly",
+    ["by_the_book.repeat_encounter.good.03"] = "hello",
+    ["charming.repeat_encounter.good.02"] = "friendly",
+    ["hurried.repeat_encounter.good.02"] = "hello",
+    ["hurried.warning.any.01"] = "thanks",
+    ["hurried.warning.any.03"] = "thanks",
+    ["charming.warning.any.01"] = "thanks",
+    ["friendly.release.any.03"] = "bye",
+    ["nervous.release.any.02"] = "thanks",
+    ["hurried.release.any.01"] = "thanks",
+    ["hurried.release.any.02"] = "thanks",
+    ["confused.release.any.03"] = "thanks",
+    ["charming.release.any.03"] = "bye",
+}
+
+function Lines.reply(stage: string): (string?, boolean)
     local id = last["driver." .. stage]
-    if id == nil then return nil end
+    if id == nil then return nil, false end
     local suffix = string.match(id, "^lfr%.dialogue%.driver%.(.+)$")
-    return if suffix then natural[suffix] else nil
+    if suffix == nil then return nil, false end
+    return natural[suffix] or opening[suffix], opening[suffix] ~= nil
 end
 
 return Lines

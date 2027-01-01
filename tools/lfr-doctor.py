@@ -35,8 +35,20 @@ CLIPS = frozenset("own_breath_you own_breath_them own_eye_you own_eye_them own_e
                   "own_front_you own_front_right_you own_patdown_you own_patdown_them own_trunk_you".split())
 PHASES = frozenset("accepted offered declined expired resolved cancelled on_scene en_route".split())
 PRIORITY = frozenset("store_robbery bank_robbery atm_robbery knife_threat hostage shots_fired drive_by".split())
+CALLOUTS = PRIORITY | frozenset(
+    "pool_float parking_lot_bump gator_queue missing_sedan beach_bag late_night_swerve sprinkler_feud "
+    "store_alarm boat_ramp warrant_check unpaid_pump last_song plastic_date fruit_stand tile_critic "
+    "patio_clubhouse chair_holiday lizard_tour squeegee_review human_turnstile button_tax vip_lunch sandcastle_charge".split())
+REASONS = frozenset("player_cancelled scene_unavailable entity_lost off_duty death reload unload unavailable "
+                    "clock_reset invalid_clock record_refused".split())
+DETAILS = frozenset("confirmed_decline left_area setting_disabled officer_missing officer_dead scene_missing "
+                    "cast_lost cast_failed shots props_missing field_lost priority_lost priority_medical "
+                    "priority_failed priority_timeout priority_unfinished priority_revoked".split())
+CLEANUP = frozenset("approach cast load equip confront drive disarm evidence custody".split())
+POLICE = frozenset("en_route on_scene none moved lost blocked left walks waits done".split())
 CHANGES = frozenset("contact pending cooperating resisting vehicle_fleeing vehicle_slowing vehicle_exiting "
-                    "foot_running foot_hiding foot_tired surrendered caught escaped ended".split())
+                    "vehicle_stopped vehicle_bailing foot_running foot_hiding foot_tired foot_tiring foot_giving_up "
+                    "surrendered caught escaped ended".split())
 # No dynamic names, coordinates, plate numbers, statements or log excerpts in results.
 PREFIX = re.compile(r"\b(services|chase|armed|arrest|backup|calls|stop|voice|test): (.*)")
 NUMBER = r"([0-9]{1,6}(?:\.[0-9]{1,3})?)"
@@ -79,13 +91,13 @@ GESTURES = frozenset("alligator iguana dance stress fold watch inspect small bag
 SCENES = frozenset("eye eye_signs breath walk_turn one_leg person prisoner vehicle".split())
 METRICS = ("services", "incidents", "clips", "voice", "chases", "backup", "stops")
 TOOLS = {
-    "lfr_patrol": ("all", "Summarize a local patrol log without text, identifiers, paths or positions."),
+    "lfr_patrol": ("all", "Summarize a private patrol. Check by_call for outcomes, first_arrivals for police and flight_starts for pursuits."),
     "lfr_response": ("services", "Count requests, refusals, camera sightings, arrival acknowledgments and route failures."),
-    "lfr_incidents": ("incidents", "Summarize call transitions and priority incident outcomes."),
+    "lfr_incidents": ("incidents", "Count offers and outcomes by call and explain cancellations. Armed cleanup can follow any outcome."),
     "lfr_clips": ("clips", "Report joint offsets, scene playback, service actions and prop contact without entity identifiers."),
-    "lfr_chases": ("chases", "Count pursuit transitions, wheel mismatches and early moving surrenders."),
+    "lfr_chases": ("chases", "Separate routine driver responses from flight starts, pursuit transitions and moving surrenders."),
     "lfr_voice": ("voice", "Summarize local speech latency without dialogue."),
-    "lfr_backup": ("backup", "Count backup creation failures and unconfirmed moves."),
+    "lfr_backup": ("backup", "Count police requests, first arrivals and pursuit gaps. Shared starts also include service vehicles."),
     "lfr_stops": ("stops", "Count pullovers, sampled shoulder rejections, refusals and measured parking results."),
 }
 
@@ -420,7 +432,66 @@ def outcome(count, message):
         count["start_failed"] += 1
 
 
-def count_line(stats, prefix, body):
+def call_row(count, name):
+    # Never emit a name from a community pack or unknown log line.
+    return count.setdefault("by_call", {}).setdefault(name if name in CALLOUTS else "other", collections.Counter())
+
+
+def dispatch(count, body):
+    call = re.fullmatch(r"lfr\.callout\.([a-z0-9_]+) ([a-z_]+)(?:, *(.*))?", body)
+    if not call or call[2] not in PHASES:
+        if body.startswith("field lost or incomplete "):
+            count["missing_field_target"] += 1
+        elif body == "shots, the people run":
+            count["shots_at_scene"] += 1
+        return
+    name, stage, extra = call.groups()
+    row = call_row(count, name)
+    count[stage] += 1
+    row[stage] += 1
+    if stage == "cancelled":
+        # Old builds give a reason only. Never infer the last stage from a different call or mark.
+        reason, _, context = (extra or "").partition(", from ")
+        row["reason_" + (reason if reason in REASONS else "unknown")] += 1
+        previous, _, detail = context.partition(", detail ")
+        if previous in ("offered", "accepted", "en_route", "on_scene"):
+            row["from_" + previous] += 1
+        if detail in DETAILS:
+            row["detail_" + detail] += 1
+    elif stage == "resolved" and name in PRIORITY:
+        # Only these stock armed calls use the two verified disposition numbers.
+        if extra == f"lfr.callout.{name}.outcome.02":
+            row["booked"] += 1
+        elif extra == f"lfr.callout.{name}.outcome.01":
+            row["cleared_without_booking"] += 1
+
+
+def police_report(count, waiting, body):
+    request = re.fullmatch(r"unit ([1-6]) requested, [a-zA-Z0-9_.-]{1,64} token ([0-9]{1,12})", body)
+    if request:
+        count["police_requested"] += 1
+        waiting[request[1]] = request[2]
+        return
+    report = re.fullmatch(r"unit ([1-6]) ([a-z_]+) token ([0-9]{1,12})(?: after " + NUMBER + " s)?", body)
+    if not report or report[2] not in POLICE:
+        return
+    slot, event, token, seconds = report.groups()
+    count["police_" + event] += 1
+    # Match at most six outstanding requests. A unit can regroup on scene
+    # repeatedly. Do not count a new arrival for that or for a reused slot.
+    if waiting.get(slot) != token:
+        return
+    if event == "en_route" and seconds is not None:
+        peak(count, "max_dispatch_s", float(seconds))
+    if event == "on_scene":
+        count["first_arrivals"] += 1
+        if seconds is not None:
+            peak(count, "max_first_arrival_s", float(seconds))
+    if event in ("on_scene", "none", "blocked", "lost", "left", "done"):
+        del waiting[slot]
+
+
+def count_line(stats, prefix, body, waiting):
     if prefix in ("services", "stop", "calls", "arrest"):
         choreography(stats["clips"], prefix, body)
     if prefix == "services":
@@ -475,18 +546,24 @@ def count_line(stats, prefix, body):
             count = stats["chases"]
             count[transition[1] + "_to_" + transition[2]] += 1
             peak(count, "last_transition_s", float(transition[3]))
+            if transition[1] == "pending" and transition[2] == "contact":
+                count["responses_without_flight"] += 1
+            if transition[1] in ("pending", "contact") and transition[2] in ("foot_running", "vehicle_fleeing"):
+                count["flight_starts"] += 1
             if transition[2].startswith("foot_") and transition[8] == "true":
                 count["foot_while_driving"] += 1
     elif prefix == "calls":
-        call = re.match(r"lfr\.callout\.[a-z0-9_]+ ([a-z_]+)(?:,|$)", body)
-        if call and call[1] in PHASES:
-            stats["incidents"][call[1]] += 1
-        elif body.startswith("field lost or incomplete "):
-            stats["incidents"]["missing_field_target"] += 1
+        dispatch(stats["incidents"], body)
     elif prefix == "armed":
-        case = re.match(r"([a-z_]+) closed at ([a-z_]+) ", body)
-        if case and case[1] in PRIORITY:
+        case = re.fullmatch(r"([a-z_]+) closed at ([a-z_]+) " + NUMBER + " s", body)
+        if case and case[1] in PRIORITY and case[2] in CLEANUP:
+            # This is teardown on every exit. Only dispatch logs a resolution.
             stats["incidents"][case[1] + "_closed"] += 1
+            row = call_row(stats["incidents"], case[1])
+            row["cleanup_" + case[2]] += 1
+            peak(row, "max_cleanup_s", float(case[3]))
+        elif (down := re.fullmatch(r"([a-z_]+) down confirmed", body)) and down[1] in PRIORITY:
+            call_row(stats["incidents"], down[1])["down_confirmed"] += 1
         elif body.startswith("bank perimeter, officer ignore="):
             stats["incidents"]["bank_perimeters"] += 1
             if body.endswith("reports=false"):
@@ -506,7 +583,9 @@ def count_line(stats, prefix, body):
     elif prefix == "backup":
         pursuit = re.fullmatch(r"pursuit slot [1-6] (catch-up|chase requested|rejoined|blocked|route refused|chase refused|no road|no heading)"
                                r" after " + NUMBER + "s gap " + NUMBER + "m unit " + NUMBER + "m/s target " + NUMBER + "m/s", body)
-        if pursuit:
+        if body.startswith("unit "):
+            police_report(stats["backup"], waiting, body)
+        elif pursuit:
             count = stats["backup"]
             count["pursuit_" + pursuit[1].replace(" ", "_").replace("-", "_")] += 1
             peak(count, "max_pursuit_gap_m", float(pursuit[3]))
@@ -527,6 +606,7 @@ def summary(source, section="all", mark=None):
         raise ValueError
     data, partial = source.read()
     stats = {name: collections.Counter() for name in METRICS}
+    waiting = {}  # per summary window only. Never expose unit tokens.
     seen = skipped = matches = 0
     start, end = 0, len(data)
     if mark is not None:
@@ -550,7 +630,9 @@ def summary(source, section="all", mark=None):
             continue
         if entry[1] == "test" and entry[2].startswith("MARK "):
             seen += 1
-        count_line(stats, entry[1], entry[2])
+        if entry[1] == "calls" and entry[2].startswith("list of recent calls:"):
+            waiting.clear()  # a new session can restart the police token sequence
+        count_line(stats, entry[1], entry[2], waiting)
     return {"tail_limited": partial, "mark_window": mark is not None, "marks_seen": seen,
             "skipped_long_lines": skipped, "metrics": stats if section == "all" else {section: stats[section]}}
 
@@ -594,7 +676,7 @@ class Server:
                 return error(-32602, "Missing protocol version", request_id)
             result = {"protocolVersion": offered if offered in PROTOCOLS else PROTOCOLS[0],
                       "capabilities": {"tools": {"listChanged": False}},
-                      "serverInfo": {"name": "lfr-doctor", "version": "1.1.0"}}
+                      "serverInfo": {"name": "lfr-doctor", "version": "1.2.0"}}
             self.initialized, self.ready = True, False
         elif not self.ready:
             return error(-32002, "Initialize first", request_id)

@@ -252,6 +252,158 @@ stop: opening a gap at 6.1 m/s behind SECRET, cruise 3.1: true
         self.assertEqual(stats["services"]["coroner"], {"exit_unconfirmed": 2, "exit_confirmed": 1,
                          "exit_worst_s": 1.2, "seat_unverified": 1})
 
+    def test_original_log_distinguishes_cancellation_from_cleanup(self):
+        self.log.write_text("""calls: lfr.callout.atm_robbery offered
+calls: lfr.callout.atm_robbery accepted
+calls: lfr.callout.atm_robbery en_route
+calls: lfr.callout.atm_robbery on_scene
+calls: lfr.callout.atm_robbery cancelled, entity_lost
+armed: atm_robbery closed at confront 32.6 s
+calls: lfr.callout.beach_bag offered
+calls: lfr.callout.beach_bag accepted
+calls: lfr.callout.beach_bag on_scene
+calls: lfr.callout.beach_bag cancelled, player_cancelled
+""" + ("calls: lfr.callout.pool_float offered\ncalls: lfr.callout.pool_float expired, offer_timeout\n" * 5),
+                            encoding="utf-8")
+        stats = doctor.summary(self.src, "incidents")["metrics"]["incidents"]
+        self.assertEqual([stats[k] for k in ("offered", "accepted", "expired", "on_scene", "cancelled")],
+                         [7, 2, 5, 2, 2])
+        self.assertEqual(stats["atm_robbery_closed"], 1)
+        self.assertNotIn("resolved", stats)
+        row = stats["by_call"]["atm_robbery"]
+        self.assertEqual(row, {"offered": 1, "accepted": 1, "en_route": 1, "on_scene": 1, "cancelled": 1,
+                               "reason_entity_lost": 1, "cleanup_confront": 1, "max_cleanup_s": 32.6})
+        self.assertEqual(stats["by_call"]["beach_bag"], {"offered": 1, "accepted": 1, "on_scene": 1,
+                                                        "cancelled": 1, "reason_player_cancelled": 1})
+
+    def test_cancellation_context_and_resolutions_require_explicit_evidence(self):
+        self.log.write_text("""calls: lfr.callout.atm_robbery cancelled, entity_lost, from on_scene, detail priority_medical
+calls: lfr.callout.atm_robbery resolved, lfr.callout.atm_robbery.outcome.01
+calls: lfr.callout.atm_robbery resolved, lfr.callout.atm_robbery.outcome.02
+calls: lfr.callout.atm_robbery resolved, lfr.callout.bank_robbery.outcome.02
+calls: lfr.callout.pool_float resolved, lfr.callout.pool_float.outcome.02
+calls: lfr.callout.gator_queue cancelled, player_cancelled, from en_route, detail left_area
+calls: lfr.callout.store_alarm cancelled, player_cancelled, from on_scene, detail confirmed_decline
+calls: lfr.callout.hidden_secret cancelled, hidden_secret, from hidden_secret, detail hidden_secret
+calls: lfr.callout.bank_robbery cancelled, off_duty, from offered
+armed: atm_robbery closed at hidden_secret 12345.0 s
+armed: hidden_secret closed at custody 12345.0 s
+""", encoding="utf-8")
+        stats = doctor.summary(self.src)["metrics"]["incidents"]
+        self.assertNotIn("hidden_secret", json.dumps(stats))
+        self.assertNotIn("12345", json.dumps(stats))
+        rows = stats["by_call"]
+        self.assertEqual(rows["atm_robbery"], {"cancelled": 1, "reason_entity_lost": 1, "from_on_scene": 1,
+                                              "detail_priority_medical": 1, "resolved": 3, "booked": 1,
+                                              "cleared_without_booking": 1})
+        self.assertNotIn("booked", rows["pool_float"])
+        self.assertEqual(rows["other"], {"cancelled": 1, "reason_unknown": 1})
+        self.assertEqual(rows["gator_queue"]["detail_left_area"], 1)
+        self.assertEqual(rows["store_alarm"]["detail_confirmed_decline"], 1)
+        self.assertEqual(rows["bank_robbery"], {"cancelled": 1, "reason_off_duty": 1, "from_offered": 1})
+
+    def test_call_names_and_armed_outcome_numbers_follow_stock_content(self):
+        data = json.loads(Path("content/callouts.json").read_text(encoding="utf-8"))
+        self.assertEqual(doctor.CALLOUTS, {c["id"].split(".")[-1] for c in data["callouts"]})
+        for call in data["callouts"]:
+            if call["id"].split(".")[-1] in doctor.PRIORITY:
+                clear, booking = call["outcomes"]
+                self.assertEqual(clear["id"], call["id"] + ".outcome.01")
+                self.assertEqual(clear["record_updates"], [])
+                self.assertEqual(booking["id"], call["id"] + ".outcome.02")
+                self.assertEqual([u["disposition"] for u in booking["record_updates"]], ["arrest"])
+
+    def test_normal_responses_and_pursuit_changes(self):
+        def change(before, after, wheel="true"):
+            return (f"chase: {before} -> {after}, 0 s in, they do 0.0 m/s, 20 m away, seen true, "
+                    f"damage 0.00, at the wheel {wheel}\n")
+        pairs = change("contact", "pending") + change("pending", "contact")
+        self.log.write_text(pairs * 2, encoding="utf-8")
+        stats = doctor.summary(self.src)["metrics"]["chases"]
+        self.assertEqual(stats, {"contact_to_pending": 2, "pending_to_contact": 2, "last_transition_s": 0,
+                                 "responses_without_flight": 2})
+        flight = (change("pending", "vehicle_fleeing") + change("vehicle_fleeing", "vehicle_bailing")
+                  + change("vehicle_bailing", "foot_running", "false") + change("foot_running", "foot_tiring", "false")
+                  + change("foot_tiring", "foot_giving_up", "false") + change("foot_giving_up", "vehicle_fleeing")
+                  + change("vehicle_slowing", "vehicle_stopped") + change("pending", "foot_running", "false")
+                  + change("hidden_secret", "foot_running"))
+        self.log.write_text(flight, encoding="utf-8")
+        stats = doctor.summary(self.src)["metrics"]["chases"]
+        self.assertEqual(stats["flight_starts"], 2)
+        self.assertEqual(stats["vehicle_bailing_to_foot_running"], 1)
+        self.assertEqual(stats["foot_tiring_to_foot_giving_up"], 1)
+        self.assertEqual(stats["vehicle_slowing_to_vehicle_stopped"], 1)
+        self.assertNotIn("hidden_secret", json.dumps(stats))
+        self.assertNotIn("foot_while_driving", stats)
+
+    def test_police_reports_separate_from_shared_vehicle_starts(self):
+        self.log.write_text("backup: starts at 802321, 702567, cost 1, 7 places\n" * 11 + """backup: unit 1 requested, hidden_secret token 933333
+backup: unit 1 en_route token 933333
+backup: unit 1 on_scene token 933333
+backup: unit 1 on_scene token 933333
+backup: unit 1 requested, vcpd token 933334
+backup: unit 1 on_scene token 933333 after 999.0 s
+backup: unit 1 en_route token 933334 after 5.2 s
+backup: unit 1 on_scene token 933334 after 19.4 s
+backup: unit 1 on_scene token 933334 after 55.3 s
+backup: unit 2 requested, vcpd token 933335
+backup: unit 2 blocked token 933335 after 40.3 s
+backup: unit 6 lost token 933336
+backup: unit 3 none token 933337
+backup: unit 8 hidden_secret token 933338
+backup: unit 7 en_route token 933339
+""", encoding="utf-8")
+        stats = doctor.summary(self.src, "backup")["metrics"]["backup"]
+        self.assertEqual(stats, {"starts": 11, "police_requested": 3, "police_en_route": 2, "police_on_scene": 5,
+                                 "police_blocked": 1, "police_lost": 1, "police_none": 1, "first_arrivals": 2,
+                                 "max_first_arrival_s": 19.4, "max_dispatch_s": 5.2})
+
+    def test_matching_stays_in_one_session_and_window(self):
+        self.log.write_text("""backup: unit 3 requested, vcpd token 288001
+calls: list of recent calls: new
+backup: unit 3 on_scene token 288001 after 51.0 s
+backup: unit 5 requested, vcpd token 588002
+""" + "unrelated\n" * 7000 + """test: MARK 2
+backup: unit 5 on_scene token 588002 after 12.0 s
+armed: atm_robbery down confirmed
+armed: atm_robbery closed at confront 13.3 s
+""", encoding="utf-8")
+        all_data = doctor.summary(self.src)["metrics"]
+        self.assertEqual(all_data["backup"]["first_arrivals"], 1)
+        self.assertEqual(all_data["backup"]["max_first_arrival_s"], 12)
+        marked = doctor.summary(self.src, mark=2)["metrics"]
+        self.assertEqual(marked["backup"], {"police_on_scene": 1})
+        self.assertEqual(marked["incidents"]["by_call"]["atm_robbery"],
+                         {"down_confirmed": 1, "cleanup_confront": 1, "max_cleanup_s": 13.3})
+        self.assertNotIn("resolved", marked["incidents"])
+        self.assertNotIn("cancelled", marked["incidents"])
+
+    def test_mcp_incidents_and_cli_see_the_same_private_summary(self):
+        self.log.write_text("""[test] lfr: calls: lfr.callout.atm_robbery on_scene
+[test] lfr: calls: lfr.callout.atm_robbery cancelled, entity_lost, from on_scene, detail priority_medical
+[test] lfr: armed: atm_robbery closed at confront 24.0 s
+[test] lfr: calls: lfr.callout.hidden_secret cancelled, hidden_secret, from hidden_secret, detail hidden_secret
+[test] lfr: backup: unit 1 requested, vcpd token 304871
+""", encoding="utf-8")
+        args = [sys.executable, "-I", "-B", str(TOOL), "--log", str(self.log)]
+        data = subprocess.run(args + ["--section", "incidents"], timeout=10, capture_output=True, check=True)
+        payload = [request(1, "initialize", protocolVersion="2025-11-25"),
+                   {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                   request(2, "tools/call", name="lfr_incidents", arguments={}),
+                   request(3, "tools/call", name="lfr_patrol", arguments={})]
+        result = subprocess.run(args + ["--stdio"], input=("\n".join(map(json.dumps, payload)) + "\n").encode(),
+                                timeout=10, capture_output=True, check=True)
+        for private in (b"hidden_secret", b"304871", b"SECRET"):
+            self.assertNotIn(private, data.stdout + result.stdout)
+        hello, incident, patrol = map(json.loads, result.stdout.splitlines())
+        self.assertEqual(hello["result"]["serverInfo"]["version"], "1.2.0")
+        section = json.loads(incident["result"]["content"][0]["text"])
+        self.assertEqual(section, json.loads(data.stdout))
+        full = json.loads(patrol["result"]["content"][0]["text"])["metrics"]
+        self.assertEqual(section["metrics"], {"incidents": full["incidents"]})
+        self.assertEqual(full["incidents"]["by_call"]["atm_robbery"]["detail_priority_medical"], 1)
+        self.assertEqual(full["backup"], {"police_requested": 1})
+
     def test_stdio(self):
         init = request(1, "initialize", protocolVersion="2025-11-25", capabilities={}, clientInfo={"name": "t", "version": "1"})
         ready = {"jsonrpc": "2.0", "method": "notifications/initialized"}

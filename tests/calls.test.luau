@@ -697,6 +697,47 @@ T.test("calls: no invented impact or incident report without a real car", functi
     end
 end)
 
+-- Capture the module's first dispatch message for a terminal event.
+-- Ordinary log forwarding can be rate-limited under the simulated frame load.
+local function observe_end(trigger)
+    local Log = require("lfr/core/log")
+    local saved, result, count = Log.info, nil, 0
+    Log.info = function(line)
+        if string.match(line, "^calls: lfr%.callout%.[a-z0-9_]+ cancelled, ") then
+            count += 1
+            result = line
+        end
+        saved(line)
+    end
+    trigger()
+    Log.info = saved
+    T.equal(count, 1)
+    return result
+end
+
+T.test("calls: cancellation records the dispatch stage and separates a decline from leaving", function()
+    local place = offer("drive_through")
+    Events.emit("key.accept")
+    Events.emit("key.decline")
+    T.equal(observe_end(function() Events.emit("key.decline") end),
+        "calls: lfr.callout.gator_queue cancelled, player_cancelled, from en_route, detail confirmed_decline")
+    clean()
+
+    place = offer("drive_through")
+    arrive(place)
+    world.me = { x = place.x + 420, y = place.y, z = 4 }
+    T.equal(observe_end(function() run(10) end),
+        "calls: lfr.callout.gator_queue cancelled, player_cancelled, from on_scene, detail left_area")
+    clean()
+end)
+
+T.test("calls: a shutdown records the actual previous stage", function()
+    offer("drive_through")
+    T.equal(observe_end(function() Calls.stop("reload") end),
+        "calls: lfr.callout.gator_queue cancelled, reload, from offered")
+    clean()
+end)
+
 T.test("calls: turned down, missed, and given up only at the second press", function()
     offer("drive_through")
     Events.emit("key.decline")
@@ -1306,6 +1347,19 @@ T.test("priority: a dropped pickup leaves the store bag available for a fresh ch
     Events.emit("key.decline")
     Events.emit("key.decline")
     beat()
+    clean()
+end)
+
+T.test("priority: a medical ending is reported once and never counts as an ATM booking", function()
+    launch("atm_robbery")
+    local actor = active.g.list[1].ped
+    world.people[actor].dead = true
+    T.equal(observe_end(function() run(0.1) end),
+        "calls: lfr.callout.atm_robbery cancelled, entity_lost, from on_scene, detail priority_medical")
+    T.equal(over.result, "cancelled")
+    T.truthy(was("incident.medical"))
+    T.equal(#closed, 0)
+    T.equal(#bookings, 0)
     clean()
 end)
 

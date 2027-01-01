@@ -6,7 +6,7 @@ LFR Doctor reads one local UTF-8 log you choose. It never connects to VISE or th
 
 Use Python 3.9 or later. No packages are required.
 
-The **LeonidaFirstResponder** test download includes a copy of LFR Doctor 1.1 beside the installer. The game updater leaves it there. For an existing local MCP setup, point the script argument at the new copy or replace just the old helper in its dedicated location. Keep the Python executable, log argument and `--stdio` unchanged. Restart that local MCP server. A successful `lfr_patrol` call tests access to the selected log. A successful protocol handshake alone only tests startup.
+The **LeonidaFirstResponder** test download includes a copy of LFR Doctor 1.2 beside the installer. The game updater leaves it there. For an existing local MCP setup, point the script argument at the new copy or replace just the old helper in its dedicated location. Keep the Python executable, log argument and `--stdio` unchanged. Restart that local MCP server. A successful `lfr_patrol` call tests access to the selected log. A successful protocol handshake alone only tests startup.
 
 For a one-time check from the extracted test folder, run this in PowerShell. Use the file containing the LFR events. The launcher log may contain no patrol data.
 
@@ -46,17 +46,30 @@ The client can request a fresh summary of this one file with an optional integer
 | `lfr_patrol` | All sections, tail and mark coverage. An empty section means no matching samples. |
 | `lfr_stops` | Attempts, verified stops, curb source, requests to open a gap in traffic, elapsed time, retries, task refusals and sampled reasons for rejecting a space. |
 | `lfr_response` | Requests and refusals by service. First camera sighting requires a camera volume test and a clear sightline. Arrival is a separate positive report. The worst time includes waits and retries. Drift is the increase from closest approach in logged stall samples. Road searches include sampled rejections, leads, widths, layouts and outcomes. |
-| `lfr_incidents` | Offers, attendance and disposition counts, priority cases closed, missing targets and observed shots. Bank counts distinguish report suppression requests and samples of security targeting the officer. Closure can include cancellation. |
-| `lfr_chases` | Mode transitions, reported duration and moving wheel surrenders under three minutes. Check apparent foot transitions while driving against actual play. |
+| `lfr_incidents` | Offers, attendance, cancellations and dispositions by call type, plus armed scene cleanup and bank observations. |
+| `lfr_chases` | Driver responses, flight starts, mode changes, reported duration and moving wheel surrenders under three minutes. Check apparent foot transitions while driving against actual play. |
 | `lfr_clips` | Maximum 3D joint error, the sampled clip second, maximum absolute rotation and counts above 30 cm. Crew, field, arrest and search counters distinguish observed playback, interrupted actions, equipment failure, misses and fallback scenes. Older samples may lack an angle. |
 | `lfr_voice` | First audio generation time, additional delay until playback, the two-second counts for each, and superseded service updates. The additional delay can include an earlier speaker or the gap between sentences. |
-| `lfr_backup` | Starts, unconfirmed moves, missing entities, pursuit gaps, catch-up orders and returns to following distance. Rejoining measures elapsed pursuit time for that unit. |
+| `lfr_backup` | Patrol requests, first arrivals, shared starts, failures, pursuit gaps, catch-up orders and returns to following distance. Rejoining measures elapsed pursuit time for that unit. |
 
 ## Reading a response
 
 The request count includes a request which was refused before any vehicle existed. `refused_*` groups known reasons even on older logs. The new `scan_*` counters describe why a tow candidate was skipped. A `recheck_*` reading records a brief wait for the original vehicle. Only `recheck_accepted` means dispatch accepted that request afterwards. Check arrival and departure separately. For example, `scan_seats_unreadable` means the operator could not verify every seat. The helper discards unknown reason text. Waiting for a crew, a rejected drive order, an approach stall, a crew read failure and an unfinished transfer have separate counters. One request can contribute to several of them.
 
 A transfer pair, hand contact, verified rear handoff and movement with the load are different events. `deck_confirmed` requires the towed vehicle to be attached at the measured final offset. A verified departure also needs both loads and vehicles to move. The helicopter shares a 45-second approach deadline across attempts. A late sighting or a blocked approach cannot prove the underlying reason.
+
+## Reading a patrol summary
+
+You can inspect a saved log with Doctor 1.2 without updating the game or playing another patrol. Use `lfr_patrol` or run this once from the folder containing the helper.
+
+```powershell
+py -3 -I -B .\lfr-doctor.py --log "$env:LOCALAPPDATA\larp-more-better\bin\vise.log"
+```
+
+- **Calls.** Look under `incidents.by_call`. The counters group stock call types. Unrecognized names become `other`. `expired` means an unanswered offer. `cancelled` includes withdrawn offers, manual cancellations and automatic endings. `reason_*` gives the dispatch reason. New logs also include a `from_*` stage and a `detail_*` when the host knows more. For example, `reason_player_cancelled` alone can mean a confirmed decline, leaving the scene or disabling calls. `reason_entity_lost` can include a medical ending. Only explicit details distinguish them. Multiple instances of a call type share one row.
+- **Armed incidents.** The legacy `*_closed` and `cleanup_*` counts record the end of scene handling, including cancellation. `max_cleanup_s` is the oldest scene age at cleanup. Only dispatch can report `resolved`. A matching stock armed outcome then supplies `booked` or `cleared_without_booking`. A booking does not establish guilt.
+- **Backup.** `starts` counts vehicle creation across police and services. Use `police_requested`, `police_en_route` and `first_arrivals` for patrol units. `police_on_scene` includes repeat reports. First arrivals match a request in the same log window and count each slot assignment once. `max_dispatch_s` and `max_first_arrival_s` measure seconds from a request, including queue time, when the game logged them. A pursuit unit can join a chase without standing beside you.
+- **Driver responses.** `pending_to_contact` and `responses_without_flight` describe the same return to cooperation. `flight_starts` counts observed transitions into fleeing from a pending response or contact. A driver bailing out and getting back in the car continues the same pursuit. A partial window may omit its start.
 
 ## Checking a motion problem
 

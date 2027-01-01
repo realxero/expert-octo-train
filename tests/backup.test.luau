@@ -939,6 +939,33 @@ local function order(token, name)
     Events.emit("backup.command", { token = token, order = name })
 end
 
+T.test("backup: reported response times include the wait for a second slot to start", function()
+    fresh()
+    local Log = require("lfr/core/log")
+    local saved, times = Log.info, {}
+    Log.info = function(line)
+        local slot, event, elapsed = string.match(line, "^backup: unit (%d) ([a-z_]+) token %d+ after (%d+%.%d) s$")
+        if slot and (event == "en_route" or event == "on_scene") then
+            times[slot .. event] = tonumber(elapsed)
+        end
+        saved(line)
+    end
+    local start = now.clock
+    Events.emit("backup.full")
+    run_until(function() return #now.backup.officers == 6 end, 150)
+    Log.info = saved
+    local last = 0
+    for i = 1, 6 do
+        local sent, arrived = times[i .. "en_route"], times[i .. "on_scene"]
+        T.truthy(sent and arrived and sent > last and arrived > sent)
+        T.truthy(arrived <= now.clock - start + 0.1)
+        last = sent
+    end
+    Backup.dismiss()
+    run(65)
+    clean()
+end)
+
 T.test("backup: six independent slots, once per wave, a seventh refused and a gap filled safely", function()
     fresh()
     Events.emit("backup.full")

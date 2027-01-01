@@ -102,6 +102,7 @@ local lines: { [string]: string } = {
     ["field.sandcastle_charge.a"] = "The handle separated at the hinge. Check where it landed.",
     ["field.sandcastle_charge.b"] = "The rim has a boot print. Confirm how it got there before citing anyone.",
     ["field.sandcastle_charge.close"] = "Settle the replacement with both beachgoers",
+    ["field.approach_vehicle"] = "Move within 35 m of the vehicle marker so you can check the scene.",
     ["field.blocked"] = "The way is blocked. Give them some room and try again.",
     ["field.distance"] = "Step back and keep the animal in sight.",
     ["field.far"] = "Move closer on foot and keep the scene in sight.",

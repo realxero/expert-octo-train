@@ -468,6 +468,7 @@ def setup(count, body):
         code = "unconfirmed"
     else:
         code = {"spawn queue stayed busy": "queue_busy", "no baseline": "baseline_unknown",
+                "multiple matching objects": "ambiguous",
                 "a car is gone": "vehicle_lost", "nobody to put it next to": "missing_person",
                 "somebody did not stay where they were put": "displaced"}.get(reason, "unknown")
     count[kind + "_setup_" + code] += 1
@@ -480,6 +481,8 @@ def dispatch(count, body):
             count["missing_field_target"] += 1
         elif body == "shots, the people run":
             count["shots_at_scene"] += 1
+        elif approach := re.fullmatch(r"waiting for approach to vehicle lfr\.callout\.([a-z0-9_]+)", body):
+            call_row(count, approach[1])["vehicle_approach"] += 1
         elif blocked := re.fullmatch(r"field lfr\.callout\.([a-z0-9_]+) blocked step [0-9]+ try [0-9]+", body):
             call_row(count, blocked[1])["action_blocked"] += 1
         elif body.startswith("boat_ramp moving ") and body.endswith("s -> separate"):

@@ -306,7 +306,12 @@ function Field.tick(j: Job, p: Prompt.Prompt, me: string, allowed: boolean, dt: 
     j.next -= dt
     local group = j.set.group
     if j.phase == "loading" then
-        if j.set.step ~= "done" then return if j.age > 45 then "failed" else "wait" end
+        if j.set.step ~= "done" then
+            -- The cast and cars can be at opposite ends of the scene.
+            -- Waiting to get close enough to a verified car is not a failed spawn.
+            if j.set.waiting then j.timer -= dt end
+            return if j.timer > 45 then "failed" else "wait"
+        end
         if not Field.intact(j) then return "failed" end
         local ped = People.of(group, j.case.scene.subject)
         if ped == nil then return "failed" end

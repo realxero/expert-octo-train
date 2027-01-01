@@ -164,7 +164,8 @@ local function stage(j: Job, me: string, dt: number): string?
     j.away = if range > 110 then j.away + dt else 0
     -- Loading is bounded. Once everything is present, waiting nearby for
     -- backup or walking in cautiously is not a failure to set up the call.
-    local ready = j.phase == "load" and (j.set == nil or j.set.step == "done")
+    local ready = j.phase == "load" and (j.set == nil or j.set.step == "done"
+        or j.set.step == "hold" or j.set.step == "crash")
     if j.away > 25 then return "lost" end
     if j.time > 75 and (not ready or range > 60) then return "failed" end
     if People.lost(g) then return "lost" end

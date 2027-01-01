@@ -504,6 +504,48 @@ local function two_cars()
     return front, back
 end
 
+T.test("calls: the witness can be near before the collision site streams, keep the marker and let the officer approach", function()
+    local place = offer("shopping_center")
+    Events.emit("key.accept")
+    local token = now.call.token
+    world.me = { x = place.x + 37, y = place.y, z = 4 }
+    run(53)
+    T.equal(now.call.stage, "on_scene")
+    T.equal(now.call.token, token)
+    T.equal(marks(), 1)
+    T.truthy(was("field.approach_vehicle"))
+    T.truthy(not was("field.missing"))
+    local a, b = two_cars()
+    T.truthy(a.frozen and b.frozen and not a.visible and not b.visible)
+    world.me = { x = place.x + 16, y = place.y, z = 4 }
+    run(6)
+    T.equal(now.call.token, token)
+    T.truthy(a.visible and b.visible)
+    T.truthy(not a.frozen and not b.frozen)
+    T.truthy(a.brake and b.brake)
+    local hints = 0
+    for _, label in told do if label == "field.approach_vehicle" then hints += 1 end end
+    T.equal(hints, 1)
+    Calls.stop("reload")
+    clean()
+end)
+
+T.test("calls: cancelling while both cars wait does not leave frozen, invisible traffic", function()
+    local place = offer("shopping_center")
+    Events.emit("key.accept")
+    world.me = { x = place.x + 37, y = place.y, z = 4 }
+    run(6)
+    local a, b = two_cars()
+    T.truthy(a.frozen and b.frozen)
+    Events.emit("key.decline"); Events.emit("key.decline")
+    clean()
+    T.truthy(a.visible and b.visible and a.brake and b.brake)
+    T.truthy(not a.frozen and not b.frozen)
+    world.me.x += 200
+    run(2)
+    T.equal(#things("car"), 0)
+end)
+
 T.test("calls: two cars wait unseen until you are near, then one runs into the back of the other", function()
     local place = offer("shopping_center")
     Events.emit("key.accept")
@@ -678,6 +720,7 @@ T.test("calls: a car that comes only after the call is over does not stay behind
     world.late = nil
     run(2)
     T.equal(#things("car"), 1)
+    T.truthy(car.visible and car.brake and not car.frozen)
     world.me = { x = place.x + 300, y = place.y, z = 4 }
     run(1.2)
     T.equal(#things("car"), 0)
@@ -2066,6 +2109,30 @@ T.test("call setup: a nearby object list finds one new wallet and leaves the pre
     T.truthy(not world.things[existing].ours)
     T.equal(#things("object"), 2)
     T.truthy(lists >= 2 and lists == closed)
+end)
+
+T.test("call setup: two new matching wallets cannot become one confirmed item after either disappears", function()
+    local set, native = wallet_set(), Native.call
+    local one, two = T.handle(44101), T.handle(44102)
+    local wallet = { kind = "object", x = 18.1, y = 0, z = 3.2, model = set.list[1].models[1] }
+    Native.call = function(name, sig, ...)
+        if name == "VISE::_CREATE_OBJECT" then
+            world.things[one], world.things[two] = wallet, table.clone(wallet)
+            return true, 1
+        elseif name == "OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then
+            local a = { ... }
+            local h = if a[7] then one else two
+            return true, if world.things[h] then h else nil
+        end
+        return native(name, sig, ...)
+    end
+    advance_set(set, 1)
+    world.things[two] = nil
+    advance_set(set, 6)
+    Native.call = native
+    T.equal(set.step, "done")
+    T.equal(#set.made, 0)
+    T.truthy(not wallet.ours)
 end)
 
 T.test("call setup: never adopt attached, displaced or previously seen evidence", function()

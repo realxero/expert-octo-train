@@ -47,8 +47,8 @@ local GONE_M, OLD_EVERY_S = 80, 1
 
 type Spot = { x: number, y: number, z: number, heading: number }
 type Job = { model: string, spot: Spot, ground: number, low: number, front: number, back: number,
-    retry: number?, busy: number?, listed: boolean?, poll: number? }
-type Made = { model: string, entity: string, vehicle: boolean? }
+    retry: number?, busy: number?, listed: boolean?, direct: boolean?, ambiguous: boolean?, poll: number? }
+type Made = { model: string, entity: string, vehicle: boolean?, staging: boolean? }
 export type Set = {
     group: People.Group,
     list: { List.Thing },
@@ -57,6 +57,7 @@ export type Set = {
     job: number,
     step: string, -- spot, load, find, hold, crash, done
     time: number,
+    waiting: boolean?, -- a verified vehicle is outside the collision streaming radius
     pass: number,
     sweep: number?,
     try: number,
@@ -72,7 +73,7 @@ local old_check = 0.0
 local low, high = buffer.create(16), buffer.create(16)
 
 local function go(s: Set, step: string)
-    s.step, s.time = step, 0
+    s.step, s.time, s.waiting = step, 0, nil
 end
 
 local function next_thing(s: Set)
@@ -337,7 +338,7 @@ end
 local function baseline(s: Set, j: Job): boolean
     local direct = closest(j, s.known)
     local list = listed(j)
-    j.listed = list ~= nil
+    j.listed, j.direct = list ~= nil, direct
     if list ~= nil then
         for _, h in list do s.known[h] = true end
     end
@@ -348,10 +349,10 @@ end
 -- A secondary lookup changes how we find it, never what qualifies. Match
 -- the exact model and placement in 3D and reject a prop held by somebody.
 local function object_at(s: Set, j: Job): string?
-    if s.time < (j.poll or 0) then return nil end
+    if j.ambiguous or s.time < (j.poll or 0) then return nil end
     j.poll = s.time + 0.1
     local candidates: { [string]: boolean } = {}
-    closest(j, candidates)
+    if j.direct then closest(j, candidates) end
     local list = if j.listed then listed(j) else nil
     if list ~= nil then
         for _, h in list do if not candidates[h] then candidates[h] = false end end
@@ -368,7 +369,12 @@ local function object_at(s: Set, j: Job): string?
             s.known[h] = true
             continue
         end
-        if match ~= nil then return nil end
+        if match ~= nil then
+            -- Neither initially ambiguous handle becomes ours just because
+            -- the other one vanished on a later poll.
+            j.ambiguous = true
+            return nil
+        end
         match = h
     end
     if match ~= nil and not candidates[match] then Log.info("calls: object recovered by local list") end
@@ -487,6 +493,7 @@ local function settle(s: Set, h: string, kind: string)
         Native.call("TASK::TASK_STAND_STILL", "h,i32->", h, -1)
     elseif kind == "crash" then
         Native.freeze(h, true)
+        s.made[#s.made].staging = true
         visible(h, false)
         measure(j)
         j.spot.z = j.ground - j.low
@@ -521,7 +528,7 @@ local function find(s: Set, me: string, thing: List.Thing)
         end
     elseif s.time > FIND_S then
         forget(j.model)
-        miss(s, "it was asked for and did not come")
+        miss(s, if j.ambiguous then "multiple matching objects" else "it was asked for and did not come")
     end
 end
 
@@ -534,7 +541,8 @@ local function hold(s: Set, me: string)
     local px, py = Native.position(me)
     local spot = s.jobs[#s.jobs].spot
     local first = #s.made - #s.jobs + 1
-    if px == nil or py == nil or flat(px, py, spot.x, spot.y) > CRASH_NEAR_M then
+    s.waiting = px ~= nil and py ~= nil and flat(px, py, spot.x, spot.y) > CRASH_NEAR_M
+    if px == nil or py == nil or s.waiting then
         s.time = 0
         return
     end
@@ -550,6 +558,7 @@ local function hold(s: Set, me: string)
         end
         for i = first, #s.made do
             Native.freeze(s.made[i].entity, false)
+            s.made[i].staging = nil
             Native.call("PHYSICS::ACTIVATE_PHYSICS", "h->", s.made[i].entity)
         end
         go(s, "crash")
@@ -654,7 +663,15 @@ function show(s: Set)
     local thing = s.list[s.at]
     if thing ~= nil and thing.kind == "crash" then
         for _, m in s.made do
-            if is_there(m) then
+            if m.vehicle and is_there(m) then
+                -- Aborted before the collision started, or delivered only
+                -- after cancellation. Undo our staging freeze, never launch
+                -- a crash or disturb a vehicle already in normal service.
+                if m.staging then
+                    Native.call("VEHICLE::SET_VEHICLE_HANDBRAKE", "h,b->", m.entity, true)
+                    Native.freeze(m.entity, false)
+                    m.staging = nil
+                end
                 visible(m.entity, true)
             end
         end

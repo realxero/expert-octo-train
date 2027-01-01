@@ -74,6 +74,7 @@ type Now = {
     priority: Priority.Job?,
     ending: string?,
     staged: boolean,
+    guided: boolean?,
     marker: number?,
     route: boolean,
     shots: boolean, -- they run from you
@@ -254,6 +255,16 @@ local function mark(n: Now, x: number, y: number, z: number)
         Log.once("calls.marker", "calls: no marker: " .. tostring(err))
     end
     n.marker = id
+end
+
+local function guide_vehicle(n: Now, set: Things.Set?)
+    if n.guided or set == nil or set.step ~= "hold" or not set.waiting then return end
+    local job = set.jobs[#set.jobs]
+    if job == nil then return end
+    n.guided = true
+    mark(n, job.spot.x, job.spot.y, job.spot.z)
+    tell("field.approach_vehicle", nil, true)
+    Log.info("calls: waiting for approach to vehicle " .. n.call.id)
 end
 
 local function stop_route(n: Now)
@@ -702,7 +713,10 @@ local function run_priority(d: typeof(assert(dispatch)), n: Now, job: Priority.J
         cancel(if result == "failed" then "scene_unavailable" else "entity_lost", "priority_" .. result)
         return
     end
-    if shared.stage ~= "on_scene" then return end
+    if shared.stage ~= "on_scene" then
+        guide_vehicle(n, job.set)
+        return
+    end
     n.check -= dt
     if n.check > 0 then return end
     n.check = 0.75
@@ -767,6 +781,7 @@ local function run(d: typeof(assert(dispatch)), n: Now, me: string, dt: number)
     end
     local done = false
     if n.field ~= nil and shared.stage == "on_scene" then
+        guide_vehicle(n, n.things)
         local result = Field.tick(n.field, n.prompt, me, available(), dt)
         if result == "failed" then
             Log.info("calls: field lost or incomplete " .. n.call.id .. " step " .. n.field.at)

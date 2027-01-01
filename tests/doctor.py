@@ -316,6 +316,7 @@ calls: no crash here, the model private_name did not come
 calls: no object here, it was asked for and did not come
 calls: no object here, spawn queue stayed busy
 calls: no object here, no baseline
+calls: no object here, multiple matching objects
 calls: no object here, private_name
 calls: private_name queued after 4 busy replies in 12345.0 s
 calls: no private_name here, a car is gone
@@ -328,7 +329,7 @@ calls: no private_name here, a car is gone
         for key in ("object_local_recovery", "person_queue_recovered", "animal_setup_no_ground",
                     "person_setup_refused", "person_setup_unconfirmed", "person_setup_displaced",
                     "crash_setup_model_timeout", "object_setup_unconfirmed", "object_setup_queue_busy",
-                    "object_setup_baseline_unknown", "object_setup_unknown"):
+                    "object_setup_baseline_unknown", "object_setup_ambiguous", "object_setup_unknown"):
             self.assertEqual(stats[key], 1, key)
         self.assertNotIn("cancelled", stats)
         self.assertNotIn("private_name", json.dumps(stats))
@@ -343,12 +344,14 @@ armed: bank_robbery equipment private_name after 12345.0 s
 armed: hostage property inquiry
 calls: field lfr.callout.gator_queue blocked step 1 try 2
 calls: boat_ramp moving 1.8s -> separate
+calls: waiting for approach to vehicle lfr.callout.parking_lot_bump
 """, encoding="utf-8")
         stats = doctor.summary(self.src, "incidents")["metrics"]["incidents"]
         self.assertEqual(stats, {"by_call": {
             "atm_robbery": {"equipment_give_refused": 1, "max_equipment_wait_s": 5.03, "property_inquiry": 1},
             "store_robbery": {"equipment_not_delivered": 1, "max_equipment_wait_s": 8.05},
-            "gator_queue": {"action_blocked": 1}, "boat_ramp": {"action_blocked": 1}}})
+            "gator_queue": {"action_blocked": 1}, "boat_ramp": {"action_blocked": 1},
+            "parking_lot_bump": {"vehicle_approach": 1}}})
 
     def test_call_names_and_armed_outcome_numbers_follow_stock_content(self):
         data = json.loads(Path("content/callouts.json").read_text(encoding="utf-8"))

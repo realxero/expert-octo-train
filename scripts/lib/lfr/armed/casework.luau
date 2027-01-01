@@ -18,7 +18,15 @@ export type File = {
     conflicting: boolean, harmless: boolean, unconfirmed: boolean?, time: number, origin: Point?, lifted: boolean, cue: Performance.Cue?,
 }
 
-local property: { [string]: boolean } = { atm_robbery = true, bank_robbery = true, store_robbery = true }
+type InquiryLines = { witness: string, follow: string, account: string }
+local property: { [string]: InquiryLines } = {
+    atm_robbery = { witness = "incident.uncertain.atm_robbery", follow = "incident.follow.atm_robbery",
+        account = "incident.account.atm_robbery" },
+    bank_robbery = { witness = "incident.uncertain.bank_robbery", follow = "incident.follow.bank_robbery",
+        account = "incident.account.bank_robbery" },
+    store_robbery = { witness = "incident.uncertain.store_robbery", follow = "incident.follow.store_robbery",
+        account = "incident.account.store_robbery" },
+}
 
 function Casework.new(key: string, c: Cues.Control, ped: string, witness: string?, set: Things.Set?, harmless: boolean): File
     return { key = key, c = c, ped = ped, witness = witness, set = set,
@@ -137,18 +145,19 @@ function Casework.tick(f: File, me: string, dt: number): string?
         Cues.hint(f.c, label)
         if Cues.ask(f.c, me, label, near(me, w), dt, nil) then
             Motion.face(w, me)
-            local line = if f.unconfirmed then "incident.uncertain." elseif f.conflicting then "incident.conflict." else "incident.witness."
-            Cues.speak(f.c, w, t(line .. key))
+            local line = if f.unconfirmed then property[key].witness
+                elseif f.conflicting then "incident.conflict." .. key else "incident.witness." .. key
+            Cues.speak(f.c, w, t(line))
             f.statement = true
             change(f, if f.harmless or property[f.key] then "find" else "decide")
         end
     elseif f.phase == "other" and f.unconfirmed then
         if not f.statement or not f.checked or item(f) == nil then return "failed" end
-        local label = "incident.follow." .. f.key
+        local label = property[f.key].follow
         Cues.hint(f.c, label)
         if Cues.ask(f.c, me, label, near(me, f.ped), dt, nil) then
             Motion.face(f.ped, me)
-            Cues.speak(f.c, f.ped, t("incident.account." .. f.key))
+            Cues.speak(f.c, f.ped, t(property[f.key].account))
             return "cleared"
         end
     elseif f.phase == "other" then

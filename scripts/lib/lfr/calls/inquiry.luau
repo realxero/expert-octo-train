@@ -2,6 +2,7 @@
 -- Non-armed investigations. Separate the actors, inspect physical evidence,
 -- and match both accounts before an arrest can be offered.
 local Events = require("lfr/core/events")
+local State = require("lfr/core/state")
 local Text = require("lfr/core/text")
 local Native = require("lfr/world/native")
 local Plates = require("lfr/stop/plates")
@@ -9,13 +10,18 @@ local Cues = require("lfr/armed/cues")
 local Motion = require("lfr/armed/motion")
 local Performance = require("lfr/calls/performance")
 local Things = require("lfr/calls/things")
+local Work = require("lfr/services/work")
 local Log = require("lfr/core/log")
 
 local Inquiry = {}
 local t = Text.t
+-- A knockdown alone does not qualify for EMS. Allow an ordinary get-up,
+-- then leave a longer, bounded window only for a confirmed injury.
+local FALL_S, CARE_S, STEADY_S = 5, 240, 0.25
+type Pause = { began: number, steady: number?, waiting: { [string]: boolean }, care: boolean }
 export type Visit = {
     key: string, c: Cues.Control, ped: string, other: string, set: Things.Set, harmless: boolean,
-    phase: string, time: number, tries: number, waiting: number,
+    phase: string, time: number, tries: number, waiting: number, pause: Pause?,
     one: Performance.Cue?, two: Performance.Cue?, look: Performance.Cue?,
     plate: string?, separate: boolean, account: boolean, answer: boolean, checked: boolean,
 }
@@ -52,6 +58,12 @@ local function item(v: Visit): string?
 end
 
 function Inquiry.target(v: Visit): string?
+    local pause = v.pause
+    if pause ~= nil then
+        if pause.waiting[v.ped] then return v.ped end
+        if pause.waiting[v.other] then return v.other end
+        return nil
+    end
     if v.phase == "find" or v.phase == "check" then return item(v) end
     if v.phase == "witness" or v.phase == "moving" then return v.other end
     return v.ped
@@ -64,7 +76,7 @@ end
 
 function Inquiry.proof(v: Visit): { string }
     local h = item(v)
-    if h == nil or not v.checked or not v.account or not v.answer or v.harmless then return {} end
+    if v.pause ~= nil or h == nil or not v.checked or not v.account or not v.answer or v.harmless then return {} end
     if v.key == "boat_ramp" and (not v.separate or not separated(v)) then return {} end
     if v.key == "missing_sedan" and (v.plate == nil or Plates.of(h) ~= v.plate) then return {} end
     return { "witness", "admission" }
@@ -148,12 +160,88 @@ local function inspect(v: Visit, me: string, h: string, dt: number)
     next_step(v, if v.account then "interview" else "witness")
 end
 
+-- The broader PED check includes dying people, whom the service scanner
+-- treats as patients. Only the entity death read is terminal here.
+local function condition(ped: string): string
+    local read, dead = Native.call("ENTITY::IS_ENTITY_DEAD", "h->b", ped)
+    if read and dead == true then return "dead" end
+    local known, critical = Native.call("PED::IS_PED_FATALLY_INJURED", "h->b", ped)
+    local health, maximum = Work.health(ped)
+    if Native.is_dead(ped) or (known and critical == true)
+        or (health ~= nil and maximum ~= nil and health < maximum * Work.HURT) then return "hurt" end
+    local seen, fallen = Native.call("PED::IS_PED_RAGDOLL", "h->b", ped)
+    if seen and fallen == true then return "fallen" end
+    if not read or dead ~= false or not known or critical ~= false or not seen or fallen ~= false
+        or health == nil or maximum == nil then return "unknown" end
+    return "ready"
+end
+
+-- Priority checks the original cast and model on a treatment report.
+-- A fresh tick must still find this same person alive, well and upright.
+function Inquiry.treated(v: Visit, ped: string)
+    local pause = v.pause
+    if pause ~= nil and pause.waiting[ped] then
+        pause.waiting[ped] = nil
+        Log.info("calls: " .. v.key .. " EMS report for " .. (if ped == v.ped then "subject" else "witness"))
+    end
+end
+
+local function recover(v: Visit, subject: string, witness: string): string?
+    local now = State.now.clock
+    if subject == "dead" or witness == "dead" then
+        Log.info("calls: " .. v.key .. " death confirmed, subject=" .. subject .. " witness=" .. witness)
+        return "medical"
+    end
+    local existing = v.pause
+    local pause: Pause
+    if existing == nil then
+        Log.info("calls: " .. v.key .. " paused at " .. v.phase .. ", subject=" .. subject .. " witness=" .. witness)
+        Cues.close(v.c)
+        Inquiry.stop(v)
+        -- Invalidate the incomplete action, keeping finished interviews
+        -- and evidence. Never reissue a walk, gesture or arrest on resume.
+        if v.phase == "check" then next_step(v, "find")
+        elseif v.phase == "moving" then next_step(v, "separate") end
+        pause = { began = now, waiting = {}, care = false, steady = nil }
+        v.pause = pause
+    else
+        pause = existing
+    end
+    if subject == "hurt" then pause.waiting[v.ped] = true end
+    if witness == "hurt" then pause.waiting[v.other] = true end
+    local waiting = next(pause.waiting) ~= nil
+    if waiting and not pause.care then
+        pause.care = true
+        Cues.hint(v.c, "inquiry.medical")
+    end
+    local elapsed = now - pause.began
+    local upright = subject == "ready" and witness == "ready" and not waiting
+    if not upright then pause.steady = nil end
+    -- The first good read must arrive in time. Once it has, allow the
+    -- short confirmation to finish unless another bad read intervenes.
+    if pause.steady == nil and elapsed >= (if pause.care then CARE_S else FALL_S) then
+        Log.info(string.format("calls: %s no recovery after %.1fs, subject=%s witness=%s", v.key, elapsed, subject, witness))
+        return if not pause.care and (subject == "unknown" or witness == "unknown") then "lost" else "medical"
+    end
+    if not upright then return nil end
+    local since = pause.steady or now
+    pause.steady = since
+    if now - since >= STEADY_S then
+        Cues.close(v.c)
+        v.pause = nil
+        if v.phase == "separate" then Cues.hint(v.c, "incident.start." .. v.key) end
+        Log.info(string.format("calls: %s resumed %s after %.1fs", v.key, v.phase, elapsed))
+    end
+    return nil
+end
+
 function Inquiry.tick(v: Visit, me: string, dt: number): string?
-    v.time += dt
     local h = item(v)
     if h == nil then return "failed" end
-    if Native.is_dead(v.other) or Motion.down(v.other) or Motion.down(v.ped) then return "medical" end
     if Native.vehicle(v.ped) ~= nil or Native.vehicle(v.other) ~= nil then return "lost" end
+    local subject, witness = condition(v.ped), condition(v.other)
+    if v.pause ~= nil or subject ~= "ready" or witness ~= "ready" then return recover(v, subject, witness) end
+    v.time += dt
     Performance.tick(v.one, dt)
     Performance.tick(v.two, dt)
     Performance.tick(v.look, dt)

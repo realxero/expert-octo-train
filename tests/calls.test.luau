@@ -45,7 +45,11 @@ end
 local function get(h) return world.people[h] or world.things[h] end
 Native.exists = function(h) return h == ME or get(h) ~= nil end
 Native.delete = function(h) world.people[h] = nil; world.things[h] = nil end
-Native.is_dead = function(h) return if h == ME then world.dead else world.people[h].dead == true end
+Native.is_dead = function(h)
+    if h == ME then return world.dead end
+    local p = world.people[h]
+    return p.dead == true or p.dying == true
+end
 Native.model = function(h) return if h == ME then "officer" else get(h) and get(h).model end
 Native.vehicle = function() return world.car end
 Native.position = function(h)
@@ -146,7 +150,14 @@ end
 GameUI.blip = function() table.insert(blips, true) return #blips end
 GameUI.remove_blip = function(id) blips[id] = false return true end
 Events.on("notice", function(e) table.insert(told, e.id) end)
-Events.on("speech", function(e) table.insert(spoken, e.body) end)
+local replies = {}
+Events.on("speech", function(e)
+    table.insert(spoken, e.body)
+    if e.reply ~= nil then
+        table.insert(replies, { ped = now.call.with, token = now.call.token, body = e.body,
+            reply = e.reply, fragment = e.fragment, farewell = e.farewell })
+    end
+end)
 local over = nil -- how the last call ended
 Events.on("call.over", function(e) over = e end)
 
@@ -329,6 +340,11 @@ for _, scene in Scenes do
             T.equal(#list.rows, 5)
             T.equal(list.rows[3].enabled, false); T.equal(list.rows[4].enabled, false)
             local function hear(id)
+                local opening = scene.greetings[id]
+                local latest = replies[#replies]
+                T.equal({ latest.ped, latest.reply, latest.body, latest.token },
+                    { now.call.with, opening.reply, opening.text_en, now.call.token })
+                T.truthy(not was("call.summary"))
                 local q = if scene.inquiry then scene.inquiry[id] else nil
                 pick(1); run(0.5)
                 if q then
@@ -354,8 +370,10 @@ for _, scene in Scenes do
             T.truthy(was("call.summary"))
             T.equal(#list.rows, 4)
             pick(4)
+            local seen = #replies
             walk_to("TALK: " .. scene.titles[scene.subject])
             prompt.press()
+            T.equal(#replies, seen, "the first person already greeted us")
             local wildlife = scene.id == "lfr.callout.gator_queue"
             T.equal(list.rows[3].enabled, wildlife or truth == 2)
             T.equal(list.rows[4].enabled, true)
@@ -460,6 +478,56 @@ T.test("calls: a vanished interviewee cannot be selected between checks", functi
     run(0.5)
     T.truthy(was("call.lost"))
     clean()
+end)
+
+T.test("calls: only the clerk's actual farewell gets a native fragment, once, on the correct account", function()
+    for _, mode in { "farewell", "apology", "theft" } do
+        T.wait(0)
+        local place = offer("clothing_store", "lfr.callout.plastic_date")
+        local make = Interview.new_case
+        Interview.new_case = function(c, s)
+            local current = make(c, s, math.random)
+            local truth = c.outcomes[if mode == "theft" then 2 else 1]
+            current.truth, current.offense = truth.id, truth.record_updates[1].offense_ids[1]
+            current.variant = if mode == "apology" then 0 else 0.75
+            return current
+        end
+        arrive(place)
+        Interview.new_case = make
+        table.clear(replies)
+        walk_to("TALK: Customer")
+        local customer = prompt.ped
+        prompt.press(); pick(1); run(0.5); pick(1); run(0.5); pick(5)
+        walk_to("TALK: Clerk")
+        local clerk = prompt.ped
+        T.truthy(clerk and clerk ~= customer)
+        prompt.press(); pick(1); run(0.5)
+        T.equal(#replies, 2)
+        T.equal({ replies[1].ped, replies[2].ped, replies[1].reply, replies[2].reply }, { customer, clerk, "greet_back", "hello" })
+        table.clear(replies)
+        if mode == "farewell" then
+            local before = #spoken
+            now.call.with = customer -- a stale menu must not give the customer the clerk's words
+            pick(1)
+            T.equal(#spoken, before)
+            T.truthy(now.call.pending.clerk and not now.call.talking)
+            walk_to("TALK: Clerk"); prompt.press()
+        end
+        pick(1); run(0.5)
+        local statement = spoken[#spoken]
+        pick(1); run(0.5)
+        T.equal(spoken[#spoken], statement)
+        if mode == "farewell" then
+            T.truthy(string.find(statement, "The receipt is real", 1, true))
+            T.truthy(string.find(statement, "Have a lovely day, both of you!", 1, true))
+            T.equal(replies, { { ped = clerk, token = now.call.token, body = statement, reply = "bye", fragment = true } })
+        else
+            T.equal(#replies, 0)
+        end
+        pick(4)
+        Events.emit("key.decline"); Events.emit("key.decline")
+        clean()
+    end
 end)
 
 T.test("calls: the alligator lies there, bites nobody, and goes once you are far away", function()
@@ -1250,7 +1318,15 @@ local function priority_world()
     Native.call = function(name, sig, ...)
         local a = { ... }
         local ped = a[1]
-        if name == "LAW::_SET_ALL_PEDS_IGNORE_PED_CRIMES" then
+        local person = world.people[ped]
+        if person and name == "PED::IS_PED_RAGDOLL" then return true, person.fell == true
+        elseif person and name == "ENTITY::IS_ENTITY_DEAD" then return true, person.dead == true
+        elseif person and name == "PED::IS_PED_FATALLY_INJURED" then return true, person.critical == true
+        elseif person and name == "ENTITY::GET_ENTITY_HEALTH" then
+            if person.unread then return false end
+            return true, person.health or 100
+        elseif person and name == "ENTITY::GET_ENTITY_MAX_HEALTH" then return true, 100
+        elseif name == "LAW::_SET_ALL_PEDS_IGNORE_PED_CRIMES" then
             T.equal(ped, ME)
             world.bank = a[2]
             return true
@@ -1708,6 +1784,55 @@ T.test("priority: an accepted but late request is read back without a second giv
     clean()
 end)
 
+T.test("priority: late acceptance gets one bounded delivery window, with no second item or false interview", function()
+    for _, key in { "bank_robbery", "atm_robbery" } do
+        local deliver = key == "bank_robbery"
+        local native, sent, refused, accepted, delivered = Native.call, nil, 0, 0, false
+        Native.call = function(name, sig, ...)
+            local ped, item = ...
+            if name == "VISE::_GIVE_ITEM_TO_PED" then
+                T.equal(ped, active.g.list[1].ped)
+                if active.kit.age < 4 then
+                    refused += 1
+                    return true, 0
+                end
+                sent = sent or now.clock
+                accepted += 1
+                return true, 1
+            elseif name == "WEAPON::HAS_PED_GOT_WEAPON" and deliver and sent and not delivered and now.clock - sent >= 5.5 then
+                T.equal(ped, active.g.list[1].ped)
+                arsenal[ped], delivered = item, true
+            end
+            return native(name, sig, ...)
+        end
+        launch(key)
+        beat(3)
+        -- Both cases now cross eight seconds from the first request.
+        beat(math.max(0, assert(sent) + (if deliver then 5 else 7.8) - now.clock))
+        local pending = now.call.stage == "on_scene" and active.phase == "equip" and not active.closed
+        beat(if deliver then 1.5 else 0.5)
+        Native.call = native
+        T.truthy(refused > 1)
+        T.truthy(pending, key .. " closed before the delivery deadline")
+        T.equal(accepted, 1)
+        T.equal(delivered, deliver)
+        T.equal(active.file, nil)
+        T.equal(#closed, 0)
+        T.equal(#bookings, 0)
+        if deliver then
+            T.truthy(active.phase == "confront" and active.kit.ready)
+            T.equal(arsenal[active.g.list[2].ped], nil)
+            Events.emit("key.decline"); Events.emit("key.decline")
+        else
+            T.truthy(was("incident.equipment"))
+            T.equal(active.kit.problem, "not_delivered")
+            T.equal(over.result, "cancelled")
+        end
+        T.equal(next(arsenal), nil)
+        clean()
+    end
+end)
+
 T.test("priority: a disputed ATM report does not turn a found wallet into robbery", function()
     launch("atm_robbery", "conflict")
     local ped, w = comply()
@@ -1790,7 +1915,7 @@ end)
 
 local Plates = require("lfr/stop/plates")
 local plate_for, reply
-local function investigate(key, harmless, unreadable)
+local function investigate(key, harmless, unreadable, before_interview)
     plate_for, reply = nil, if unreadable then nil else "374 LFR"
     Plates.ask = function(h) plate_for = h end
     Plates.again = function() end
@@ -1828,6 +1953,7 @@ local function investigate(key, harmless, unreadable)
         press_id("incident.ask." .. key)
     end
     near_actor(a)
+    if before_interview then return a end
     if key ~= "store_alarm" then press_id("incident.interview." .. key) end
     T.equal(active.visit.phase, "review")
     T.truthy(active.visit.checked)
@@ -1888,6 +2014,182 @@ T.test("investigation: no plate return leaves theft unverified even with an admi
     clean()
 end)
 
+T.test("investigation: a witness stumble preserves the inspected sedan and statement, not a pending interview", function()
+    local a = investigate("missing_sedan", false, false, true)
+    local v, token, car = active.visit, now.call.token, now.call.vehicle
+    local witness = get(v.other)
+    local clips, walks, stale = world.clips, world.walks, prompt.press
+    stale()
+    witness.fell = true
+    beat(0.7)
+    T.equal(now.call.stage, "on_scene")
+    T.truthy(prompt.gone and v.checked and v.account and not v.answer)
+    T.equal(v.phase, "interview")
+    T.equal(world.clips, clips)
+    T.equal(world.walks, walks)
+    T.truthy(not was("incident.medical") and not was("inquiry.medical"))
+    witness.fell = false
+    stale()
+    beat(0.6)
+    T.equal(now.call.token, token)
+    T.equal(now.call.vehicle, car)
+    T.equal(v.ped, a)
+    T.equal(v.answer, false)
+    press_id("incident.interview.missing_sedan")
+    press_id("incident.review")
+    T.equal(list.rows[1].text, Text.t("incident.order.arrest"))
+    pick(2)
+    beat(0.2)
+    T.equal(over.result, "resolved")
+    T.equal(#bookings, 0)
+    T.equal(#closed, 0)
+    clean()
+end)
+
+T.test("investigation: standing up before the deadline leaves time to verify the recovery", function()
+    launch("boat_ramp")
+    local v = active.visit
+    get(v.ped).fell = true
+    beat(0.1)
+    now.clock += 4.8
+    get(v.ped).fell = false
+    beat(0.5)
+    T.equal(now.call.stage, "on_scene")
+    T.equal(v.pause, nil)
+    T.equal(v.phase, "separate")
+    T.equal(world.walks, 0)
+    T.truthy(not was("incident.medical"))
+    Events.emit("key.decline"); Events.emit("key.decline")
+    clean()
+end)
+
+T.test("investigation: an interrupted inspection must be repeated, an earlier interview survives", function()
+    launch("store_alarm")
+    local v = active.visit
+    near_actor(v.ped)
+    press_id("incident.interview.store_alarm")
+    near_actor(active.set.made[1].entity)
+    press_id("inquiry.check_tool")
+    beat(1.6)
+    T.equal(v.phase, "check")
+    get(v.ped).fell = true
+    beat(0.8)
+    get(v.ped).fell = false
+    beat(2.6)
+    T.equal(v.phase, "find")
+    T.truthy(v.answer and not v.checked and not v.account)
+    T.truthy(not was("inquiry.prybar"))
+    press_id("inquiry.check_tool")
+    beat(2.6)
+    T.truthy(v.checked and was("inquiry.prybar"))
+    Events.emit("key.decline"); Events.emit("key.decline")
+    clean()
+end)
+
+T.test("investigation: only verified treatment of this witness permits a fresh review", function()
+    local a = investigate("missing_sedan", false)
+    local v, stale = active.visit, list.opts.on_select
+    local b = v.other
+    get(b).health = 55
+    pick(1)
+    beat(0.2)
+    T.truthy(was("inquiry.medical"))
+    T.equal(now.call.stage, "on_scene")
+    T.equal(Priority.target(active, ME), b)
+    T.equal(now.custody.on, false)
+    T.equal(active.custody, nil)
+    -- A call owns both actors. Neither belongs to a service crew.
+    local Scan = require("lfr/services/scan")
+    local scene = Scan.look(ME, "incident", false, {})
+    T.equal(#scene.people, 1)
+    T.equal(Scan.handle(scene.people[1].id), b)
+    T.truthy(scene.people[1].hurt and not scene.people[1].dead)
+    scene.road = true -- the simulated street has no pathfinding graph
+    local engine = require("lfr/services/services").new(function() return now.clock end, function() return 0.1 end)
+    local request, why = engine.request("ems", scene)
+    T.truthy(request, why)
+    T.equal(Scan.handle(engine.list()[1].target_id), b)
+    Scan.forget()
+    local function treated(ped, model)
+        Events.emit("services.treated", { ped = ped, model = model })
+        beat(0.5)
+    end
+    treated(b, Native.model(b)) -- still injured on the next reading
+    get(b).health = 100
+    treated(a, Native.model(a))
+    treated(b, "not the witness")
+    T.truthy(prompt.gone and list == nil)
+    T.truthy(v.checked and v.answer and v.account)
+    stale(1)
+    treated(b, Native.model(b))
+    T.truthy(active.custody == nil and not now.custody.on)
+    reply = "DIFFERENT"
+    beat(0.2) -- the changed plate invalidates the prior set of choices
+    press_id("incident.review")
+    T.equal(#list.rows, 1)
+    T.equal(list.rows[1].text, Text.t("incident.order.refer"))
+    pick(1)
+    beat(0.3)
+    T.equal(#closed, 0)
+    T.equal(#bookings, 0)
+    clean()
+end)
+
+T.test("investigation: two casualties require two matching treatment reports and clean readback", function()
+    local a = investigate("missing_sedan", false, false, true)
+    local b = active.visit.other
+    local first, second = get(a), get(b)
+    first.dying, second.critical = true, true
+    beat(0.3)
+    T.truthy(was("inquiry.medical"))
+    T.equal(Priority.target(active, ME), a)
+    first.dying = false
+    Events.emit("services.treated", { ped = a, model = first.model })
+    beat(0.4)
+    T.equal(Priority.target(active, ME), b)
+    second.critical = false
+    Events.emit("services.treated", { ped = a, model = first.model })
+    beat(0.4)
+    T.truthy(prompt.gone)
+    second.unread = true
+    Events.emit("services.treated", { ped = b, model = second.model })
+    beat(0.4)
+    T.truthy(prompt.gone and not active.visit.answer)
+    second.unread = false
+    beat(0.5)
+    press_id("incident.interview.missing_sedan")
+    T.truthy(active.visit.answer)
+    Events.emit("key.decline"); Events.emit("key.decline")
+    clean()
+end)
+
+T.test("investigation: a lasting fall, death, lost actor or treatment timeout always releases the scene", function()
+    for _, reason in { "fall", "death", "missing", "replacement", "timeout", "cancel" } do
+        launch("boat_ramp")
+        local v = active.visit
+        local h, subject = v.ped, get(v.ped)
+        local model = subject.model
+        subject.fell = true
+        subject.critical = reason == "timeout" or reason == "cancel"
+        beat(0.1)
+        T.equal(now.call.stage, "on_scene")
+        if reason == "death" then subject.dead = true
+        elseif reason == "missing" then world.people[h] = nil
+        elseif reason == "replacement" then
+            subject.model, subject.ours = "replacement", false
+            Events.emit("services.treated", { ped = h, model = model })
+        elseif reason == "cancel" then Events.emit("key.decline"); Events.emit("key.decline")
+        else now.clock += if reason == "fall" then 9 else 310 end
+        beat(0.2)
+        Events.emit("services.treated", { ped = h, model = model })
+        T.equal(over.result, if reason == "cancel" then "abandoned" else "cancelled")
+        T.equal(#closed, 0)
+        T.equal(#bookings, 0)
+        T.equal(now.call.vehicle, nil)
+        clean()
+    end
+end)
+
 T.test("investigation: moving nobody at a ramp cannot advance to taking statements", function()
     launch("boat_ramp")
     world.stuck = true
@@ -1910,6 +2212,7 @@ T.test("investigation: moving nobody at a ramp cannot advance to taking statemen
 end)
 
 local function warrant_visit()
+    table.clear(replies)
     launch("warrant_check")
     local file = active.warrant
     near_actor(file.clerk)
@@ -1927,6 +2230,7 @@ local function warrant_visit()
     T.equal(now.custody.on, false)
     T.equal(file.phase, "wait")
     beat(4.2)
+    T.equal(#replies, 0, "neither the clerk's account nor an ID claim is a courtesy")
     return file
 end
 
@@ -1943,11 +2247,31 @@ T.test("warrant: a clerk's report alone can never create a live warrant", functi
     local file = warrant_visit()
     T.equal(file.phase, "clear")
     T.equal(file.source, nil)
+    local token = now.call.token
+    T.truthy(token and file.ped ~= file.clerk)
     press_id("wcheck.release")
     beat(1)
+    T.equal(replies, { { ped = file.ped, token = token, body = Text.t("wcheck.thanks"),
+        reply = "thanks", fragment = true, farewell = true } })
+    T.equal(now.call.with, nil)
     T.equal(over.result, "resolved")
     T.equal(#bookings, 0)
     T.equal(#closed, 0)
+    T.equal(CaseFile.current(), nil)
+    clean()
+end)
+
+T.test("warrant: losing the wallet owner after pressing return cannot make another actor thank the officer", function()
+    local file = warrant_visit()
+    T.equal(file.phase, "clear")
+    T.equal(prompt.text, Text.t("wcheck.release"))
+    prompt.press()
+    local original = world.people[file.ped]
+    original.ours, original.model = false, "replacement"
+    beat(0.3)
+    T.equal(#replies, 0)
+    T.equal(table.find(spoken, Text.t("wcheck.thanks")), nil)
+    T.equal(over.result, "cancelled")
     T.equal(CaseFile.current(), nil)
     clean()
 end)
@@ -1971,6 +2295,7 @@ T.test("warrant: a verified return reuses the actual record and booking serves i
     beat(1.2)
     T.equal(#bookings, 1)
     T.truthy(bookings[1].warrant and was("wcheck.served"))
+    T.equal(#replies, 0)
     T.equal(#closed, 0)
     local p = b.getPerson(id)
     T.equal(p.warrant.status, "cleared")

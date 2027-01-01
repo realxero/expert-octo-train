@@ -92,7 +92,7 @@ local function guide_arm(j: Job, escort: string, ped: string)
     end
     local ok, right, ahead, up = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", escort, x, y, z)
     if not ok or type(right) ~= "number" or type(ahead) ~= "number" or type(up) ~= "number"
-        or right < 0.15 or right > 0.92 or ahead < -0.2 or ahead > 0.85 or math.abs(up) > 0.55 then
+        or not Cuffing.beside(escort, ped, right, ahead, up, nil, nil) then
         release_arm(j)
         return
     end
@@ -300,7 +300,8 @@ local function approach(j: Job, me: string, dt: number): string?
         j.escort, j.model = h, Native.model(h) or (j.ride.spec and j.ride.spec.crew[2])
         if j.model == nil then return "failed" end
         change(j, "drive")
-        if not j.announced then
+    elseif result == "moving" and j.stage == "drive" and j.age <= 65 then
+        if j.replacement ~= nil and not j.announced then
             j.announced = true
             tell("pickup.driving")
         end
@@ -385,8 +386,8 @@ local function walk(j: Job, t: Driving.Taken, escort: string): string?
     local dx, dy = x - px, y - py
     local d, gap = math.sqrt(dx * dx + dy * dy), distance(escort, ped)
     local side = if spot.x < 0 then -1 else 1
-    guide_arm(j, escort, ped)
     if d <= 0.85 and math.abs(z - pz) <= 1.55 and gap <= 1.6 then
+        release_arm(j)
         if j.at < #j.route then
             j.at += 1
             j.again, j.guide = 0, 0
@@ -400,6 +401,7 @@ local function walk(j: Job, t: Driving.Taken, escort: string): string?
         change(j, "seat")
         return nil
     end
+    guide_arm(j, escort, ped)
     if j.again <= 0 and d > 0.85 then
         if gap > 3.5 then
             Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, 1600)
@@ -464,12 +466,8 @@ local function seat(j: Job, t: Driving.Taken, escort: string, dt: number): strin
         j.ready = 0
         if j.seated then return "failed" end
         if not j.checked then
-            if j.time < 0.8 then
-                guide_arm(j, escort, ped)
-                return nil
-            end
+            if j.time < 0.8 then return nil end
             if j.door ~= nil then CarDoor.ensure(car, j.door) end
-            release_arm(j)
             j.checked = true
         end
         if j.again <= 0 and Native.seat_state(car, ped, j.seat) == "outside" then

@@ -77,6 +77,7 @@ Native.in_seat = function(h, seat)
 end
 Native.driver = function(h) return Native.in_seat(h, -1) end
 Native.position = function(h)
+    if world.no_position and world.no_position == h then return nil, nil, nil end
     local x, y, z = at(h)
     local o = things[h]
     if world.late_strip and o and o.model == STRIP and o.hidden == false and not o.answered then
@@ -97,6 +98,7 @@ Native.place = function(h, x, y, z)
         if world.gear_fault == "gap" then x -= 0.09 end
     end
     if world.track_move and (o.model == Units.fire.model or o == world.transport) and o.goal ~= nil then
+        world.moved_at = now.clock
         world.move_from, world.move_to = math.sqrt(o.x ^ 2 + o.y ^ 2), math.sqrt(x ^ 2 + y ^ 2)
         if world.refuse_move then return end
     end
@@ -231,6 +233,7 @@ Native.call = function(name, _, ...)
         end
         if not (world.refuse_patient and a[1] == world.refuse_patient) then o.car, o.seat, o.pending = a[2], a[3], nil end
     elseif name == "PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING" then
+        if world.short_street and math.abs(a[1]) < 4 and a[2] < -65 and a[2] > -80 then return true, false end
         if world.deck and math.abs(a[1]) < 6 then
             buffer.writef32(a[4], 0, 0); buffer.writef32(a[4], 4, a[2]); buffer.writef32(a[4], 8, 13)
             return true, true
@@ -275,6 +278,7 @@ Native.call = function(name, _, ...)
     elseif name == "CAMERA::IS_SPHERE_VISIBLE" then return true, world.visible == true
     elseif name == "MISC::IS_POSITION_OCCUPIED" then
         if world.unknown_traffic then return false end
+        if world.busy_curb and a[4] == 3.5 then return true, world.busy_curb(a[2]) end
         return true, world.traffic == true
     elseif name == "ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY" then return true, true
     elseif name == "MISC::GET_HEADING_FROM_VECTOR_2D" then return true, math.atan2(-a[1], a[2])
@@ -817,6 +821,154 @@ T.test("services: a screened approach needs a confirmed street, clear ground, an
     T.equal(#Roads.recovery(scene, ME), 0)
 end)
 
+T.test("services: favour a screened start on a short final street over an untraced ring", function()
+    fresh()
+    world.fire, world.freeway, world.freeway_heading, world.short_street = true, 144, 0, true
+    ask("fire")
+    run_until(function()
+        local _, truck = of(Units.fire.model)
+        return truck ~= nil and truck.goal ~= nil
+    end, 20)
+    local _, truck = of(Units.fire.model)
+    T.truthy(truck.y < -25 and truck.y > -65, "missed the screened approach")
+    run_until(over, 90)
+    clean()
+end)
+
+T.test("services: a resumed approach cancels a pending road search", function()
+    fresh()
+    world.fire, world.freeway, world.freeway_heading = true, 144, 0
+    ask("fire")
+    run_until(function()
+        local _, truck = of(Units.fire.model)
+        return truck ~= nil and truck.goal ~= nil
+    end, 20)
+    local _, truck = of(Units.fire.model)
+    -- A wrong turn starts a wide search. The driver gets back on course
+    -- before the first road scan finishes and the scene goes out of view.
+    world.visible, world.track_move, world.wall = true, true, true
+    truck.y = truck.goal.y - 190
+    run(0.6)
+    world.visible, world.wall = false, false
+    run_until(stage("fire", "services.stage.there"), 40)
+    T.equal(world.move_from, nil, "moved a truck that was getting closer")
+    T.equal(world.made[Units.fire.model], 1)
+    run_until(over, 90)
+    clean()
+end)
+
+T.test("services: a busy curb after a long drive gets its own continuous wait", function()
+    fresh()
+    local _, person = add(2, 3, 0, { health = 5, down = true })
+    ask("ems")
+    run_until(function()
+        local _, truck = of(Units.ems.model)
+        return truck ~= nil and truck.goal ~= nil
+    end, 20)
+    local _, truck = of(Units.ems.model)
+    world.wall, truck.speed = true, 2
+    run(8.1)
+    for _, y in { 20, 0 } do
+        local waits = 0
+        person.y = y
+        world.busy_curb = function() waits += 1 return true end
+        run_until(function() return waits > 0 end, 4)
+        run(4.2)
+        world.busy_curb = nil
+        run(0.6)
+        T.equal(world.made[Units.ems.model], 1)
+        T.equal(truck.goal.y, y - 9)
+        T.equal(#spoken, 1, "a moving patient cannot make a stationary ambulance count as progress")
+    end
+    world.wall = false
+    run_until(function() return person.health == 100 end, 65)
+    run_until(over, 90)
+    clean()
+end)
+
+T.test("services: skip the first open bay when the walk back would be too long", function()
+    for _, service in { "ems", "coroner", "fire" } do
+        fresh()
+        local y = if service == "fire" then 12 else 0
+        if service == "fire" then world.fire = true
+        else add(2, 3, y, { health = 5, dead = service == "coroner", down = service == "ems" }) end
+        -- The first five bays are busy. The sixth is 36 m behind the
+        -- subject. The last is 18 m ahead.
+        world.busy_curb = function(by) return by > y - 36 and by < y + 18 end
+        ask(service)
+        run_until(function()
+            local _, truck = of(Units[service].model)
+            return truck ~= nil and truck.goal ~= nil
+        end, 20)
+        local _, truck = of(Units[service].model)
+        T.equal(truck.goal.y, y + 18, service)
+        T.equal(#spoken, 1, "a reserved bay alone cannot confirm " .. service .. " is moving")
+        Host.stop("reload")
+        clean()
+    end
+end)
+
+T.test("tow: a free bay 29 metres ahead is outside winch reach, wait for the nearer one", function()
+    fresh()
+    local _, car = add(1, 3, 6)
+    world.busy_curb = function(by) return by < car.y + 29 end
+    ask("tow")
+    run_until(function()
+        local _, truck = of(Units.tow.model)
+        return truck ~= nil and truck.frozen == false
+    end, 20)
+    local _, truck = of(Units.tow.model)
+    run(1)
+    T.equal(truck.goal, nil)
+    world.busy_curb, world.unknown_traffic = nil, true
+    run(0.6)
+    T.equal(truck.goal, nil, "a failed traffic read does not confirm a free bay")
+    T.equal(#spoken, 1)
+    world.unknown_traffic = nil
+    run_until(function() return truck.goal ~= nil end, 3)
+    T.equal(truck.goal.y, car.y + 11)
+    T.equal(#spoken, 1)
+    run_until(function() return #spoken == 2 end, 3)
+    T.truthy(truck.speed > 0 and truck.goal ~= nil)
+    run_until(over, 120)
+    T.equal(world.made[Units.tow.model], 1)
+    T.equal(car.on, (of(Units.tow.model)))
+    clean()
+end)
+
+T.test("tow: facing backwards at the right bay is not a usable stop", function()
+    fresh()
+    local _, car = add(1, 3, 6)
+    ask("tow")
+    run_until(function()
+        local _, truck = of(Units.tow.model)
+        return truck ~= nil and truck.halts ~= nil
+    end, 30)
+    local _, truck = of(Units.tow.model)
+    truck.h = math.pi
+    run(0.4)
+    T.truthy(Host.stage("tow") ~= "services.stage.there" and world.exits == nil)
+    truck.h = 0
+    run_until(over, 120)
+    T.truthy(truck.halts > 1)
+    T.equal(world.made[Units.tow.model], 1)
+    T.equal(car.on, (of(Units.tow.model)))
+    clean()
+end)
+
+T.test("services: no reachable bay still times out after bounded retries", function()
+    fresh()
+    local _, car = add(1, 3, 6)
+    world.busy_curb = function() return true end
+    ask("tow")
+    run_until(over, 90)
+    T.equal(world.made[Units.tow.model], 3)
+    T.truthy(was("services.approach_failed"))
+    T.equal(#spoken, 1, "none of three units got a drive order")
+    T.truthy(world.exits == nil and car.on == nil)
+    clean()
+end)
+
 T.test("services: a unit stranded 58 metres short cannot end its trip there", function()
     fresh()
     world.fire, world.freeway, world.freeway_heading = true, 144, 0
@@ -830,7 +982,14 @@ T.test("services: a unit stranded 58 metres short cannot end its trip there", fu
     truck.x, truck.y = 0, at - 58
     world.track_move = true
     world.stands = function(o) return o == truck and math.abs(o.y - (at - 58)) < 1 end
+    local since = now.clock
+    run_until(function() return world.moved_at ~= nil end, 10)
+    world.wall, truck.speed = true, 7
+    run(1)
+    T.equal(#spoken, 1, "moving the truck out of sight is not verified driving")
+    world.wall = false
     run_until(stage("fire", "services.stage.there"), 24)
+    T.truthy(world.moved_at ~= nil and world.moved_at - since < 9, "the short approach should precede the grid search")
     T.truthy(world.move_to ~= nil and world.move_to < world.move_from)
     T.truthy(math.abs(truck.y - at) <= 32)
     T.equal(world.made[Units.fire.model], 1)
@@ -844,10 +1003,14 @@ T.test("services: refused drive and a short crew read gap recover without replac
     world.reject_drive = true
     ask("ems")
     run_until(function() return world.rejected ~= nil end, 20)
+    T.equal(#spoken, 1)
     run_until(function()
         local _, truck = of(Units.ems.model)
         return truck ~= nil and truck.goal ~= nil
     end, 2)
+    T.equal(#spoken, 1)
+    run_until(function() return #spoken == 2 end, 3)
+    T.equal(Host.stage("ems"), "services.stage.coming")
     run_until(stage("ems", "services.stage.there"), 32)
     world.blind = of(Units.ems.crew[1])
     run(0.8)
@@ -1331,6 +1494,70 @@ T.test("services: the tow truck still comes when you walk away from the car", fu
     clean()
 end)
 
+T.test("radio: speed, wrong-way travel and incomplete readings cannot confirm an approach", function()
+    fresh()
+    add(1, 3, 6)
+    ask("tow")
+    run_until(function()
+        local _, o = of(Units.tow.model)
+        return o ~= nil and o.goal ~= nil
+    end, 20)
+    local car, truck = of(Units.tow.model)
+    T.equal(Host.stage("tow"), "services.stage.coming")
+    world.wall, truck.speed = true, 8
+    run(1)
+    for _ = 1, 3 do
+        step_to(truck, 2 * truck.x - truck.goal.x, 2 * truck.y - truck.goal.y, 40)
+        run(0.25)
+    end
+    T.equal(#spoken, 1)
+    -- Force exactly one advance before and after each gap. Reusing the
+    -- last distance across the gap would make either look like two.
+    local function gain()
+        step_to(truck, truck.goal.x, truck.goal.y, 40)
+        run(0.25)
+    end
+    for _, bad in { "no_speed", "blind", "no_position" } do
+        gain()
+        world[bad] = car
+        gain()
+        world[bad] = nil
+        gain()
+        T.equal(#spoken, 1)
+    end
+    gain()
+    T.equal(#spoken, 1)
+    gain()
+    T.equal(#spoken, 2)
+    world.wall = false
+    run_until(over, 120)
+    clean()
+end)
+
+T.test("radio: braking beside the target skips the approach update", function()
+    fresh()
+    add(1, 3, 6)
+    ask("tow")
+    run_until(function()
+        local _, o = of(Units.tow.model)
+        return o ~= nil and o.goal ~= nil
+    end, 20)
+    local _, truck = of(Units.tow.model)
+    world.wall = true
+    truck.x, truck.y, truck.speed = truck.goal.x, truck.goal.y - 6, 2
+    for _ = 1, 3 do
+        run(0.25)
+        truck.y += 1
+    end
+    T.truthy(truck.halts ~= nil)
+    T.equal(#spoken, 1)
+    world.wall = false
+    run_until(stage("tow", "services.stage.there"), 3)
+    T.truthy(#spoken >= 2)
+    Host.stop("reload")
+    clean()
+end)
+
 T.test("radio: arrival retires an unheard en-route line and cancellation ends crew updates", function()
     fresh()
     add(1, 3, 6)
@@ -1352,12 +1579,14 @@ T.test("services: a second try says nothing, so nobody is on the way after nobod
     fresh()
     add(1, 3, 6)
     ask("tow")
-    run_until(function() return of(Units.tow.model) ~= nil end, 10)
-    run(5)
+    run_until(function() return world.radio ~= nil and #world.radio == 2 end, 20)
+    local previous = world.radio[2]
+    T.truthy(previous.current)
     local lines = #spoken
     local truck = of(Units.tow.model)
     things[truck] = nil
     run_until(function() return world.made[Units.tow.model] == 2 end, 10)
+    T.equal(previous.current, false, "do not play an unheard update for a failed crew")
     run(6)
     T.equal(#spoken, lines)
     run_until(over, 120)
@@ -1933,23 +2162,26 @@ end)
 -- escort's walk together. A stall is not an arrival or a transfer of custody.
 T.test("transport: recover 58 metres short without moving a visible unit or losing the prisoner", function()
     Pickup.start()
-    for _, mode in { "hidden", "visible" } do
+    for _, mode in { "hidden", "visible", "crowded" } do
         fresh()
         now.custody.on, now.stop.acting = true, false
         world.freeway, world.freeway_heading = 144, 0
-        local ped = add(2, 3, 6)
+        -- The sixth bay is 36 m back and 3 m across, beyond escort range.
+        if mode == "crowded" then world.busy_curb = function(by) return by > -30 and by < 24 end end
+        local ped = add(2, if mode == "crowded" then 0 else 3, 6)
         local taken = assert(Driving.on_foot(ped))
         Pickup.bind(taken)
         T.truthy(Pickup.available())
         Events.emit("pickup.request")
         local start, stalled, at = now.clock, nil, nil
         world.stands = function(o)
+            if mode == "crowded" and stalled == nil then T.equal(o.goal.y, 24) end
             if stalled == nil and o.y >= o.goal.y - 58 then
                 stalled, at = now.clock, o.y
                 world.track_move, world.transport, world.visible = true, o, mode == "visible"
             end
             if o ~= world.transport or math.abs(o.y - at) >= 1 then return false end
-            return mode == "hidden" or now.clock - stalled < 12
+            return mode ~= "visible" or now.clock - stalled < 12
         end
         local announcements = 0
         while now.clock - start < 45 and not was("pickup.ready") do

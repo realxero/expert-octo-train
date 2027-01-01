@@ -61,6 +61,7 @@ Native.call = function(name, sig, ...)
     local b = bodies[a[1]]
     if name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, b.fx, b.fy, 0
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, b.speed
+    elseif name == "PED::IS_PED_RAGDOLL" then return true, b.fallen == true
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" or name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then
         return true, a[2], a[3], a[4]
     elseif name == "ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME" then return true, if a[2] == vise.joaat("seat_dside_r") then 8 else -1
@@ -333,6 +334,30 @@ T.test("refusing one arrest dictionary does not release an unowned request", fun
     Cuffing.load_arms(); Cuffing.load_arms()
     T.equal(world.held, 2)
     Cuffing.drop_arms(); Cuffing.drop_arms()
+    T.equal(world.held, 0)
+end)
+
+T.test("escort: keep the arm through one missing playback read, release for a fall or loss of reach", function()
+    reset()
+    local c, me, ped = custody(), bodies[ME], bodies[PED]
+    me.speed = 1.2
+    ped.x, ped.y = me.x + 0.68, me.y
+    local function step() Custody.tick(c, ME, 0.7, 0.2) end
+    step(); step(); step()
+    T.equal(me.arm, 0x70DE28AD)
+    me.delay = 1
+    local starts = count("TASK::PLAY_ENTITY_SCRIPTED_ANIM")
+    step(); step()
+    T.equal(me.arm, 0x70DE28AD)
+    T.equal(count("TASK::PLAY_ENTITY_SCRIPTED_ANIM"), starts)
+    ped.fallen = true
+    step()
+    T.equal(me.arm, nil)
+    ped.fallen = false
+    ped.x, ped.y = me.x + 0.9, me.y + 0.4
+    for _ = 1, 8 do step() end
+    T.equal(me.arm, nil)
+    Custody.cancel(c)
     T.equal(world.held, 0)
 end)
 

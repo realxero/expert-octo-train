@@ -203,6 +203,7 @@ local lines: { [string]: string } = {
     ["incident.admit.missing_sedan"] = "I knew whose car it was. I took the key off the porch. I was just trying to get back to my place.",
     ["incident.explain.missing_sedan"] = "I borrowed it from their daughter. She wants it back with a full tank by six.",
     ["inquiry.check_plate"] = "Read the sedan's plate",
+    ["inquiry.medical"] = "Investigation paused. Request an ambulance through Services for the injured person.",
     ["inquiry.plate"] = "Plate {plate}. Confirm the vehicle with its owner.",
     ["inquiry.unreadable"] = "No plate return. Verify the accounts and refer the car for identification.",
     ["inquiry.mismatch"] = "I need to see that tag before I can say for sure. We have two of these.",

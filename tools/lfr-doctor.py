@@ -20,6 +20,7 @@ MAX_BYTES = 16 * 1024 * 1024
 MAX_LINE = 8192
 MAX_RPC = 65536
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+REPLIES = frozenset("hello friendly thanks bye taunt greet_back whats_up disappointed warm_thanks farewell".split())
 SERVICES = frozenset("tow ems coroner fire helicopter roadblock spike_strip police supervisor transport".split())
 # Closed vocabularies only. Never echo a reason supplied by an arbitrary log.
 REFUSALS = frozenset("no_eligible_target occupied_vehicle protected_vehicle evidence_not_released "
@@ -29,7 +30,7 @@ REFUSALS = frozenset("no_eligible_target occupied_vehicle protected_vehicle evid
 TOW_SCAN = frozenset("none_nearby out_of_range model_unreadable speed_unreadable dimensions_unreadable "
                      "seats_unreadable protected_vehicle occupied_vehicle evidence_not_released too_large "
                      "moving unsupported_model".split())
-REPORTS = frozenset("spawned arrived ready gone treated hospital work_finished blocked crew_lost target_gone air_timeout "
+REPORTS = frozenset("spawned moving arrived ready gone treated hospital work_finished blocked crew_lost target_gone air_timeout "
                     "hit avoided stopped turned_around never_came".split())
 CLIPS = frozenset("own_breath_you own_breath_them own_eye_you own_eye_them own_eye_drunk_them own_frisk_you "
                   "own_front_you own_front_right_you own_patdown_you own_patdown_them own_trunk_you".split())
@@ -64,6 +65,15 @@ TRANSITION = re.compile(r"([a-z_]+) -> ([a-z_]+), " + NUMBER + r" s in, they do 
 # The reason is matched locally. Only fixed categories leave the process.
 ROAD_SAMPLE = re.compile(r"check ([0-9]{1,4}) at " + NUMBER + r" m, " + NUMBER + r" m/s, " + NUMBER + r" s: (.{1,48})")
 LAYOUT = re.compile(r"in place after ([0-9]{1,4}) probes, " + NUMBER + r" m ahead, road " + NUMBER + r" m wide, ([012]) cars")
+# Route comparisons are optional. Only admit the observer's fixed vocabulary and
+# numeric format. The unit of the two raw readings has not been established.
+ROUTE_START = (r"(?:none|(?:street|near|ring) direct=([0-9]{1,3}\.[0-9])m raw="
+               r"([0-9]{1,6}\.[0-9]{2}|pending|no_pair|disabled|profile|refused|invalid|skipped|lost|unreadable|empty|timeout))")
+ROUTE_PROBE = re.compile(
+    r"route probe (tow|ems|fire|coroner|transport) "
+    r"(arrived|ended|cancelled|recovery|retarget|limit|unconfirmed|unreadable|landing_changed|jump|no_bay|invalid_bay) "
+    r"t=[0-9]{1,2}\.[0-9]{2}s sampled=([0-9]{1,4}\.[0-9])m gap=(?:unknown|([0-9]{1,4}\.[0-9])m) "
+    r"chosen=" + ROUTE_START + r" other=" + ROUTE_START)
 BAY = re.compile(r"bay (heading|side|measured edge), " + NUMBER + r" m ahead, -?" + NUMBER
                  + r" m right, attempt ([0-9]{1,3}) at " + NUMBER + r" s, task (true|false)")
 PARKED = re.compile(r"parked after " + NUMBER + r" s, " + NUMBER + r" m off, ([0-9]{1,3}) retries")
@@ -95,11 +105,11 @@ SCENES = frozenset("eye eye_signs breath walk_turn one_leg person prisoner vehic
 METRICS = ("services", "incidents", "clips", "voice", "chases", "backup", "stops")
 TOOLS = {
     "lfr_patrol": ("all", "Summarize a private patrol. Check by_call for outcomes, first_arrivals for police and flight_starts for pursuits."),
-    "lfr_response": ("services", "Count requests, refusals, camera sightings, arrival acknowledgments and route failures."),
+    "lfr_response": ("services", "Count requests, refusals, camera sightings, arrivals, route failures and optional route comparisons."),
     "lfr_incidents": ("incidents", "Show call outcomes, scene setup failures, blocked actions and weapon checks. Cleanup can follow any outcome."),
     "lfr_clips": ("clips", "Report joint offsets, scene playback, service actions and prop contact without entity identifiers."),
     "lfr_chases": ("chases", "Separate routine driver responses from flight starts, pursuit transitions and moving surrenders."),
-    "lfr_voice": ("voice", "Summarize local speech latency without dialogue."),
+    "lfr_voice": ("voice", "Count NPC replies by context, assigned voice use and local speech latency without dialogue."),
     "lfr_backup": ("backup", "Count police requests, first arrivals and pursuit gaps. Shared starts also include service vehicles."),
     "lfr_stops": ("stops", "Count pullovers, sampled shoulder rejections, refusals and measured parking results."),
 }
@@ -134,10 +144,82 @@ def peak(counter, key, value):
     counter[key] = max(counter.get(key, 0), value)
 
 
+def route_probe(rows, body):
+    match = ROUTE_PROBE.fullmatch(body)
+    if not match:
+        return
+    name, outcome, sampled, gap, direct, first, alternate, second = match.groups()
+    if (direct is None) != (gap is None):
+        return
+    if direct is None and (alternate is not None or outcome == "arrived"):
+        return
+    count = rows.setdefault(name, collections.Counter())
+    count["probe_samples"] += 1
+    if outcome == "arrived":
+        # The crew often parks short of the bay. Include the final gap when
+        # comparing the observed path to a straight line to that same bay.
+        excess = float(sampled) + float(gap) - float(direct)
+        peak(count, "probe_max_excess_m", max(0, round(excess, 1)))
+        count["probe_arrivals"] += 1
+    if direct is not None and alternate is None:
+        count["probe_no_alternative"] += 1
+    if "timeout" in (first, second):
+        count["probe_timeouts"] += 1
+    if "profile" in (first, second) or "disabled" in (first, second):
+        count["probe_unavailable"] += 1
+    values = [float(v) for v in (first, second) if v and v[0].isdigit() and v != "0.00"]
+    if len(values) < 2:
+        count["probe_one_value" if values else "probe_no_values"] += 1
+        return
+    count["probe_pairs"] += 1
+    if values[1] < values[0]:
+        count["probe_other_lower_raw"] += 1
+        if float(alternate) > float(direct):
+            count["probe_other_lower_despite_farther"] += 1
+    elif values[0] < values[1]:
+        count["probe_chosen_lower_raw"] += 1
+    else:
+        count["probe_equal_raw"] += 1
+
+
+BAY_CAUSES = {"no road or target": "no_target", "busy or vacancy unconfirmed": "occupancy",
+              "out of reach or target unreadable": "reach"}
+
+
+def approach(count, name, detail):
+    if detail == "it is not known where to go":  # old logs do not distinguish the causes
+        count["bay_missing"] += 1
+    elif block := re.fullmatch(r"no usable bay for " + NUMBER + "s after " + NUMBER + "s en route: (.*)", detail):
+        cause = BAY_CAUSES.get(block[3])
+        if cause is not None:
+            count["bay_missing"] += 1
+            count["bay_missing_" + cause] += 1
+            peak(count, "max_bay_wait_s", float(block[1]))
+    elif found := re.fullmatch("found a bay after " + NUMBER + "s waiting", detail):
+        count["bay_recovered"] += 1
+        peak(count, "max_bay_wait_s", float(found[1]))
+    elif re.fullmatch("resumed its approach at " + NUMBER + "m", detail):
+        count["drive_resumed"] += 1
+    elif detail == "retargeting a moving scene":
+        count["retargeted"] += 1
+    elif name == "tow":
+        walk = re.fullmatch(r"controls walk (ordered|refused), try [0-9]{1,2} leg [0-9]{1,2}/[0-9]{1,2} "
+                            + NUMBER + "m at " + NUMBER + "s", detail)
+        if walk:
+            count["lever_walk_" + walk[1]] += 1
+        elif re.fullmatch(r"controls walk stalled, leg [0-9]{1,2}/[0-9]{1,2} " + NUMBER + "m left after " + NUMBER + "s", detail):
+            count["lever_walk_stalled"] += 1
+        elif re.fullmatch(r"controls no clear walk, try [0-9]{1,2} at " + NUMBER + "s", detail):
+            count["lever_walk_blocked"] += 1
+
+
 def service(rows, body):
     def row(service_id):
         return rows.setdefault(service_id, collections.Counter())
 
+    if body.startswith("route probe "):
+        route_probe(rows, body)
+        return
     requested = re.fullmatch(r"requested (\w+) at " + NUMBER + "s", body)
     if requested and requested[1] in SERVICES:
         row(requested[1])["requested"] += 1
@@ -152,6 +234,8 @@ def service(rows, body):
     if name.rstrip(":") not in SERVICES:
         return
     count = row(name.rstrip(":"))
+    if name.rstrip(":") in ("tow", "ems", "fire", "coroner", "transport"):
+        approach(count, name.rstrip(":"), detail)
     if name.rstrip(":") in ("roadblock", "spike_strip"):
         sample = ROAD_SAMPLE.fullmatch(detail)
         layout = LAYOUT.fullmatch(detail)
@@ -213,7 +297,7 @@ def service(rows, body):
             count["rejected_reports"] += 1
         else:
             count[event[1]] += 1
-            if event[3] and event[1] in ("arrived", "ready", "spawned"):
+            if event[3] and event[1] in ("arrived", "ready", "spawned", "moving"):
                 peak(count, event[1] + "_worst_s", float(event[3]))
     elif view:
         count["camera_sightings"] += 1
@@ -474,6 +558,33 @@ def setup(count, body):
     count[kind + "_setup_" + code] += 1
 
 
+INQUIRY = r"(missing_sedan|boat_ramp|store_alarm) "
+CONDITION = r"(unknown|hurt|ready|fallen|dead)"
+PAIR = ", subject=" + CONDITION + " witness=" + CONDITION
+PHASE = r"(?:find|check|separate|moving|witness|interview|review)"
+
+
+def inquiry_pause(count, body):
+    if paused := re.fullmatch(INQUIRY + "paused at " + PHASE + PAIR, body):
+        row = call_row(count, paused[1])
+        row["paused"] += 1
+        for condition in set(paused.groups()[1:]):
+            if condition != "ready":
+                row["pause_" + condition] += 1
+    elif report := re.fullmatch(INQUIRY + r"EMS report for (subject|witness)", body):
+        call_row(count, report[1])["treatment_" + report[2]] += 1
+    elif resume := re.fullmatch(INQUIRY + "resumed " + PHASE + " after " + NUMBER + "s", body):
+        row = call_row(count, resume[1])
+        row["resumed"] += 1
+        peak(row, "max_pause_s", float(resume[2]))
+    elif timeout := re.fullmatch(INQUIRY + "no recovery after " + NUMBER + "s" + PAIR, body):
+        row = call_row(count, timeout[1])
+        row["recovery_timeout"] += 1
+        peak(row, "max_pause_s", float(timeout[2]))
+    elif death := re.fullmatch(INQUIRY + "death confirmed" + PAIR, body):
+        call_row(count, death[1])["death_confirmed"] += 1
+
+
 def dispatch(count, body):
     call = re.fullmatch(r"lfr\.callout\.([a-z0-9_]+) ([a-z_]+)(?:, *(.*))?", body)
     if not call or call[2] not in PHASES:
@@ -487,6 +598,8 @@ def dispatch(count, body):
             call_row(count, blocked[1])["action_blocked"] += 1
         elif body.startswith("boat_ramp moving ") and body.endswith("s -> separate"):
             call_row(count, "boat_ramp")["action_blocked"] += 1
+        elif body.startswith(("missing_sedan ", "boat_ramp ", "store_alarm ")):
+            inquiry_pause(count, body)
         else:
             setup(count, body)
         return
@@ -566,6 +679,8 @@ def count_line(stats, prefix, body, waiting):
         if voice:
             count = stats["voice"]
             count["heard"] += 1
+            if body.startswith("assigned "):
+                count["assigned_heard"] += 1
             peak(count, "max_wait_s", float(voice[1]))
             peak(count, "max_generation_s", float(voice[2]))
             after_ready = max(0, round(float(voice[1]) - float(voice[2]), 1))
@@ -576,6 +691,33 @@ def count_line(stats, prefix, body, waiting):
                 count["generation_at_least_2s"] += 1
             if float(voice[1]) >= 2:
                 count["wait_at_least_2s"] += 1
+        elif body == "local reply yielded to game speech":
+            stats["voice"]["local_yielded"] += 1
+        elif body == "assigned generation failed":
+            stats["voice"]["assigned_failed"] += 1
+        elif body.startswith("ambient reply "):
+            result = body.removeprefix("ambient reply ")
+            count = stats["voice"]
+            # Old logs have no cue. Reject every suffix outside our fixed list.
+            before, _, word = result.rpartition(" ")
+            cue = word if word in REPLIES else None
+            if cue:
+                result = before
+            confirmed = re.fullmatch("confirmed after " + NUMBER + " s", result)
+            metric = None
+            if confirmed:
+                metric = "confirmed"
+                peak(count, "game_worst_confirm_s", float(confirmed[1]))
+            elif result == "confirmed between ticks":
+                metric = "confirmed"
+                count["game_between_ticks"] += 1
+            elif result in ("requested", "busy", "refused", "stayed silent", "local fallback", "expired",
+                            "retry", "interacting", "disabled"):
+                metric = result.replace(" ", "_")
+            if metric:
+                count["game_" + metric] += 1
+                if cue:
+                    count.setdefault("by_reply", {}).setdefault(cue, collections.Counter())[metric] += 1
         elif body in ("skipped radio superseded", "skipped radio expired", "skipped radio synthesis delay"):
             stats["voice"][body.replace(" ", "_")] += 1
     elif prefix == "chase":
@@ -729,7 +871,7 @@ class Server:
                 return error(-32602, "Missing protocol version", request_id)
             result = {"protocolVersion": offered if offered in PROTOCOLS else PROTOCOLS[0],
                       "capabilities": {"tools": {"listChanged": False}},
-                      "serverInfo": {"name": "lfr-doctor", "version": "1.2.1"}}
+                      "serverInfo": {"name": "lfr-doctor", "version": "1.4.0"}}
             self.initialized, self.ready = True, False
         elif not self.ready:
             return error(-32002, "Initialize first", request_id)

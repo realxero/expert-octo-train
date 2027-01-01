@@ -589,7 +589,7 @@ local function talk_to(n: Now, me: string, dt: number)
     -- The menu callback can arrive before the next position or death check, or after changing speakers.
     local function here(): boolean
         if now ~= n or shared.stage ~= "on_scene" or not available() or player.ped ~= me or Native.vehicle(me) ~= nil
-            or People.lost(g) or People.of(g, slot) ~= ped then
+            or (Interview.is_on() and shared.with ~= ped) or People.lost(g) or People.of(g, slot) ~= ped then
             return false
         end
         local px, py, pz = Native.position(me)
@@ -600,9 +600,10 @@ local function talk_to(n: Now, me: string, dt: number)
     end
     local label = t("call.talk", { who = case.scene.titles[slot] })
     Prompt.offer(n.prompt, ped, label, dt, function()
-        if n.prompt.on == label and Interview.start(case, slot, function(decision: string) settle(n, decision) end, here) then
+        if n.prompt.on == label and Interview.start(case, slot, function(decision: string) settle(n, decision) end, here, ped) then
             People.look_at(ped, me)
             shared.with = ped
+            Interview.greet(case, slot, ped)
         end
     end)
 end
@@ -859,6 +860,12 @@ function Calls.start()
     Events.on("call.request", on_request)
     Events.on("call.test", on_test)
     Events.on("call.availability", check_in)
+    Events.on("services.treated", function(e: any)
+        local n = now
+        if n ~= nil and n.priority ~= nil and type(e) == "table" and type(e.ped) == "string" and type(e.model) == "string" then
+            Priority.treated(n.priority, e.ped, e.model)
+        end
+    end)
     Events.on("stop.stage", function(name: any)
         stage = name
     end)

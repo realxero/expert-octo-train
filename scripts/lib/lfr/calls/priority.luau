@@ -144,6 +144,13 @@ function Priority.moving(j: Job): boolean
     return j.custody ~= nil and Custody.moving(j.custody)
 end
 
+function Priority.treated(j: Job, ped: string, model: string)
+    local v, g = j.visit, j.g
+    if j.closed or v == nil or v.pause == nil or g == nil then return end
+    local member = if ped == v.ped then g.list[1] elseif ped == v.other then g.list[2] else nil
+    if member ~= nil and member.ped == ped and member.model == model then Inquiry.treated(v, ped) end
+end
+
 local function stage(j: Job, me: string, dt: number): string?
     local pos = Motion.point(me)
     if pos == nil then return nil end
@@ -373,8 +380,10 @@ function Priority.tick(j: Job, me: string, dt: number): string?
     if g == nil then return "failed" end
     local ped, w = g.list[1].ped, g.list[2].ped
     if ped == nil or ped == me or not Native.same_model(ped, g.list[1].model) then return "lost" end
-    if Native.is_dead(ped) then return "medical" end
-    if w ~= nil and (w == me or not Native.same_model(w, g.list[2].model) or Native.is_dead(w)) then
+    local visit = j.visit
+    if visit ~= nil and (visit.ped ~= ped or visit.other ~= w) then return "lost" end
+    if visit == nil and Native.is_dead(ped) then return "medical" end
+    if w ~= nil and (w == me or not Native.same_model(w, g.list[2].model) or (visit == nil and Native.is_dead(w))) then
         return "lost"
     end
     local range = Motion.distance(me, ped)

@@ -10,7 +10,7 @@ local Roads = {}
 export type Spot = { x: number, y: number, z: number, heading: number }
 type Point = { x: number, y: number, z: number }
 -- seen: you could see it come from nowhere there
-export type Start = { spot: Spot, cost: number, seen: boolean, near: boolean? }
+export type Start = { spot: Spot, cost: number, seen: boolean, near: boolean?, traced: boolean? }
 export type Search = {
     x: number, y: number, z: number, asked: number, found: { Start },
     goal: Point?, -- where the unit is wanted
@@ -149,7 +149,7 @@ local function trace(s: Search, goal: Point, me: string, near: boolean?)
         if near then
             if lead >= 22 and lead <= 65 and -math.sin(n.heading) * fx + math.cos(n.heading) * fy >= BEND
                 and Roads.hidden(n, me) then
-                table.insert(s.found, { spot = n, seen = false, near = true, cost = math.abs(lead - 44) })
+                table.insert(s.found, { spot = n, seen = false, near = true, traced = true, cost = math.abs(lead - 44) })
             end
             continue
         end
@@ -160,7 +160,7 @@ local function trace(s: Search, goal: Point, me: string, near: boolean?)
             and not Roadside.crossing(n.x, n.y, n.z) and not Ground.taken(n.x, n.y, n.z + 1, CAR_M, me) then
             local seen = Roads.visible(n)
             s.traced += 1
-            table.insert(s.found, { spot = n, seen = seen, cost = TRACE_COST + math.abs(lead - WISH_M) * 0.8
+            table.insert(s.found, { spot = n, seen = seen, traced = true, cost = TRACE_COST + math.abs(lead - WISH_M) * 0.8
                 + (if not seen then 0 elseif mine >= FAR_SEEN_M then FAR_SEEN_COST else Roads.SEEN_COST) })
         end
     end
@@ -265,12 +265,15 @@ local function overlaps(at: Spot?, p: Spot): boolean
     return at ~= nil and math.abs(at.z - p.z) < LEVEL_M and (at.x - p.x)^2 + (at.y - p.y)^2 < GAP_M^2
 end
 
-local function clear(car: string, p: Spot): boolean
+local function clear(car: string, p: Spot, confirm: boolean): boolean
     for owner, bay in bays do
         if owner ~= car and (overlaps(bay.goal, p) or overlaps(bay.stopped, p)) then
             return false
         end
     end
+    -- Service crews have to get out and work here. Retry unreadable
+    -- occupancy on their next tick. Keep the patrol driving policy unchanged.
+    if confirm then return Ground.vacant(p.x, p.y, p.z + 1, 3.5, car) end
     return not Ground.taken(p.x, p.y, p.z + 1, 3.5, car)
 end
 
@@ -305,9 +308,9 @@ local function adjacent(p: Spot, distance: number, highway: boolean): Spot?
     return { x = sx, y = sy, z = sz, heading = lane.heading }
 end
 
-function Roads.reserve(car: string, preferred: Spot, ahead: boolean): Spot?
+function Roads.reserve(car: string, preferred: Spot, ahead: boolean, suitable: ((Spot) -> boolean)?): Spot?
     bays[car] = nil
-    if clear(car, preferred) then
+    if clear(car, preferred, suitable ~= nil) and (suitable == nil or suitable(preferred)) then
         bays[car] = { goal = preferred }
         return preferred
     end
@@ -315,7 +318,7 @@ function Roads.reserve(car: string, preferred: Spot, ahead: boolean): Spot?
     for _, n in { -1, 1, -2, 2, -3, 3 } do
         if ahead and (n < 0 or n > 2) then continue end
         local bay = adjacent(preferred, n * BEHIND_M, highway)
-        if bay ~= nil and clear(car, bay) then
+        if bay ~= nil and clear(car, bay, suitable ~= nil) and (suitable == nil or suitable(bay)) then
             bays[car] = { goal = bay }
             return bay
         end

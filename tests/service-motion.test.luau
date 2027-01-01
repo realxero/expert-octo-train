@@ -6,12 +6,17 @@ local Walking = require("lfr/world/walking")
 local Motion = require("lfr/services/motion")
 local Work = require("lfr/services/work")
 local Settings = require("lfr/core/settings")
+local Log = require("lfr/core/log")
 
 local LEAD, HELP, VAN, SUBJECT = T.handle(10), T.handle(11), T.handle(12), T.handle(13)
 local PARKED, OTHER = T.handle(14), T.handle(15)
+local BIKE = "0xB1CE"
 local DT = 0.1
 local actors, host
 local frames = 0
+Log.info = function(line)
+    if host and host.notes then table.insert(host.notes, line) end
+end
 
 local function model(name)
     return "0x" .. string.upper(string.sub(vise.mm3_64(name), 3))
@@ -22,7 +27,7 @@ local function entity(id, tag, x, y, z)
     return actors[id]
 end
 
-local function scene(service)
+local function scene(service, bike)
     actors = {}
     host = { time = 0, loaded = {}, playing = {}, props = {}, deleted = 0, stopped = 0,
         fx = {}, jets = 0, stops = 0, requests = 0, drops = 0, fire = true, created = 0, exits = 0 }
@@ -32,7 +37,7 @@ local function scene(service)
     host.tow = service == "tow"
     -- Tow fixtures put a full-length truck ahead of the operator and load.
     entity(VAN, "0x12", if host.tow then 0.25 else 4, if host.tow then 11.5 else 4)
-    local who = entity(SUBJECT, "0x13", 0, 0)
+    local who = entity(SUBJECT, if bike then BIKE else "0x13", 0, 0)
     local crew = if service == "ems" then { HELP, LEAD } elseif service == "fire" or service == "coroner" then { LEAD, HELP } else { LEAD }
     local ride = { service = service, taken = { car = VAN, car_model = actors[VAN].model }, crew = crew, load = {}, models = {}, exits = {}, task = 0 }
     local target = if service == "fire" then nil else SUBJECT
@@ -47,12 +52,20 @@ local function passenger(service, seat)
     return w, p, car
 end
 
+-- Keep attachment readback and both offset queries in the same frame,
+-- including when the flatbed and load face different directions.
+local function rotate(x, y, heading)
+    local c, s = math.cos(heading), math.sin(heading)
+    return x*c - y*s, x*s + y*c
+end
+
 local function at(h)
     local o = actors[h]
     if o == nil then return nil, nil, nil end
     if o.on ~= nil and o.carry ~= nil then
         local x, y, z = at(o.on)
-        return x + o.carry.x, y + o.carry.y, z + o.carry.z
+        local dx, dy = rotate(o.carry.x, o.carry.y, actors[o.on].heading)
+        return x + dx, y + dy, z + o.carry.z
     end
     if o.on ~= nil then return at(o.on) end
     if o.car ~= nil then return at(o.car) end
@@ -78,15 +91,27 @@ end
 Native.let_go = function(h) actors[h].released = true end
 
 Walking.to = function(ped, x, y, z, speed)
+    if host.orders then
+        table.insert(host.orders, { x = x, y = y, z = z })
+        if #host.orders == 1 and host.fault then return host.fault == "ignored" end
+    end
     if host.blocked then return false end
     actors[ped].to = { x = x, y = y, z = z, speed = speed }
     return true
 end
 
+local function dimensions(id)
+    if id == BIKE then return 0.45, 1.1 end
+    return 1, if host.tow and id == "0x12" then 5 else 2.3
+end
+
 Native.call = function(name, sig, ...)
     local a = { ... }
     local h, o = a[1], actors[a[1]]
-    if name == "VEHICLE::GET_VEHICLE_MODEL_NUMBER_OF_SEATS" then return true, 5 end
+    if name == "VEHICLE::GET_VEHICLE_MODEL_NUMBER_OF_SEATS" then return true, if h == BIKE then 2 else 5 end
+    if name == "VEHICLE::IS_THIS_MODEL_A_CAR" then return true, h ~= BIKE end
+    if name == "VEHICLE::IS_THIS_MODEL_A_BIKE" then return true, h == BIKE end
+    if name == "VEHICLE::IS_THIS_MODEL_A_BICYCLE" then return true, false end
     if name == "VEHICLE::GET_PED_IN_VEHICLE_SEAT" then
         if h == PARKED and host.miss == "occupant" then return false end
         if h == PARKED and a[2] == host.seat and host.ghost and host.time < host.ghost then return true, SUBJECT end
@@ -113,7 +138,7 @@ Native.call = function(name, sig, ...)
         host.ghost, host.delay = host.leave + 0.3, host.leave + 0.6
         host.where = actors[LEAD].x
     elseif name == "PED::IS_PED_MALE" then return true, o.female ~= true
-    elseif name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, host.missing ~= h
+    elseif name == "STREAMING::DOES_ANIM_DICT_EXIST" then return true, not host.unavailable and host.missing ~= h
     elseif name == "STREAMING::REQUEST_ANIM_DICT" then
         T.equal(host.loaded[h], nil)
         local tow = vise.joaat("gameplay@interaction_prop@ambient@lever_tow_truck@default@stand@right_side@rh@mid")
@@ -127,7 +152,10 @@ Native.call = function(name, sig, ...)
         local b = a[2]
         local dict, clip = buffer.readu32(b, 8), buffer.readu32(b, 12)
         T.truthy(host.loaded[dict] <= host.time and buffer.readi32(b, 0x28) > 0)
-        if clip == vise.joaat("move") then
+        if clip == vise.joaat("rf_base") then
+            T.equal(buffer.readu32(b, 0x38), 1)
+            T.equal(buffer.readu32(b, 0x1C), 0)
+        elseif clip == vise.joaat("move") then
             T.equal(buffer.readu32(b, 0x1C), 0x16F1D420)
             T.equal(buffer.readu32(b, 0x40), 1)
             T.equal(buffer.readu32(b, 0x38), 49)
@@ -207,17 +235,27 @@ Native.call = function(name, sig, ...)
     elseif name == "ENTITY::GET_ENTITY_ATTACHED_TO" then return true, o.on
     elseif name == "ENTITY::IS_ENTITY_ATTACHED_TO_ENTITY" then
         return true, o.on == a[2] and host.time >= o.attached_at
-    elseif name == "TASK::TASK_STAND_STILL" then o.to = nil
+    elseif name == "TASK::TASK_STAND_STILL" then
+        o.to = nil
+        o.stands = (o.stands or 0) + 1
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, o.speed or 0
     elseif name == "MISC::GET_HEADING_FROM_VECTOR_2D" then return true, math.atan2(-a[1], a[2])
-    elseif name == "ENTITY::SET_ENTITY_HEADING" then o.heading = a[2]
+    elseif name == "ENTITY::SET_ENTITY_HEADING" then
+        local delta = a[2] - o.heading
+        o.turns = (o.turns or 0) + 1
+        o.max_turn = math.max(o.max_turn or 0, math.abs(math.atan2(math.sin(delta), math.cos(delta))))
+        if not o.stiff then o.heading = a[2] end
     elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, -math.sin(o.heading), math.cos(o.heading), 0
-    elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then return true, o.x + a[2], o.y + a[3], o.z + a[4]
-    elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" then return true, a[2] - o.x, a[3] - o.y, a[4] - o.z
+    elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then
+        local dx, dy = rotate(a[2], a[3], o.heading)
+        return true, o.x + dx, o.y + dy, o.z + a[4]
+    elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" then
+        local dx, dy = rotate(a[2] - o.x, a[3] - o.y, -o.heading)
+        return true, dx, dy, a[4] - o.z
     elseif name == "MISC::IS_POSITION_OCCUPIED" then return true, host.in_path == true
     elseif name == "MISC::GET_MODEL_DIMENSIONS" then
-        local length = if host.tow and a[1] == "0x12" then 5 else 2.3
-        for i, x in { 1, length, 1 } do
+        local width, length = dimensions(a[1])
+        for i, x in { width, length, 1 } do
             buffer.writef32(a[2], 4 * (i - 1), -x)
             buffer.writef32(a[3], 4 * (i - 1), x)
         end
@@ -267,6 +305,18 @@ Native.call = function(name, sig, ...)
     return true, nil
 end
 
+-- Reject a step through either parked vehicle, including a little room
+-- for the worker's body. The movement stub otherwise ignores obstacles.
+local function collision(x, y)
+    for _, h in { VAN, SUBJECT } do
+        local o = actors[h]
+        local w, l = dimensions(o.model)
+        local c, s, dx, dy = math.cos(o.heading), math.sin(o.heading), x - o.x, y - o.y
+        if math.abs(dx*c + dy*s) < w + 0.27 and math.abs(dy*c - dx*s) < l + 0.27 then return true end
+    end
+    return false
+end
+
 local function step()
     frames += 1
     if frames % 12 == 0 then T.wait(1) end
@@ -283,6 +333,10 @@ local function step()
         local d = math.sqrt(dx * dx + dy * dy)
         if d < 0.01 then o.to = nil continue end
         local scale = math.min(1, o.to.speed * DT / d)
+        if host.orders and collision(o.x + dx * scale, o.y + dy * scale) then
+            host.collision = true
+            continue
+        end
         o.x += dx * scale
         o.y += dy * scale
     end
@@ -333,6 +387,35 @@ T.test("a moved patient interrupts work instead of receiving remote treatment", 
     T.equal(p.health, 20)
     T.equal(p.down, true)
     Work.stop(w)
+    clean()
+end)
+
+T.test("medic turns before reaching, then leaves the whole kneeling sequence alone", function()
+    local w, p = scene("ems")
+    p.health, p.down = 20, true
+    local medic = actors[LEAD]
+    medic.heading = math.pi
+    drive(w, 3)
+    T.truthy(played(LEAD, "enter_front_rf"))
+    T.truthy(medic.turns > 1 and medic.max_turn < 0.4)
+    T.near(medic.heading, 0, 0.06)
+    local turns = medic.turns
+    T.equal(drive(w, 35), "treated")
+    T.equal(medic.turns, turns)
+    T.truthy(played(LEAD, "idle_d") and played(LEAD, "exit_front") and played(LEAD, "revive"))
+    clean()
+end)
+
+T.test("a worker who cannot turn skips the gesture without blocking scene work", function()
+    local w, p = scene("ems")
+    p.health, p.down = 20, true
+    local medic = actors[LEAD]
+    medic.heading, medic.stiff = math.pi, true
+    drive(w, 3)
+    T.truthy(medic.turns > 0 and medic.turns <= 16)
+    T.equal(drive(w, 35), "treated")
+    T.equal(#medic.clips, 0)
+    T.truthy(medic.turns <= 45) -- 1.5s to turn initially, 2.8s on reassessment
     clean()
 end)
 
@@ -555,6 +638,56 @@ T.test("tow operator works at the edge then reaches for the controls before the 
     clean()
 end)
 
+T.test("tow: walk round a car or motorcycle and the flatbed at the operator's ground height", function()
+    for _, bike in { false, true } do
+        local w, load = scene("tow", bike)
+        local truck, worker = actors[VAN], actors[LEAD]
+        local angle = if bike then -0.5 else 0.6
+        truck.heading, load.heading = angle, angle + 0.16
+        truck.x, truck.y = -11.5*math.sin(angle), 11.5*math.cos(angle)
+        local back = if bike then 1.78 else 2.98
+        worker.x, worker.y, worker.z = back*math.sin(load.heading), -back*math.cos(load.heading), 3.65
+        drive(w, 3, "hook")
+        T.equal(w.step, "hook")
+        host.orders, host.notes = {}, {}
+        T.equal(drive(w, 52), "work_finished", table.concat(host.notes, " | "))
+        T.truthy(#host.orders >= 3 and not host.collision)
+        for _, order in host.orders do T.equal(order.z, worker.z) end
+        T.truthy(math.sqrt((worker.x - w.focus.x)^2 + (worker.y - w.focus.y)^2) < 0.85, "stopped while still approaching the lever")
+        T.truthy(played(LEAD, "rf_base"))
+        T.equal(load.on, VAN)
+        clean()
+    end
+end)
+
+T.test("tow: clear the corner beside a motorcycle before turning past the flatbed", function()
+    local w, bike = scene("tow", true)
+    actors[VAN].x, actors[VAN].y, actors[LEAD].y = 0, 8.8, 1.78
+    drive(w, 3, "hook")
+    T.equal(w.step, "hook")
+    host.orders = {}
+    T.equal(drive(w, 45), "work_finished")
+    T.truthy(not host.collision)
+    T.equal(bike.on, VAN)
+    clean()
+end)
+
+T.test("tow: adapt the route when a control walk is refused or silently dropped", function()
+    for _, fault in { "refused", "ignored" } do
+        local w, load = scene("tow")
+        actors[LEAD].y = 2.98
+        drive(w, 3, "hook")
+        T.equal(w.step, "hook")
+        host.orders, host.fault = {}, fault
+        T.equal(drive(w, 50), "work_finished")
+        local a, b = host.orders[1], host.orders[2]
+        T.truthy(b ~= nil and (a.x - b.x)^2 + (a.y - b.y)^2 > 0.2^2, fault)
+        T.truthy(not host.collision and played(LEAD, "rf_base"))
+        T.equal(load.on, VAN)
+        clean()
+    end
+end)
+
 T.test("an unreachable car or blocked final alignment cannot start the hook", function()
     for _, x in { 20, 3.8 } do
         local w, p = scene("tow")
@@ -569,6 +702,21 @@ T.test("an unreachable car or blocked final alignment cannot start the hook", fu
     end
 end)
 
+T.test("tow lever cycles in one bounded task after the operator takes hold", function()
+    scene("tow")
+    local group = {}
+    T.truthy(Motion.start(group, LEAD, "hook", 0.18))
+    for _ = 1, math.ceil(13 / DT) do
+        step()
+        Motion.tick(group, DT)
+    end
+    T.equal(actors[LEAD].clips, { vise.joaat("rf_enter"), vise.joaat("rf_base") })
+    T.truthy(Motion.active(group, LEAD, "rf_base"))
+    T.equal(host.playing[LEAD].ms, 45000)
+    Motion.stop(group)
+    clean()
+end)
+
 T.test("neither a refused walk nor an accepted stall at the flatbed starts a remote pull", function()
     for _, refused in { false, true } do
         local w, p = scene("tow")
@@ -576,10 +724,13 @@ T.test("neither a refused walk nor an accepted stall at the flatbed starts a rem
         worker.y = -3
         drive(w, 3, "hook")
         T.equal(w.step, "hook")
-        worker.stuck, host.blocked = true, refused
+        worker.stuck, host.blocked, host.notes = true, refused, {}
         drive(w, 18, "controls")
         T.equal(w.step, "controls")
         T.equal(drive(w, 17), "crew_lost")
+        local notes = table.concat(host.notes, ", ")
+        T.truthy(string.find(notes, if refused then "walk refused" else "walk stalled", 1, true))
+        T.truthy(string.find(notes, "operator out of reach during controls", 1, true))
         T.truthy(played(LEAD, "base"))
         T.equal(played(LEAD, "rf_enter"), false)
         T.equal(p.on, nil)
@@ -655,6 +806,8 @@ T.test("firefighters spread out and both spray until the fire is clear", functio
     T.equal(drive(w, 40), "work_finished")
     local l, h = actors[LEAD], actors[HELP]
     T.truthy((l.x - h.x) ^ 2 + (l.y - h.y) ^ 2 > 2)
+    T.equal(l.stands, 1)
+    T.equal(h.stands, 1)
     T.equal(host.fire, false)
     T.equal(host.jets, 2)
     T.equal(host.stops, 2)
@@ -682,6 +835,23 @@ T.test("repeated hose passes retain one nozzle each and leave borrowed water ass
     T.truthy(next(host.fx) ~= nil and next(host.loaded) ~= nil)
     Motion.stop(b)
     clean()
+end)
+
+T.test("without hose animations the crew still stands facing the fire", function()
+    for _, missing in { false, true } do
+        local w = scene("fire")
+        if missing then host.unavailable = true else Settings.set("service_animation", false) end
+        T.equal(drive(w, 40), "work_finished")
+        for _, h in { LEAD, HELP } do
+            local o = actors[h]
+            T.equal(o.stands, 1)
+            T.equal(#o.clips, 0)
+            T.near(o.heading, math.atan2(o.x, -o.y), 0.01)
+        end
+        T.equal(host.fire, false)
+        clean()
+        Settings.set("service_animation", true)
+    end
 end)
 
 T.test("a dropped nozzle can be regripped once within reach, with no water during the gap", function()

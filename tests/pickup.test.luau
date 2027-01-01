@@ -42,6 +42,13 @@ Native.call = function(name, _, ...)
     elseif name == "PED::GET_VEHICLE_PED_IS_USING" then return true, Native.vehicle(h) or string.rep("\0", 16)
     elseif name == "VEHICLE::IS_VEHICLE_SEAT_FREE" then return true, not w.full and w.seats[a[2]] == nil
     elseif name == "ENTITY::GET_ENTITY_SPEED" then return true, if h == car and w.progress then 3 else 0
+    elseif name == "MISC::GET_HEADING_FROM_VECTOR_2D" then return true, math.atan2(-a[1], a[2])
+    elseif name == "ENTITY::SET_ENTITY_HEADING" then w[h].heading = a[2]
+    elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then
+        if w.unread == h then return false end
+        local angle = if w.reversed == h then math.pi else w[h].heading or 0
+        return true, -math.sin(angle), math.cos(angle), 0
+    elseif name == "PED::IS_PED_RAGDOLL" then return true, w.fallen == h
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS" then
         return true, w[h].x + a[2], if w.geometry then a[3] else 0, 3
     elseif name == "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS" and w.geometry then
@@ -136,6 +143,10 @@ Ride.tick = function(r)
         w.stuck = false
         return "blocked"
     end
+    if not w.just_arrive and not r.moved then
+        r.moved = true
+        return "moving"
+    end
     r.step = "there"
     return "arrived"
 end
@@ -185,6 +196,8 @@ local function handover()
     T.equal(prompt.label, Text.t("pickup.confirm"))
     T.equal(prompt.ped, escort)
     prompt.press()
+    -- At the start of the walk both participants face up the road.
+    w[escort].heading, w[ped].heading = 0, 0
 end
 
 local function retained()
@@ -226,10 +239,30 @@ T.test("pickup: a blocked approach never promises arrival", function()
     retained()
 end)
 
+T.test("pickup: neither arrival beside the prisoner nor a silent replacement needs a driving update", function()
+    for _, stuck in {false, true} do
+        start()
+        w.stuck, w.just_arrive = stuck, not stuck
+        beat(0.25)
+        T.truthy(not w.told["pickup.driving"] and not w.told["pickup.arrived"])
+        beat(4)
+        T.truthy(w.told["pickup.arrived"] and not w.told["pickup.driving"])
+        Events.emit("pickup.request")
+        beat(1)
+        T.equal(w.drops, if stuck then 2 else 1)
+        T.truthy(not w.booked and now.custody.on and c.cuffed)
+        Custody.release(c)
+    end
+end)
+
 T.test("pickup: a stranded unit is replaced once without losing the prisoner or announcing twice", function()
     start()
+    beat(0.25)
+    T.truthy(not w.told["pickup.driving"])
+    beat(0.25)
+    T.equal(w.driving, 1)
     w.stuck = true
-    beat(0.5)
+    beat(0.25)
     T.equal(w.drops, 1)
     T.truthy(now.custody.on and not w.told["pickup.arrived"] and not w.told["pickup.failed"])
     handover()
@@ -361,6 +394,28 @@ T.test("pickup: the escort's vehicle and the passenger seat must agree before de
     T.truthy(w.drive)
     beat(14)
     retained()
+end)
+
+T.test("pickup: turn, barrier, fall or excessive diagonal reach breaks contact without losing custody", function()
+    for _, fault in { "wall", "turned", "unknown", "diagonal", "fallen" } do
+        start()
+        w.geometry, w.stalled = true, true
+        handover()
+        w[escort].x, w[escort].y = -0.62, -0.18
+        beat(1.5)
+        T.truthy(w.arm)
+        if fault == "wall" then w.blocked = true
+        elseif fault == "turned" then w.reversed = ped
+        elseif fault == "unknown" then w.unread = escort
+        elseif fault == "fallen" then w.fallen = ped
+        else w[escort].x, w[escort].y = -0.9, -0.4 end
+        beat(1.5)
+        T.equal(w.arm, false)
+        T.truthy(Pickup.active() and c.cuffed)
+        Events.emit("services.dismiss")
+        beat(0.5)
+        retained()
+    end
 end)
 
 T.test("pickup: a refused front seat read pauses escort entry without losing custody", function()

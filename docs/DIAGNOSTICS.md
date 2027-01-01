@@ -6,7 +6,7 @@ LFR Doctor reads one local UTF-8 log you choose. It never connects to VISE or th
 
 Use Python 3.9 or later. No packages are required.
 
-The **LeonidaFirstResponder** test download includes a copy of LFR Doctor 1.2.1 beside the installer. The game updater leaves it there. For an existing local MCP setup, point the script argument at the new copy or replace just the old helper in its dedicated location. Keep the Python executable, log argument and `--stdio` unchanged. Restart that local MCP server. A successful `lfr_patrol` call tests access to the selected log. A successful protocol handshake alone only tests startup.
+The **LeonidaFirstResponder** test download includes a copy of LFR Doctor 1.4.0 beside the installer. The game updater leaves it there. For an existing local MCP setup, point the script argument at the new copy or replace just the old helper in its dedicated location. Keep the Python executable, log argument and `--stdio` unchanged. Restart that local MCP server. A successful `lfr_patrol` call tests access to the selected log. A successful protocol handshake alone only tests startup.
 
 For a one-time check from the extracted test folder, run this in PowerShell. Use the file containing the LFR events. The launcher log may contain no patrol data.
 
@@ -49,18 +49,53 @@ The client can request a fresh summary of this one file with an optional integer
 | `lfr_incidents` | Offers, attendance, cancellations and dispositions by call type, plus scene setup, blocked movement, equipment, cleanup and bank observations. |
 | `lfr_chases` | Driver responses, flight starts, mode changes, reported duration and moving wheel surrenders under three minutes. Check apparent foot transitions while driving against actual play. |
 | `lfr_clips` | Maximum 3D joint error, the sampled clip second, maximum absolute rotation and counts above 30 cm. Crew, field, arrest and search counters distinguish observed playback, interrupted actions, equipment failure, misses and fallback scenes. Older samples may lack an angle. |
-| `lfr_voice` | First audio generation time, additional delay until playback, the two-second counts for each, and superseded service updates. The additional delay can include an earlier speaker or the gap between sentences. |
+| `lfr_voice` | Game reply requests, confirmed speech contexts, silent or refused requests, stale contacts and local fallbacks. First local audio generation time, additional delay until playback, the two-second counts for each, and superseded service updates. The additional delay can include an earlier speaker or the gap between sentences. |
 | `lfr_backup` | Patrol requests, first arrivals, shared starts, failures, pursuit gaps, catch-up orders and returns to following distance. Rejoining measures elapsed pursuit time for that unit. |
 
 ## Reading a response
+
+For EMS, coroner, fire and tow, `spawned` counts a created crew. The `moving` report records confirmed progress toward the same stopping place after an accepted order. `moving_worst_s` measures the longest wait for that progress. A crew already close enough to stop can arrive without an intermediate report. Only `arrived` records arrival.
 
 The request count includes a request which was refused before any vehicle existed. `refused_*` groups known reasons even on older logs. The new `scan_*` counters describe why a tow candidate was skipped. A `recheck_*` reading records a brief wait for the original vehicle. Only `recheck_accepted` means dispatch accepted that request afterwards. Check arrival and departure separately. For example, `scan_seats_unreadable` means the operator could not verify every seat. The helper discards unknown reason text. Waiting for a crew, a rejected drive order, an approach stall, a crew read failure and an unfinished transfer have separate counters. One request can contribute to several of them.
 
 A transfer pair, hand contact, verified rear handoff and movement with the load are different events. `deck_confirmed` requires the towed vehicle to be attached at the measured final offset. A verified departure also needs both loads and vehicles to move. The helicopter shares a 45-second approach deadline across attempts. A late sighting or a blocked approach cannot prove the underlying reason.
 
+A missing stopping place appears as `bay_missing`. Newer runs distinguish road or target availability, occupancy and working reach. `bay_recovered` counts a successful search after a wait. `drive_resumed` means the original response made progress while a fallback was under consideration. None confirms arrival. For a tow, distinguish a blocked walk around the vehicles from a refused walking order, a stalled operator or a later winch failure using the `lever_walk_*` counters.
+
+During the missing sedan, store alarm and boat ramp calls, `lfr_incidents` reports pauses, treatment of the subject or witness, resumes and timeouts separately. If both people are hurt, the same pause counts once. An interview resuming does not mean the call was resolved.
+
+## Checking an NPC reply
+
+Choose **Settings → NPC voice → Game only**, with spoken lines enabled and nonzero volume. Greet a pedestrian, offer directions, then end the conversation. Compare `game_requested` with `game_confirmed` using `lfr_voice`. A confirmation means the game reported the expected context. It cannot establish what you actually heard. `game_between_ticks` counts short replies within the confirmed total.
+
+Use `by_reply` to see which reactions the game confirmed. `game_retry` means a simpler equivalent was requested after a refusal. `game_busy`, `game_interacting`, `game_disabled` and `game_expired` describe reasons a request could be skipped. A silent request can start late. These counters can overlap. Older logs have no breakdown by reaction.
+
+`game_local_fallback` counts attempts to fill a missing reaction with local speech. `local_yielded` counts local civilian lines stopped or skipped for spontaneous game speech. `heard` and generation timings cover only local playback, including officer and radio lines. `assigned_heard` is the subset using an individually assigned voice. `assigned_failed` counts failed requests to the helper for that voice. The report contains no dialogue, audio, slot names or actor handles.
+
+## Comparing ground service routes
+
+**LFR menu > Settings > Compare service routes (test)** is experimental and off by default. On duty outside a chase, turn it on before requesting a tow, EMS, fire, coroner or prisoner transport. Stay at the scene. Turn it off again to stop sampling. One response is observed at a time. The observer never chooses a start, changes dispatch, issues a driving task or sets GPS.
+
+Look for `services: route probe` in the local VISE log. These lines contain no positions, routes or handles. For a completed approach, `t` measures seconds from vehicle handoff, `sampled` adds the distances between vehicle readings about a quarter second apart, and `gap` is the distance remaining to the reserved stopping place. Both distances are in metres. Turns between samples can make the travelled distance look shorter. A recovery, changed target or missing vehicle ends the sample early.
+
+`chosen` is the actual start. `other` is a nearby unseen candidate on a similar level from the same road search. Only the chosen start is driven. Each `direct` is straight-line distance to the same stopping place. `raw` is the game's simulated route result or a reason it was unavailable. Its units are unconfirmed. Compare it with completed approaches before drawing conclusions about time or distance. A partial sample cannot establish which start was faster.
+
+Doctor 1.4.0 reports aggregates under `lfr_response` and `lfr_patrol`. These counters stay separate from dispatch reports.
+
+| Counter | What it measures |
+| --- | --- |
+| `probe_samples`, `probe_arrivals` | Observations that ended, and those that ended on arrival. |
+| `probe_pairs`, `probe_one_value`, `probe_no_values` | How often two, one or neither start returned a positive value. A pair may be recorded before a recovery. |
+| `probe_no_alternative`, `probe_unavailable`, `probe_timeouts` | No second candidate, unsupported or disabled planner, or a route that took too long. |
+| `probe_chosen_lower_raw`, `probe_other_lower_raw`, `probe_equal_raw` | Which reading was smaller, or whether they matched. |
+| `probe_other_lower_despite_farther` | The alternative returned a smaller value despite a longer straight-line distance. |
+| `probe_max_excess_m` | Largest extra distance on completed approaches. Add the final gap to the sampled distance and subtract the chosen straight-line distance, with a minimum of zero. |
+
+The [VISE 1.2.2 notes for build 1.0.2.1](https://github.com/letilav0/VISE/blob/v1.2.2/docs/re-shards/streaming-physics-ai-1.0.2.1.md#L546-L548) describe the argument layouts and mark the create, exists and delete names as guesses. The observer checks all five mappings before opening a temporary route. It waits up to two seconds per candidate without holding up the crew, releasing each route before requesting another. Without a matching profile or a comparison start it only measures the vehicle. A lost route or failed cleanup disables further planning until reload.
+
 ## Reading a patrol summary
 
-You can inspect a saved log with Doctor 1.2.1 without updating the game or playing another patrol. Use `lfr_patrol` or run this once from the folder containing the helper.
+You can inspect a saved log with Doctor 1.4.0 without updating the game or playing another patrol. Use `lfr_patrol` or run this once from the folder containing the helper.
 
 ```powershell
 py -3 -I -B .\lfr-doctor.py --log "$env:LOCALAPPDATA\larp-more-better\bin\vise.log"

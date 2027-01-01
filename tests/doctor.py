@@ -76,6 +76,110 @@ class Doctor(unittest.TestCase):
         self.assertEqual(stats["voice"]["max_generation_s"], 0.6)
         self.assertEqual(stats["backup"]["move_unconfirmed"], 1)
 
+    def test_game_voice_confirmation_is_separate_from_local_playback(self):
+        self.log.write_text("""voice: ambient reply requested
+voice: ambient reply confirmed after 0.30 s
+voice: ambient reply requested
+voice: ambient reply confirmed between ticks
+voice: ambient reply requested
+voice: ambient reply stayed silent
+voice: ambient reply local fallback
+voice: ambient reply requested
+voice: ambient reply refused
+voice: ambient reply busy
+voice: ambient reply expired
+voice: ambient reply confirmed after 6.20 s PRIVATE
+voice: ambient reply PRIVATE
+voice: person heard after 1.0 s, made in 0.5 s
+""", encoding="utf-8")
+        result = doctor.summary(self.src, "voice")
+        self.assertNotIn("PRIVATE", json.dumps(result))
+        voice = result["metrics"]["voice"]
+        self.assertEqual((voice["heard"], voice["game_requested"], voice["game_confirmed"]), (1, 4, 2))
+        self.assertEqual((voice["game_worst_confirm_s"], voice["game_between_ticks"]), (0.3, 1))
+        for key in ("stayed_silent", "local_fallback", "busy", "expired", "refused"):
+            self.assertEqual(voice["game_" + key], 1)
+
+    def test_cues_use_a_closed_vocabulary_and_keep_retry_and_assigned_playback_separate(self):
+        self.log.write_text("""voice: ambient reply requested warm_thanks
+voice: ambient reply retry thanks
+voice: ambient reply confirmed after 0.10 s thanks
+voice: ambient reply requested disappointed
+voice: ambient reply stayed silent disappointed
+voice: ambient reply confirmed between ticks disappointed
+voice: ambient reply interacting
+voice: ambient reply disabled
+voice: ambient reply requested PRIVATE
+voice: ambient reply confirmed after 6.20 s PRIVATE
+voice: ambient reply retry ../other
+voice: ambient reply requested hello extra
+voice: assigned heard after 1.0 s, made in 0.5 s
+voice: assigned generation failed
+voice: assigned generation failed PRIVATE
+voice: local reply yielded to game speech
+voice: local reply yielded to game speech PRIVATE
+""", encoding="utf-8")
+        result = doctor.summary(self.src, "voice")
+        self.assertNotIn("PRIVATE", json.dumps(result))
+        self.assertNotIn("other", json.dumps(result))
+        voice = result["metrics"]["voice"]
+        self.assertEqual((voice["heard"], voice["assigned_heard"], voice["assigned_failed"]), (1, 1, 1))
+        self.assertEqual((voice["game_requested"], voice["game_retry"], voice["game_confirmed"]), (2, 1, 2))
+        self.assertEqual((voice["game_interacting"], voice["game_disabled"], voice["local_yielded"]), (1, 1, 1))
+        self.assertEqual(voice["by_reply"], {"warm_thanks": {"requested": 1}, "thanks": {"retry": 1, "confirmed": 1},
+                                              "disappointed": {"requested": 1, "stayed_silent": 1, "confirmed": 1}})
+        self.assertEqual(voice["game_worst_confirm_s"], 0.1)
+
+    def test_progress_is_separate_from_spawning_and_arrival(self):
+        self.log.write_text("""services: ems reports spawned: ok after 1.75s
+services: ems reports moving: ok after 2.50s
+services: ems reports moving: wrong_stage after 9.00s
+services: ems reports arrived: ok after 21.23s
+""", encoding="utf-8")
+        ems = doctor.summary(self.src)["metrics"]["services"]["ems"]
+        self.assertEqual((ems["moving"], ems["rejected_reports"]), (1, 1))
+        self.assertEqual((ems["spawned_worst_s"], ems["moving_worst_s"], ems["arrived_worst_s"]),
+                         (1.75, 2.5, 21.23))
+
+    def test_optional_route_comparisons_are_separate_from_dispatch(self):
+        self.log.write_text("""services: route probe tow arrived t=3.50s sampled=100.0m gap=0.0m chosen=street direct=100.0m raw=138.00 other=ring direct=130.0m raw=161.00
+services: route probe tow arrived t=25.23s sampled=158.1m gap=3.2m chosen=near direct=98.5m raw=179.22 other=street direct=110.0m raw=120.67
+services: route probe tow recovery t=4.22s sampled=256.0m gap=52.0m chosen=street direct=100.0m raw=121.33 other=ring direct=120.0m raw=121.33
+services: route probe tow arrived t=17.41s sampled=120.0m gap=4.0m chosen=ring direct=130.0m raw=no_pair other=none
+services: route probe coroner recovery t=7.20s sampled=80.4m gap=45.2m chosen=near direct=90.0m raw=timeout other=ring direct=140.0m raw=116.72
+services: route probe ems ended t=1.03s sampled=2.1m gap=88.0m chosen=street direct=90.0m raw=profile other=near direct=75.0m raw=disabled
+services: route probe transport no_bay t=4.01s sampled=0.2m gap=unknown chosen=none other=none
+services: route probe fire cancelled t=1.11s sampled=1.0m gap=95.4m chosen=near direct=96.0m raw=refused other=ring direct=99.0m raw=skipped
+""", encoding="utf-8")
+        rows = doctor.summary(self.src, "services")["metrics"]["services"]
+        self.assertEqual(rows["tow"], {"probe_samples": 4, "probe_arrivals": 3, "probe_pairs": 3,
+                                       "probe_chosen_lower_raw": 1, "probe_other_lower_raw": 1,
+                                       "probe_other_lower_despite_farther": 1, "probe_equal_raw": 1,
+                                       "probe_max_excess_m": 62.8, "probe_no_alternative": 1, "probe_no_values": 1})
+        self.assertEqual(rows["coroner"], {"probe_samples": 1, "probe_one_value": 1, "probe_timeouts": 1})
+        self.assertEqual(rows["ems"], {"probe_samples": 1, "probe_no_values": 1, "probe_unavailable": 1})
+        for name in ("transport", "fire"):
+            self.assertEqual(rows[name], {"probe_samples": 1, "probe_no_values": 1})
+
+    def test_route_response_mcp_excludes_unknown_or_private_values(self):
+        sample = ("services: route probe ems arrived t=10.59s sampled=110.5m gap=2.1m "
+                  "chosen=street direct=100.0m raw=115.86 other=ring direct=80.0m raw=95.31")
+        bad = [sample.replace(before, after) for before, after in (
+            ("ems", "SECRET"), ("arrived", "SECRET"), ("street", "SECRET"),
+            ("115.86", "SECRET"), ("115.86", "nan"), ("110.5m", "725125.0m"),
+            ("2.1m", "unknown"), ("100.0m", "-10.0m"), ("95.31", "1e20"))]
+        bad += [sample + " handle=903727", sample + " SECRET", sample + " x=582112"]
+        self.log.write_text("\n".join(["[21:36:24] lfr: " + sample, *bad]), encoding="utf-8")
+        server = doctor.Server(self.src)
+        server.handle(request(1, "initialize", protocolVersion="2025-11-25"))
+        server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        reply = server.handle(request(2, "tools/call", name="lfr_response", arguments={}))
+        data = json.loads(reply["result"]["content"][0]["text"])
+        self.assertEqual(data["metrics"], {"services": {"ems": {"probe_samples": 1, "probe_arrivals": 1,
+                         "probe_pairs": 1, "probe_other_lower_raw": 1, "probe_max_excess_m": 12.6}}})
+        for private in ("SECRET", "725125", "903727", "582112", "21:36:24", "10.59", "115.86", "95.31"):
+            self.assertNotIn(private, json.dumps(reply))
+
     def test_safe_refusal_categories_and_approach_recovery(self):
         self.log.write_text("""services: tow refused: no_eligible_target
 services: tow scan: seats_unreadable at -1m
@@ -227,6 +331,48 @@ armed: bank witnesses SECRET unread
         self.assertEqual(stats["incidents"], {"bank_perimeters": 1, "officer_report_request_refused": 1,
                          "suspect_report_requests": 1, "guard_redirect_samples": 1, "guard_clears_observed": 1,
                          "witness_probe_first_shot_true": 1, "witness_probe_ending_unread": 1})
+
+    def test_ground_and_walk_recovery_stay_separate_from_arrivals(self):
+        self.log.write_text("""services: fire: it is not known where to go
+services: fire no usable bay for 6.1s after 11.6s en route: no road or target
+services: fire no usable bay for 6.2s after 8.8s en route: busy or vacancy unconfirmed
+services: fire no usable bay for 9.0s after 11.1s en route: PRIVATE
+services: transport no usable bay for 6.0s after 6.0s en route: out of reach or target unreadable
+services: transport found a bay after 2.0s waiting
+services: transport resumed its approach at 42m
+services: transport retargeting a moving scene
+services: tow controls no clear walk, try 3 at 5.0s
+services: tow controls walk ordered, try 1 leg 1/2 6.2m at 0.5s
+services: tow controls walk refused, try 2 leg 1/2 6.2m at 1.5s
+services: tow controls walk stalled, leg 1/2 3.2m left after 2.5s
+services: tow controls walk ordered, try 1 leg 1/2 6.2m at 0.5s PRIVATE
+""", encoding="utf-8")
+        stats = doctor.summary(self.src, "services")["metrics"]["services"]
+        self.assertEqual(stats["fire"], {"bay_missing": 3, "bay_missing_no_target": 1,
+                         "bay_missing_occupancy": 1, "max_bay_wait_s": 6.2})
+        self.assertEqual(stats["transport"], {"bay_missing": 1, "bay_missing_reach": 1, "bay_recovered": 1,
+                         "drive_resumed": 1, "retargeted": 1, "max_bay_wait_s": 6.0})
+        self.assertEqual(stats["tow"], {"lever_walk_ordered": 1, "lever_walk_refused": 1,
+                         "lever_walk_stalled": 1, "lever_walk_blocked": 1})
+
+    def test_pauses_are_not_cancellations_or_dispositions(self):
+        self.log.write_text("""calls: missing_sedan paused at witness, subject=fallen witness=ready
+calls: missing_sedan resumed witness after 1.0s
+calls: missing_sedan paused at review, subject=hurt witness=hurt
+calls: missing_sedan EMS report for witness
+calls: missing_sedan EMS report for subject
+calls: missing_sedan resumed review after 29.6s
+calls: boat_ramp no recovery after 5.0s, subject=unknown witness=ready
+calls: store_alarm death confirmed, subject=ready witness=dead
+calls: PRIVATE paused at review, subject=hurt witness=ready
+calls: missing_sedan paused at review, subject=PRIVATE witness=ready
+calls: store_alarm EMS report for PRIVATE
+""", encoding="utf-8")
+        stats = doctor.summary(self.src, "incidents")["metrics"]["incidents"]
+        self.assertEqual(stats, {"by_call": {
+            "missing_sedan": {"paused": 2, "resumed": 2, "max_pause_s": 29.6, "pause_fallen": 1,
+                              "pause_hurt": 1, "treatment_witness": 1, "treatment_subject": 1},
+            "boat_ramp": {"recovery_timeout": 1, "max_pause_s": 5.0}, "store_alarm": {"death_confirmed": 1}}})
 
     def test_crew_and_load_must_move(self):
         self.log.write_text("""services: tow departure order 1 accepted false after 0.0s
@@ -447,7 +593,7 @@ armed: atm_robbery closed at confront 13.3 s
         for private in (b"hidden_secret", b"304871", b"SECRET"):
             self.assertNotIn(private, data.stdout + result.stdout)
         hello, incident, patrol = map(json.loads, result.stdout.splitlines())
-        self.assertEqual(hello["result"]["serverInfo"]["version"], "1.2.1")
+        self.assertEqual(hello["result"]["serverInfo"]["version"], "1.4.0")
         section = json.loads(incident["result"]["content"][0]["text"])
         self.assertEqual(section, json.loads(data.stdout))
         full = json.loads(patrol["result"]["content"][0]["text"])["metrics"]

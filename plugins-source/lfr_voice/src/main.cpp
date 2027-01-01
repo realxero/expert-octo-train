@@ -1,7 +1,7 @@
 // lfr_voice.asi: starts the helper that makes speech (helper.cpp) and carries the words between it and the script. It touches
 // nothing of the game. GPL-3.0, see NOTICE.md.
 //
-// The script sends the VISE event "lfr:voice":  "start"  "stop"  "drop"  or  "say <id> <voice> <pace in percent> <text>"
+// The script sends the VISE event "lfr:voice":  "start"  "stop"  "drop"  "cancel <id>" or  "say <id> <voice> <pace in percent> <text>"
 // and gets "lfr:voice.answer":  "ready", optional "assigned <digits>", "off <why>", or an answer to "say".
 //
 // Next to this file:  lfr_voice/lfr_voice.exe, words.txt and model/ (get-voices.cmd). The sounds go to scripts/lfr/voices/made.
@@ -287,7 +287,7 @@ void VISE_CALL on_event(void *, vise_str_view_t, vise_str_view_t json)
     } else if (line == "stop") {
         g_helper.stop();
         g_helper.forgive();
-    } else if (g_helper.ready && (line == "drop" || line.starts_with("say "))) {
+    } else if (g_helper.ready && (line == "drop" || !lfr::cancel_id(line).empty() || line.starts_with("say "))) {
         g_helper.send(line);
     }
 }

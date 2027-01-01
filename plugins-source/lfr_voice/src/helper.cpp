@@ -2,7 +2,8 @@
 //
 // The plugin next to it starts it and writes one request per line, this answers one line per piece of speech:
 //     say <id> <voice> <pace in percent> <text>   ->   <id> <piece> <of how many> <file> <milliseconds>,  or  <id> failed
-//     drop                                        ->   forgets what was asked and not started yet
+//     cancel <id>                                 ->   forget this queued or active line
+//     drop                                        ->   forget all queued and active lines
 // First of all it says "ready", optionally "assigned <digits>", or "off <why>" and ends. It also ends when its input closes.
 //
 //     lfr_voice --out <folder for the sounds> [--home <folder with words.txt and model>]
@@ -14,6 +15,7 @@
 #include "words.hpp"
 #include "reference.hpp"
 
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
@@ -22,6 +24,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -157,8 +160,9 @@ public:
             tell("assigned " + slots);
     }
 
-    void say(const Ask &ask)
+    void say(const Ask &ask, std::atomic_bool &cancelled)
     {
+        if (cancelled) return;
         if (ask.voice.size() != 2 || !digit(ask.voice[1]))
             return tell(ask.id + " failed");
         const bool radio = ask.voice[0] == 'k', assigned = ask.voice[0] == 'p';
@@ -174,6 +178,7 @@ public:
         const auto parts = pieces(ask.text);
         std::vector<std::string> pending;
         for (size_t i = 0; i < parts.size(); ++i) {
+            if (cancelled) return;
             const bool first = i == 0, last = i + 1 == parts.size();
             const auto key = std::string(MAKE) + "|" + ask.voice + "|" + std::to_string(ask.pace) + "|" +
                              (radio && first ? "<" : "") + (radio && last ? ">" : "") + "|" + parts[i];
@@ -184,17 +189,19 @@ public:
                 name = file_name(profile.key + key);
                 ms = known(name);
                 if (ms == 0)
-                    ms = make(name, parts[i], false, number, pace, first, last, &profile, ask.voice[0]);
+                    ms = make(name, parts[i], false, number, pace, first, last, cancelled, &profile, ask.voice[0]);
                 if (ms && !current())
                     ms = 0;
             }
+            if (cancelled) return;
             if (ms == 0 && !assigned) {
                 // Never save a fallback under a reference-voice key or reuse a previous profile.
                 name = file_name(key);
                 ms = known(name);
                 if (ms == 0)
-                    ms = make(name, parts[i], radio, number, pace, first, last, nullptr);
+                    ms = make(name, parts[i], radio, number, pace, first, last, cancelled, nullptr);
             }
+            if (cancelled) return;
             if (ms == 0)
                 return tell(ask.id + " failed");
             std::string result = ask.id + " " + std::to_string(i + 1) + " " + std::to_string(parts.size()) + " " + name + " " + std::to_string(ms);
@@ -204,14 +211,17 @@ public:
                 if (!spans.empty() && result.size() + 1 + spans.size() <= 200)
                     result += " " + spans;
             }
+            if (cancelled) return;
             // Never release a partial assigned line if a later piece cannot be generated.
             if (assigned)
                 pending.push_back(std::move(result));
             else
                 tell(result);
         }
-        for (const auto &result : pending)
+        for (const auto &result : pending) {
+            if (cancelled) return;
             tell(result);
+        }
     }
 
 private:
@@ -229,8 +239,15 @@ private:
         return ms;
     }
 
+    // The sherpa-onnx progress callback returns zero to stop. Some
+    // models return the audio already made. Never cache that partial file.
+    static int32_t progress(const float *, int32_t, float, void *arg)
+    {
+        return static_cast<std::atomic_bool *>(arg)->load() ? 0 : 1;
+    }
+
     uint32_t make(const std::string &name, const std::string &text, bool radio, int number, float pace, bool first, bool last,
-                  const Reference *profile, char bank = 's')
+                  std::atomic_bool &cancelled, const Reference *profile, char bank = 's')
     {
         SherpaOnnxGenerationConfig how{};
         how.sid = number;
@@ -260,11 +277,12 @@ private:
             how.num_steps = STEPS;
             how.extra = "{\"lang\": \"en\"}";
         }
+        if (cancelled) return 0;
         const SherpaOnnxGeneratedAudio *made = lib_.generate(radio ? dispatch_ : (profile ? pocket_ : people_),
-                                                                radio ? "" : text.c_str(), &how, nullptr, nullptr);
+                                                            radio ? "" : text.c_str(), &how, progress, &cancelled);
         if (made == nullptr)
             return 0;
-        if (!made->samples || made->n <= 0 || made->n > 48000 * 120 || made->sample_rate > 96000) {
+        if (cancelled || !made->samples || made->n <= 0 || made->n > 48000 * 120 || made->sample_rate > 96000) {
             lib_.destroy_audio(made);
             return 0;
         }
@@ -276,7 +294,7 @@ private:
         if (radio)
             lfr::radio(a, rate, first, last);
         // A voice can be withdrawn or replaced while generation is in progress.
-        if (profile && local_reference("reference", number, bank).samples != profile->samples)
+        if (cancelled || (profile && local_reference("reference", number, bank).samples != profile->samples))
             return 0;
         const std::string bytes = wav(a, rate);
         // under another name first: nobody plays half a file
@@ -329,6 +347,61 @@ private:
     uint64_t written_ = 0;
 };
 
+// Only the worker resets the signal, under the same lock that assigns
+// the next line. A late cancel cannot spill into a different request.
+class SpeechQueue {
+public:
+    void submit(std::string_view line)
+    {
+        const auto id = cancel_id(line);
+        Ask request;
+        if (line != "drop" && id.empty() && !parse_ask(line, request))
+            return;
+        const std::lock_guard guard(mutex_);
+        if (line == "drop") {
+            waiting_.clear();
+            cancelled = true;
+        } else if (!id.empty()) {
+            if (id == active_)
+                cancelled = true;
+            std::erase_if(waiting_, [id](const Ask &a) { return a.id == id; });
+        } else {
+            waiting_.push_back(std::move(request));
+            news_.notify_one();
+        }
+    }
+
+    bool next(Ask &ask)
+    {
+        std::unique_lock hold(mutex_);
+        active_.clear();
+        news_.wait(hold, [&] { return closed_ || !waiting_.empty(); });
+        if (waiting_.empty())
+            return false;
+        ask = std::move(waiting_.front());
+        waiting_.pop_front();
+        active_ = ask.id;
+        cancelled = false;
+        return true;
+    }
+
+    void close()
+    {
+        const std::lock_guard hold(mutex_);
+        closed_ = true;
+        news_.notify_one();
+    }
+
+    std::atomic_bool cancelled{false};
+
+private:
+    std::mutex mutex_;
+    std::condition_variable news_;
+    std::deque<Ask> waiting_;
+    std::string active_;
+    bool closed_ = false;
+};
+
 template<class Backend = Library>
 int run(const fs::path &home, const fs::path &out)
 {
@@ -338,40 +411,18 @@ int run(const fs::path &home, const fs::path &out)
         return 1;
     }
     studio.ready();
-    std::mutex lock;
-    std::condition_variable news;
-    std::deque<Ask> asked;
-    bool over = false;
+    SpeechQueue queue;
     std::thread maker([&] {
-        for (;;) {
-            Ask ask;
-            {
-                std::unique_lock hold(lock);
-                news.wait(hold, [&] { return over || !asked.empty(); });
-                if (asked.empty())
-                    return;
-                ask = std::move(asked.front());
-                asked.pop_front();
-            }
-            studio.say(ask);
-        }
+        Ask request;
+        while (queue.next(request))
+            studio.say(request, queue.cancelled);
     });
     for (std::string line; std::getline(std::cin, line);) {
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
-        Ask ask;
-        const std::lock_guard hold(lock);
-        if (line == "drop")
-            asked.clear();
-        else if (parse_ask(line, ask))
-            asked.push_back(std::move(ask));
-        news.notify_one();
+        queue.submit(line);
     }
-    {
-        const std::lock_guard hold(lock);
-        over = true;
-    }
-    news.notify_one();
+    queue.close();
     maker.join();
     return 0;
 }

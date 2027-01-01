@@ -50,7 +50,7 @@ type Line = {
     radio: Radio?,
     ambient: Ambient.Reply?, guard: Ambient.Reply?, fallback: string?, fragment: boolean?,
     id: string, role: string, ped: string?, model: string?, call_token: number?, street: boolean?, farewell: boolean?, introduction: boolean?,
-    pieces: { Piece }, count: number?, at: number, late: number, asked: number, made: number?, token: Spoken,
+    pending: boolean, pieces: { Piece }, count: number?, at: number, late: number, asked: number, made: number?, token: Spoken,
 }
 
 local waiting: { Line } = {}
@@ -153,6 +153,13 @@ local function voice_for(role: string, ped: string?, model: string?, record: str
     return if model then voice_of(ped, model, record) else nil
 end
 
+-- Only a sent request can be cancelled. A possible fallback for an in-game
+-- reply waits here until the game has had its turn.
+local function synthesize(line: Line, request: string)
+    line.pending = true
+    vise.events.emit(ASK, request)
+end
+
 local function say(part: string, reply: string?, radio: Radio?, record: string?, fragment: boolean, farewell: boolean,
     introduction: boolean, binding: Assigned.Binding?, question: Spoken?): Spoken?
     if radio ~= nil and (not radio.current or State.now.clock >= radio.expires) then return nil end
@@ -206,19 +213,27 @@ local function say(part: string, reply: string?, radio: Radio?, record: string?,
     local request = if voice then string.format("say %s %s %d %s", id, voice.id, voice.pace, text) else nil
     local line: Line = { id = id, role = role, ped = ped, model = model, call_token = call_token, radio = radio,
         street = role == "person" and not driver and call_token == nil, farewell = farewell, introduction = introduction,
-        pieces = {}, count = nil, at = 1, late = 0,
+        pending = false, pieces = {}, count = nil, at = 1, late = 0,
         asked = clock, made = nil, token = token, ambient = ambient, fragment = fragment, question = question,
         binding = if profile then binding else nil, profile = profile,
         fallback = if ambient then request else nil }
     table.insert(waiting, line)
-    if request and ambient == nil then vise.events.emit(ASK, request) end
+    if request and ambient == nil then synthesize(line, request) end
     return token
 end
 
-local function drop_line()
-    local line = table.remove(waiting, 1)
+-- Older helpers can still send the recording. Never wait for an acknowledgement.
+local function cancel(line: Line)
+    if not line.pending then return end
+    line.pending = false
+    if ready then vise.events.emit(ASK, "cancel " .. line.id) end
+end
+
+local function drop_line(index: number?)
+    local line = table.remove(waiting, index or 1)
     if line ~= nil then
         line.token.over = true
+        cancel(line)
     end
 end
 
@@ -234,8 +249,8 @@ local function remove_local(civilians_only: boolean)
             Voice.audio.stop(playing)
             playing, left = nil, 0
         end
-        line.token.over, line.token.spoken = true, false
-        table.remove(waiting, i)
+        line.token.spoken = false
+        drop_line(i)
     end
 end
 
@@ -249,9 +264,8 @@ local function hush()
         vise.events.emit(ASK, "drop")
         Log.info("voice: " .. #waiting .. " waiting or playing dropped")
     end
-    while #waiting > 0 do
-        drop_line()
-    end
+    for _, line in waiting do line.token.over = true end
+    table.clear(waiting)
 end
 
 local function valid_volume(n: any): boolean
@@ -346,20 +360,21 @@ local function answered(word: any)
     end
     local id, rest = string.match(word, "^(%S+) (.+)$")
     for i, line in waiting do
-        if line.id == id then
+        if line.id == id and line.pending then
             local n, of, file, ms, marks = string.match(rest :: string, "^(%d+) (%d+) (%x+%.wav) (%d+) ?([%d,%-]*)$")
             if tonumber(n) == #line.pieces + 1 then
                 line.count, line.late, line.made = tonumber(of), 0, line.made or clock
                 local duration = tonumber(ms) :: number
                 table.insert(line.pieces, { file = FOLDER .. file :: string, seconds = duration / 1000, spans = decode(marks, duration) })
+                line.pending = #line.pieces ~= line.count
             else
+                line.pending = false
                 if line.profile then Log.info("voice: assigned generation failed") end
                 Log.info("voice: " .. line.role .. " cut short, the helper made " .. #line.pieces .. " of its pieces")
                 if i == 1 then
                     line.count = #line.pieces -- what was made is still said
                 else
-                    line.token.over = true
-                    table.remove(waiting, i)
+                    drop_line(i)
                 end
             end
             return
@@ -472,11 +487,9 @@ local function prune_radio()
         local line = waiting[i]
         local tag = line.radio
         if line.role == "person" and not State.now.duty.on and not (i == 1 and playing ~= nil) then
-            line.token.over = true
-            table.remove(waiting, i)
+            drop_line(i)
         elseif tag ~= nil and not line.token.spoken and (not tag.current or State.now.clock >= tag.expires) then
-            line.token.over = true
-            table.remove(waiting, i)
+            drop_line(i)
             Log.info("voice: skipped radio " .. (if tag.current then "expired" else "superseded"))
         end
     end
@@ -533,6 +546,7 @@ local function speak(dt: number)
     if x ~= nil and guard ~= nil then
         local result = Ambient.tick(guard, dt, State.now.player.ped)
         if result ~= "fallback" then
+            cancel(line) -- the game may keep speaking for several more seconds
             if playing ~= nil then
                 Voice.audio.stop(playing)
                 playing, left = nil, 0
@@ -593,7 +607,7 @@ local function speak(dt: number)
         end
         Faces.prepare()
         Log.info("voice: ambient reply local fallback")
-        vise.events.emit(ASK, line.fallback)
+        synthesize(line, line.fallback)
         if reply.asked then line.guard = reply end
         line.ambient, line.fallback = nil, nil
         return

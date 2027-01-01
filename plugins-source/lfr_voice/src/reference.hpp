@@ -4,6 +4,7 @@
 
 #include "sound.hpp"
 #include "words.hpp"
+#include "wire.hpp"
 
 #include <array>
 #include <filesystem>
@@ -23,24 +24,6 @@ constexpr std::string_view PERMISSION = "I have explicit permission to synthesiz
 inline bool civilian_slot(int slot)
 {
     return slot >= 0 && slot < 10 && slot != 2 && slot != 8;
-}
-
-// The script gives only civilian dialogue a face-<hex session>-<decimal count> id.
-inline bool civilian_id(std::string_view id)
-{
-    if (!id.starts_with("face-"))
-        return false;
-    id.remove_prefix(5);
-    const auto dash = id.find('-');
-    if (dash == 0 || dash > 6 || dash + 1 == id.size())
-        return false;
-    for (const char c : id.substr(0, dash))
-        if (!digit(c) && !(c >= 'a' && c <= 'f'))
-            return false;
-    for (const char c : id.substr(dash + 1))
-        if (!digit(c))
-            return false;
-    return true;
 }
 
 inline uint32_t wave_word(std::string_view bytes, size_t at, size_t length)

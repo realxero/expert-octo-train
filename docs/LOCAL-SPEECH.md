@@ -42,6 +42,8 @@ Only the dialogue, request token, slot and pace go to the helper. The script che
 
 The standard local cast can remember up to 40 recent civilian choices per session, including returning drivers recognized by their LFR record. A new civilian with an unknown voice group stays captioned. Older optional `s0`, `s1`, `s3`, `s4`, `s5`, `s6`, `s7` and `s9` samples with matching permission files belong to the shared local cast. Use the separate `p` slots for individual assignments. Officer and dispatch slots cannot receive references.
 
+If an answer expires, the person leaves, or the game starts speaking, LFR cancels any outstanding work for that line. Voice helper 1.1.1 removes cancelled requests from its queue and asks an active model to stop at its [next progress callback](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.4/sherpa-onnx/c-api/c-api.h#L2726-L2757). A model may finish its current audio chunk first. Partial audio from a cancelled request is discarded. Unrelated dispatch or witness lines keep their order.
+
 The helper measures speech intervals in generated audio, including cache hits. LFR uses them to time existing talking-face clips and leave pauses clear. The shortest clip lasts about 1.33 seconds. Mouth movement is approximate and can overrun short words. Older helpers can supply just a duration.
 
 Switch to **Game only** to stop using local civilian voices. For a full rollback, restore the matching scripts, plugin and helper from one backup. Never share models, samples, permission files, cache files or private logs in a pull request.

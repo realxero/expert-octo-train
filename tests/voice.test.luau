@@ -209,6 +209,7 @@ T.test("voice: the first sentence is heard while the next one is being made", fu
     T.equal(heard[2].file, file(1, 2))
     on[2] = nil run(0.1)
     T.truthy(voices[1].over)
+    T.equal(words, {})
 end)
 
 T.test("voice: a woman has a woman's voice, also when it is you, and everybody keeps theirs", function()
@@ -322,6 +323,7 @@ T.test("voice: obsolete service updates make room without discarding an unrelate
     run(0.5)
     T.truthy(newest.spoken)
     T.equal(heard[2].file, file(3))
+    T.equal(words, { "cancel " .. asked[1].id })
 end)
 
 T.test("voice: stale radio drops on the clock, a playing sentence can finish", function()
@@ -336,6 +338,21 @@ T.test("voice: stale radio drops on the clock, a playing sentence can finish", f
     on[1] = nil
     run(0.5)
     T.truthy(live.over and #heard == 1)
+    T.equal(words, {}) -- both recordings were already complete
+end)
+
+T.test("voice: expiring a queued radio update leaves both surrounding voices intact", function()
+    fresh()
+    local officer = say("You: Did you see what happened?")[1]
+    local stale = radio("Dispatch: Stand by. A crew may be available.", { current = true, expires = State.now.clock + 1 })
+    local driver = say("Driver: I saw it.")[1]
+    made(1); made(2, 1, 2); run(0.1)
+    State.now.clock += 1.1
+    run(0.1)
+    T.truthy(officer.spoken and not officer.over and stale.over and not driver.over)
+    T.equal(words, { "cancel " .. asked[2].id })
+    made(2, 2, 2); made(3); on[1] = nil; run(0.5)
+    T.equal({ stopped, #heard, heard[2].file, driver.spoken }, { 0, 2, file(3), true })
 end)
 
 T.test("voice: a missing radio recording cannot hold up a ready reply for eight seconds", function()
@@ -347,6 +364,7 @@ T.test("voice: a missing radio recording cannot hold up a ready reply for eight 
     T.truthy(person.spoken and late.over and not late.spoken)
     made(1); run(0.1)
     T.equal(#heard, 1)
+    T.equal(words, { "cancel " .. asked[1].id })
 end)
 
 T.test("voice: a line that cannot be made, or takes too long, lets the next one through", function()
@@ -361,6 +379,39 @@ T.test("voice: a line that cannot be made, or takes too long, lets the next one 
     answer("somebody-else 1 1 0000000000000001.wav 1000") answer("nonsense") answer(5) -- none of ours
     run(0.1)
     T.equal(#heard, 1)
+    T.equal(words, { "cancel " .. asked[2].id }) -- timed out, unlike the explicit failure
+end)
+
+T.test("voice: cancel only unfinished sentences when the speaker disappears, yields or times out", function()
+    for _, why in { "gone", "game", "late", "failed" } do
+        fresh()
+        local v = say("Driver: One. Two.\nDispatch: Copy.")
+        made(1, 1, 2); run(0.1)
+        if why == "gone" then at[HIM] = nil
+        elseif why == "game" then speech_busy = true
+        else
+            if why == "failed" then answer(asked[1].id .. " failed") end
+            on[1] = nil
+        end
+        run(if why == "late" then 8.2 else 0.2)
+        T.truthy(v[1].over and not v[2].over)
+        made(1, 2, 2); made(2); run(0.6) -- an older helper can still finish the abandoned request
+        T.equal({ #heard, heard[2].file }, { 2, file(2) }, why)
+        T.equal(words, if why == "failed" then {} else { "cancel " .. asked[1].id }, why)
+    end
+end)
+
+T.test("voice: a global drop or helper exit never sends per-line cancellations", function()
+    for _, why in { "mute", "shutdown", "off", "disable" } do
+        fresh()
+        local v = say("Driver: Hello.\nDispatch: Copy.")
+        if why == "off" then answer("off helper closed")
+        elseif why == "mute" then Voice.set_volume(0)
+        elseif why == "shutdown" then Voice.stop("shutdown")
+        else Settings.set("voices", false); run(0.1) end
+        T.truthy(v[1].over and v[2].over)
+        T.equal(words, if why == "off" then {} elseif why == "mute" then { "drop" } else { "drop", "stop" }, why)
+    end
 end)
 
 T.test("voice: the log tells how long a line took, and why one was not heard", function()
@@ -531,8 +582,12 @@ T.test("voice: a short late game reply during synthesis still wins with a repeat
     local v = courtesy("thanks")
     run(1.1)
     T.equal(#asked, 1)
-    context = last_context; run(0.3); context = 0; run(0.5)
-    made(1); run(0.4)
+    context = last_context; run(0.05)
+    T.equal(words, { "cancel " .. asked[1].id }) -- free the helper as soon as the game takes over
+    made(1); run(0.25)
+    T.truthy(v[1].spoken and not v[1].over)
+    context = 0; run(0.5)
+    T.equal(words, { "cancel " .. asked[1].id })
     T.equal({ #heard, #face.moves, v[1].spoken, v[1].over }, { 0, 0, true, true })
 end)
 
@@ -668,6 +723,26 @@ local function detail(binding, text)
     Events.emit("speech", e)
     return if e.voices then e.voices[1] else nil
 end
+
+T.test("voice: retiring a pending civilian leaves the radio request alive", function()
+    for _, why in { "changed slot", "game only", "off duty", "new actor" } do
+        fresh()
+        local b = choose_person("59", HIM)
+        local civilian = detail(b)
+        local dispatch = say("Dispatch: Copy.")[1]
+        if why == "changed slot" then
+            local _, change = Assigned.option(b, HIM)
+            change()
+        elseif why == "game only" then Settings.set("native_npc_only", true)
+        elseif why == "off duty" then off_duty()
+        else State.now.stop.driver = OTHER end
+        run(0.1)
+        T.truthy(civilian.over and not dispatch.over)
+        made(1); made(2); run(0.2)
+        T.equal({ #heard, heard[1].file, dispatch.spoken }, { 1, file(2), true }, why)
+        T.equal(words, { "cancel " .. asked[1].id }, why)
+    end
+end)
 
 local function enable_assignments()
     Settings.set("assigned_replies", true)
@@ -1129,6 +1204,7 @@ T.test("voice: switching from mixed to game only never sends a pending fallback"
     Settings.set("native_npc_only", true)
     run(1.2)
     T.equal({ #requests, #asked, v[1].spoken, v[1].over }, { 1, 0, false, true })
+    T.equal(words, {}) -- this fallback was never sent
 end)
 
 T.test("voice: returning driver keeps a local voice on another handle without leaking their ID", function()

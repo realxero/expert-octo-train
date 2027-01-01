@@ -36,6 +36,9 @@ struct SherpaOnnxOfflineTts {};
 struct Tones {
     SherpaOnnxOfflineTts people, dispatch, pocket;
     inline static bool available = true;
+    inline static bool send_partial = false;
+    inline static int stopped = 0;
+    inline static int destroyed = 0;
     inline static fs::path revoke;
     inline static std::string made;
     inline static std::vector<Sound> samples;
@@ -48,9 +51,10 @@ struct Tones {
         return config->model.kokoro.model ? &dispatch : &people;
     }
     void destroy(const SherpaOnnxOfflineTts *) {}
-    void destroy_audio(const SherpaOnnxGeneratedAudio *) {}
+    void destroy_audio(const SherpaOnnxGeneratedAudio *) { ++destroyed; }
     const SherpaOnnxGeneratedAudio *generate(const SherpaOnnxOfflineTts *model, const char *text,
-                                            const SherpaOnnxGenerationConfig *how, std::nullptr_t, std::nullptr_t)
+                                            const SherpaOnnxGenerationConfig *how,
+                                            int32_t (*progress)(const float *, int32_t, float, void *), void *state)
     {
         made += model == &pocket ? 'p' : (model == &dispatch ? 'k' : 's');
         if (model == &pocket) {
@@ -67,6 +71,14 @@ struct Tones {
                 return nullptr;
         } else {
             CHECK(!how->reference_audio && how->reference_audio_len == 0);
+        }
+        CHECK(progress && state && progress(nullptr, 0, 0, state) == 1);
+        if (send_partial) {
+            // Emulate the input thread cancelling this exact active line.
+            static_cast<std::atomic_bool *>(state)->store(true);
+            CHECK(progress(nullptr, 0, 0.5f, state) == 0);
+            ++stopped;
+            send_partial = false; // nevertheless return some audio, as a model may do
         }
         static const Sound sound = tone(260, 0.25, 24000, 0.25);
         static const SherpaOnnxGeneratedAudio result{sound.data(), static_cast<int32_t>(sound.size()), 24000};
@@ -172,17 +184,34 @@ static void assigned_voices(const fs::path &home, const std::string &wave)
     CHECK(!fs::exists(home / "cache" / file_name(reference(other).key + MAKE + "|p1|100||Still here.")));
     CHECK(!fs::exists(home / "cache" / file_name(clip.key + MAKE + "|s5|100||Midway change.")));
 
+    // An interrupted model can return a playable prefix. No such result
+    // may go to disk, cause a fallback, or affect the next radio message.
+    for (const std::string id : {"p5", "s5", "s8", "k1"}) {
+        const auto prior = Tones::destroyed;
+        Tones::send_partial = true;
+        Tones::stopped = 0;
+        const std::string who = id == "s8" || id == "k1" ? "bb-1" : "face-bb-1";
+        const auto line = "say " + who + " " + id + " 102 Copy.\n";
+        lines = probe(home, line + "say c-3 k0 100 Copy.\n");
+        CHECK(lines.size() == 3 && lines[2].starts_with("c-3 1 1 "));
+        CHECK(Tones::stopped == 1 && !Tones::send_partial && Tones::destroyed > prior);
+        CHECK(Tones::made == (id == "p5" ? "pk" : id == "s5" ? "p" : id == "s8" ? "s" : "k"));
+        lines = probe(home, line);
+        CHECK(lines.size() == 3 && lines[2].starts_with(who + " 1 1 ") && Tones::made.size() == 1);
+    }
+
     // Permission and sample changes disable a cached reply even while the helper remains open.
     const auto cwd = fs::current_path();
+    std::atomic_bool cancelled{false};
     Studio<Tones> studio(home / "cache");
     CHECK(studio.open(home) == nullptr);
     std::ostringstream captured;
     auto *previous = std::cout.rdbuf(captured.rdbuf());
     fs::remove(refs / "p5.consent.txt");
-    studio.say({"face-a-1", "p5", "Hello.", 100});
+    studio.say({"face-a-1", "p5", "Hello.", 100}, cancelled);
     CHECK((probe(home, request) == Strings{"ready", "face-a-1 failed"})); // generic s5 only
     grant("p5", other);
-    studio.say({"face-a-1", "p5", "Hello.", 100});
+    studio.say({"face-a-1", "p5", "Hello.", 100}, cancelled);
     std::cout.rdbuf(previous);
     fs::current_path(cwd);
     CHECK(captured.str() == "face-a-1 failed\nface-a-1 failed\n");
@@ -191,8 +220,39 @@ static void assigned_voices(const fs::path &home, const std::string &wave)
     CHECK((probe(home, "") == Strings{"ready", "assigned 01345679"}));
 }
 
+static void cancellation()
+{
+    for (const char *bad : {"cancel", "cancel ", "cancel *", "cancel a-2 ", "cancel ab-2 later",
+                            "cancel face-abc--2", "cancel face-G-5", "cancel x-11", "cancel 1234567-1",
+                            "cancel a-1234567890123456789012345678901", "drop face-1-2"})
+        CHECK(cancel_id(bad).empty());
+    CHECK(cancel_id("cancel a-12") == "a-12" && cancel_id("cancel face-b-12") == "face-b-12");
+    SpeechQueue q;
+    Ask ask;
+    q.submit("say a-1 k1 100 Active.");
+    q.submit("say face-a-2 p5 100 Pending.");
+    q.submit("say face-a-20 s1 100 Keep this one.");
+    CHECK(q.next(ask) && ask.id == "a-1" && !q.cancelled);
+    q.submit("cancel face-a-2");
+    q.submit("cancel a-1 other");
+    CHECK(!q.cancelled);
+    q.submit("cancel a-1");
+    CHECK(q.cancelled);
+    CHECK(q.next(ask) && ask.id == "face-a-20" && !q.cancelled);
+    q.submit("cancel a-1");
+    CHECK(!q.cancelled);
+    q.submit("say a-2 k1 100 Queued.");
+    q.submit("drop");
+    CHECK(q.cancelled);
+    q.submit("say a-3 k1 100 New call.");
+    q.close();
+    CHECK(q.next(ask) && ask.id == "a-3" && !q.cancelled);
+    CHECK(!q.next(ask)); // closing the offline command stream drains remaining requests
+}
+
 int main(int argc, char **argv)
 {
+    cancellation();
     // text
     CHECK(plain("It\u2019s  gone \u2026 now \u2014 yes\xF0\x9F\x98\x80 ") == "It's gone ... now , yes");
     CHECK((pieces("There was a gator between me and my fries. Yes, I yelled. Nobody told me to leave.") ==

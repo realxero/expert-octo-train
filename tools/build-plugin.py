@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 
-LAMPS, VOICE = "1.3.0", "1.1.0"
+LAMPS, VOICE = "1.3.0", "1.1.1"
 out, voice = pathlib.Path("build/plugins"), pathlib.Path("plugins-source/lfr_voice")
 (out / "lfr_voice").mkdir(parents=True, exist_ok=True)
 

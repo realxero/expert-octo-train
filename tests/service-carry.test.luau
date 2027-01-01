@@ -59,6 +59,7 @@ Native.delete = function() T.fail("never delete a person") end
 Native.place = function() T.fail("no coordinate warp for the crew or casualty") end
 Walking.to = function(h, x, y, z, speed)
     T.truthy(h == A or h == B)
+    actors[h].walks = (actors[h].walks or 0) + 1
     actors[h].walk = { x = x, y = y, speed = speed }
     if h == B and actors[h].clip == MOVE and (host.drops or 0) > 0 then
         host.drops -= 1
@@ -100,6 +101,12 @@ Native.call = function(name, _, ...)
     elseif name == "MISC::GET_HEADING_FROM_VECTOR_2D" then return true, math.atan2(-a[1], a[2])
     elseif name == "ENTITY::GET_ENTITY_FORWARD_VECTOR" then return true, -math.sin(o.h), math.cos(o.h), 0
     elseif name == "ENTITY::SET_ENTITY_HEADING" then
+        if not o.clip then
+            local change = a[2] - o.h
+            local arc = math.abs(math.atan2(math.sin(change), math.cos(change)))
+            host.sweep = math.max(host.sweep or 0, arc)
+            if host.held_turn == h then return true end
+        end
         if o.clip == MOVE then
             host.turns = (host.turns or 0) + 1
             local delta = a[2] - o.h
@@ -238,6 +245,19 @@ T.test("carry: an absent partner, missing hands or a missed reach cannot lift a 
     end
 end)
 
+T.test("carry: the responder in place waits while the partner retries the approach", function()
+    local w = setup(false)
+    host.stalled = B
+    run(w, 5)
+    T.equal(w.step, "pair")
+    T.truthy((actors[B].walks or 0) >= 2)
+    T.equal(actors[A].walks or 0, 0)
+    T.equal(host.count, 0)
+    host.stalled = nil
+    T.equal(run(w, 40), "work_finished")
+    T.equal(host.count, 1)
+end)
+
 T.test("carry: short death, wrist, playback and attachment read gaps pause without losing the casualty", function()
     local w = setup(true)
     host.blind = true
@@ -254,6 +274,29 @@ T.test("carry: short death, wrist, playback and attachment read gaps pause witho
     run(w, 0.4); host.opaque = nil
     T.equal(run(w, 36), "hospital")
     T.equal(host.count, 1); T.equal(host.seat, 1); T.equal(host.shut, 1)
+end)
+
+T.test("carry: both responders face their grip before a synchronized pickup", function()
+    for _, stuck in { false, true } do
+        local w = setup(false)
+        actors[B].h = -math.pi / 2
+        if stuck then
+            host.held_turn = B
+            T.equal(run(w, 8), "crew_lost")
+            T.equal(host.count, 0)
+            T.equal(actors[A].began, nil)
+            T.equal(actors[B].began, nil)
+            clean(w)
+        else
+            run(w, 8, "lift")
+            run(w, 0.4)
+            T.equal(actors[A].clip, PICK)
+            T.equal(actors[B].clip, PICK)
+            T.equal(actors[A].began, actors[B].began)
+            T.equal(run(w, 40), "work_finished")
+        end
+        T.truthy(host.sweep > 0 and host.sweep < 0.4)
+    end
 end)
 
 T.test("carry: a walk displacing an established overlay gets one recovery within the original deadline", function()

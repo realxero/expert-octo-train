@@ -47,10 +47,14 @@ function Cues.hint(c: Control, id: string)
     Cues.tell(id, nil)
 end
 
-function Cues.speak(c: Control, ped: string?, line: string)
+function Cues.speak(c: Control, ped: string?, line: string, reply: string?, farewell: boolean?)
     local was = shared.with
     shared.with = ped
-    Events.emit("speech", { title = c.title, body = if ped == nil then t("talk.you", { line = line }) else line })
+    -- A reaction can accompany a full caption in Game only. Other voice
+    -- modes still read the full line. Officers never borrow an NPC cue.
+    local cue = if ped ~= nil then reply else nil
+    Events.emit("speech", { title = c.title, body = if ped == nil then t("talk.you", { line = line }) else line,
+        reply = cue, fragment = if cue ~= nil then true else nil, farewell = if ped ~= nil then farewell else nil })
     shared.with = was
 end
 

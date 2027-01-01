@@ -54,7 +54,7 @@ local BOOKING_S, STEP_OUT_S = 0.5, 1 -- how long they still stand there: on foot
 local PUT_OUT_S, BOOKING_MAX_S = 5, 7
 local BACK_M = 40 -- somebody set free walks back to their car from this far
 
-type Grip = { me: string?, model: string?, age: number, retry: number, walk: number, seen: boolean }
+type Grip = { me: string?, model: string?, age: number, retry: number, walk: number, seen: boolean, missed: boolean }
 
 export type Custody = {
     taken: Driving.Taken,
@@ -106,7 +106,7 @@ local function release_grip(c: Custody)
     if me ~= nil and Native.exists(me) and not Native.is_dead(me) and Native.model(me) == grip.model then
         Cuffing.let_go(me)
     end
-    grip.me, grip.model, grip.age = nil, nil, 0
+    grip.me, grip.model, grip.age, grip.missed = nil, nil, 0, false
 end
 
 local function tell(c: Custody, id: string)
@@ -179,7 +179,7 @@ end
 function Custody.begin(taken: Driving.Taken, name: string, charges: { string }, search: ((retry: () -> ()) -> ())?,
     moment: ((string) -> ())?): Custody
     local c: Custody = { taken = taken, name = name, charges = charges, step = "out", time = 0, check = 0, warped = false,
-        grip = { me = nil, model = nil, age = 0, retry = 0, walk = 0, seen = false },
+        grip = { me = nil, model = nil, age = 0, retry = 0, walk = 0, seen = false, missed = false },
         cuffed = false, arms = false, again = false, task = 0, car = nil, car_model = nil, seat = 1, spot = nil, open = nil, opened = nil, climbs = nil, put = nil,
         hand = nil, used = nil, full = nil, at_station = false, prompt = Prompt.new(), pair = nil, search = search, moment = moment }
     shared.on = true
@@ -485,14 +485,8 @@ local function guide(c: Custody, me: string, far: number, dt: number)
     end
     local right = Driving.right_of(u, v, x, y, fx, fy)
     local ahead = (u - x) * fx + (v - y) * fy
-    local known, px, py = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", ped)
-    local parallel = known and type(px) == "number" and type(py) == "number" and px * fx + py * fy > 0.75
-    local contact = parallel and right >= 0.42 and right <= 0.92 and math.abs(ahead) <= 0.45
-    if contact then
-        local sight, clear = Native.call("ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY", "h,h,b,b->b", me, ped, true, false)
-        contact = sight and clear == true
-    end
-    if not contact or (g.me ~= nil and g.me ~= me) then
+    local contact = Cuffing.beside(me, ped, right, ahead, w - z, fx, fy)
+    if not contact or (g.me ~= nil and (g.me ~= me or Native.model(me) ~= g.model)) then
         release_grip(c)
     elseif g.me == nil and g.retry <= 0 then
         g.retry = 1.2
@@ -503,11 +497,18 @@ local function guide(c: Custody, me: string, far: number, dt: number)
     elseif g.me ~= nil then
         g.age += dt
         if g.age >= 0.35 then
-            if not Cuffing.holding(me) then
+            -- A single late animation read should not drop and restart
+            -- the gesture. Losing physical contact above remains immediate.
+            if Cuffing.holding(me) then
+                g.missed = false
+                if not g.seen then
+                    g.seen = true
+                    Log.info(string.format("arrest: escort hand playing, %.2f m right, %.2f m ahead", right, ahead))
+                end
+            elseif g.missed then
                 release_grip(c)
-            elseif not g.seen then
-                g.seen = true
-                Log.info(string.format("arrest: escort hand playing, %.2f m right, %.2f m ahead", right, ahead))
+            else
+                g.missed = true
             end
         end
     end

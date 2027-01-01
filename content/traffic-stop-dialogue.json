@@ -17,6 +17,7 @@
       "personality_id": "lfr.personality.friendly",
       "tone": null,
       "repeat_context": null,
+      "reply": "friendly",
       "text_en": "Hello, officer!"
     },
     {
@@ -26,6 +27,8 @@
       "personality_id": "lfr.personality.friendly",
       "tone": null,
       "repeat_context": null,
+      "reply": "friendly",
+      "fragment": true,
       "text_en": "Hey there, everything alright?"
     },
     {
@@ -35,6 +38,8 @@
       "personality_id": "lfr.personality.friendly",
       "tone": null,
       "repeat_context": null,
+      "reply": "friendly",
+      "fragment": true,
       "text_en": "Hello. What can I do for you?"
     },
     {
@@ -98,6 +103,7 @@
       "personality_id": "lfr.personality.friendly",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
       "text_en": "Thanks for giving me a break."
     },
     {
@@ -107,6 +113,7 @@
       "personality_id": "lfr.personality.friendly",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
       "text_en": "I appreciate the heads up."
     },
     {
@@ -116,7 +123,9 @@
       "personality_id": "lfr.personality.friendly",
       "tone": null,
       "repeat_context": null,
-      "text_en": "That's a relief. I'll be careful."
+      "reply": "warm_thanks",
+      "fragment": true,
+      "text_en": "Thanks, that's a relief. I'll be careful."
     },
     {
       "id": "lfr.dialogue.driver.friendly.citation.any.01",
@@ -134,6 +143,8 @@
       "personality_id": "lfr.personality.friendly",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
+      "fragment": true,
       "text_en": "Thanks for explaining the paperwork."
     },
     {
@@ -143,6 +154,8 @@
       "personality_id": "lfr.personality.friendly",
       "tone": null,
       "repeat_context": null,
+      "reply": "disappointed",
+      "fragment": true,
       "text_en": "Well, there goes my lunch budget."
     },
     {
@@ -179,6 +192,7 @@
       "personality_id": "lfr.personality.friendly",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
       "text_en": "Thanks, officer. Stay safe."
     },
     {
@@ -188,6 +202,7 @@
       "personality_id": "lfr.personality.friendly",
       "tone": null,
       "repeat_context": null,
+      "reply": "bye",
       "text_en": "Hope the rest of your shift goes smoothly."
     },
     {
@@ -197,6 +212,8 @@
       "personality_id": "lfr.personality.friendly",
       "tone": null,
       "repeat_context": null,
+      "reply": "bye",
+      "fragment": true,
       "text_en": "Take care. I'll watch the road."
     },
     {
@@ -206,6 +223,8 @@
       "personality_id": "lfr.personality.friendly",
       "tone": null,
       "repeat_context": "good",
+      "reply": "friendly",
+      "fragment": true,
       "text_en": "Hey, good to see you again."
     },
     {
@@ -224,7 +243,9 @@
       "personality_id": "lfr.personality.friendly",
       "tone": null,
       "repeat_context": "good",
-      "text_en": "Small world! Hope your shift's going well."
+      "reply": "greet_back",
+      "fragment": true,
+      "text_en": "Hey, small world! Hope your shift's going well."
     },
     {
       "id": "lfr.dialogue.driver.friendly.repeat_encounter.bad.01",
@@ -260,6 +281,8 @@
       "personality_id": "lfr.personality.nervous",
       "tone": null,
       "repeat_context": null,
+      "reply": "hello",
+      "fragment": true,
       "text_en": "Oh, hi. Am I in trouble?"
     },
     {
@@ -269,7 +292,9 @@
       "personality_id": "lfr.personality.nervous",
       "tone": null,
       "repeat_context": null,
-      "text_en": "Sorry, I'm a little shaky."
+      "reply": "hello",
+      "fragment": true,
+      "text_en": "Hi. Sorry, I'm a little shaky."
     },
     {
       "id": "lfr.dialogue.driver.nervous.approach.any.03",
@@ -278,7 +303,9 @@
       "personality_id": "lfr.personality.nervous",
       "tone": null,
       "repeat_context": null,
-      "text_en": "Is here okay? Should I move?"
+      "reply": "whats_up",
+      "fragment": true,
+      "text_en": "What's up? Is here okay? Should I move?"
     },
     {
       "id": "lfr.dialogue.driver.nervous.id_request.any.01",
@@ -341,7 +368,9 @@
       "personality_id": "lfr.personality.nervous",
       "tone": null,
       "repeat_context": null,
-      "text_en": "Really? Thank goodness."
+      "reply": "warm_thanks",
+      "fragment": true,
+      "text_en": "Really? Thank you so much."
     },
     {
       "id": "lfr.dialogue.driver.nervous.warning.any.02",
@@ -431,6 +460,8 @@
       "personality_id": "lfr.personality.nervous",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
+      "fragment": true,
       "text_en": "Thank you. Sorry about the nerves."
     },
     {
@@ -440,7 +471,9 @@
       "personality_id": "lfr.personality.nervous",
       "tone": null,
       "repeat_context": null,
-      "text_en": "Okay, I'll pull out carefully."
+      "reply": "farewell",
+      "fragment": true,
+      "text_en": "Bye. I'll pull out carefully."
     },
     {
       "id": "lfr.dialogue.driver.nervous.repeat_encounter.good.01",
@@ -449,7 +482,9 @@
       "personality_id": "lfr.personality.nervous",
       "tone": null,
       "repeat_context": "good",
-      "text_en": "Oh, it's you. That helps, actually."
+      "reply": "greet_back",
+      "fragment": true,
+      "text_en": "Hi. Oh, it's you. That helps, actually."
     },
     {
       "id": "lfr.dialogue.driver.nervous.repeat_encounter.good.02",
@@ -476,6 +511,8 @@
       "personality_id": "lfr.personality.nervous",
       "tone": null,
       "repeat_context": "bad",
+      "reply": "disappointed",
+      "fragment": true,
       "text_en": "Oh no, not again."
     },
     {
@@ -503,6 +540,8 @@
       "personality_id": "lfr.personality.hostile",
       "tone": null,
       "repeat_context": null,
+      "reply": "whats_up",
+      "fragment": true,
       "text_en": "Seriously? What's the problem now?"
     },
     {
@@ -512,6 +551,8 @@
       "personality_id": "lfr.personality.hostile",
       "tone": null,
       "repeat_context": null,
+      "reply": "disappointed",
+      "fragment": true,
       "text_en": "Great. Just what I needed today."
     },
     {
@@ -521,7 +562,9 @@
       "personality_id": "lfr.personality.hostile",
       "tone": null,
       "repeat_context": null,
-      "text_en": "Alright, let's hear it."
+      "reply": "whats_up",
+      "fragment": true,
+      "text_en": "What's up, officer? Let's hear it."
     },
     {
       "id": "lfr.dialogue.driver.hostile.id_request.any.01",
@@ -611,6 +654,8 @@
       "personality_id": "lfr.personality.hostile",
       "tone": null,
       "repeat_context": null,
+      "reply": "disappointed",
+      "fragment": true,
       "text_en": "You've got to be kidding me."
     },
     {
@@ -665,6 +710,8 @@
       "personality_id": "lfr.personality.hostile",
       "tone": null,
       "repeat_context": null,
+      "reply": "bye",
+      "fragment": true,
       "text_en": "Finally. Have a day."
     },
     {
@@ -692,7 +739,9 @@
       "personality_id": "lfr.personality.hostile",
       "tone": null,
       "repeat_context": "good",
-      "text_en": "You were fair last time, I'll give you that."
+      "reply": "greet_back",
+      "fragment": true,
+      "text_en": "Hey. You were fair last time, I'll give you that."
     },
     {
       "id": "lfr.dialogue.driver.hostile.repeat_encounter.good.02",
@@ -719,6 +768,8 @@
       "personality_id": "lfr.personality.hostile",
       "tone": null,
       "repeat_context": "bad",
+      "reply": "disappointed",
+      "fragment": true,
       "text_en": "You again? Fantastic."
     },
     {
@@ -746,6 +797,7 @@
       "personality_id": "lfr.personality.reserved",
       "tone": null,
       "repeat_context": null,
+      "reply": "hello",
       "text_en": "Hello."
     },
     {
@@ -755,6 +807,7 @@
       "personality_id": "lfr.personality.reserved",
       "tone": null,
       "repeat_context": null,
+      "reply": "hello",
       "text_en": "Hello, officer."
     },
     {
@@ -764,7 +817,9 @@
       "personality_id": "lfr.personality.reserved",
       "tone": null,
       "repeat_context": null,
-      "text_en": "I'm listening."
+      "reply": "greet_back",
+      "fragment": true,
+      "text_en": "Hi. I'm listening."
     },
     {
       "id": "lfr.dialogue.driver.reserved.id_request.any.01",
@@ -836,6 +891,7 @@
       "personality_id": "lfr.personality.reserved",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
       "text_en": "Thank you for the warning."
     },
     {
@@ -845,7 +901,9 @@
       "personality_id": "lfr.personality.reserved",
       "tone": null,
       "repeat_context": null,
-      "text_en": "I'll keep that in mind."
+      "reply": "thanks",
+      "fragment": true,
+      "text_en": "Thanks. I'll keep that in mind."
     },
     {
       "id": "lfr.dialogue.driver.reserved.citation.any.01",
@@ -872,6 +930,8 @@
       "personality_id": "lfr.personality.reserved",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
+      "fragment": true,
       "text_en": "Understood. Thank you."
     },
     {
@@ -908,6 +968,7 @@
       "personality_id": "lfr.personality.reserved",
       "tone": null,
       "repeat_context": null,
+      "reply": "bye",
       "text_en": "Thank you. Goodbye."
     },
     {
@@ -917,7 +978,9 @@
       "personality_id": "lfr.personality.reserved",
       "tone": null,
       "repeat_context": null,
-      "text_en": "Understood. I'm leaving now."
+      "reply": "farewell",
+      "fragment": true,
+      "text_en": "All right. Have a good one."
     },
     {
       "id": "lfr.dialogue.driver.reserved.release.any.03",
@@ -926,6 +989,7 @@
       "personality_id": "lfr.personality.reserved",
       "tone": null,
       "repeat_context": null,
+      "reply": "bye",
       "text_en": "Have a safe shift."
     },
     {
@@ -953,7 +1017,9 @@
       "personality_id": "lfr.personality.reserved",
       "tone": null,
       "repeat_context": "good",
-      "text_en": "Good to see a familiar face."
+      "reply": "greet_back",
+      "fragment": true,
+      "text_en": "Hey. Good to see a familiar face."
     },
     {
       "id": "lfr.dialogue.driver.reserved.repeat_encounter.bad.01",
@@ -989,7 +1055,9 @@
       "personality_id": "lfr.personality.hurried",
       "tone": null,
       "repeat_context": null,
-      "text_en": "I'm running late, officer."
+      "reply": "hello",
+      "fragment": true,
+      "text_en": "Hi. I'm running late, officer."
     },
     {
       "id": "lfr.dialogue.driver.hurried.approach.any.02",
@@ -998,6 +1066,8 @@
       "personality_id": "lfr.personality.hurried",
       "tone": null,
       "repeat_context": null,
+      "reply": "disappointed",
+      "fragment": true,
       "text_en": "Of course, today of all days."
     },
     {
@@ -1007,7 +1077,9 @@
       "personality_id": "lfr.personality.hurried",
       "tone": null,
       "repeat_context": null,
-      "text_en": "Is this going to take long?"
+      "reply": "whats_up",
+      "fragment": true,
+      "text_en": "What's going on? Is this going to take long?"
     },
     {
       "id": "lfr.dialogue.driver.hurried.id_request.any.01",
@@ -1070,6 +1142,8 @@
       "personality_id": "lfr.personality.hurried",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
+      "fragment": true,
       "text_en": "Thank you. I'll make up time later, safely."
     },
     {
@@ -1088,6 +1162,8 @@
       "personality_id": "lfr.personality.hurried",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
+      "fragment": true,
       "text_en": "Appreciate it. I'll slow down."
     },
     {
@@ -1115,6 +1191,8 @@
       "personality_id": "lfr.personality.hurried",
       "tone": null,
       "repeat_context": null,
+      "reply": "disappointed",
+      "fragment": true,
       "text_en": "Well, there goes my appointment."
     },
     {
@@ -1151,6 +1229,8 @@
       "personality_id": "lfr.personality.hurried",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
+      "fragment": true,
       "text_en": "Thanks. I'll wait for a gap."
     },
     {
@@ -1160,6 +1240,8 @@
       "personality_id": "lfr.personality.hurried",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
+      "fragment": true,
       "text_en": "Appreciate it. I'm already late."
     },
     {
@@ -1169,7 +1251,9 @@
       "personality_id": "lfr.personality.hurried",
       "tone": null,
       "repeat_context": null,
-      "text_en": "Time to reschedule my whole day."
+      "reply": "farewell",
+      "fragment": true,
+      "text_en": "See you. Time to reschedule my whole day."
     },
     {
       "id": "lfr.dialogue.driver.hurried.repeat_encounter.good.01",
@@ -1187,6 +1271,8 @@
       "personality_id": "lfr.personality.hurried",
       "tone": null,
       "repeat_context": "good",
+      "reply": "hello",
+      "fragment": true,
       "text_en": "Hey, we met before. You were efficient."
     },
     {
@@ -1196,7 +1282,9 @@
       "personality_id": "lfr.personality.hurried",
       "tone": null,
       "repeat_context": "good",
-      "text_en": "Glad it's you. Last time was straightforward."
+      "reply": "greet_back",
+      "fragment": true,
+      "text_en": "Hey, glad it's you. Last time was straightforward."
     },
     {
       "id": "lfr.dialogue.driver.hurried.repeat_encounter.bad.01",
@@ -1223,7 +1311,9 @@
       "personality_id": "lfr.personality.hurried",
       "tone": null,
       "repeat_context": "bad",
-      "text_en": "I've already missed enough appointments."
+      "reply": "disappointed",
+      "fragment": true,
+      "text_en": "Oh, no. I've already missed enough appointments."
     },
     {
       "id": "lfr.dialogue.driver.confused.approach.any.01",
@@ -1232,6 +1322,8 @@
       "personality_id": "lfr.personality.confused",
       "tone": null,
       "repeat_context": null,
+      "reply": "hello",
+      "fragment": true,
       "text_en": "Hello. Was I supposed to stop somewhere else?"
     },
     {
@@ -1241,7 +1333,9 @@
       "personality_id": "lfr.personality.confused",
       "tone": null,
       "repeat_context": null,
-      "text_en": "Should I turn the engine off?"
+      "reply": "greet_back",
+      "fragment": true,
+      "text_en": "Hi. Should I turn the engine off?"
     },
     {
       "id": "lfr.dialogue.driver.confused.approach.any.03",
@@ -1250,7 +1344,9 @@
       "personality_id": "lfr.personality.confused",
       "tone": null,
       "repeat_context": null,
-      "text_en": "Oh, were those lights for me?"
+      "reply": "whats_up",
+      "fragment": true,
+      "text_en": "What's going on? Were those lights for me?"
     },
     {
       "id": "lfr.dialogue.driver.confused.id_request.any.01",
@@ -1322,7 +1418,9 @@
       "personality_id": "lfr.personality.confused",
       "tone": null,
       "repeat_context": null,
-      "text_en": "Okay, I think I understand now."
+      "reply": "thanks",
+      "fragment": true,
+      "text_en": "Okay, I think I understand now. Thanks."
     },
     {
       "id": "lfr.dialogue.driver.confused.warning.any.03",
@@ -1331,6 +1429,7 @@
       "personality_id": "lfr.personality.confused",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
       "text_en": "Thank you for explaining it."
     },
     {
@@ -1403,7 +1502,9 @@
       "personality_id": "lfr.personality.confused",
       "tone": null,
       "repeat_context": null,
-      "text_en": "Okay, mirror first, then traffic."
+      "reply": "farewell",
+      "fragment": true,
+      "text_en": "Bye now. Okay, mirror first, then traffic."
     },
     {
       "id": "lfr.dialogue.driver.confused.release.any.03",
@@ -1412,6 +1513,8 @@
       "personality_id": "lfr.personality.confused",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
+      "fragment": true,
       "text_en": "Thanks. I think I've got it."
     },
     {
@@ -1430,7 +1533,9 @@
       "personality_id": "lfr.personality.confused",
       "tone": null,
       "repeat_context": "good",
-      "text_en": "I remember your face, I think."
+      "reply": "greet_back",
+      "fragment": true,
+      "text_en": "Hi. I remember your face, I think."
     },
     {
       "id": "lfr.dialogue.driver.confused.repeat_encounter.good.03",
@@ -1475,7 +1580,9 @@
       "personality_id": "lfr.personality.charming",
       "tone": null,
       "repeat_context": null,
-      "text_en": "Well, this wasn't on my itinerary."
+      "reply": "greet_back",
+      "fragment": true,
+      "text_en": "Hey there. This wasn't on my itinerary."
     },
     {
       "id": "lfr.dialogue.driver.charming.approach.any.02",
@@ -1484,6 +1591,8 @@
       "personality_id": "lfr.personality.charming",
       "tone": null,
       "repeat_context": null,
+      "reply": "friendly",
+      "fragment": true,
       "text_en": "Hello, officer. Lovely day for an unexpected meeting."
     },
     {
@@ -1493,7 +1602,9 @@
       "personality_id": "lfr.personality.charming",
       "tone": null,
       "repeat_context": null,
-      "text_en": "I promise the coffee's more interesting than I am."
+      "reply": "greet_back",
+      "fragment": true,
+      "text_en": "Hi, officer. I promise the coffee's more interesting than I am."
     },
     {
       "id": "lfr.dialogue.driver.charming.id_request.any.01",
@@ -1556,6 +1667,8 @@
       "personality_id": "lfr.personality.charming",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
+      "fragment": true,
       "text_en": "Much appreciated. I'll retire my comedy routine now."
     },
     {
@@ -1565,7 +1678,9 @@
       "personality_id": "lfr.personality.charming",
       "tone": null,
       "repeat_context": null,
-      "text_en": "You've made my day considerably better."
+      "reply": "warm_thanks",
+      "fragment": true,
+      "text_en": "Thanks, you've made my day considerably better."
     },
     {
       "id": "lfr.dialogue.driver.charming.warning.any.03",
@@ -1574,6 +1689,8 @@
       "personality_id": "lfr.personality.charming",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
+      "fragment": true,
       "text_en": "A warning I can live with. Thank you."
     },
     {
@@ -1637,6 +1754,7 @@
       "personality_id": "lfr.personality.charming",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
       "text_en": "Thanks. May your coffee stay hot."
     },
     {
@@ -1646,7 +1764,9 @@
       "personality_id": "lfr.personality.charming",
       "tone": null,
       "repeat_context": null,
-      "text_en": "I'll leave the road clear for you."
+      "reply": "farewell",
+      "fragment": true,
+      "text_en": "Have a good one. I'll leave the road clear for you."
     },
     {
       "id": "lfr.dialogue.driver.charming.release.any.03",
@@ -1655,6 +1775,8 @@
       "personality_id": "lfr.personality.charming",
       "tone": null,
       "repeat_context": null,
+      "reply": "bye",
+      "fragment": true,
       "text_en": "Take care. No encore performance today."
     },
     {
@@ -1664,7 +1786,9 @@
       "personality_id": "lfr.personality.charming",
       "tone": null,
       "repeat_context": "good",
-      "text_en": "Our paths cross again. You were fair before."
+      "reply": "greet_back",
+      "fragment": true,
+      "text_en": "Hello again. You were fair before."
     },
     {
       "id": "lfr.dialogue.driver.charming.repeat_encounter.good.02",
@@ -1673,6 +1797,8 @@
       "personality_id": "lfr.personality.charming",
       "tone": null,
       "repeat_context": "good",
+      "reply": "friendly",
+      "fragment": true,
       "text_en": "Hello again! Last time was refreshingly civil."
     },
     {
@@ -1691,7 +1817,9 @@
       "personality_id": "lfr.personality.charming",
       "tone": null,
       "repeat_context": "bad",
-      "text_en": "Ah, our previous meeting wasn't exactly charming."
+      "reply": "disappointed",
+      "fragment": true,
+      "text_en": "Oh, man. Our previous meeting wasn't exactly charming."
     },
     {
       "id": "lfr.dialogue.driver.charming.repeat_encounter.bad.02",
@@ -1718,6 +1846,8 @@
       "personality_id": "lfr.personality.by_the_book",
       "tone": null,
       "repeat_context": null,
+      "reply": "hello",
+      "fragment": true,
       "text_en": "Hello. What's the reason for the stop?"
     },
     {
@@ -1727,7 +1857,9 @@
       "personality_id": "lfr.personality.by_the_book",
       "tone": null,
       "repeat_context": null,
-      "text_en": "My hands are visible. What do you need?"
+      "reply": "hello",
+      "fragment": true,
+      "text_en": "Hello, officer. My hands are visible. What do you need?"
     },
     {
       "id": "lfr.dialogue.driver.by_the_book.approach.any.03",
@@ -1736,7 +1868,9 @@
       "personality_id": "lfr.personality.by_the_book",
       "tone": null,
       "repeat_context": null,
-      "text_en": "Officer, please explain the stop."
+      "reply": "hello",
+      "fragment": true,
+      "text_en": "Hello. Could you tell me why you stopped me?"
     },
     {
       "id": "lfr.dialogue.driver.by_the_book.id_request.any.01",
@@ -1808,6 +1942,7 @@
       "personality_id": "lfr.personality.by_the_book",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
       "text_en": "Thank you for explaining your decision."
     },
     {
@@ -1817,7 +1952,9 @@
       "personality_id": "lfr.personality.by_the_book",
       "tone": null,
       "repeat_context": null,
-      "text_en": "I'll take note of that."
+      "reply": "thanks",
+      "fragment": true,
+      "text_en": "Thank you. I'll take note of that."
     },
     {
       "id": "lfr.dialogue.driver.by_the_book.citation.any.01",
@@ -1889,7 +2026,9 @@
       "personality_id": "lfr.personality.by_the_book",
       "tone": null,
       "repeat_context": null,
-      "text_en": "Understood. I'll rejoin traffic safely."
+      "reply": "farewell",
+      "fragment": true,
+      "text_en": "Goodbye, officer. I'll rejoin traffic safely."
     },
     {
       "id": "lfr.dialogue.driver.by_the_book.release.any.03",
@@ -1898,6 +2037,7 @@
       "personality_id": "lfr.personality.by_the_book",
       "tone": null,
       "repeat_context": null,
+      "reply": "thanks",
       "text_en": "Thank you for confirming the stop is complete."
     },
     {
@@ -1925,6 +2065,8 @@
       "personality_id": "lfr.personality.by_the_book",
       "tone": null,
       "repeat_context": "good",
+      "reply": "hello",
+      "fragment": true,
       "text_en": "Hello again. I appreciate consistency."
     },
     {

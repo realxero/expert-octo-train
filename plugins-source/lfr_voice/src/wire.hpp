@@ -64,6 +64,40 @@ inline std::string text_of(std::string_view json)
     return out.size() <= MAX_ASK ? out : std::string{};
 }
 
+// The script uses <lowercase hex session>-<decimal counter> for the
+// radio and officer, with a face- prefix only on civilian dialogue.
+inline bool session_id(std::string_view id)
+{
+    const auto dash = id.find('-');
+    return !id.empty() && id.size() <= 32 && dash > 0 && dash <= 6 && dash + 1 < id.size() &&
+           id.substr(0, dash).find_first_not_of("0123456789abcdef") == std::string_view::npos &&
+           id.substr(dash + 1).find_first_not_of("0123456789") == std::string_view::npos;
+}
+
+inline bool civilian_id(std::string_view id)
+{
+    return id.size() <= 32 && id.starts_with("face-") && session_id(id.substr(5));
+}
+
+inline std::string_view cancel_id(std::string_view line)
+{
+    if (!line.starts_with("cancel "))
+        return {};
+    const auto id = line.substr(7);
+    return session_id(id) || civilian_id(id) ? id : std::string_view{};
+}
+
+// A capability advertisement lists only civilian voice slots, once each in order.
+inline bool assigned_slots(std::string_view digits)
+{
+    if (digits.empty() || digits.size() > 8 || digits.find_first_not_of("01345679") != std::string_view::npos)
+        return false;
+    for (size_t i = 1; i < digits.size(); ++i)
+        if (digits[i] <= digits[i - 1])
+            return false;
+    return true;
+}
+
 // What the helper says goes to the script as it is, when it is made of nothing that JSON would have to escape.
 inline bool plain_line(std::string_view s)
 {

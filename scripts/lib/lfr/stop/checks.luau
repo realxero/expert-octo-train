@@ -10,6 +10,7 @@ local Data = require("lfr/data/evidence")
 local Offenses = require("lfr/data/offenses")
 local Personalities = require("lfr/data/personalities")
 local Evidence = require("lfr/evidence/evidence")
+local Assigned = require("lfr/voice/assigned")
 
 local t = Text.t
 
@@ -17,6 +18,7 @@ local Checks = {}
 
 export type Checks = {
     case: Evidence.Case,
+    binding: Assigned.Binding?,
     tests: { [string]: Evidence.TestResult }, -- those done
     asked: { [string]: string }, -- the answer for "person" and "vehicle"
     searched: { [string]: boolean },
@@ -125,7 +127,11 @@ local function speak(k: Checks, title: string, officer: string, driver: string)
     local you = k.case.line(officer)
     local they = k.case.line(driver)
     if you ~= nil and they ~= nil then
-        Events.emit("speech", { title = title,
+        -- Only two completed, uneventful search replies express thanks.
+        -- A question about the result, agreement or refusal stays verbatim.
+        local thanks = driver == "nothing_driver" and (they.id == "lfr.evidence.line.nothing_driver.01"
+            or they.id == "lfr.evidence.line.nothing_driver.03")
+        Events.emit("speech", { title = title, binding = k.binding, reply = if thanks then "thanks" else nil,
             body = t("talk.you", { line = you.text_en }) .. "\n" .. t("talk.driver", { line = they.text_en }) })
     end
 end

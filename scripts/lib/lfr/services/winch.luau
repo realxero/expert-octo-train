@@ -18,25 +18,35 @@ export type Path = {
     complete: boolean, last: Pose?,
 }
 
--- Model bounds are authoritative for the bumper. Estimate the axle centres
--- inside those bounds. The short overhang on a motorcycle is different.
-function Winch.plan(start: Point, finish: Point, rear: number, low: Point, high: Point,
-    turn: number, reverse: boolean, bike: boolean): (Path?, string?)
-    local rise, distance = finish.z - start.z, finish.y - start.y
+function Winch.deck_y(rear: number): number
+    return rear * 0.45
+end
+
+-- Dispatch knows the road and model dimensions, but cannot measure the
+-- deck height until the truck arrives. Use the same horizontal limits twice.
+function Winch.horizontal(start: Point, finish_y: number, rear: number, low: Point, high: Point,
+    turn: number, reverse: boolean, bike: boolean): (string?, number, number, number)
+    local distance = finish_y - start.y
     local length = high.y - low.y
     local bumper = if reverse then -low.y else high.y
     local tail = length - bumper
     local inset = if bike then 0.14 else 0.19
     local lead, trail = math.max(0.15, bumper - length * inset), math.max(0.15, tail - length * inset)
-    if not (distance > 1 and distance <= 18 and start.y + bumper <= rear + 0.1) then return nil, "range" end
+    local space = rear - start.y - lead
+    local why = if not (distance > 1 and distance <= 18 and start.y + bumper <= rear + 0.1) then "range"
+        elseif not (math.abs(turn) <= math.rad(58) and math.abs(start.x) <= math.min(3.8, space * 0.53)) then "angle" else nil
+    return why, bumper, lead, trail
+end
+
+function Winch.plan(start: Point, finish: Point, rear: number, low: Point, high: Point,
+    turn: number, reverse: boolean, bike: boolean): (Path?, string?)
+    local rise, distance = finish.z - start.z, finish.y - start.y
+    local why, bumper, lead, trail = Winch.horizontal(start, finish.y, rear, low, high, turn, reverse, bike)
+    if why ~= nil then return nil, why end
     if not (rise > 0.12 and rise <= 2.3 and finish.y - trail >= rear) then return nil, "height" end
     -- The foot cannot run under the first axle at the instant the line goes taut.
     local span = math.min(math.clamp(3.6 * rise, 3.4, 5.5), rear - (start.y + lead) - 0.08)
     if span < rise * 1.8 then return nil, "ramp" end
-    local space = rear - start.y - lead
-    if not (math.abs(turn) <= math.rad(58) and math.abs(start.x) <= math.min(3.8, space * 0.53)) then
-        return nil, "angle"
-    end
     return {
         start = start, finish = finish, reverse = reverse, turn = turn,
         foot = rear - span, lip = rear, lead = lead, trail = trail, low = low.z,

@@ -34,9 +34,7 @@ for s in "lr":
     for f in range(5):
         for k in range(3):
             PARENT[f"{s}_finger{f}{k}"] = f"{s}_hand" if k == 0 else f"{s}_finger{f}{k - 1}"
-FINGER = [[(0.010, 0.040, -0.017), (0.055, 0, 0), (0.034, 0, 0)], [(0.013, 0.029, -0.006), (0.073, 0, 0), (0.048, 0, 0)],
-          [(0.016, 0.006, -0.009), (0.070, 0, 0), (0.050, 0, 0)], [(0.014, -0.015, -0.009), (0.065, 0, 0), (0.048, 0, 0)],
-          [(0.011, -0.036, -0.015), (0.062, 0, 0), (0.038, 0, 0)]]
+FINGER = clips.FINGER
 
 
 def place(name):
@@ -90,7 +88,7 @@ def person(who, moments, cloth, skin, palm, dark):
         part("box", s + " back", dark, f"{s}_hand", (0.05, 0, -sign * 0.006), (0.095, 0.085, 0.022))
         for f in range(5):
             for k in range(3):
-                long = (FINGER[f][k + 1][0] if k < 2 else 0.026)
+                long = (FINGER[f][k + 1][0] if k < 2 else clips.TIP)
                 part("rod", f"{s} finger{f}{k}", skin, f"{s}_finger{f}{k}", (long / 2, 0, 0), (0.009, 0.009, long), x)
         part("rod", s + " thigh", cloth, f"{s}_thigh", (0.22, 0, 0), (0.078, 0.078, 0.44), x)
         part("ball", s + " knee", cloth, f"{s}_calf", (0, 0, 0), (0.062, 0.062, 0.062))

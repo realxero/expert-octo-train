@@ -72,7 +72,7 @@ local provider = {
 }
 Focus.provider = function() return provider end
 Focus.busy = function() return blocked end
-Events.on("speech", function(s) table.insert(speech, { who = now.call.with, text = s.body }) end)
+Events.on("speech", function(s) table.insert(speech, { who = now.call.with, text = s.body, reply = s.reply }) end)
 Events.on("notice", function(e) notice = e.id end)
 Street.start()
 
@@ -81,6 +81,7 @@ local function run(n)
 end
 local function fresh()
     T.wait(0)
+    Settings.set("native_npc_only", false)
     Events.emit("duty.changed", {})
     Settings.set("focus_contact", false)
     Street.tick(10)
@@ -140,6 +141,27 @@ T.test("focus: no routing to a nearer pedestrian when aim changes during selecti
     focus = far
     run(1); T.equal(now.call.with, nil)
     T.equal(#speech, 1)
+end)
+
+T.test("focus: game-only voices greet the selected person once and leave their ID statement intact", function()
+    fresh()
+    Settings.set("native_npc_only", true)
+    run(4)
+    picked = 1
+    run(1)
+    T.equal({ #speech, speech[1].who, speech[1].reply }, { 2, far, "hello" })
+    T.truthy(string.find(speech[2].text, "Sure, I'm ", 1, true))
+    T.equal(speech[2].reply, nil)
+    run(12)
+    picked = 1
+    run(1)
+    T.equal(#speech, 3)
+    run(12)
+    picked = 3
+    run(1)
+    T.equal({ #speech, speech[4].who, speech[4].reply }, { 4, far, "bye" })
+    T.equal(now.call.with, nil)
+    Settings.set("native_npc_only", false)
 end)
 
 T.test("focus: declines and dropping the hold before selection do not claim a guest", function()

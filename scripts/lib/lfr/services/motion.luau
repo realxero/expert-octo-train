@@ -60,7 +60,7 @@ local female_inspection: { Clip } = { clip("ambient@scenarios@stand@inspect@fema
 local refs: { [number]: number } = {}
 type Session = {
     ped: string, model: string, role: string, aim: Point?, steps: { Clip }, held: { [number]: boolean },
-    index: number, age: number, ready: number, sent: number?, confirmed: boolean, again: boolean, poll: number,
+    index: number, age: number, ready: number, turning: boolean, sent: number?, confirmed: boolean, again: boolean, poll: number,
     prop: InHand.Thing?, attached: boolean, regripped: boolean?, fx: number?, stream: number?, tried: boolean, missing: number?, loose: number?,
 }
 export type Group = { Session }
@@ -186,27 +186,41 @@ local function equipment(s: Session, dt: number, check: boolean)
 end
 
 -- The same two-arm filter as stop/cuffing, after Florinida FR by ItsMK1
--- (GPL-3.0). Preserve the walk task and cap the overlay at the walk timeout.
-local function carry(ped: string, c: Clip): boolean
+-- (GPL-3.0). Preserve walking for the carriers. The tow operator uses
+-- the full-body loop flag from world/clips, without an arm filter.
+local LOOP_S = 45
+local function loop(ped: string, c: Clip, arms: boolean): boolean
     local b = buffer.create(0x90)
     buffer.writeu32(b, 0x08, c.dict)
     buffer.writeu32(b, 0x0C, c.clip)
     buffer.writef32(b, 0x14, 1)
     buffer.writef32(b, 0x18, 1)
-    buffer.writeu32(b, 0x1C, 0x16F1D420) -- botharms_filter
+    if arms then
+        buffer.writeu32(b, 0x1C, 0x16F1D420) -- botharms_filter
+        buffer.writeu32(b, 0x40, 1)
+    end
     buffer.writef32(b, 0x20, 0.25)
     buffer.writef32(b, 0x24, 0.25)
-    buffer.writei32(b, 0x28, 45000)
-    buffer.writeu32(b, 0x38, 49) -- loop, upper body, secondary
-    buffer.writeu32(b, 0x40, 1)
+    buffer.writei32(b, 0x28, LOOP_S * 1000)
+    buffer.writeu32(b, 0x38, if arms then 49 else 1) -- loop, plus upper body and secondary for carriers
     buffer.writef32(b, 0x50, -1)
     return (Native.call("TASK::PLAY_ENTITY_SCRIPTED_ANIM", "h,sbuf->", ped, b))
 end
 
-local function face(ped: string, aim: Point?)
-    if aim == nil then return end
-    local x, y = Native.position(ped)
-    if x ~= nil and y ~= nil then Clips.face(ped, aim.x - x, aim.y - y) end
+-- Turn by the short arc, slowing down while supporting a casualty.
+-- A request is not alignment. Wait for a later reading before reaching.
+function Motion.turn(ped: string, dx: number, dy: number, dt: number, carrying: boolean): boolean
+    if dx * dx + dy * dy < 0.0001 then return true end
+    local ok, x, y = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", ped)
+    if not ok or type(x) ~= "number" or type(y) ~= "number" or x * x + y * y < 0.5 then return false end
+    local angle = math.atan2(x * dy - y * dx, x * dx + y * dy)
+    if math.abs(angle) <= 0.055 then return true end
+    if dt <= 0 then return false end
+    local limit = if carrying then math.min(0.12, dt * 1.5) else math.min(0.34, dt * 4)
+    local turn = math.clamp(angle, -limit, limit)
+    local co, si = math.cos(turn), math.sin(turn)
+    Clips.face(ped, co * x - si * y, si * x + co * y)
+    return false
 end
 
 local function alignment(s: Session): string
@@ -269,12 +283,14 @@ function Motion.start(group: Group, ped: string, role: string, delay: number, ai
         end
     end
     if #steps == 0 then return false end
+    -- Carry aligns both workers before issuing their paired clips.
+    local turning = aim ~= nil and role ~= "lift" and role ~= "unload"
     if aim ~= nil then
-        Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, 650)
-        face(ped, aim)
+        local ms = if role == "spray" or role == "cover" then 9000 else 650
+        Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, ms)
     end
     table.insert(group, { ped = ped, model = id, role = role, aim = aim, steps = steps, held = held, index = 1,
-        age = 0, ready = delay, sent = nil, confirmed = false, again = false, poll = 0,
+        age = 0, ready = delay, turning = turning, sent = nil, confirmed = false, again = false, poll = 0,
         prop = nil, attached = false, fx = nil, stream = nil, tried = false })
     return true
 end
@@ -313,16 +329,12 @@ function Motion.cancel(group: Group, ped: string)
     end
 end
 
--- Alternate the passes with the hose. Only the operating stroke repeats
--- on the tow truck. Refused actions always run out, even on a long fire.
+-- Alternate the passes with the hose. The lever stroke loops in the
+-- original task so the operator need not take hold again every cycle.
 local function following(s: Session, completed: boolean): boolean
     local index = s.index + 1
-    if index > #s.steps and completed then
-        if s.role == "spray" or s.role == "cover" then
-            index = 1
-        elseif s.role == "hook" and s.steps[s.index].name == "rf_base" then
-            index = s.index
-        end
+    if index > #s.steps and completed and (s.role == "spray" or s.role == "cover") then
+        index = 1
     end
     if index > #s.steps then return false end
     finish_clip(s)
@@ -336,15 +348,28 @@ local function advance(s: Session, dt: number): boolean
     local ped = s.ped
     if not Settings.get("service_animation") or not available(ped) or Native.model(ped) ~= s.model then return false end
     local c, sent = s.steps[s.index], s.sent
+    local repeats = s.role == "carry" or (s.role == "hook" and c.name == "rf_base")
     if sent == nil then
+        local aim = s.aim
+        if s.turning and aim ~= nil then
+            local x, y = Native.position(ped)
+            if x ~= nil and y ~= nil and Motion.turn(ped, aim.x - x, aim.y - y, dt, false) then
+                s.turning = false
+            elseif s.age < (if s.role == "reassess" then 2.8 else 1.5) then
+                -- The transport officer is checked at Custody's slower cadence.
+                return true
+            else
+                Log.info("services: animation " .. s.role .. " turn not confirmed" .. alignment(s))
+                return false
+            end
+        end
         if s.age < s.ready then return true end
         if not Clips.here(c.dict) then
             if s.age - s.ready < 1.4 then return true end
             Log.info("services: animation load timeout " .. s.role .. " " .. c.name)
             return following(s, false)
         end
-        face(ped, s.aim)
-        local ok = if s.role == "carry" then carry(ped, c) else Clips.play(ped, c.dict, c.clip, c.seconds, nil)
+        local ok = if repeats then loop(ped, c, s.role == "carry") else Clips.play(ped, c.dict, c.clip, c.seconds, nil)
         if not ok then
             Log.info("services: animation refused " .. s.role .. " " .. c.name)
             return following(s, false)
@@ -353,7 +378,7 @@ local function advance(s: Session, dt: number): boolean
         return true
     end
     local elapsed = s.age - sent
-    if elapsed >= (if s.role == "carry" then 45 else c.seconds - 0.12) then
+    if elapsed >= (if repeats then LOOP_S else c.seconds - 0.12) then
         return following(s, s.confirmed)
     end
     local check = s.age >= s.poll

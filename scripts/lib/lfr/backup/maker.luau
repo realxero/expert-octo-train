@@ -297,7 +297,10 @@ end
 local function land(m: Maker, me: string, car: string): Driving.Taken?
     local s = m.search
     local scene = m.extra.scene
-    if s ~= nil and scene ~= nil and not m.tried_near and m.again == 0 and (m.landing > 1 or #s.found == 0 or s.found[1].seen) then
+    -- An unseen ring candidate may be on a parallel road even when there
+    -- are traced starts farther down the list. Prefer the screened approach.
+    if s ~= nil and scene ~= nil and not m.tried_near and m.again == 0
+        and (m.landing > 1 or #s.found == 0 or s.found[1].seen or not s.found[1].traced) then
         m.tried_near = true
         local target = scene()
         if target ~= nil then

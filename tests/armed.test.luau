@@ -476,6 +476,40 @@ local function discover(): ({[string]: Trace}, {[string]: Trace})
     return states, work
 end
 
+T.test("armed: only the reviewed running variants can taunt after flight begins", function()
+    -- Pin the reviewed catalog slots. A translation or reorder needs review.
+    T.equal(Data.tempers.guarded.lines.running[4], "Think you can catch me?")
+    T.equal(Data.tempers.volatile.lines.running[4], "You'll have to catch me!")
+    for _, scene in {
+        {name = "counter", group = "guarded", base = 45},
+        {name = "getaway", group = "volatile", base = 15},
+        {name = "doorway", group = "uneasy", base = 15},
+    } do
+        local lines = Data.tempers[scene.group].lines.running
+        for index, caption in lines do
+            -- The cue before the decision consumes one line from the same offset.
+            local offset = scene.base + (index - 2) % #lines
+            local r = start(ROBBERY, scene.name, (offset + 0.25) / 120, 2)
+            local out = step(r, 0)
+            acknowledge(r, out)
+            if scene.name == "counter" then
+                out = step(r, limits.decision_s)
+                acknowledge(r, out)
+            end
+            local sign = assert(find(out, "say", r.first))
+            T.equal(sign.speaker, "sign")
+            T.equal(sign.reply, nil)
+            local _, by = r.case.status(r.first)
+            local run = step(r, by - r.now)
+            T.truthy(find(run, if scene.name == "getaway" then "run_to_car" else "run", r.first))
+            local line = assert(find(run, "say", r.first))
+            T.equal(line.text, caption)
+            T.equal(line.reply, if scene.group ~= "uneasy" and index == 4 then "taunt" else nil)
+            drain(r)
+        end
+    end
+end)
+
 T.test("armed: a visible runner stays in play, with real loss of sight and the case deadline still decisive", function()
     local trace = assert(discover().running)
     for _, ending in { "lost", "time" } do

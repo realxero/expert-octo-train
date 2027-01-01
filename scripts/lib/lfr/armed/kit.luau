@@ -8,10 +8,11 @@ local State = require("lfr/core/state")
 local Kit = {}
 local PISTOL, KNIFE = 0x5875B5DC, 0xDB21AC8C
 local BOUGHT = 0xE5191663
+local REQUEST_S, VERIFY_S = 5, 8
 
 export type Item = {
     ped: string, model: string, weapon: number, requested: boolean, filled: boolean, ready: boolean,
-    dropping: boolean, gone: boolean, age: number, next: number, ammo: number?, problem: string?,
+    dropping: boolean, gone: boolean, age: number, next: number, confirm_by: number?, ammo: number?, problem: string?,
 }
 
 function Kit.owns(k: Item): boolean
@@ -88,9 +89,9 @@ function Kit.equip(k: Item, dt: number): string?
     if k.ready then return "ready" end
     if k.problem == "request_unknown" or k.problem == "preexisting" then return "failed" end
     k.age += dt
-    -- A delayed delivery gets its own final read. An accepted request is
-    -- never repeated, even when the inventory reader fails.
-    local expires = if k.requested then 8 else 5
+    -- Earlier refusals do not consume the delivery window. Only the first
+    -- acceptance starts it, and later inventory reads cannot extend it.
+    local expires = k.confirm_by or REQUEST_S
     if k.age < k.next and k.age < expires then return nil end
     k.next = k.age + 0.25
     local present = has(k)
@@ -102,6 +103,7 @@ function Kit.equip(k: Item, dt: number): string?
         local ok, taken = Native.call("VISE::_GIVE_ITEM_TO_PED", "h,u32,i32,i32->i32", k.ped, k.weapon, 1, 0)
         if not ok or (taken ~= 0 and taken ~= 1) then k.problem = "request_unknown"; return "failed" end
         k.requested = taken == 1
+        if k.requested then k.confirm_by = k.age + VERIFY_S end
         k.problem = if k.requested then "not_delivered" else "give_refused"
     elseif not present then
         k.problem = "not_delivered"

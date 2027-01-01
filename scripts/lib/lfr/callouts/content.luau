@@ -12,7 +12,7 @@ export type Line = {id: string, speaker: string, situation: string, text_en: str
 export type Statement = {person_id: string, outcome_id: string, text_en: {string}}
 export type Question = {opening: string, topic: string, question: string}
 export type Scene = {id: string, subject: string, titles: {[string]: string}, statements: {Statement}, summary: {[string]: string},
-    inquiry: {[string]: Question}?}
+    inquiry: {[string]: Question}?, greetings: {[string]: {reply: string, text_en: string}}?}
 export type Index = {calls: {Callout}, byId: {[string]: Callout}, radio: {[string]: {Line}}}
 export type Step = () -> (Index?, string)
 export type Input = {callouts: any, radio_lines: any, offenses: any, personalities: any}

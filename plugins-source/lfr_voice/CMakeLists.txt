@@ -4,7 +4,9 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # the rules, without Windows, the game or a voice model
+find_package(Threads REQUIRED)
 add_executable(voice_test tests/voice_test.cpp)
+target_link_libraries(voice_test PRIVATE Threads::Threads)
 enable_testing()
 add_test(NAME voice COMMAND voice_test "${CMAKE_CURRENT_SOURCE_DIR}/words.txt")
 if(MSVC)

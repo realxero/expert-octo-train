@@ -20,6 +20,8 @@ local Roadwork = require("lfr/services/roadwork")
 local Scan = require("lfr/services/scan")
 local Scene = require("lfr/services/scene")
 local Services = require("lfr/services/services")
+local Towable = require("lfr/services/towable")
+local Winch = require("lfr/services/winch")
 local Work = require("lfr/services/work")
 local Icons = require("lfr/world/icons")
 local Native = require("lfr/world/native")
@@ -236,6 +238,27 @@ local function before(car: string): Ride.Goal?
     return { x = road.x + rx * AHEAD_M * 1.5, y = road.y + ry * AHEAD_M * 1.5, z = road.z, heading = road.heading }
 end
 
+-- Project the original load into the proposed truck's frame. An adjacent
+-- bay can clear traffic yet put the car beyond the cable or beside the bed.
+local function tow_bay(car: string, truck_model: string, bay: Ride.Goal): boolean
+    if not Native.exists(car) then return false end
+    local x, y, z = Native.position(car)
+    local model = Native.model(car)
+    if x == nil or y == nil or z == nil or math.abs(z - bay.z) > 4 or model == nil then return false end
+    local low, high = Work.size(model)
+    local bed = Work.size(truck_model)
+    local kind = Towable.kind(model)
+    local ok, fx, fy = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", car)
+    if low == nil or high == nil or bed == nil or kind == nil or not ok or type(fx) ~= "number" or type(fy) ~= "number"
+        or fx^2 + fy^2 < 0.5 then return false end
+    local c, s = math.cos(bay.heading), math.sin(bay.heading)
+    local dx, dy = x - bay.x, y - bay.y
+    local start = { x = dx*c + dy*s, y = dy*c - dx*s, z = z - bay.z }
+    local along = fy*c - fx*s
+    local turn = math.atan2(math.abs(fx*c + fy*s), math.abs(along))
+    return Winch.horizontal(start, Winch.deck_y(bed.y), bed.y, low, high, turn, along < 0, kind == "motorcycle") == nil
+end
+
 local function aim(s: Sent): () -> Ride.Goal?
     return function()
         local entity = s.entity
@@ -313,6 +336,15 @@ local function spawn(a: Services.Action)
         end
         local ride = Ride.new(a.service, aim(s))
         ride.subject, s.ride = s.entity, ride
+        if a.service == "tow" then
+            local car, model = s.entity, ride.spec.model
+            ride.bay_ok = function(bay: Ride.Goal): boolean return car ~= nil and tow_bay(car, model, bay) end
+        elseif a.service == "fire" then
+            ride.bay_ok = function(bay: Ride.Goal): boolean
+                local at = s.at
+                return at ~= nil and math.abs(bay.z - at.z) <= 4 and (bay.x - at.x)^2 + (bay.y - at.y)^2 <= 32^2
+            end
+        end
     end
 end
 
@@ -399,6 +431,11 @@ local function act(a: Services.Action)
             Roadwork.clear(s.road)
         end
     elseif a.kind == "remove" then
+        -- A silent replacement invalidates only the old crew's queued reply.
+        local reply = replies[a.service]
+        if s.ride ~= nil and a.stage == "en_route" and reply ~= nil then
+            reply.current, replies[a.service] = false, nil
+        end
         drop(s)
     end
 end

@@ -188,7 +188,12 @@ function Warrant.tick(w: Check, me: string, dt: number): string?
     elseif w.phase == "clear" then
         Cues.hint(w.c, "wcheck.clear")
         if Cues.ask(w.c, me, "wcheck.release", near, dt, nil) then
-            Cues.speak(w.c, w.ped, t("wcheck.thanks"))
+            -- The owner thanks the officer as the call closes. Never use
+            -- the clerk or a replacement occupant of the owner's handle.
+            if w.ped ~= me and w.ped ~= w.clerk and Native.same_model(w.ped, w.model)
+                and not Native.is_dead(w.ped) and not Motion.down(w.ped) then
+                Cues.speak(w.c, w.ped, t("wcheck.thanks"), "thanks", true)
+            end
             return "cleared"
         end
     end

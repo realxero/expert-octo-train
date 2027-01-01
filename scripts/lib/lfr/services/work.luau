@@ -22,6 +22,7 @@ local Work = { HURT = 0.75 } -- same threshold for dispatch and treatment readba
 
 local WALK_AGAIN_S, WALK_MAX_S = 4, 45
 local TOW_REACH_M, PANEL_TRY_S, PANEL_MAX_S = 1.35, 8, 16
+local PANEL_STALL_S, CORNER_M = 1.8, 0.35
 local HOOK_S = 5
 local DECK_S, DECK_GUESS_M, DECK_GAP_M = 3, 1.1, 0.03
 local TREAT_S, CHECK_S, ROUNDS = 6, 4, 3
@@ -31,6 +32,8 @@ local NOBODY = string.rep("\0", 16)
 local WALK, RUN = 1.35, 2.0
 
 type Point = { x: number, y: number, z: number }
+type Body = { mid: Point, c: number, s: number, width: number, length: number }
+type Panel = { route: { Point }, leg: number, best: number, stuck: number, attempts: number }
 type Seat = {
     car: string, model: string, index: number, parked: Point,
     door: Point?, route: { Point }, leg: number,
@@ -55,6 +58,7 @@ export type Work = {
     winch: Winch.Path?,
     deck: number?,
     controls: Point?,
+    panel: Panel?,
     goal: Point?, -- bumper, corner, parked truck or van doors
     focus: Point?,
     places: { [string]: Point }, -- individual positions for partners
@@ -270,48 +274,148 @@ end
 local function connect(w: Work, worker: string): string?
     if not in_reach(w, worker) then return missed(w, worker) end
     local point = w.focus or w.spot
-    face(worker, point)
     go(w, "hook")
-    Motion.start(w.motion, worker, "connect", 0.35, point)
+    if not Motion.start(w.motion, worker, "connect", 0.35, point) then face(worker, point) end
     return nil
 end
 
--- Approach from behind the bed before moving up its right side. Retry a
--- dropped walk. Accept an imperfect stance only within reach of the lever.
-local function controls(w: Work, worker: string, truck: string, right: number, rear: number,
-    ahead: number, dt: number): (boolean, boolean)
-    local p = place_of(truck)
-    if p == nil then return false, true end
-    local target = offset(truck, right + 0.55, ahead, p.z)
-    local edge = offset(truck, right, ahead, p.z)
+local function distance(a: Point, b: Point): number
+    return math.sqrt((a.x - b.x)^2 + (a.y - b.y)^2)
+end
+
+local function body(entity: string, a: Point, b: Point, z: number): Body?
+    local mid = offset(entity, (a.x + b.x) / 2, (a.y + b.y) / 2, z)
+    local h = heading(entity)
+    if mid == nil or h == nil then return nil end
+    return { mid = mid, c = math.cos(h), s = math.sin(h), width = (b.x - a.x) / 2, length = (b.y - a.y) / 2 }
+end
+
+-- A straight walk must miss each model, allowing room for a person.
+-- Separate on the vehicle's two axes and the normal to the walk.
+local function crosses(car: Body, a: Point, b: Point): boolean
+    local x, y = (a.x+b.x)/2 - car.mid.x, (a.y+b.y)/2 - car.mid.y
+    local dx, dy = (a.x-b.x)/2, (a.y-b.y)/2
+    local u, v = x*car.c + y*car.s, y*car.c - x*car.s
+    local du, dv = dx*car.c + dy*car.s, dy*car.c - dx*car.s
+    local w, l = car.width + 0.38, car.length + 0.38
+    return math.abs(u) < w + math.abs(du) and math.abs(v) < l + math.abs(dv)
+        and math.abs(u*dv - v*du) < w*math.abs(dv) + l*math.abs(du)
+end
+
+-- The nearest bumper can be on the far side of the load. Find the shortest
+-- clear route through the eight outside corners. Never cut a corner on time.
+local function around(from: Point, to: Point, load: Body, bed: Body, gap: number): { Point }?
+    if not crosses(load, from, to) and not crosses(bed, from, to) then return { to } end
+    local points = { from, to }
+    for _, b in { load, bed } do
+        for _, x in { -b.width-gap, b.width+gap } do
+            for _, y in { -b.length-gap, b.length+gap } do
+                table.insert(points, { x = b.mid.x + x*b.c - y*b.s, y = b.mid.y + x*b.s + y*b.c, z = from.z })
+            end
+        end
+    end
+    local costs: { number } = { 0 }
+    local prev: { number } = {}
+    local done: { boolean } = {}
+    for _ = 1, #points do
+        local i, best = 0, math.huge
+        for j, cost in costs do
+            if not done[j] and cost < best then i, best = j, cost end
+        end
+        if i == 0 then return nil end
+        if i == 2 then
+            local route: { Point } = {}
+            while i ~= 1 do
+                table.insert(route, 1, points[i])
+                i = prev[i]
+            end
+            return route
+        end
+        done[i] = true
+        local start = points[i]
+        for j, p in points do
+            if done[j] then continue end
+            local cost = best + distance(start, p)
+            if cost < (costs[j] or math.huge) and not crosses(load, start, p) and not crosses(bed, start, p) then
+                costs[j], prev[j] = cost, i
+            end
+        end
+    end
+    return nil
+end
+
+local function controls(w: Work, worker: string, car: string, truck: string, a: Point, b: Point,
+    ta: Point, tb: Point, ahead: number, dt: number): (boolean, boolean)
+    local p, at = place_of(truck), place_of(worker)
+    if p == nil or at == nil then return false, true end
+    local target = offset(truck, tb.x + 0.55, ahead, at.z)
+    local edge = offset(truck, tb.x, ahead, p.z)
     if target == nil or edge == nil then return false, true end
     if w.step == "hook" then
         go(w, "controls")
         w.goal = nil
-        local at = place_of(worker)
-        if at == nil then return false, true end
-        local ok, x, y = Native.call("ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", truck, at.x, at.y, at.z)
-        if ok and type(x) == "number" and type(y) == "number" and x < right and y < rear then
-            w.goal = offset(truck, right + 0.7, rear - 0.8, p.z)
-        end
+        w.panel = { route = {}, leg = 1, best = math.huge, stuck = 0, attempts = 0 }
     end
     w.controls, w.focus = target, edge
-    if nearby(worker, edge, TOW_REACH_M) and (nearby(worker, target, 0.8) or w.time >= PANEL_TRY_S) then
+    local panel = w.panel
+    if panel == nil then return false, true end
+    -- Don't interrupt a good walk at arm's length. Accept a slightly
+    -- imperfect stance only when the operator cannot close the last gap.
+    local settled = w.time >= PANEL_TRY_S and (w.goal == nil or panel.stuck >= 0.6)
+    if nearby(worker, edge, TOW_REACH_M) and (distance(at, target) <= 0.28 or settled) then
         return true, false
     end
     if w.time >= PANEL_MAX_S then return false, true end
-    local via = w.goal
-    if via ~= nil and (nearby(worker, via, 0.55) or w.time >= PANEL_TRY_S) then
-        w.goal, w.walk = nil, 0
-    end
     w.walk -= dt
-    if w.walk <= 0 then
-        local next_at = w.goal or target
-        w.walk = WALK_AGAIN_S
-        if not Walking.to(worker, next_at.x, next_at.y, next_at.z, WALK, 5) then
-            Native.call("TASK::TASK_GO_TO_ENTITY", "h,h,i32,f32,f32->", worker, truck, 4000, 1.4, WALK)
+    local goal = w.goal
+    if goal ~= nil then
+        local left = distance(at, goal)
+        -- An actor can be within waypoint tolerance but not far enough
+        -- around the corner. Check the next leg from the actual position.
+        local turn = false
+        if left <= CORNER_M and panel.leg < #panel.route then
+            local next_at = panel.route[panel.leg + 1]
+            local load, bed = body(car, a, b, at.z), body(truck, ta, tb, at.z)
+            turn = load ~= nil and bed ~= nil and not crosses(load, at, next_at) and not crosses(bed, at, next_at)
+        end
+        if turn then
+            panel.leg += 1
+            panel.best, panel.stuck, w.walk = math.huge, 0, 0
+            goal = panel.route[panel.leg]
+        elseif left < panel.best - 0.15 then
+            panel.best, panel.stuck = left, 0
+        else
+            panel.stuck += dt
+            if panel.stuck >= PANEL_STALL_S then
+                Log.info(string.format("services: tow controls walk stalled, leg %d/%d %.1fm left after %.1fs",
+                    panel.leg, #panel.route, left, w.time))
+                goal, w.walk = nil, 0
+            end
         end
     end
+    if w.walk > 0 then return false, false end
+    if goal == nil then
+        local load, bed = body(car, a, b, at.z), body(truck, ta, tb, at.z)
+        panel.attempts += 1
+        local wide = panel.attempts % 2 == 0
+        local via = if wide then offset(truck, tb.x + 1.35, ahead - 0.7, at.z) else target
+        local route = if load ~= nil and bed ~= nil and via ~= nil then around(at, via, load, bed, if wide then 1.5 else 0.95) else nil
+        if route == nil then
+            w.goal, w.walk = nil, 1.5
+            Log.info(string.format("services: tow controls no clear walk, try %d at %.1fs", panel.attempts, w.time))
+            return false, false
+        end
+        if wide then table.insert(route, target) end
+        panel.route, panel.leg, panel.best, panel.stuck = route, 1, math.huge, 0
+        goal = route[1]
+    end
+    if goal == nil then return false, true end -- no safe leg to walk
+    -- The flatbed's origin can be well above the walking surface. Use the
+    -- worker's measured height for every leg, including a renewed order.
+    local sent = Walking.to(worker, goal.x, goal.y, at.z, WALK, 5)
+    Log.info(string.format("services: tow controls walk %s, try %d leg %d/%d %.1fm at %.1fs",
+        if sent then "ordered" else "refused", panel.attempts, panel.leg, #panel.route, distance(at, goal), w.time))
+    w.goal, w.walk = if sent then goal else nil, if sent then WALK_AGAIN_S else 1
     return false, false
 end
 
@@ -390,17 +494,17 @@ local function tow(w: Work, dt: number): string?
     elseif w.step == "hook" or w.step == "controls" then
         if w.step == "hook" and not in_reach(w, worker) then return missed(w, worker) end
         local model, truck_model = Native.model(car), Native.model(t.car)
-        local a, b = nil :: Point?, nil :: Point?
-        local ta, tb = nil :: Point?, nil :: Point?
-        if model ~= nil and truck_model ~= nil then
-            a, b = size(model)
-            ta, tb = size(truck_model)
+        if model == nil or truck_model == nil then
+            Log.info("services: tow model unavailable before loading")
+            return "target_gone"
         end
+        local a, b = size(model)
+        local ta, tb = size(truck_model)
         if a == nil or b == nil or ta == nil or tb == nil or b.y - a.y > 6.8 or b.x - a.x > 3.2 then
             Log.info("services: tow: too big for the truck, or the game does not say how big it is")
             return "target_gone"
         end
-        local y = ta.y * 0.45
+        local y = Winch.deck_y(ta.y)
         w.again -= dt
         if w.deck == nil and w.again <= 0 then
             w.deck, w.again = deck(t.car, y, tb.z), 0.35
@@ -409,7 +513,7 @@ local function tow(w: Work, dt: number): string?
             return nil
         end
         if w.step == "controls" or Settings.get("service_animation") then
-            local there, never = controls(w, worker, t.car, tb.x, ta.y, y, dt)
+            local there, never = controls(w, worker, car, t.car, a, b, ta, tb, y, dt)
             if never then return missed(w, worker) end
             if not there then return nil end
         end
@@ -430,7 +534,7 @@ local function tow(w: Work, dt: number): string?
         local turn = (theirs - mine + math.pi) % (2 * math.pi) - math.pi
         local reverse = math.abs(turn) > math.pi / 2
         local yaw = (turn - (if reverse then math.pi else 0) + math.pi) % (2 * math.pi) - math.pi
-        local path, why = Winch.plan(start, finish, ta.y, a, b, yaw, reverse, model ~= nil and Towable.kind(model) == "motorcycle")
+        local path, why = Winch.plan(start, finish, ta.y, a, b, yaw, reverse, Towable.kind(model) == "motorcycle")
         if path == nil then
             Log.info(string.format("services: tow alignment failed: %s, %.1fm across %.1fm behind", why or "unknown", ox, -oy))
             return "crew_lost"
@@ -666,11 +770,10 @@ local function attend(w: Work, medic: string, patient: string)
     local aim = place_of(patient)
     if aim == nil then return end
     w.spot = aim
-    face(medic, aim)
     go(w, "treat")
     table.clear(w.posted)
     local down = w.seat == nil and Work.down(patient)
-    Motion.start(w.motion, medic, if down then "stabilize" else "dress", 0.35, aim)
+    if not Motion.start(w.motion, medic, if down then "stabilize" else "dress", 0.35, aim) then face(medic, aim) end
 end
 
 -- Neither service may move someone directly from the treatment spot
@@ -815,9 +918,10 @@ local function coroner(w: Work, dt: number): string?
             local point = place_of(body)
             if point == nil then return "target_gone" end
             w.spot = point
-            face(worker, point)
             go(w, "examine")
-            Motion.start(w.motion, worker, if w.seat == nil then "examine" else "passenger", 0.35, point)
+            if not Motion.start(w.motion, worker, if w.seat == nil then "examine" else "passenger", 0.35, point) then
+                face(worker, point)
+            end
         elseif never then
             Log.info("services: coroner: no way to the body")
             return "crew_lost"
@@ -909,9 +1013,10 @@ local function fire_line(w: Work, dt: number): boolean
         ready = true
         if w.step == "spray" and not w.posted[ped] then
             w.posted[ped] = true
-            Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, 9000)
-            face(ped, a)
-            Motion.start(w.motion, ped, if i == 1 then "spray" else "cover", if i == 1 then 0.15 else 0.45, a)
+            if not Motion.start(w.motion, ped, if i == 1 then "spray" else "cover", if i == 1 then 0.15 else 0.45, a) then
+                Native.call("TASK::TASK_STAND_STILL", "h,i32->", ped, 9000)
+                face(ped, a)
+            end
         end
     end
     if w.again <= 0 then w.again = WALK_AGAIN_S end

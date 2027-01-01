@@ -19,7 +19,7 @@ type Door = { id: number, asked: boolean, retry: boolean }
 type Team = {
     ride: Ride.Ride, motion: Motion.Group, people: { string }, models: { [string]: string },
     patient: string, van: string, ambulance: boolean, animate: boolean,
-    step: string, time: number, gap: number, wait: number, last: string?,
+    step: string, time: number, gap: number, wait: number, last: string?, aligning: number?,
     base: Point, parked: Point, right: Point, rear: number, floor: number, route: { Point }, leg: number,
     stage: { Point }, aim: { Point }, doors: { Door }, opening: number?, walking: { [string]: number },
     parent: string?, offset: Point?, next_move: number, start: Point?, destination: Point?,
@@ -256,6 +256,9 @@ local function walk(c: Team, first: Point, second: Point, dt: number, carry: boo
     if c.wait <= 0 then
         c.wait = if carry then 2.6 else 1.8
         for i, target in { first, second } do
+            -- A new walk can displace the arm overlay. Only retry the
+            -- missing worker, unless both arrived with unsafe spacing.
+            if left ~= right and (if i == 1 then left else right) then continue end
             local p = if i == 1 then a else b
             local z = if math.abs(p.z - target.z) < 1.4 then p.z else target.z
             local ped = c.people[i]
@@ -369,16 +372,7 @@ end
 -- single heading snap swings the supported person away from both hands.
 -- Turn under the existing arm pose, checking the wrists on every step.
 local function face_rear(c: Team, ped: string, dt: number): boolean
-    local ok, x, y = Native.call("ENTITY::GET_ENTITY_FORWARD_VECTOR", "h->v3", ped)
-    if not ok or type(x) ~= "number" or type(y) ~= "number" or x * x + y * y < 0.5 then return false end
-    local dx, dy = -c.right.y, c.right.x
-    local angle = math.atan2(x * dy - y * dx, x * dx + y * dy)
-    if math.abs(angle) <= 0.055 then return true end
-    local limit = math.min(0.12, dt * 1.5)
-    local turn = math.clamp(angle, -limit, limit)
-    local co, si = math.cos(turn), math.sin(turn)
-    Clips.face(ped, co * x - si * y, si * x + co * y)
-    return false
+    return Motion.turn(ped, -c.right.y, c.right.x, dt, true)
 end
 
 local function move(c: Team, dt: number, left: Point, right: Point, body: Point): string?
@@ -549,7 +543,21 @@ function Carry.tick(c: Team, dt: number): string?
         if not identify(c) then return pause(c, "no confirmed rear doors", dt) end
         c.gap = 0
         if walk(c, c.stage[1], c.stage[2], dt, false) then
+            -- Keep the start paired even when one needs a longer turn.
+            if c.animate then
+                local a, b = c.aim[1], c.aim[2]
+                local first = Motion.turn(c.people[1], a.x - left.x, a.y - left.y, dt, false)
+                local second = Motion.turn(c.people[2], b.x - right.x, b.y - right.y, dt, false)
+                if not first or not second then
+                    local since = c.aligning or c.time
+                    c.aligning = since
+                    if c.time - since > 2.8 then return fail(c, "pickup alignment not confirmed") end
+                    return nil
+                end
+            end
             if not play(c, "lift", "lift") then return fail(c, "pickup unavailable") end
+        else
+            c.aligning = nil
         end
         return nil
     end

@@ -23,7 +23,7 @@ export type Engine = {
 type Request = {id: string, service: string, target_id: string, target_kind: string, scene_id: string,
     stage: string, queued: boolean, attempt: number, token: number, deadline: number, fuel: number?,
     place_id: string?, chase_id: string?, moves: number, made: boolean, road_clear: boolean, rolling: boolean,
-    outcome: string?, reason: string?, warned_fire: boolean?,
+    outcome: string?, reason: string?, warned_fire: boolean?, announced: boolean?,
     count: number, backup_goal: number, order: number, unit: string?, area: string?, plate: string?}
 type Target = {id: string, kind: string}
 
@@ -676,8 +676,16 @@ function Services.new(clock: () -> number, random: () -> number): Engine
         elseif what == "spawned" and r.stage == "requested" then
             advance(out, r, "en_route", "drive_to")
             if r.rolling then r.deadline = now + Road.SEARCH_S
-            elseif r.attempt == 1 then say(out, r, "en_route") end
+            elseif r.attempt == 1 and not queuedServices[r.service] then say(out, r, "en_route") end
             if r.service == "helicopter" then r.fuel = now + rules.fuel_s end
+        elseif what == "moving" and r.stage == "en_route" and queuedServices[r.service] then
+            if observed ~= r.target_id then return false, "wrong_target", out end
+            -- The original drive deadline still applies. Replacements and
+            -- repeated observations do not generate another radio update.
+            if r.attempt == 1 and not r.announced then
+                r.announced = true
+                say(out, r, "en_route")
+            end
         elseif what == "arrived" and r.stage == "en_route" and not r.rolling then
             advance(out, r, "on_scene", nil); say(out, r, "arrived")
         elseif what == "ready" and r.stage == "setting_up" then

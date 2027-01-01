@@ -7,6 +7,8 @@ local State = require("lfr/core/state")
 local Events = require("lfr/core/events")
 local Text = require("lfr/core/text")
 local Native = require("lfr/world/native")
+local Ambient = require("lfr/voice/ambient")
+local Assigned = require("lfr/voice/assigned")
 local Focus = require("lfr/contacts/focus")
 local Log = require("lfr/core/log")
 local Nearby = require("lfr/world/nearby")
@@ -29,6 +31,7 @@ local civilian: { [string]: boolean } = {}
 for _, model in Models do civilian[model] = true end
 
 type Guest = {
+    binding: Assigned.Binding, change: (() -> ())?,
     me: string, ped: string, model: string, left: number, wait: number, check: number,
     focused: boolean?, introduced: boolean?, open: boolean, ticket: number, choice: number?, asked: { [number]: boolean },
 }
@@ -87,7 +90,7 @@ local function willing_candidate(me: string, ped: string): boolean
 end
 
 local function candidate(me: string, ped: string, model: string): Guest
-    return { me = me, ped = ped, model = model, left = TIME_S, wait = 0.25, check = 0.2,
+    return { binding = Assigned.new(), me = me, ped = ped, model = model, left = TIME_S, wait = 0.25, check = 0.2,
         open = false, ticket = 0, choice = nil, asked = {} }
 end
 
@@ -107,13 +110,20 @@ local function nearest(me: string): Guest?
     return found
 end
 
-local function say(question: string, response: string, reply: string?)
-    Events.emit("speech", { title = t("street.person"), reply = reply, body = t("talk.you", { line = question }) .. "\n" .. response })
+local function say(question: string, response: string, reply: string?, fragment: boolean?)
+    local g = guest
+    Events.emit("speech", { title = t("street.person"), reply = reply, fragment = fragment, farewell = reply == "bye",
+        binding = if g then g.binding else nil,
+        body = t("talk.you", { line = question }) .. "\n" .. response })
 end
 
 local function respond(g: Guest, choice: number)
     if choice == 1 then
-        say(t("street.welfare"), t(if Street.random() < 0.5 then "street.fine" else "street.heat"))
+        if Street.random() < 0.5 then
+            say(t("street.welfare"), t("street.fine"), "thanks", true)
+        else
+            say(t("street.welfare"), t("street.heat"))
+        end
     elseif choice == 2 then
         if Street.random() < 0.3 then
             say(t("street.ask_name"), t("street.private"))
@@ -160,6 +170,9 @@ local function show(g: Guest)
         { text = t("street.ask_id"), enabled = g.introduced == true and not g.asked[4] },
         { text = t("street.leave"), enabled = true },
     }
+    local label, change = Assigned.option(g.binding, g.ped)
+    g.change = change
+    if label and change then table.insert(rows, { text = label, enabled = true }) end
     g.ticket += 1
     local ticket = g.ticket
     local function choose(i: number)
@@ -184,11 +197,23 @@ local function begin(g: Guest): boolean
     now.call.talking, now.call.with = true, g.ped
     cooldown = AGAIN_S
     if Street.random() < 0.2 then
-        say(t("street.greet"), t("street.decline"))
+        say(t("street.greet"), t("street.decline"), "bye", true)
         finish(false)
         return false
     end
+    if Ambient.enabled() then
+        Events.emit("speech", { title = t("street.person"), body = t("street.hello"), reply = "hello" })
+    end
     return true
+end
+
+local function goodbye()
+    if Ambient.enabled() then
+        local g = guest
+        Events.emit("speech", { title = t("street.person"), body = t("street.goodbye"), reply = "bye",
+            binding = if g then g.binding else nil, farewell = true })
+    end
+    finish(false)
 end
 
 -- The native focus is independent of the short model list used by the
@@ -243,10 +268,7 @@ local function focus(me: string?, current: Guest?, dt: number)
     end
     Log.info("contact: focused question " .. tostring(choice))
     if choice == 5 then
-        if Settings.get("voices") and Settings.get("native_replies") then
-            Events.emit("speech", { title = t("street.person"), body = t("street.goodbye"), reply = "bye" })
-        end
-        finish(false)
+        goodbye()
     else
         respond(g, choice)
         g.wait = 0.75
@@ -282,9 +304,7 @@ function Street.tick(dt: number)
         if cooldown > 0 then notice("street.wait"); return end
         g = nearest(me)
         if g == nil then notice("street.none"); return end
-        if begin(g) and Settings.get("voices") and Settings.get("native_replies") then
-            Events.emit("speech", { title = t("street.person"), body = t("street.hello"), reply = "hello" })
-        end
+        begin(g)
         return
     end
     if g == nil or g.focused then
@@ -311,10 +331,11 @@ function Street.tick(dt: number)
         return
     end
     if choice == 5 then
-        if Settings.get("voices") and Settings.get("native_replies") then
-            Events.emit("speech", { title = t("street.person"), body = t("street.goodbye"), reply = "bye" })
-        end
-        finish(false)
+        goodbye()
+    elseif choice == 6 then
+        local change = g.change
+        g.choice, g.change, g.wait = nil, nil, 0.4
+        if change then change() end
     elseif choice ~= nil then
         g.choice = nil
         respond(g, choice)

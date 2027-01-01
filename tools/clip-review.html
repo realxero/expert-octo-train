@@ -34,6 +34,13 @@ footer{margin:16px 0;color:#afc1ce;line-height:1.5;font-size:13px}#label{color:#
 <section class="deck" aria-label="Scene controls">
 <div class="tools">
 <nav aria-label="Camera angle"><button id="reset">Orbit</button><button id="side">Side</button><button id="front">Front</button><button id="top">Top</button></nav>
+<label>Focus <select id="focus" aria-label="Focus on a hand">
+<option value="all">Full scene</option>
+<option value="right">Officer · right</option>
+<option value="left">Officer · left</option>
+<option id="other-right" value="other-right">Driver · right</option>
+<option id="other-left" value="other-left">Driver · left</option>
+</select></label>
 <label><input id="trails" type="checkbox"> Hand paths</label>
 <label><input id="props" type="checkbox" checked> Reference props</label>
 <label>Zoom <input type="range" min="65" max="200" value="100" id="zoom"></label>
@@ -49,7 +56,7 @@ footer{margin:16px 0;color:#afc1ce;line-height:1.5;font-size:13px}#label{color:#
 </section>
 <footer><span><i class="dot"></i> Officer</span><span id="partner"><i class="dot other"></i> <span id="label">Driver</span></span>
 <span><i class="dot props"></i> Reference item</span><span>Drag to orbit. Space plays or pauses. Arrow keys step through frames.</span></footer>
-<footer>Simulated at 30 fps from LFR’s authored joint tracks. The car, tools and cuffed person are placement references. The game can blend poses and position actors differently.</footer>
+<footer>Simulated at 30 fps from LFR’s exported joints. Hands follow the measured rig. Props, car and cuffed person are placement references. The game can blend poses and position actors differently.</footer>
 </main>
 <script id="data" type="application/json">__LFR_DATA__</script>
 <script>
@@ -73,9 +80,14 @@ function draw(){
     el("stamp").textContent=(k/30).toFixed(2)+" / "+(last/30).toFixed(2)+" s";
     el("frame").textContent="Frame "+(k+1)+" of "+frames.length;
     const c=Math.cos(angle),s=Math.sin(angle),v=Math.cos(elev),u=Math.sin(elev);
-    const scale=Math.min(height/2480,width/3000)*Number(el("zoom").value)/100;
+    const focus=el("focus").value;
+    const other=focus.startsWith("other-"), actorFrame=other&&second?second[k]:frames[k];
+    const close=focus!=="all"&&actorFrame.length>=61, side=focus.endsWith("left")?0:1;
+    const wrist=actorFrame[6+3*side];
+    const pivot=close?add(wrist,add(actorFrame[30+20*side],wrist,-1),.76):center;
+    const scale=(close?Math.min(height/390,width/500):Math.min(height/2480,width/3000))*Number(el("zoom").value)/100;
     const project=([x,y,z])=>{
-        x-=center[0];y-=center[1];z-=center[2];
+        x-=pivot[0];y-=pivot[1];z-=pivot[2];
         const d=y*c+x*s;
         return [width*0.5+(x*c-y*s)*scale,height*0.48-(z*v+d*u)*scale,d*v-z*u];
     };
@@ -90,10 +102,32 @@ function draw(){
             ctx.strokeStyle=color;ctx.lineWidth=size;ctx.stroke();
         }]);
     }
-    for(let i=-12;i<=12;i++){
+    if(!close)for(let i=-12;i<=12;i++){
         const col=i%4===0?"#4d667b66":"#485d703b",x=center[0],y=center[1];
         line([x-3300,y+i*250,-1000],[x+3300,y+i*250,-1000],col,6,false,12000);
         line([x+i*250,y-3300,-1000],[x+i*250,y+3300,-1000],col,6,false,12000);
+    }
+    function hand(p,side,blue){
+        if(p.length<61)return;
+        const first=21+20*side, wrist=p[6+3*side], warm=blue?"#bcddf0":"#ffce90";
+        const skin=blue?"#97c9e8":"#f2aa63",detail=blue?"#d6ecf7":"#ffe0ba";
+        const knuckle=f=>p[first+f*4+1];
+        const between=(a,b,k)=>add(a,add(b,a,-1),k);
+        for(let f=0;f<5;f++){
+            const j=first+f*4, width=f===0?19:f===4?13:16;
+            const base=between(wrist,p[j],.65);
+            if(f)line(base,between(p[j],knuckle(f),.76),skin,30,false);
+            line(p[j],knuckle(f),warm,width+3,true);
+            line(knuckle(f),p[j+2],warm,width,true);
+            line(p[j+2],p[j+3],detail,width-2,true);
+        }
+        if(blue&&side===1&&el("props").checked){
+            if(p.length===63)line(p[61],p[62],"#7ef8c4",8,true);
+            else if(p.length===65){
+                line(p[61],p[62],"#339d88",47,true);
+                line(p[63],p[64],"#8bffdc",12,true);
+            }
+        }
     }
     function actor(p,blue){
         const fabric=blue?"#5298cf":"#d28a47",light=blue?"#93d9ff":"#ffd28d";
@@ -103,19 +137,20 @@ function draw(){
         }
         for(let [i,j,w,hue] of [[0,1,277,fabric],[1,2,279,fabric],[4,7,159,fabric],[10,13,175,dark],[2,3,118,light],
             [4,5,118,fabric],[7,8,118,fabric],[5,6,91,light],[8,9,91,light],[10,11,149,dark],[13,14,149,dark],
-            [11,12,108,fabric],[14,15,108,fabric],[12,19,95,dark],[15,20,95,dark],[6,17,79,light],[9,18,79,light]]){
+            [11,12,108,fabric],[14,15,108,fabric],[12,19,95,dark],[15,20,95,dark]]){
             if(p[i]&&p[j])line(p[i],p[j],hue,w,true);
         }
         line(p[3],add(p[3],[0,0,44]),light,191,true,-36);
         if(p[16])line(p[3],p[16],dark,37,false,-25);
-        for(let i of [6,9])line(p[i],p[i],blue?"#c0edff":"#ffde9f",70,true,-58);
+        if(p.length>=61){hand(p,0,blue);hand(p,1,blue)}
+        else for(let i of [6,9])line(p[i],p[i],light,70,true);
     }
-    if(el("trails").checked){
+    if(!close&&el("trails").checked){
         for(let i=Math.max(1,k-45);i<=k;i++){
             for(let j of [6,9])line(frames[i-1][j],frames[i][j],j===6?"#c4b2ff":"#8debe6",14,false,-90);
         }
     }
-    if(el("props").checked){
+    if(!close&&el("props").checked){
         for(const box of clip.boxes){
             const [at,size,forward,up]=box.frames[Math.min(k,box.frames.length-1)];
             const y=forward.map(n=>n/1000),z=up.map(n=>n/1000),x=cross(y,z);
@@ -134,17 +169,18 @@ function draw(){
                 line(points[i],points[i+m],bright?"#7adac4ce":box.color==="seat"?"#96b7cbaf":"#8198a969",bright?14:9);
             }
         }
-        if(clip.tools[k]){
-            const [p,q]=clip.tools[k];
-            line(add(p,add(p,q,-1),0.55),q,"#76f4c8",clip.id==="breath"?47:19,true,-40);
-        }
     }
-    actor(frames[k],true);
-    if(second)actor(second[k],false);
+    if(close){
+        line(actorFrame[5+3*side],wrist,other?"#cb9258":"#5b96bc",72,true);
+        hand(actorFrame,side,!other);
+    }else{
+        actor(frames[k],true);
+        if(second)actor(second[k],false);
+    }
     queue.sort((a,b)=>b[0]-a[0]);
     for(const [,paint] of queue)paint();
     ctx.fillStyle="#b0c6d5";ctx.font="12px system-ui";
-    ctx.fillText("25 cm",18,height-18);ctx.fillRect(18,height-39,250*scale,2);
+    ctx.fillText(close?"5 cm":"25 cm",18,height-18);ctx.fillRect(18,height-39,(close?50:250)*scale,2);
 }
 function play(on){
     active=on;el("play").textContent=on?"Pause":"Play";
@@ -166,6 +202,8 @@ function choose(){
     clip=data.scenes[choices.selectedIndex];frames=data.tracks[clip.me];second=data.tracks[clip.other];
     const door=clip.id.startsWith("front"),right=clip.id==="front_right";
     center=door?[right?925:-925,200,-65]:clip.id==="trunk"?[0,-2440,-60]:[0,second?Math.round((frames[0][0][1]+second[0][0][1])/2):0,-75];
+    el("focus").value="all";
+    for(const id of ["other-left","other-right"])el(id).disabled=!second||second[0].length<61;
     range.max=frames.length-1;
     el("partner").hidden=!second;el("label").textContent=clip.id==="frisk"?"Cuffed reference":"Driver";
     el("stats").textContent="Peak joint step "+data.peak[clip.me]+" mm";
@@ -180,7 +218,7 @@ for(const s of data.scenes)choices.add(new Option(s.label,s.id));
 choices.selectedIndex=0;choices.onchange=choose;
 el("play").onclick=()=>play(!active);el("back").onclick=()=>seek(cursor-1);el("next").onclick=()=>seek(cursor+1);
 range.oninput=()=>seek(Number(range.value));
-for(const id of ["props","trails","zoom"])el(id).oninput=draw;
+for(const id of ["props","trails","zoom","focus"])el(id).oninput=draw;
 el("reset").onclick=()=>view(1.17,0.22);el("front").onclick=()=>view(Math.PI,0.05);
 el("side").onclick=()=>view(Math.PI/2,0.04);el("top").onclick=()=>view(0,Math.PI/2);
 canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,angle,elev]};

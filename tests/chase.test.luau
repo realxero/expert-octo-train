@@ -114,7 +114,11 @@ GameUI.prompt_at = function(_, _, _, text, press) return GameUI.prompt_on(nil, t
 GameUI.blip = function() table.insert(blips, true) return #blips end
 GameUI.remove_blip = function(id) blips[id] = false return true end
 Events.on("notice", function(e) table.insert(told, e.id) end)
-Events.on("speech", function(e) table.insert(spoken, e.body) end)
+local speakers = {}
+Events.on("speech", function(e)
+    table.insert(spoken, e.body)
+    if string.find(e.body, "Driver: ", 1, true) then table.insert(speakers, e.binding or false) end
+end)
 Events.on("stop.stage", function(e) table.insert(stages, e or "none") end)
 local over = nil -- how the last chase ended
 Events.on("chase.over", function(how) over = how end)
@@ -329,12 +333,16 @@ end)
 
 T.test("approach: they drive off as you stand at the window, and the threat is you on foot", function()
     plan("flee", 2); parked(); run(8); T.equal(State.now.stop.chase, nil)
+    table.clear(speakers)
     near(DRIVER); run(1); T.equal(prompt.text, "TALK"); prompt.press(); T.truthy(list)
     run(5)
     T.equal(State.now.stop.chase, "vehicle"); T.equal(list, nil); T.truthy(prompt.gone)
     T.truthy(table.find(calls, "TASK::TASK_VEHICLE_MISSION_PED_TARGET"))
     sit(ME, MINE, -1); run(190)
     T.truthy(has("chase.caught")); T.truthy(table.find(to_booking(), "lfr.offense.fleeing"))
+    -- The greeting, flight and surrender must still refer to the same live contact.
+    T.truthy(#speakers >= 3 and speakers[1])
+    for _, binding in speakers do T.truthy(binding == speakers[1]) end
 end)
 
 T.test("bailing out: they leave the car, run, and are caught on foot by you or by the backup", function()

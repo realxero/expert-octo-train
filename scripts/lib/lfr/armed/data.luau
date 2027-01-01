@@ -365,7 +365,7 @@ local data: Data = {
                     "I'm leaving. Stay out of my way!",
                     "That's enough talk. I'm out!",
                     "I'm taking my chances!",
-                    "I'm not sticking around!",
+                    "Think you can catch me?",
                     "I'm going. Don't come after me!",
                 },
             },

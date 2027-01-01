@@ -2,6 +2,16 @@
 
 This is a candidate for offline testing. Record the commit, game and VISE versions, active plugins, input method, display scale, machine and test save. The package targets game 1.0.2.1 on Windows. A successful simulation cannot establish in-game compatibility.
 
+## Focus for the NPC voice and motion draft
+
+These checks are pending in single-player. Use the Test build for staged calls. Keep the log local. The [motion viewer](ENGINEERING.md) shows the authored poses before play. No recording session is needed.
+
+1. Set **Settings → NPC voice → Game only** with **Spoken lines** on and positive volume. Listen at a driver's window, offer directions on foot and greet two different witnesses. Watch their faces and check that long answers stay readable. With an [authorized sample](LOCAL-SPEECH.md), try **Game + assigned** on one person. The next person's voice selection should start at **None**.
+2. Try an eye or breath test, a pat-down and a search at a front door. Check the grip, the feet and both sides of the door as it moves. If the clip fails to start, mark the moment.
+3. Ask for a tow on a street near a freeway. If possible use an empty motorcycle. Watch where the truck starts, when it calls in and whether the operator reaches the lever before the load moves. [Route comparison](DIAGNOSTICS.md) is optional.
+4. Request EMS or the coroner on level ground. Check that two people face the casualty, lift together and stay beside them at the rear doors. A blocked path should leave the person supported or on the ground.
+5. Stage an ATM or bank call. Check the people and equipment when you arrive. If setup fails, use **Test → Mark this moment in the log**. A separate missing sedan, store alarm or boat ramp interview should survive a brief fall. A hurt person needs treatment before it resumes.
+
 ## Choose a build
 
 Use `LeonidaFirstResponder-Offline.zip` from the **LeonidaFirstResponder-Offline** test artifact. Compare its SHA-256 with the adjacent checksum file. The normal development artifact keeps the Test page and increased pursuit odds. Use a clean disposable install for each build so a stale recorder or plugin cannot survive an overlay.

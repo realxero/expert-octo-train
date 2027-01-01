@@ -157,13 +157,13 @@ function Casework.tick(f: File, me: string, dt: number): string?
         Cues.hint(f.c, label)
         if Cues.ask(f.c, me, label, near(me, f.ped), dt, nil) then
             Motion.face(f.ped, me)
-            Cues.speak(f.c, f.ped, t(property[f.key].account))
+            Cues.speak(f.c, f.ped, t(property[f.key].account), nil, true)
             return "cleared"
         end
     elseif f.phase == "other" then
         Cues.hint(f.c, "incident.other")
         if Cues.ask(f.c, me, "incident.other", near(me, f.ped), dt, nil) then
-            Cues.speak(f.c, f.ped, t("incident.box"))
+            Cues.speak(f.c, f.ped, t("incident.box"), nil, true)
             return "cleared"
         end
     elseif f.phase == "return" and w ~= nil then

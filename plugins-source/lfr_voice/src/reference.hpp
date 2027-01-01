@@ -4,6 +4,7 @@
 
 #include "sound.hpp"
 #include "words.hpp"
+#include "wire.hpp"
 
 #include <array>
 #include <filesystem>
@@ -97,11 +98,11 @@ inline std::string read_small(const std::filesystem::path &path, size_t limit)
     return bytes;
 }
 
-inline Reference local_reference(const std::filesystem::path &dir, int slot)
+inline Reference local_reference(const std::filesystem::path &dir, int slot, char bank = 's')
 {
-    if (!civilian_slot(slot))
+    if (!civilian_slot(slot) || (bank != 's' && bank != 'p'))
         return {};
-    const auto name = "s" + std::to_string(slot);
+    const auto name = bank + std::to_string(slot);
     auto allowed = read_small(dir / (name + ".consent.txt"), 100);
     while (!allowed.empty() && (allowed.back() == '\r' || allowed.back() == '\n'))
         allowed.pop_back();

@@ -16,6 +16,16 @@
         "customer": "Customer",
         "manager": "Manager"
       },
+      "greetings": {
+        "customer": {
+          "reply": "disappointed",
+          "text_en": "Oh, man."
+        },
+        "manager": {
+          "reply": "warm_thanks",
+          "text_en": "Thank you for getting here."
+        }
+      },
       "statements": [
         {
           "person_id": "customer",
@@ -61,6 +71,16 @@
       "titles": {
         "visitor": "Visitor",
         "holder": "Beachgoer"
+      },
+      "greetings": {
+        "visitor": {
+          "reply": "thanks",
+          "text_en": "Thanks for coming down here."
+        },
+        "holder": {
+          "reply": "greet_back",
+          "text_en": "Hi, officer."
+        }
       },
       "statements": [
         {
@@ -120,6 +140,16 @@
         "suspect": "Driver",
         "owner": "Car owner"
       },
+      "greetings": {
+        "suspect": {
+          "reply": "hello",
+          "text_en": "Hello, officer."
+        },
+        "owner": {
+          "reply": "thanks",
+          "text_en": "Thanks for stopping by."
+        }
+      },
       "statements": [
         {
           "person_id": "suspect",
@@ -178,6 +208,16 @@
         "driver": "Driver",
         "caller": "Caller"
       },
+      "greetings": {
+        "driver": {
+          "reply": "disappointed",
+          "text_en": "Oh, man. What a mess."
+        },
+        "caller": {
+          "reply": "thanks",
+          "text_en": "Thanks for coming out."
+        }
+      },
       "statements": [
         {
           "person_id": "driver",
@@ -223,6 +263,16 @@
       "titles": {
         "neighbor": "Neighbor",
         "caller": "Caller"
+      },
+      "greetings": {
+        "neighbor": {
+          "reply": "disappointed",
+          "text_en": "Oh, man. This again?"
+        },
+        "caller": {
+          "reply": "greet_back",
+          "text_en": "Hey, officer."
+        }
       },
       "statements": [
         {
@@ -282,6 +332,16 @@
         "customer": "Customer",
         "clerk": "Clerk"
       },
+      "greetings": {
+        "customer": {
+          "reply": "whats_up",
+          "text_en": "What's going on?"
+        },
+        "clerk": {
+          "reply": "thanks",
+          "text_en": "Thanks for taking the call."
+        }
+      },
       "statements": [
         {
           "person_id": "customer",
@@ -340,6 +400,16 @@
         "singer": "Singer",
         "bartender": "Bartender"
       },
+      "greetings": {
+        "singer": {
+          "reply": "friendly",
+          "text_en": "Hey! How's it going?"
+        },
+        "bartender": {
+          "reply": "thanks",
+          "text_en": "Thanks for coming by."
+        }
+      },
       "statements": [
         {
           "person_id": "singer",
@@ -385,6 +455,16 @@
       "titles": {
         "customer": "Customer",
         "clerk": "Clerk"
+      },
+      "greetings": {
+        "customer": {
+          "reply": "greet_back",
+          "text_en": "Hey there, officer."
+        },
+        "clerk": {
+          "reply": "hello",
+          "text_en": "Hello."
+        }
       },
       "statements": [
         {
@@ -444,6 +524,16 @@
         "customer": "Customer",
         "vendor": "Vendor"
       },
+      "greetings": {
+        "customer": {
+          "reply": "disappointed",
+          "text_en": "Oh, man. Seriously?"
+        },
+        "vendor": {
+          "reply": "thanks",
+          "text_en": "Thank you, officer."
+        }
+      },
       "statements": [
         {
           "person_id": "customer",
@@ -502,6 +592,16 @@
         "shopper": "Shopper",
         "manager": "Manager"
       },
+      "greetings": {
+        "shopper": {
+          "reply": "whats_up",
+          "text_en": "Hey, what's up?"
+        },
+        "manager": {
+          "reply": "greet_back",
+          "text_en": "Hi there."
+        }
+      },
       "statements": [
         {
           "person_id": "shopper",
@@ -548,6 +648,16 @@
         "customer": "Customer",
         "manager": "Manager"
       },
+      "greetings": {
+        "customer": {
+          "reply": "friendly",
+          "text_en": "Hey, how are you?"
+        },
+        "manager": {
+          "reply": "hello",
+          "text_en": "Hi, officer."
+        }
+      },
       "statements": [
         {
           "person_id": "customer",
@@ -593,6 +703,16 @@
       "titles": {
         "beachgoer": "Beachgoer",
         "vendor": "Rental vendor"
+      },
+      "greetings": {
+        "beachgoer": {
+          "reply": "greet_back",
+          "text_en": "Hi. This is embarrassing."
+        },
+        "vendor": {
+          "reply": "thanks",
+          "text_en": "Thanks for coming over."
+        }
       },
       "statements": [
         {
@@ -652,6 +772,16 @@
         "neighbor": "Neighbor",
         "homeowner": "Homeowner"
       },
+      "greetings": {
+        "neighbor": {
+          "reply": "hello",
+          "text_en": "Hi, officer."
+        },
+        "homeowner": {
+          "reply": "warm_thanks",
+          "text_en": "Thanks. I'm glad you're here."
+        }
+      },
       "statements": [
         {
           "person_id": "neighbor",
@@ -697,6 +827,16 @@
       "titles": {
         "customer": "Customer",
         "clerk": "Clerk"
+      },
+      "greetings": {
+        "customer": {
+          "reply": "disappointed",
+          "text_en": "Oh, man. Over a squeegee?"
+        },
+        "clerk": {
+          "reply": "hello",
+          "text_en": "Hello, officer."
+        }
       },
       "statements": [
         {
@@ -756,6 +896,16 @@
         "patron": "Patron",
         "bartender": "Bartender"
       },
+      "greetings": {
+        "patron": {
+          "reply": "friendly",
+          "text_en": "Hey, officer!"
+        },
+        "bartender": {
+          "reply": "greet_back",
+          "text_en": "Hi there."
+        }
+      },
       "statements": [
         {
           "person_id": "patron",
@@ -801,6 +951,16 @@
       "titles": {
         "shopper": "Shopper",
         "clerk": "Clerk"
+      },
+      "greetings": {
+        "shopper": {
+          "reply": "whats_up",
+          "text_en": "What's up, officer?"
+        },
+        "clerk": {
+          "reply": "thanks",
+          "text_en": "Thanks for your time."
+        }
       },
       "statements": [
         {
@@ -848,6 +1008,16 @@
         "driver": "Driver",
         "attendant": "Parking attendant"
       },
+      "greetings": {
+        "driver": {
+          "reply": "whats_up",
+          "text_en": "Hey. What's going on?"
+        },
+        "attendant": {
+          "reply": "greet_back",
+          "text_en": "Hello there."
+        }
+      },
       "statements": [
         {
           "person_id": "driver",
@@ -893,6 +1063,16 @@
       "titles": {
         "visitor": "Visitor",
         "owner": "Beachgoer"
+      },
+      "greetings": {
+        "visitor": {
+          "reply": "disappointed",
+          "text_en": "Oh, man. Over a bucket?"
+        },
+        "owner": {
+          "reply": "hello",
+          "text_en": "Hi."
+        }
       },
       "statements": [
         {

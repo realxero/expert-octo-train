@@ -277,6 +277,22 @@ local function arms(ped: string, dict: number, clip: number, phase: number, rate
     return (Native.call("TASK::PLAY_ENTITY_SCRIPTED_ANIM", "h,sbuf->", ped, b))
 end
 
+-- Both escorts use the same fixed right-arm pose. The width alone does
+-- not rule out someone across a barrier, up a step or turning away.
+function Cuffing.beside(me: string, ped: string, right: number, ahead: number, up: number, fx: number?, fy: number?): boolean
+    if not (right >= 0.42 and math.abs(ahead) <= 0.45 and math.abs(up) <= 0.35
+        and right^2 + ahead^2 + up^2 <= 0.92^2) then return false end
+    if fx == nil or fy == nil then fx, fy = facing(me) end
+    local px, py = facing(ped)
+    if fx == nil or fy == nil or px == nil or py == nil or not (px * fx + py * fy > 0.75) then return false end
+    for _, actor in { me, ped } do
+        local read, down = Native.call("PED::IS_PED_RAGDOLL", "h->b", actor)
+        if not read or down ~= false then return false end
+    end
+    local sight, clear = Native.call("ENTITY::HAS_ENTITY_CLEAR_LOS_TO_ENTITY", "h,h,b,b->b", me, ped, true, false)
+    return sight and clear == true
+end
+
 -- Your right hand on their arm.
 function Cuffing.hold(me: string): boolean
     return arms(me, DICT, OFFICER, HOLD_PHASE, 0, ONE_ARM)

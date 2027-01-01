@@ -320,6 +320,73 @@ T.test("panel: a line stays until it is said, and as long as it takes to read wh
     T.equal(sees("COMMUNICATIONS"), false) -- whatever happens to the voice
 end)
 
+T.test("panel: the last caption slot keeps the reply without interrupting the person on screen", function()
+    for _, answer in { "Driver: In the glove box.", "In the glove box." } do
+        fresh()
+        local pending = {}
+        for i = 1, 5 do
+            pending[i] = { spoken = false, over = false }
+            Events.emit("speech", { title = "Contact", body = "Line " .. i, voices = { pending[i] } })
+        end
+        run(0.2)
+        local reply = { spoken = false, over = false }
+        Events.emit("speech", { title = "Sam", body = "You: Where is it?\n" .. answer, voices = { [2] = reply } })
+        for i = 1, 5 do
+            run(0.2)
+            T.truthy(sees("Line " .. i))
+            pending[i].spoken, pending[i].over = true, true
+        end
+        run(0.2)
+        T.truthy(sees("Sam") and sees("In the glove box.") and not sees("Where is it?"))
+        reply.spoken, reply.over = true, true
+        run(0.2)
+        T.equal(sees("COMMUNICATIONS"), false)
+    end
+end)
+
+T.test("panel: only a question and a civilian reply are a paired exchange", function()
+    T.truthy(Text.exchange({ "You: Where?", "Driver: There." }))
+    T.truthy(Text.exchange({ "You: Where?", "There." }))
+    for _, other in { "You: Look.", "Crew: Copy.", "Dispatch: Stand by.", "" } do
+        T.equal(Text.exchange({ "You: Where?", other }), false)
+    end
+    T.equal(Text.exchange({ "Dispatch: Copy.", "Driver: There." }), false)
+    T.equal(Text.exchange({ "You: Where?", "There.", "Another line." }), false)
+end)
+
+T.test("panel: a reply heard behind a caption gets its own reading time", function()
+    fresh()
+    local next_voice = { spoken = true, over = false }
+    Events.emit("speech", { title = "Sam", body = "It was a blue car." })
+    Events.emit("speech", { title = "Pat", body = "I saw it too.", voices = { next_voice } })
+    run(1)
+    next_voice.over = true
+    run(1.8)
+    T.truthy(sees("Pat") and sees("I saw it too."))
+    run(1.9)
+    T.truthy(sees("I saw it too."))
+    run(0.6)
+    T.equal(sees("COMMUNICATIONS"), false)
+end)
+
+T.test("panel: a speaking radio line finishes before a delayed reply and expired updates stay gone", function()
+    fresh()
+    local tag = { current = true, expires = now.clock + 1 }
+    local live = { spoken = true, over = false }
+    Events.emit("speech", { title = "Radio", body = "Dispatch: Checking.\nCrew: Still moving.", radio = { tag, tag }, voices = { live } })
+    local late = { spoken = true, over = false }
+    Events.emit("speech", { title = "Witness", body = "Just past the bank.", voices = { late } })
+    run(0.3)
+    late.over = true
+    run(1)
+    T.truthy(sees("Checking."))
+    live.over = true
+    run(1.8)
+    T.truthy(sees("Just past the bank.") and not sees("Still moving."))
+    run(1)
+    T.equal(sees("COMMUNICATIONS"), false)
+end)
+
 T.test("panel: a real return immediately replaces a voice test, including a silent preview", function()
     fresh()
     local Voice = require("lfr/voice/voice")

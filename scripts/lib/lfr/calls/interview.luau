@@ -11,6 +11,8 @@ local Content = require("lfr/callouts/content")
 local Lookup = require("lfr/stop/lookup")
 local Person = require("lfr/stop/person")
 local Portrait = require("lfr/cad/portrait")
+local Ambient = require("lfr/voice/ambient")
+local Assigned = require("lfr/voice/assigned")
 local GameUI = require("game_ui")
 
 local t = Text.t
@@ -26,6 +28,8 @@ export type Case = {
     offense: string?, -- what it proves, nil = nothing
     people: { [string]: Types.Person },
     variant: number, -- both witnesses tell the same version, even if you ask again
+    bindings: { [string]: Assigned.Binding },
+    greeted: { [string]: boolean }, -- only the first successful contact with this person
     opened: { [string]: boolean },
     heard: { [string]: boolean }, -- complete statements, including any follow-up
     shown: { [string]: boolean }, -- whose license you have seen
@@ -35,6 +39,7 @@ type Done = (string) -> ()
 
 local case: Case? = nil
 local slot = ""
+local speaker: string? = nil
 local done: Done? = nil
 local open = false
 local generation = 0 -- one callback per live list, never one from the last person
@@ -58,7 +63,7 @@ function Interview.new_case(call: Content.Callout, scene: Content.Scene, random:
         people[p.id] = who
     end
     return { call = call, scene = scene, truth = truth.id, offense = cited_offense(truth), people = people,
-        variant = random(), opened = {}, heard = {}, shown = {} }
+        variant = random(), bindings = {}, greeted = {}, opened = {}, heard = {}, shown = {} }
 end
 
 -- The outcome for what you decided.
@@ -87,6 +92,17 @@ local function title(c: Case): string
     return if c.shown[slot] then c.people[slot].name else c.scene.titles[slot]
 end
 
+-- Called after the live speaker is bound. A greeting never satisfies an
+-- interview question or discloses the selected outcome.
+function Interview.greet(c: Case, who: string, ped: string)
+    if case ~= c or slot ~= who or not open or shared.with ~= ped or c.greeted[who] then return end
+    c.greeted[who] = true
+    local greetings = c.scene.greetings
+    local g = if greetings then greetings[who] else nil
+    if g == nil or not Ambient.enabled() then return end
+    Events.emit("speech", { title = title(c), body = g.text_en, reply = g.reply, introduction = true })
+end
+
 local function detail(c: Case): Content.Question?
     local questions = c.scene.inquiry
     return if questions ~= nil then questions[slot] else nil
@@ -104,15 +120,23 @@ local function ask(c: Case)
         c.opened[slot] = true
         local values = { who = c.scene.titles[slot], topic = q.topic }
         shared.pending[slot] = t("call.pending_detail", values)
-        Events.emit("speech", { title = title(c), body = t("talk.you", { line = t("call.ask") }) .. "\n" .. q.opening })
+        Events.emit("speech", { title = title(c), binding = c.bindings[slot],
+            body = t("talk.you", { line = t("call.ask") }) .. "\n" .. q.opening })
         Events.emit("notice", { topic = "call.summary", id = "call.check_detail", values = values })
         return
     end
     for _, s in c.scene.statements do
         if s.person_id == slot and s.outcome_id == c.truth and #s.text_en > 0 then
-            local line = s.text_en[math.min(#s.text_en, 1 + math.floor(c.variant * #s.text_en))]
+            local variant = math.min(#s.text_en, 1 + math.floor(c.variant * #s.text_en))
+            local line = s.text_en[variant]
             local question = if q ~= nil then q.question else t("call.ask")
-            Events.emit("speech", { title = title(c), body = t("talk.you", { line = question }) .. "\n" .. line })
+            -- Only the second confirmed-sale account ends with the clerk
+            -- wishing both people a good day. Keep the entire statement.
+            local goodbye = s.outcome_id == "lfr.callout.plastic_date.outcome.01" and slot == "clerk"
+                and variant == 2 and not c.heard[slot] and shared.with ~= nil
+            Events.emit("speech", { title = title(c), binding = c.bindings[slot],
+                body = t("talk.you", { line = question }) .. "\n" .. line,
+                reply = if goodbye then "bye" else nil, fragment = if goodbye then true else nil })
             if not c.heard[slot] then
                 c.heard[slot] = true
                 shared.pending[slot] = nil
@@ -174,6 +198,8 @@ local function rows_of(c: Case): { Row }
     if Interview.heard_all(c) then
         table.insert(rows, { text = t("call.row.compare"), enabled = true, act = compare })
     end
+    local label, change = Assigned.option(c.bindings[slot], speaker)
+    if label and change then table.insert(rows, { text = label, enabled = true, act = function() change() end }) end
     table.insert(rows, { text = t("call.row.leave"), enabled = true, act = function() Interview.close() end })
     return rows
 end
@@ -221,8 +247,10 @@ function Interview.slot(): string?
     return if case ~= nil then slot else nil
 end
 
-function Interview.start(c: Case, who: string, decided: Done, here: () -> boolean): boolean
+function Interview.start(c: Case, who: string, decided: Done, here: () -> boolean, actor: string?): boolean
     if case ~= nil or c.people[who] == nil or not here() then return false end
+    speaker = actor
+    c.bindings[who] = c.bindings[who] or Assigned.new()
     case, slot, done, at, wait, present = c, who, decided, 1, nil, here
     if not show(c) then
         Interview.close()
@@ -237,7 +265,7 @@ function Interview.close()
         open = false
         GameUI.close_menu()
     end
-    case, done, wait, present = nil, nil, nil, nil
+    case, done, wait, present, speaker = nil, nil, nil, nil, nil
     shared.talking = false
 end
 

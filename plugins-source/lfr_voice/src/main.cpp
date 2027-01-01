@@ -1,8 +1,8 @@
 // lfr_voice.asi: starts the helper that makes speech (helper.cpp) and carries the words between it and the script. It touches
 // nothing of the game. GPL-3.0, see NOTICE.md.
 //
-// The script sends the VISE event "lfr:voice":  "start"  "stop"  "drop"  or  "say <id> <voice> <pace in percent> <text>"
-// and gets "lfr:voice.answer":  "ready"  "off <why>"  or what the helper answers to "say".
+// The script sends the VISE event "lfr:voice":  "start"  "stop"  "drop"  "cancel <id>" or  "say <id> <voice> <pace in percent> <text>"
+// and gets "lfr:voice.answer":  "ready", optional "assigned <digits>", "off <why>", or an answer to "say".
 //
 // Next to this file:  lfr_voice/lfr_voice.exe, words.txt and model/ (get-voices.cmd). The sounds go to scripts/lfr/voices/made.
 #include "wire.hpp"
@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -65,6 +66,21 @@ std::filesystem::path plugins_folder()
     }
     return {};
 }
+
+// Startup takes ownership of several Windows handles. On any failed
+// intermediate step, release just the resources allocated by that attempt.
+struct LocalHandle {
+    HANDLE value = nullptr;
+    LocalHandle() = default;
+    LocalHandle(const LocalHandle &) = delete;
+    LocalHandle &operator=(const LocalHandle &) = delete;
+    ~LocalHandle()
+    {
+        if (value && value != INVALID_HANDLE_VALUE)
+            CloseHandle(value);
+    }
+    HANDLE release() { return std::exchange(value, nullptr); }
+};
 
 class Helper {
 public:
@@ -118,6 +134,7 @@ public:
         CloseHandle(process_);
         process_ = write_ = read_ = job_ = nullptr;
         ready = false;
+        assigned.clear();
         lines_.clear();
     }
 
@@ -141,6 +158,7 @@ public:
     void forgive() { starts_ = 0; }
 
     bool ready = false;
+    std::string assigned; // capabilities only, no sample paths or actor information
 
 private:
     // On the launcher's thread. Until it is joined nobody else touches what this sets.
@@ -150,53 +168,62 @@ private:
         if (plugins.empty())
             return "lfr_voice.exe is missing";
         const auto home = plugins / "lfr_voice", out = plugins.parent_path() / "scripts" / "lfr" / "voices" / "made";
+        const auto executable = home / "lfr_voice.exe";
+        std::wstring line = L"\"" + executable.wstring() + L"\" --out \"" + out.wstring() + L"\"";
         SECURITY_ATTRIBUTES pass{sizeof(pass), nullptr, TRUE};
-        HANDLE its_in = nullptr, its_out = nullptr, nowhere = nullptr;
-        if (!CreatePipe(&its_in, &write_, &pass, 1 << 16) || !CreatePipe(&read_, &its_out, &pass, 1 << 16))
+        LocalHandle its_in, write_pipe, read_pipe, its_out, nowhere, job;
+        if (!CreatePipe(&its_in.value, &write_pipe.value, &pass, 1 << 16) ||
+            !CreatePipe(&read_pipe.value, &its_out.value, &pass, 1 << 16) ||
+            !SetHandleInformation(write_pipe.value, HANDLE_FLAG_INHERIT, 0) ||
+            !SetHandleInformation(read_pipe.value, HANDLE_FLAG_INHERIT, 0))
             return "no pipe";
-        SetHandleInformation(write_, HANDLE_FLAG_INHERIT, 0);
-        SetHandleInformation(read_, HANDLE_FLAG_INHERIT, 0);
-        nowhere = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE, &pass, OPEN_EXISTING, 0, nullptr);
+        nowhere.value = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE, &pass, OPEN_EXISTING, 0, nullptr);
+        if (nowhere.value == INVALID_HANDLE_VALUE)
+            return "no error stream";
 
-        // only these three handles go to the helper, not whatever the game has open
-        HANDLE given[] = {its_in, its_out, nowhere};
+        // The reader depends on the job closing the child end of the pipe.
+        // Never run a model unless Windows can end this helper on shutdown.
+        job.value = CreateJobObjectW(nullptr, nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
+        limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if (!job.value || !SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limit, sizeof(limit)))
+            return "cannot manage the voice helper";
+
+        // Pass only the three standard handles to the helper.
+        HANDLE given[] = {its_in.value, its_out.value, nowhere.value};
         SIZE_T size = 0;
         InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
         std::vector<char> room(size);
         STARTUPINFOEXW si{};
         si.StartupInfo.cb = sizeof(si);
         si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-        si.StartupInfo.hStdInput = its_in;
-        si.StartupInfo.hStdOutput = its_out;
-        si.StartupInfo.hStdError = nowhere;
+        si.StartupInfo.hStdInput = its_in.value;
+        si.StartupInfo.hStdOutput = its_out.value;
+        si.StartupInfo.hStdError = nowhere.value;
         si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(room.data());
-        std::wstring line = L"\"" + (home / "lfr_voice.exe").wstring() + L"\" --out \"" + out.wstring() + L"\"";
+        if (!size || !InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size))
+            return "cannot prepare the voice helper";
         PROCESS_INFORMATION pi{};
-        const bool ok = InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size) &&
-            UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, given, sizeof(given), nullptr, nullptr) &&
-            CreateProcessW((home / "lfr_voice.exe").c_str(), line.data(), nullptr, nullptr, TRUE,
+        const bool ok = UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, given, sizeof(given), nullptr, nullptr) &&
+            CreateProcessW(executable.c_str(), line.data(), nullptr, nullptr, TRUE,
                 CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS | EXTENDED_STARTUPINFO_PRESENT, nullptr, home.c_str(),
                 &si.StartupInfo, &pi);
-        CloseHandle(its_in);
-        CloseHandle(its_out);
-        CloseHandle(nowhere);
-        if (!ok) {
-            CloseHandle(write_);
-            CloseHandle(read_);
-            write_ = read_ = nullptr;
-            ++starts_;
+        DeleteProcThreadAttributeList(si.lpAttributeList);
+        ++starts_;
+        if (!ok)
             return "lfr_voice.exe does not start";
+        if (!AssignProcessToJobObject(job.value, pi.hProcess) || ResumeThread(pi.hThread) == static_cast<DWORD>(-1)) {
+            // Only the new, still suspended child belongs to this startup attempt.
+            TerminateProcess(pi.hProcess, 1);
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            return "cannot start the managed voice helper";
         }
-        // it ends with the game, however the game ends
-        job_ = CreateJobObjectW(nullptr, nullptr);
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
-        limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limit, sizeof(limit));
-        AssignProcessToJobObject(job_, pi.hProcess);
-        ResumeThread(pi.hThread);
         CloseHandle(pi.hThread);
         process_ = pi.hProcess;
-        ++starts_;
+        job_ = job.release();
+        write_ = write_pipe.release();
+        read_ = read_pipe.release();
         silent_ = false;
         reader_ = std::thread([this] { listen(); });
         return nullptr;
@@ -248,8 +275,11 @@ void VISE_CALL on_event(void *, vise_str_view_t, vise_str_view_t json)
     const std::string line = lfr::text_of({json.data, json.len});
     if (line == "start") {
         if (g_helper.runs()) {
-            if (g_helper.ready)
+            if (g_helper.ready) {
                 answer("ready");
+                if (!g_helper.assigned.empty())
+                    answer(g_helper.assigned);
+            }
             return;
         }
         if (const char *why = g_helper.start(); why != nullptr)
@@ -257,7 +287,7 @@ void VISE_CALL on_event(void *, vise_str_view_t, vise_str_view_t json)
     } else if (line == "stop") {
         g_helper.stop();
         g_helper.forgive();
-    } else if (g_helper.ready && (line == "drop" || line.starts_with("say "))) {
+    } else if (g_helper.ready && (line == "drop" || !lfr::cancel_id(line).empty() || line.starts_with("say "))) {
         g_helper.send(line);
     }
 }
@@ -279,7 +309,14 @@ void VISE_CALL on_tick(void *, double)
             return off(line.substr(4));
         if (line == "ready") {
             g_helper.ready = true;
+            g_helper.assigned.clear();
             log_line(VISE_LOG_INFO, "ready to speak");
+        } else if (line.starts_with("assigned ")) {
+            // Only a sorted list of civilian slot digits is a capability.
+            // In particular "assigned failed" is not an advertisement.
+            if (!g_helper.ready || !lfr::assigned_slots(std::string_view(line).substr(9)))
+                continue;
+            g_helper.assigned = line;
         }
         answer(line);
     }

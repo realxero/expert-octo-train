@@ -57,7 +57,7 @@ def bend(root, end, one, two, pole):
     return middle, tuple(s + far * u for s, u in zip(root, straight))
 
 
-def person(tall, lean=0.02, sway=0.0, hands=None, feet=None, drop=0.0, look_down=0.0):
+def person(tall, lean=0.02, sway=0.0, hands=None, feet=None, drop=0.0, look_down=0.0, balance=0.0):
     """Joints seen by the person: right, ahead, up from the middle of a body that stands.
 
     hands and feet: {"l": place, "r": place} seen the same way, those left out hang or stand. drop: how far the hips sink.
@@ -66,7 +66,9 @@ def person(tall, lean=0.02, sway=0.0, hands=None, feet=None, drop=0.0, look_down
     hands, feet = hands or {}, feet or {}
 
     def top(x, y, z):
-        return (x + sway * (z + 0.9), y + lean * max(z, 0), z * k - 1.0 * (1 - k) - drop)
+        # The hips can shift under a steady head during the two standing tests.
+        weight = balance * (1 - max(z, 0) / 0.655)
+        return (x + weight + sway * (z + 0.9), y + lean * max(z, 0), z * k - (1 - k) - drop)
 
     j = {"pelvis": top(0, 0, 0.058), "spine": top(0, -0.03, 0.241), "neck": top(0, 0.01, 0.53),
          "head": top(0, 0.03 + 0.05 * look_down, 0.655 - 0.015 * look_down)}
@@ -113,12 +115,27 @@ class Scene:
             self.lines.append(f"rec: p {round(t * 1000)} | {text(middle)} | {text(ends[0])} | {text(ends[1])}")
 
 
+def test_pose(tall, lean, sway, t, seconds, load, wrist=None):
+    """Stagger the officer's stance under the working arm. Keep the subject's
+    head at its test height while they settle their weight independently."""
+    testing = wrist is not None
+    ready = ease(t, 0, 0.74) - ease(t, seconds - 0.85, seconds)
+    breath = math.sin(t * (1.43 if testing else 1.73) + (0.6 if testing else 2.9))
+    shift = ready * (0.004 * breath + 0.019 * load)
+    if not testing:
+        return person(tall, lean, sway, balance=shift)
+    feet = {"l": (-0.138, -0.057, FLOOR), "r": (0.126, 0.045, FLOOR)}
+    return person(tall, lean + 0.009 * ready * breath, sway, {"r": wrist}, feet,
+                  drop=0.010 + 0.007 * ready * (1 - 0.45 * breath), balance=shift)
+
+
 def breath():
     near = 0.8
     s = Scene("own_breath", near, 12.0, "remote")
     for t in s.times():
         sway = 0.002 * math.sin(t * 1.6)
-        driver = person(1.75, 0.02 + 0.06 * (ease(t, 3.2, 4.0) - ease(t, 8.0, 8.8)), sway)
+        blow = ease(t, 3.2, 4.0) - ease(t, 8.0, 8.8)
+        driver = test_pose(1.75, 0.02 + 0.06 * blow, sway, t, s.seconds, 0.45 - 0.75 * blow)
         head = world(driver["head"], (0, near), math.pi)
         mouth = (head[0], head[1] - MOUTH_AHEAD, head[2] - MOUTH_DOWN)  # the officer looks ahead, so this is how they see it
         chest = (0.10, 0.27, 0.27)
@@ -136,7 +153,8 @@ def breath():
         over = unit(tuple((0, 0, 1)[i] - turn[2] * turn[i] for i in range(3)))  # out of the palm
         left = (over[1] * turn[2] - over[2] * turn[1], over[2] * turn[0] - over[0] * turn[2], over[0] * turn[1] - over[1] * turn[0])
         wrist = tuple(a - ALONG * v - ABOVE * u - ASIDE * w for a, v, u, w in zip(at, turn, over, left))
-        officer = person(1.8, 0.02 + 0.05 * out, -sway, {"r": wrist})
+        brace = ease(t, 1.66, 2.73) - ease(t, 8.27, 9.47)
+        officer = test_pose(1.8, 0.02 + 0.05 * out, -sway, t, s.seconds, 1.24 * brace - 0.34, wrist)
         real = tuple(p + ALONG * v + ABOVE * u + ASIDE * w for p, v, u, w in zip(officer["r_hand"], turn, over, left))
         if 4.2 <= t <= 8.0:
             s.worst = max(s.worst, math.dist(real, mouth))
@@ -154,12 +172,13 @@ def eye(name="own_eye", drunk=0.0):
     s = Scene(name, near, 16.0, "pen")
     for t in s.times():
         sway = 0.002 * math.sin(t * 1.3)
-        driver = person(1.75, 0.02, sway)
+        settle = ease(t, 5.2, 6.7) - ease(t, 11.5, 13.3) - 0.45
+        driver = test_pose(1.75, 0.02, sway, t, s.seconds, settle)
         head = world(driver["head"], (0, near), math.pi)
         if drunk:
             on = ease(t, 0, 1.5) - ease(t, 14.5, 16.0)
-            driver = person(1.75, 0.02 + on * drunk * (0.5 * math.sin(t * 1.9) + 0.4 * math.sin(t * 0.83)),
-                            sway + on * drunk * (0.7 * math.sin(t * 1.27) + 0.3 * math.sin(t * 2.3)))
+            driver = test_pose(1.75, 0.02 + on * drunk * (0.5 * math.sin(t * 1.9) + 0.4 * math.sin(t * 0.83)),
+                               sway + on * drunk * (0.7 * math.sin(t * 1.27) + 0.3 * math.sin(t * 2.3)), t, s.seconds, settle)
         up = ease(t, 0.5, 1.6) - ease(t, 14.6, 15.8)
         # to one side and to the other, twice, two seconds from the middle to the end
         side = 0.19 * math.sin((min(max(t, 2.4), 14.4) - 2.4) * math.tau / 6) if t < 14.4 else 0
@@ -168,7 +187,7 @@ def eye(name="own_eye", drunk=0.0):
         turn, officer = 0.0, {}
         for _ in range(6):  # the hand points where the forearm points
             wrist = tuple(g - d for g, d in zip(grip, world(PEN_FROM_WRIST, (0, 0), turn)))
-            officer = person(1.8, 0.02 + 0.06 * up, -sway, {"r": wrist})
+            officer = test_pose(1.8, 0.02 + 0.06 * up, -sway, t, s.seconds, 0.38 * up + 2.0 * side, wrist)
             way = [h - e for h, e in zip(officer["r_hand"], officer["r_elbow"])]
             turn = 0.7 * math.atan2(-way[0], way[1])
         real = tuple(w + d for w, d in zip(officer["r_hand"], world(PEN_FROM_WRIST, (0, 0), turn)))

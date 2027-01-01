@@ -32,7 +32,7 @@ local OFF_M = 5 -- who stands further from their spot did not arrive
 type Spot = { x: number, y: number, z: number }
 export type Somebody = { slot: string, model: string, ped: string?, spot: Spot? }
 export type Group = { x: number, y: number, list: { Somebody }, step: string, at: number, time: number, check: number,
-    known: { [string]: boolean }, try: number }
+    known: { [string]: boolean }, try: number, retry: number?, busy: number? }
 
 function People.new(x: number, y: number, slots: { string }, random: () -> number): Group
     local left = table.clone(Models) :: { string }
@@ -142,7 +142,7 @@ end
 
 local function load(g: Group, me: string, s: Somebody, spot: Spot): string?
     local ok, loaded = Native.call("STREAMING::HAS_MODEL_LOADED", "u64->b", s.model)
-    if ok and loaded == true then
+    if ok and loaded == true and g.time <= LOAD_S and g.time >= (g.retry or 0) then
         table.clear(g.known)
         for _, ped in Nearby.people(me) do
             g.known[ped] = true
@@ -151,16 +151,24 @@ local function load(g: Group, me: string, s: Somebody, spot: Spot): string?
         if not asked or (taken ~= 0 and taken ~= 1) then
             return fail(g, "the game makes no people: " .. tostring(taken))
         elseif taken == 1 then
+            if g.busy ~= nil then
+                Log.info(string.format("calls: person queued after %d busy replies in %.2f s", g.busy, g.time))
+            end
+            g.busy, g.retry = nil, nil
             go(g, "find")
             return nil
-        end -- 0: it is busy, once more
+        end
+        g.busy, g.retry = (g.busy or 0) + 1, g.time + 0.25
     end
-    return if g.time > LOAD_S then fail(g, "the model " .. s.model .. " did not come") else nil
+    if g.time > LOAD_S then
+        return fail(g, if g.busy ~= nil then "spawn queue stayed busy" else "the model " .. s.model .. " did not come")
+    end
+    return nil
 end
 
 local function find(g: Group, me: string, s: Somebody, spot: Spot): string?
     for _, ped in Nearby.people(me) do
-        if not g.known[ped] and Native.model(ped) == s.model and near(ped, spot, FOUND_M) then
+        if ped ~= me and not g.known[ped] and Native.model(ped) == s.model and near(ped, spot, FOUND_M) then
             s.ped = ped
             Native.call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", ped, true, true)
             Native.place(ped, spot.x, spot.y, spot.z)

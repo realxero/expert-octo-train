@@ -302,6 +302,54 @@ armed: hidden_secret closed at custody 12345.0 s
         self.assertEqual(rows["store_alarm"]["detail_confirmed_decline"], 1)
         self.assertEqual(rows["bank_robbery"], {"cancelled": 1, "reason_off_duty": 1, "from_offered": 1})
 
+    def test_queue_recovery_and_legacy_setup_misses_never_infer_a_call_or_expose_details(self):
+        self.log.write_text("""calls: lfr.callout.beach_bag on_scene
+calls: object queued after 3 busy replies in 0.90 s
+calls: object queued after 1 busy replies in 0.35 s
+calls: object recovered by local list
+calls: person queued after 2 busy replies in 0.55 s
+calls: no animal here, no free ground: private_name 4
+calls: nobody is there, the game makes no people: private_name
+calls: nobody is there, somebody was asked for and did not come
+calls: nobody is there, somebody did not stay where they were put
+calls: no crash here, the model private_name did not come
+calls: no object here, it was asked for and did not come
+calls: no object here, spawn queue stayed busy
+calls: no object here, no baseline
+calls: no object here, private_name
+calls: private_name queued after 4 busy replies in 12345.0 s
+calls: no private_name here, a car is gone
+""", encoding="utf-8")
+        stats = doctor.summary(self.src, "incidents")["metrics"]["incidents"]
+        self.assertEqual(stats["by_call"], {"beach_bag": {"on_scene": 1}})
+        self.assertEqual(stats["object_queue_recovered"], 2)
+        self.assertEqual(stats["object_queue_busy_replies"], 4)
+        self.assertEqual(stats["object_queue_max_s"], 0.9)
+        for key in ("object_local_recovery", "person_queue_recovered", "animal_setup_no_ground",
+                    "person_setup_refused", "person_setup_unconfirmed", "person_setup_displaced",
+                    "crash_setup_model_timeout", "object_setup_unconfirmed", "object_setup_queue_busy",
+                    "object_setup_baseline_unknown", "object_setup_unknown"):
+            self.assertEqual(stats[key], 1, key)
+        self.assertNotIn("cancelled", stats)
+        self.assertNotIn("private_name", json.dumps(stats))
+        self.assertNotIn("12345", json.dumps(stats))
+
+    def test_equipment_diagnostics_and_retries_do_not_imply_a_charge_or_an_ending(self):
+        self.log.write_text("""armed: atm_robbery equipment give_refused after 5.03 s
+armed: atm_robbery property inquiry
+armed: store_robbery equipment not_delivered after 8.05 s
+armed: private_name equipment give_refused after 12345.0 s
+armed: bank_robbery equipment private_name after 12345.0 s
+armed: hostage property inquiry
+calls: field lfr.callout.gator_queue blocked step 1 try 2
+calls: boat_ramp moving 1.8s -> separate
+""", encoding="utf-8")
+        stats = doctor.summary(self.src, "incidents")["metrics"]["incidents"]
+        self.assertEqual(stats, {"by_call": {
+            "atm_robbery": {"equipment_give_refused": 1, "max_equipment_wait_s": 5.03, "property_inquiry": 1},
+            "store_robbery": {"equipment_not_delivered": 1, "max_equipment_wait_s": 8.05},
+            "gator_queue": {"action_blocked": 1}, "boat_ramp": {"action_blocked": 1}}})
+
     def test_call_names_and_armed_outcome_numbers_follow_stock_content(self):
         data = json.loads(Path("content/callouts.json").read_text(encoding="utf-8"))
         self.assertEqual(doctor.CALLOUTS, {c["id"].split(".")[-1] for c in data["callouts"]})
@@ -396,7 +444,7 @@ armed: atm_robbery closed at confront 13.3 s
         for private in (b"hidden_secret", b"304871", b"SECRET"):
             self.assertNotIn(private, data.stdout + result.stdout)
         hello, incident, patrol = map(json.loads, result.stdout.splitlines())
-        self.assertEqual(hello["result"]["serverInfo"]["version"], "1.2.0")
+        self.assertEqual(hello["result"]["serverInfo"]["version"], "1.2.1")
         section = json.loads(incident["result"]["content"][0]["text"])
         self.assertEqual(section, json.loads(data.stdout))
         full = json.loads(patrol["result"]["content"][0]["text"])["metrics"]

@@ -695,7 +695,10 @@ local function run_priority(d: typeof(assert(dispatch)), n: Now, job: Priority.J
             if clearing ~= nil then job.bank = nil end -- only the officer and guards remain
         end
         n.ending = if result == "unfinished" then "lane.unresolved" elseif result == "revoked" then "wcheck.invalid" elseif result == "medical" then "incident.medical" elseif result == "lost" then "incident.lost"
-            elseif result == "timeout" then "incident.timeout" else "incident.unavailable"
+            elseif result == "timeout" then "incident.timeout"
+            elseif job.phase == "cast" then "incident.cast_missing"
+            elseif job.phase == "load" then "incident.prop_missing"
+            elseif job.phase == "equip" then "incident.equipment" else "incident.unavailable"
         cancel(if result == "failed" then "scene_unavailable" else "entity_lost", "priority_" .. result)
         return
     end

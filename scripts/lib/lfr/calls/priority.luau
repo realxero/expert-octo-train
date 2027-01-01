@@ -221,7 +221,20 @@ end
 local function equip(j: Job, me: string, dt: number, k: Kit.Item, w: string): string?
     local ready = Kit.equip(k, dt)
     if ready == nil then return nil end
-    if ready == "failed" then return "failed" end
+    if ready == "failed" then
+        local key = j.def.key
+        Log.info(string.format("armed: %s equipment %s after %.2f s", key, k.problem or "unconfirmed", k.age))
+        if Kit.empty_after_refusal(k) and not Motion.shot(k.ped) and not Motion.down(k.ped) then
+            local inquiry = Casework.inquiry(key, j.c, k.ped, w, j.set)
+            if inquiry ~= nil then
+                j.file, j.kit = inquiry, nil
+                Log.info("armed: " .. key .. " property inquiry")
+                change(j, "evidence")
+                return nil
+            end
+        end
+        return "failed"
+    end
     if j.def.key == "drive_by" then
         local set, who = j.set, j.who
         if set == nil or who == nil then return "failed" end

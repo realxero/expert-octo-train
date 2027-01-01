@@ -1327,8 +1327,10 @@ T.test("priority: opt-in by default, refusal never arms a witness or charges a s
     priority_world()
     T.equal(Settings.get("priority_calls"), false)
     launch("store_robbery", "refuse")
-    beat(6)
-    T.truthy(was("incident.unavailable"))
+    beat(9)
+    T.truthy(was("incident.equipment"))
+    T.equal(active.kit.problem, "not_delivered")
+    T.equal(over.result, "cancelled")
     T.equal(#closed, 0)
     T.equal(next(arsenal), nil)
     T.equal(now.call.priority, false)
@@ -1503,6 +1505,163 @@ T.test("priority: a medical ending is reported once and never counts as an ATM b
     T.truthy(was("incident.medical"))
     T.equal(#closed, 0)
     T.equal(#bookings, 0)
+    clean()
+end)
+
+T.test("priority: delayed rounds use the equipped GUID and are bought once before a verified draw", function()
+    local native, gives, buys, reads, clips = Native.call, 0, 0, 0, 0
+    Native.call = function(name, sig, ...)
+        local ped, kind, count = ...
+        if name == "VISE::_GIVE_ITEM_TO_PED" then gives += 1
+        elseif name == "WEAPON::_GET_CURRENT_AMMO_TYPE_FROM_GUID" then
+            T.equal(sig, "h,buf->u32")
+            T.equal(typeof(kind), "buffer")
+            return true, 41
+        elseif name == "WEAPON::SET_PED_AMMO_BY_TYPE" then
+            T.equal(kind, 41)
+            T.equal(count, 6)
+            buys += 1
+            return true
+        elseif name == "WEAPON::GET_PED_AMMO_BY_TYPE" then
+            T.equal(kind, 41)
+            reads += 1
+            return true, if reads < 3 then 0 else 6
+        elseif name == "WEAPON::SET_AMMO_IN_CLIP" then
+            T.equal(count, 6)
+            clips += 1
+            return true, clips >= 2
+        end
+        return native(name, sig, ...)
+    end
+    launch("atm_robbery")
+    Native.call = native
+    T.equal(gives, 1)
+    T.equal(buys, 1)
+    T.truthy(reads >= 3)
+    T.equal(clips, 2)
+    T.equal(active.phase, "confront")
+    T.equal(arsenal[active.g.list[2].ped], nil)
+    Events.emit("key.decline"); Events.emit("key.decline")
+    clean()
+end)
+
+T.test("priority: explicit refusal with a verified empty hand keeps three distinct property investigations playable", function()
+    for _, key in { "atm_robbery", "bank_robbery", "store_robbery" } do
+        local native, gives = Native.call, 0
+        Native.call = function(name, sig, ...)
+            if name == "VISE::_GIVE_ITEM_TO_PED" then
+                local ped = ...
+                T.equal(ped, active.g.list[1].ped)
+                gives += 1
+                return true, 0
+            elseif name == "WEAPON::IS_PED_ARMED" then return true, false end
+            return native(name, sig, ...)
+        end
+        launch(key)
+        beat(6)
+        local calls = gives
+        T.truthy(calls > 1 and calls <= 21)
+        T.equal(now.call.stage, "on_scene")
+        T.equal(active.phase, "evidence")
+        T.equal(active.kit, nil)
+        T.equal(next(arsenal), nil)
+        T.equal(#closed, 0)
+        local f, prop = active.file, active.set.made[1].entity
+        T.truthy(f.unconfirmed)
+        near_actor(f.witness)
+        press_id("incident.ask." .. key)
+        T.truthy(table.find(spoken, Text.t("incident.uncertain." .. key)))
+        T.equal(table.find(spoken, Text.t("incident.witness." .. key)), nil)
+        near_actor(prop)
+        press_id("incident.item." .. key)
+        beat(2.6)
+        T.truthy(f.checked)
+        if key == "atm_robbery" then near_actor(f.witness); press_id("incident.wallet") end
+        T.equal(#require("lfr/armed/casework").proof(f), 0)
+        T.equal(now.call.stage, "on_scene")
+        near_actor(f.ped)
+        press_id("incident.follow." .. key)
+        T.truthy(table.find(spoken, Text.t("incident.account." .. key)))
+        beat(0.5)
+        Native.call = native
+        T.equal(gives, calls)
+        T.equal(over.result, "resolved")
+        T.equal(#closed, 0)
+        T.equal(#bookings, 0)
+        T.equal(now.custody.on, false)
+        clean()
+    end
+end)
+
+T.test("priority: unreadable inventory or a possible weapon rules out a property-only interview", function()
+    for _, mode in { "unknown", "armed", "with_item" } do
+        local native, gives = Native.call, 0
+        Native.call = function(name, sig, ...)
+            if name == "VISE::_GIVE_ITEM_TO_PED" then
+                gives += 1
+                return true, 0
+            elseif name == "WEAPON::IS_PED_ARMED" then
+                if mode == "unknown" then return false, nil end
+                return true, mode == "armed"
+            elseif name == "WEAPON::_GET_CURRENT_PED_WEAPON_GUID" and mode == "with_item" then
+                return true, true
+            end
+            return native(name, sig, ...)
+        end
+        launch("atm_robbery")
+        beat(6)
+        Native.call = native
+        T.truthy(gives > 1 and gives <= 21)
+        T.truthy(was("incident.equipment"))
+        T.equal(over.result, "cancelled")
+        T.equal(#closed, 0)
+        T.equal(#bookings, 0)
+        clean()
+    end
+end)
+
+T.test("priority: an uncertain item request cannot be retried or treated as a confirmed refusal", function()
+    local Kit = require("lfr/armed/kit")
+    local h, native, gives = T.handle(44100), Native.call, 0
+    world.people[h] = { model = "test" }
+    local k = Kit.new(h, "test", false)
+    Native.call = function(name, sig, ...)
+        if name == "VISE::_GIVE_ITEM_TO_PED" then gives += 1; return false, nil end
+        return native(name, sig, ...)
+    end
+    local outcome = Kit.equip(k, 0.1)
+    T.equal(Kit.equip(k, 0.5), "failed")
+    Native.call = native
+    T.equal(outcome, "failed")
+    T.equal(gives, 1)
+    T.equal(k.problem, "request_unknown")
+    T.equal(Kit.empty_after_refusal(k), false)
+    world.people[h] = nil
+end)
+
+T.test("priority: an accepted but late request is read back without a second give or a false release", function()
+    local native, sent, gives = Native.call, nil, 0
+    Native.call = function(name, sig, ...)
+        local ped, item = ...
+        if name == "VISE::_GIVE_ITEM_TO_PED" then
+            sent = now.clock
+            gives += 1
+            return true, 1
+        elseif name == "WEAPON::HAS_PED_GOT_WEAPON" and sent and now.clock - sent >= 5.5 then
+            arsenal[ped] = item
+        end
+        return native(name, sig, ...)
+    end
+    launch("atm_robbery")
+    T.equal(active.phase, "equip")
+    beat(3.2)
+    Native.call = native
+    T.equal(gives, 1)
+    T.equal(active.phase, "confront")
+    T.truthy(active.kit.ready)
+    T.equal(active.file, nil)
+    T.equal(arsenal[active.g.list[2].ped], nil)
+    Events.emit("key.decline"); Events.emit("key.decline")
     clean()
 end)
 

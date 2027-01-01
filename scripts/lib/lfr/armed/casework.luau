@@ -15,7 +15,7 @@ type Point = { x: number, y: number, z: number }
 export type File = {
     key: string, c: Cues.Control, ped: string, witness: string?, set: Things.Set?, phase: string,
     statement: boolean, checked: boolean, shot: boolean, threat: boolean, separated: boolean, identified: boolean,
-    conflicting: boolean, harmless: boolean, time: number, origin: Point?, lifted: boolean, cue: Performance.Cue?,
+    conflicting: boolean, harmless: boolean, unconfirmed: boolean?, time: number, origin: Point?, lifted: boolean, cue: Performance.Cue?,
 }
 
 local property: { [string]: boolean } = { atm_robbery = true, bank_robbery = true, store_robbery = true }
@@ -30,7 +30,7 @@ end
 -- Match the offense to what the officer has actually established.
 function Casework.proof(f: File): { string }
     local proof: { string } = {}
-    if f.harmless then return proof end
+    if f.harmless or f.unconfirmed then return proof end
     local positive = f.statement and not f.conflicting
     if property[f.key] then
         if not positive or not f.checked then return proof end
@@ -61,6 +61,16 @@ local function item(f: File): string?
     local h = set.made[1]
     if h == nil or not Native.same_model(h.entity, h.model) then return nil end
     return h.entity
+end
+
+-- A report without a confirmed weapon can only become a property inquiry
+-- when its specific evidence is still there. No arrest or admission path.
+function Casework.inquiry(key: string, c: Cues.Control, ped: string, w: string, set: Things.Set?): File?
+    if not property[key] then return nil end
+    local f = Casework.new(key, c, ped, w, set, false)
+    if item(f) == nil then return nil end
+    f.unconfirmed = true
+    return f
 end
 
 function Casework.stop(f: File)
@@ -113,7 +123,7 @@ local function examine(f: File, me: string, dt: number): string?
     Casework.stop(f)
     f.checked = true
     Cues.tell("incident.found." .. key, nil)
-    change(f, if f.harmless then "other" elseif f.key == "atm_robbery" then "return" else "decide")
+    change(f, if f.key == "atm_robbery" then "return" elseif f.harmless or f.unconfirmed then "other" else "decide")
     return nil
 end
 
@@ -127,9 +137,19 @@ function Casework.tick(f: File, me: string, dt: number): string?
         Cues.hint(f.c, label)
         if Cues.ask(f.c, me, label, near(me, w), dt, nil) then
             Motion.face(w, me)
-            Cues.speak(f.c, w, t(if f.conflicting then "incident.conflict." .. key else "incident.witness." .. key))
+            local line = if f.unconfirmed then "incident.uncertain." elseif f.conflicting then "incident.conflict." else "incident.witness."
+            Cues.speak(f.c, w, t(line .. key))
             f.statement = true
             change(f, if f.harmless or property[f.key] then "find" else "decide")
+        end
+    elseif f.phase == "other" and f.unconfirmed then
+        if not f.statement or not f.checked or item(f) == nil then return "failed" end
+        local label = "incident.follow." .. f.key
+        Cues.hint(f.c, label)
+        if Cues.ask(f.c, me, label, near(me, f.ped), dt, nil) then
+            Motion.face(f.ped, me)
+            Cues.speak(f.c, f.ped, t("incident.account." .. f.key))
+            return "cleared"
         end
     elseif f.phase == "other" then
         Cues.hint(f.c, "incident.other")
@@ -144,7 +164,7 @@ function Casework.tick(f: File, me: string, dt: number): string?
         if Cues.ask(f.c, me, "incident.wallet", near(me, w), dt, nil) then
             -- Check the owner first. The wallet is still where it was found.
             Cues.speak(f.c, w, t("incident.wallet_known"))
-            change(f, "decide")
+            change(f, if f.unconfirmed then "other" else "decide")
         end
     elseif f.phase == "decide" then
         local justified = #Casework.proof(f) > 0

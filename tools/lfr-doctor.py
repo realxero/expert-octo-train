@@ -44,6 +44,9 @@ REASONS = frozenset("player_cancelled scene_unavailable entity_lost off_duty dea
 DETAILS = frozenset("confirmed_decline left_area setting_disabled officer_missing officer_dead scene_missing "
                     "cast_lost cast_failed shots props_missing field_lost priority_lost priority_medical "
                     "priority_failed priority_timeout priority_unfinished priority_revoked".split())
+EQUIPMENT = frozenset("inventory_unreadable give_refused preexisting request_unknown actor_lost not_delivered "
+                      "draw_unconfirmed ammo_type ammo_refused ammo_unconfirmed clip_unconfirmed unconfirmed".split())
+PROPERTY = frozenset("store_robbery bank_robbery atm_robbery".split())
 CLEANUP = frozenset("approach cast load equip confront drive disarm evidence custody".split())
 POLICE = frozenset("en_route on_scene none moved lost blocked left walks waits done".split())
 CHANGES = frozenset("contact pending cooperating resisting vehicle_fleeing vehicle_slowing vehicle_exiting "
@@ -93,7 +96,7 @@ METRICS = ("services", "incidents", "clips", "voice", "chases", "backup", "stops
 TOOLS = {
     "lfr_patrol": ("all", "Summarize a private patrol. Check by_call for outcomes, first_arrivals for police and flight_starts for pursuits."),
     "lfr_response": ("services", "Count requests, refusals, camera sightings, arrival acknowledgments and route failures."),
-    "lfr_incidents": ("incidents", "Count offers and outcomes by call and explain cancellations. Armed cleanup can follow any outcome."),
+    "lfr_incidents": ("incidents", "Show call outcomes, scene setup failures, blocked actions and weapon checks. Cleanup can follow any outcome."),
     "lfr_clips": ("clips", "Report joint offsets, scene playback, service actions and prop contact without entity identifiers."),
     "lfr_chases": ("chases", "Separate routine driver responses from flight starts, pursuit transitions and moving surrenders."),
     "lfr_voice": ("voice", "Summarize local speech latency without dialogue."),
@@ -437,6 +440,39 @@ def call_row(count, name):
     return count.setdefault("by_call", {}).setdefault(name if name in CALLOUTS else "other", collections.Counter())
 
 
+def setup(count, body):
+    """Old placement messages do not name a call. Never link them to an adjacent event."""
+    if body == "object recovered by local list":
+        count["object_local_recovery"] += 1
+        return
+    retry = re.fullmatch(r"(object|animal|crash|person) queued after ([0-9]{1,3}) busy replies in " + NUMBER + " s", body)
+    if retry:
+        name = retry[1] + "_queue"
+        count[name + "_recovered"] += 1
+        count[name + "_busy_replies"] += int(retry[2])
+        peak(count, name + "_max_s", float(retry[3]))
+        return
+    if body.startswith("nobody is there, "):
+        kind, reason = "person", body[len("nobody is there, "):]
+    elif miss := re.fullmatch(r"no (object|animal|crash) here, (.*)", body):
+        kind, reason = miss.groups()
+    else:
+        return
+    if reason.startswith("no free ground") or reason == "no spot":
+        code = "no_ground"
+    elif reason.startswith(("the game makes no people:", "the game does not make it:")):
+        code = "refused"
+    elif reason.startswith("the model ") and reason.endswith(" did not come"):
+        code = "model_timeout"
+    elif reason in ("it was asked for and did not come", "somebody was asked for and did not come"):
+        code = "unconfirmed"
+    else:
+        code = {"spawn queue stayed busy": "queue_busy", "no baseline": "baseline_unknown",
+                "a car is gone": "vehicle_lost", "nobody to put it next to": "missing_person",
+                "somebody did not stay where they were put": "displaced"}.get(reason, "unknown")
+    count[kind + "_setup_" + code] += 1
+
+
 def dispatch(count, body):
     call = re.fullmatch(r"lfr\.callout\.([a-z0-9_]+) ([a-z_]+)(?:, *(.*))?", body)
     if not call or call[2] not in PHASES:
@@ -444,6 +480,12 @@ def dispatch(count, body):
             count["missing_field_target"] += 1
         elif body == "shots, the people run":
             count["shots_at_scene"] += 1
+        elif blocked := re.fullmatch(r"field lfr\.callout\.([a-z0-9_]+) blocked step [0-9]+ try [0-9]+", body):
+            call_row(count, blocked[1])["action_blocked"] += 1
+        elif body.startswith("boat_ramp moving ") and body.endswith("s -> separate"):
+            call_row(count, "boat_ramp")["action_blocked"] += 1
+        else:
+            setup(count, body)
         return
     name, stage, extra = call.groups()
     row = call_row(count, name)
@@ -564,6 +606,14 @@ def count_line(stats, prefix, body, waiting):
             peak(row, "max_cleanup_s", float(case[3]))
         elif (down := re.fullmatch(r"([a-z_]+) down confirmed", body)) and down[1] in PRIORITY:
             call_row(stats["incidents"], down[1])["down_confirmed"] += 1
+        elif problem := re.fullmatch(r"([a-z_]+) equipment ([a-z_]+) after " + NUMBER + " s", body):
+            if problem[1] in PRIORITY and problem[2] in EQUIPMENT:
+                row = call_row(stats["incidents"], problem[1])
+                row["equipment_" + problem[2]] += 1
+                peak(row, "max_equipment_wait_s", float(problem[3]))
+        elif inquiry := re.fullmatch(r"([a-z_]+) property inquiry", body):
+            if inquiry[1] in PROPERTY:
+                call_row(stats["incidents"], inquiry[1])["property_inquiry"] += 1
         elif body.startswith("bank perimeter, officer ignore="):
             stats["incidents"]["bank_perimeters"] += 1
             if body.endswith("reports=false"):
@@ -676,7 +726,7 @@ class Server:
                 return error(-32602, "Missing protocol version", request_id)
             result = {"protocolVersion": offered if offered in PROTOCOLS else PROTOCOLS[0],
                       "capabilities": {"tools": {"listChanged": False}},
-                      "serverInfo": {"name": "lfr-doctor", "version": "1.2.0"}}
+                      "serverInfo": {"name": "lfr-doctor", "version": "1.2.1"}}
             self.initialized, self.ready = True, False
         elif not self.ready:
             return error(-32002, "Initialize first", request_id)

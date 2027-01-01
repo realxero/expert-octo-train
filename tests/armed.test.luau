@@ -476,6 +476,32 @@ local function discover(): ({[string]: Trace}, {[string]: Trace})
     return states, work
 end
 
+T.test("armed: a visible runner stays in play, with real loss of sight and the case deadline still decisive", function()
+    local trace = assert(discover().running)
+    for _, ending in { "lost", "time" } do
+        local r, out = replay(trace)
+        acknowledge(r, out)
+        local id = trace.id
+        local row = r.frame.people[id]
+        row.visible, row.distance, row.in_car = true, 14, false
+        local _, due = r.case.status(id)
+        assert(due)
+        step(r, due - r.now + 0.1)
+        local phase, extended = r.case.status(id)
+        T.equal(phase, "running")
+        assert(extended and extended > due and extended <= limits.case_s)
+        if ending == "lost" then
+            row.visible = false
+            step(r, extended - r.now + 0.1)
+            T.equal(outcome(drain(r), id).status, "escaped")
+        else
+            step(r, limits.case_s + 1)
+            T.truthy(r.case.result())
+            finish(r)
+        end
+    end
+end)
+
 T.test("armed: every live state handles a disappearance, all exits and its individual deadline", function()
     local states = discover()
     for _, state in {"waiting", "ready", "sign", "threatening", "aiming", "shooting", "pause", "cover",

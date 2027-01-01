@@ -22,7 +22,7 @@ Added in 0.3.0:
 - the looks of the departments' cars (`data/department_looks.luau`), the civilian versions (`data/cars.luau`) and the method of dressing a car from them (`duty/car.luau`) are from [Sorry Officer!](https://github.com/keiranross/SorryOfficer) by keiranross (GPL-3.0)
 - asking the game for the speed limit of one car (`world/street.luau`) is from [Sorry Officer!](https://github.com/keiranross/SorryOfficer) by keiranross (GPL-3.0)
 - the names and hashes of the speed limit signs (`world/signs.luau`) are from the object list of [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT), as VISE ships it
-- going through the objects around with the game's own item set (`world/signs.luau`) follows Florinida FR 1.0.0 (GPL-3.0)
+- going through nearby objects with the game's own item set (`world/signs.luau` and the bounded callout prop check in `calls/things.luau`) follows Florinida FR 1.0.0 by ItsMK1 and contributors (GPL-3.0)
 - the names of the flash patterns and the check which ones a car has (`duty/lights.luau`) are from [ViceNativeELS](https://github.com/paulohenriquekavasouza/vicenativeels), Copyright (c) 2026 paulohenriquekavasouza (MIT)
 - the glow around the car (`duty/glow.luau`) follows [VIbrant](https://github.com/properrrr/VIbrant) by Proper (GPL-3.0)
 - filling a weapon's magazine (`duty/gear.luau`) and restoring a car's parts follow VISE's trainer by letilav0 (MIT)
@@ -49,7 +49,7 @@ Added with the callouts:
 
 - how a person is made, found again and kept (`calls/people.luau`) and the list of their models (`data/people_models.luau`) are from Leonida First Responder (realxero), after Leonida Dispatch by Fritix, changed and translated
 - the places of the callouts (`data/callout_places.luau`) are from the place catalog of [VISE](https://github.com/letilav0/VISE) by letilav0 (MIT), which has them from [gta6-runtime-hashes](https://github.com/shyncf-source/gta6-runtime-hashes) by shyncf-source
-- the cars and bags of the callouts (`data/callout_things.luau`) are from VISE's catalogs, the names of the animals from [vi-data](https://github.com/ragetools/vi-data) by ragetools, and how an object is made and found again (`calls/things.luau`) follows its `body_prop` library, by letilav0 (MIT)
+- the cars and bags of the callouts (`data/callout_things.luau`) are from VISE's catalogs, the names of the animals from [vi-data](https://github.com/ragetools/vi-data) by ragetools, and how an object is made and found again (`calls/things.luau`) follows its [body_prop library](https://github.com/letilav0/VISE/blob/v1.2.2/scripts/lib/body_prop.luau), including how to handle a busy spawn queue, by letilav0 (MIT)
 - how the game is asked where somebody can stand (`calls/ground.luau`) is from Leonida Voices 1.10.0 (`acts_life.inc`, GPL-3.0), and that rooms are left out from Florinida FR 1.0.0 (GPL-3.0)
 - the route on the map (`calls/calls.luau`) follows VISE's notes on routes, by letilav0 and contributors (MIT)
 

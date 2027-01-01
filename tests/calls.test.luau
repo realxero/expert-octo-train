@@ -1350,6 +1350,40 @@ T.test("priority: a dropped pickup leaves the store bag available for a fresh ch
     clean()
 end)
 
+T.test("priority: a busy ATM wallet and a slow approach to a surrender preserve the same case", function()
+    local native, random, requests = Native.call, Foot.random, 0
+    Native.call = function(name, ...)
+        if name == "VISE::_CREATE_OBJECT" then
+            requests += 1
+            if requests <= 3 then return true, 0 end
+        end
+        return native(name, ...)
+    end
+    Foot.random = function() return 0.2 end -- complies without a planned second attempt
+    launch("atm_robbery")
+    Native.call, Foot.random = native, random
+    T.equal(requests, 4)
+    T.equal(#things("object"), 1)
+    local handle, token = active.g.list[1].ped, now.call.token
+    press_id("incident.orders")
+    for i, row in list.rows do
+        if row.text == Text.t("incident.order.order_drop_weapon") then pick(i); break end
+    end
+    beat(3.5)
+    T.equal(arsenal[handle], nil)
+    run(33)
+    T.equal(now.call.stage, "on_scene")
+    T.equal(now.call.token, token)
+    T.equal(active.g.list[1].ped, handle)
+    near_actor(handle)
+    press_id("incident.detain")
+    T.equal(active.phase, "evidence")
+    T.equal(#bookings, 0)
+    Events.emit("key.decline")
+    Events.emit("key.decline")
+    clean()
+end)
+
 T.test("priority: a medical ending is reported once and never counts as an ATM booking", function()
     launch("atm_robbery")
     local actor = active.g.list[1].ped
@@ -1662,5 +1696,120 @@ T.test("calls: a corrected getaway or lane-report car is held only by the handbr
         T.truthy(car.visible and not car.tilted and car.brake)
         T.equal(car.frozen, false)
         world.things[h] = nil
+    end
+end)
+
+-- The in-game create queue may be saturated by backup, the service fleet or
+-- other props. Simulate its refusal, delayed success and ambiguous readback.
+local function wallet_set()
+    local group = { list = {
+        { slot = "subject", spot = { x = 14, y = 0, z = 3.8 } },
+        { slot = "witness", spot = { x = 17, y = 0, z = 3.8 } },
+    } }
+    world.me = { x = 10, y = 0, z = 4 }
+    world.ground, world.slope, world.no_things, world.late = 3, false, false, nil
+    table.clear(world.things)
+    return require("lfr/calls/things").new("lfr.callout.atm_robbery", "test", group)
+end
+
+local function advance_set(set, duration)
+    local props = require("lfr/calls/things")
+    for i = 1, math.ceil(duration * 20) do
+        props.tick(set, ME, 0.05)
+        if i % 10 == 0 then T.wait(0) end
+    end
+end
+
+T.test("call setup: retry busy slots, then wait for the accepted wallet without duplicating it", function()
+    local set = wallet_set()
+    local ask, requests = Native.call, 0
+    world.late = {}
+    Native.call = function(name, ...)
+        if name == "VISE::_CREATE_OBJECT" then
+            requests += 1
+            if requests < 4 then return true, 0 end
+        end
+        return ask(name, ...)
+    end
+    advance_set(set, 2.5)
+    local h, wallet = next(world.late)
+    world.late = nil
+    if h then world.things[h] = wallet end
+    advance_set(set, 1)
+    Native.call = ask
+    T.equal(requests, 4)
+    T.equal(set.step, "done")
+    T.equal(#set.made, 1)
+    T.equal(set.made[1].entity, h)
+    T.truthy(wallet.ours)
+end)
+
+T.test("call setup: a busy queue is bounded and a rejected creation is not sent again", function()
+    for _, code in { 0, 2 } do
+        local set, ask, requests = wallet_set(), Native.call, 0
+        Native.call = function(name, ...)
+            if name == "VISE::_CREATE_OBJECT" then requests += 1; return true, code end
+            return ask(name, ...)
+        end
+        advance_set(set, 12)
+        Native.call = ask
+        T.equal(set.step, "done")
+        T.equal(#set.made, 0)
+        T.truthy(if code == 0 then requests > 1 and requests <= 42 else requests == 1)
+    end
+end)
+
+T.test("call setup: a nearby object list finds one new wallet and leaves the pre-existing one alone", function()
+    local set, ask = wallet_set(), Native.call
+    local existing = T.handle(44001)
+    world.things[existing] = { kind = "object", x = 18.1, y = 0, z = 3.2, model = set.list[1].models[1] }
+    local lists, closed, keys = 0, 0, {}
+    Native.call = function(name, sig, ...)
+        local a = { ... }
+        if name == "OBJECT::GET_CLOSEST_OBJECT_OF_TYPE" then return true, nil end
+        if name == "ITEMSETS::CREATE_ITEMSET" then lists += 1; return true, 37 end
+        if name == "ITEMSETS::IS_ITEMSET_VALID" then return true, true end
+        if name == "ENTITY::_GET_ENTITIES_NEAR_POINT" then
+            T.equal(a[5], 37)
+            T.equal(a[6], 3)
+            table.clear(keys)
+            for h in world.things do table.insert(keys, h) end
+            return true, #keys
+        end
+        if name == "ITEMSETS::GET_ITEMSET_SIZE" then return true, #keys end
+        if name == "ITEMSETS::GET_INDEXED_ITEM_IN_ITEMSET" then return true, a[1] + 1 end
+        if name == "MISC::_GET_ENTITY_FROM_ITEM" then return true, keys[a[1]] end
+        if name == "ITEMSETS::DESTROY_ITEMSET" then closed += 1; return true end
+        return ask(name, sig, ...)
+    end
+    advance_set(set, 2)
+    Native.call = ask
+    T.equal(#set.made, 1)
+    T.truthy(set.made[1].entity ~= existing and world.things[set.made[1].entity].ours)
+    T.truthy(not world.things[existing].ours)
+    T.equal(#things("object"), 2)
+    T.truthy(lists >= 2 and lists == closed)
+end)
+
+T.test("call setup: never adopt attached, displaced or previously seen evidence", function()
+    for _, why in { "attached", "other level", "existing" } do
+        local set, ask = wallet_set(), Native.call
+        local h = T.handle(44002)
+        local wallet = { kind = "object", x = 18.1, y = 0, z = 3.2, model = set.list[1].models[1] }
+        if why == "existing" then world.things[h] = wallet end
+        Native.call = function(name, sig, ...)
+            if name == "VISE::_CREATE_OBJECT" then
+                if why == "attached" then wallet.held = CAR end
+                if why == "other level" then wallet.z += 4 end
+                world.things[h] = wallet
+                return true, 1
+            end
+            return ask(name, sig, ...)
+        end
+        advance_set(set, 8)
+        Native.call = ask
+        T.equal(set.step, "done")
+        T.equal(#set.made, 0)
+        T.truthy(not wallet.ours)
     end
 end)

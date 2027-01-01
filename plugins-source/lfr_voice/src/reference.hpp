@@ -25,6 +25,24 @@ inline bool civilian_slot(int slot)
     return slot >= 0 && slot < 10 && slot != 2 && slot != 8;
 }
 
+// The script gives only civilian dialogue a face-<hex session>-<decimal count> id.
+inline bool civilian_id(std::string_view id)
+{
+    if (!id.starts_with("face-"))
+        return false;
+    id.remove_prefix(5);
+    const auto dash = id.find('-');
+    if (dash == 0 || dash > 6 || dash + 1 == id.size())
+        return false;
+    for (const char c : id.substr(0, dash))
+        if (!digit(c) && !(c >= 'a' && c <= 'f'))
+            return false;
+    for (const char c : id.substr(dash + 1))
+        if (!digit(c))
+            return false;
+    return true;
+}
+
 inline uint32_t wave_word(std::string_view bytes, size_t at, size_t length)
 {
     uint32_t out = 0;
@@ -97,11 +115,11 @@ inline std::string read_small(const std::filesystem::path &path, size_t limit)
     return bytes;
 }
 
-inline Reference local_reference(const std::filesystem::path &dir, int slot)
+inline Reference local_reference(const std::filesystem::path &dir, int slot, char bank = 's')
 {
-    if (!civilian_slot(slot))
+    if (!civilian_slot(slot) || (bank != 's' && bank != 'p'))
         return {};
-    const auto name = "s" + std::to_string(slot);
+    const auto name = bank + std::to_string(slot);
     auto allowed = read_small(dir / (name + ".consent.txt"), 100);
     while (!allowed.empty() && (allowed.back() == '\r' || allowed.back() == '\n'))
         allowed.pop_back();

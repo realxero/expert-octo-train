@@ -64,6 +64,17 @@ inline std::string text_of(std::string_view json)
     return out.size() <= MAX_ASK ? out : std::string{};
 }
 
+// A capability advertisement lists only civilian voice slots, once each in order.
+inline bool assigned_slots(std::string_view digits)
+{
+    if (digits.empty() || digits.size() > 8 || digits.find_first_not_of("01345679") != std::string_view::npos)
+        return false;
+    for (size_t i = 1; i < digits.size(); ++i)
+        if (digits[i] <= digits[i - 1])
+            return false;
+    return true;
+}
+
 // What the helper says goes to the script as it is, when it is made of nothing that JSON would have to escape.
 inline bool plain_line(std::string_view s)
 {

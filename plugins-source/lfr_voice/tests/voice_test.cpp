@@ -3,6 +3,9 @@
 #include "../src/reference.hpp"
 #include "../src/wire.hpp"
 #include "../src/words.hpp"
+#define LFR_VOICE_TEST
+#include "../src/helper.cpp"
+#undef LFR_VOICE_TEST
 
 #include <fstream>
 #include <sstream>
@@ -26,6 +29,166 @@ static double rms(const Sound &a)
     for (const float x : a)
         sum += static_cast<double>(x) * x;
     return std::sqrt(sum / static_cast<double>(a.size()));
+}
+
+// Exercise the helper, including its cache and response protocol. No DLLs or voice data.
+struct SherpaOnnxOfflineTts {};
+struct Tones {
+    SherpaOnnxOfflineTts people, dispatch, pocket;
+    inline static bool available = true;
+    inline static fs::path revoke;
+    inline static std::string made;
+    inline static std::vector<Sound> samples;
+
+    bool open(const fs::path &) { return true; }
+    const SherpaOnnxOfflineTts *create(const SherpaOnnxOfflineTtsConfig *config)
+    {
+        if (config->model.pocket.lm_flow)
+            return available ? &pocket : nullptr;
+        return config->model.kokoro.model ? &dispatch : &people;
+    }
+    void destroy(const SherpaOnnxOfflineTts *) {}
+    void destroy_audio(const SherpaOnnxGeneratedAudio *) {}
+    const SherpaOnnxGeneratedAudio *generate(const SherpaOnnxOfflineTts *model, const char *text,
+                                            const SherpaOnnxGenerationConfig *how, std::nullptr_t, std::nullptr_t)
+    {
+        made += model == &pocket ? 'p' : (model == &dispatch ? 'k' : 's');
+        if (model == &pocket) {
+            if (!how->reference_audio || how->reference_audio_len <= 0 || how->reference_sample_rate != REFERENCE_RATE) {
+                CHECK(false);
+                return nullptr;
+            }
+            samples.emplace_back(how->reference_audio, how->reference_audio + how->reference_audio_len);
+            if (!revoke.empty()) {
+                std::ofstream(revoke) << "withdrawn";
+                revoke.clear();
+            }
+            if (std::string_view(text).starts_with("Fail"))
+                return nullptr;
+        } else {
+            CHECK(!how->reference_audio && how->reference_audio_len == 0);
+        }
+        static const Sound sound = tone(260, 0.25, 24000, 0.25);
+        static const SherpaOnnxGeneratedAudio result{sound.data(), static_cast<int32_t>(sound.size()), 24000};
+        return &result;
+    }
+};
+
+static Strings probe(const fs::path &home, const std::string &requests)
+{
+    Tones::made.clear();
+    Tones::samples.clear();
+    std::istringstream input(requests);
+    std::ostringstream output;
+    auto *tie = std::cin.tie(nullptr); // only the helper's worker writes while requests are read
+    auto *before = std::cin.rdbuf(input.rdbuf());
+    auto *after = std::cout.rdbuf(output.rdbuf());
+    const auto cwd = fs::current_path();
+    CHECK(run<Tones>(home, home / "cache") == 0);
+    fs::current_path(cwd);
+    std::cout.rdbuf(after);
+    std::cin.rdbuf(before);
+    std::cin.tie(tie);
+    Strings lines;
+    std::istringstream replies(output.str());
+    for (std::string line; std::getline(replies, line);)
+        lines.push_back(line);
+    return lines;
+}
+
+static void assigned_voices(const fs::path &home, const std::string &wave)
+{
+    CHECK(civilian_id("face-1-0") && civilian_id("face-abcdef-123"));
+    for (const char *bad : {"1-2", "face-3", "face--2", "face-1234567-9", "face-ABC-3", "face-f-",
+                            "face-qq-7", "face-7--1", "face-1-2a", "face-1-2-3"})
+        CHECK(!civilian_id(bad));
+    const auto model = home / "model", refs = model / "reference";
+    for (const char *folder : {"supertonic", "kokoro", "reference", "pocket"})
+        fs::create_directories(model / folder);
+    std::ofstream(home / "words.txt") << "copy\tK\n";
+    for (const char *f : {"supertonic/voice.bin", "supertonic/vector_estimator.onnx", "kokoro/model.onnx", "kokoro/voices.bin"})
+        std::ofstream(model / f) << "test";
+    const auto grant = [&](const std::string &slot, const std::string &data) {
+        std::ofstream(refs / (slot + ".wav"), std::ios::binary) << data;
+        std::ofstream(refs / (slot + ".consent.txt")) << PERMISSION << '\n';
+    };
+    const auto other = wav(tone(330, 3.5, 24000, 0.25), 24000);
+    grant("p5", wave);
+    grant("p1", other);
+    grant("p2", wave);
+    grant("p8", wave);
+    grant("p4", "invalid wave");
+    std::ofstream(refs / "p7.wav", std::ios::binary) << wave;
+    std::ofstream(refs / "s7.consent.txt") << PERMISSION;
+    CHECK(local_reference(refs, 5).samples.empty() && local_reference(refs, 5, 'k').samples.empty());
+    const std::string request = "say face-a-1 p5 100 Hello.\n";
+    CHECK((probe(home, request) == Strings{"ready", "face-a-1 failed"})); // no Pocket files
+    for (const char *f : POCKET)
+        std::ofstream(model / f) << "test";
+
+    auto lines = probe(home, request + "say face-a-2 p1 100 Hello.\nsay face-a-3 p5 100 Hello.\n"
+                                       "say face-a-4 s5 100 Hello.\nsay a-5 k1 100 Copy.\n");
+    const auto clip = reference(wave);
+    const auto key = file_name(clip.key + MAKE + "|p5|100||Hello.");
+    CHECK(lines.size() == 7 && lines[0] == "ready" && lines[1] == "assigned 15" &&
+          lines[2] == "face-a-1 1 1 " + key + " 250 0-250" && lines[3].starts_with("face-a-2 1 1 ") &&
+          lines[4] == "face-a-3 1 1 " + key + " 250 0-250" && lines[5].starts_with("face-a-4 1 1 ") && lines[6].starts_with("a-5 1 1 "));
+    CHECK(Tones::made == "ppsk" && Tones::samples.size() == 2 && Tones::samples[0] == clip.samples &&
+          Tones::samples[1] == reference(other).samples);
+
+    // Neither an officer/radio id nor a missing, reserved, malformed or unapproved slot may reach the model.
+    for (const char *bad : {"p", "p01", "p2", "p4", "p6", "p7", "p8", "p:", "p-1", "p5/"}) {
+        CHECK((probe(home, std::string("say face-a-1 ") + bad + " 100 Hello.\n") == Strings{"ready", "assigned 15", "face-a-1 failed"}));
+        CHECK(Tones::made.empty());
+    }
+    CHECK((probe(home, "say a-1 p5 100 Hello.\n") == Strings{"ready", "assigned 15", "a-1 failed"}));
+    CHECK(Tones::made.empty());
+    Tones::available = false;
+    CHECK((probe(home, request) == Strings{"ready", "face-a-1 failed"})); // even with an existing cache hit
+    CHECK(Tones::made.empty());
+    Tones::available = true;
+
+    // The same sample under s5 has its own cache and may still fall back. No p5 line can use that fallback.
+    grant("s5", wave);
+    lines = probe(home, "say face-a-1 s5 100 Hello.\nsay face-a-2 s5 100 Fail.\nsay face-a-3 p5 100 Fail.\n");
+    CHECK(lines.size() == 5 && lines[2].starts_with("face-a-1 1 1 ") && lines[2].find(key) == std::string::npos &&
+          lines[3].starts_with("face-a-2 1 1 ") && lines[4] == "face-a-3 failed" && Tones::made == "ppsp");
+    // A sample in the older civilian bank must never voice an officer.
+    lines = probe(home, "say a-1 s5 100 Officer line.\n");
+    CHECK(lines.size() == 3 && lines[2].starts_with("a-1 1 1 ") && Tones::made == "s");
+    Tones::revoke = refs / "s5.consent.txt";
+    lines = probe(home, "say face-a-1 s5 100 Midway change.\n");
+    CHECK(lines.size() == 3 && lines[2].starts_with("face-a-1 1 1 ") && Tones::made == "ps" && Tones::revoke.empty());
+    grant("s5", wave);
+    const std::string first = "say face-a-4 p5 100 This first piece is long enough. ";
+    CHECK((probe(home, first + "Fail the second piece of this reply.\n") == Strings{"ready", "assigned 15", "face-a-4 failed"}));
+    CHECK(Tones::made == "pp");
+    lines = probe(home, first + "This second piece now succeeds.\n");
+    CHECK(lines.size() == 4 && lines[2].starts_with("face-a-4 1 2 ") && lines[3].starts_with("face-a-4 2 2 ") && Tones::made == "p");
+
+    Tones::revoke = refs / "p1.consent.txt";
+    CHECK((probe(home, "say face-a-6 p1 100 Still here.\n") == Strings{"ready", "assigned 15", "face-a-6 failed"}));
+    CHECK(Tones::made == "p" && Tones::revoke.empty());
+    CHECK(!fs::exists(home / "cache" / file_name(reference(other).key + MAKE + "|p1|100||Still here.")));
+    CHECK(!fs::exists(home / "cache" / file_name(clip.key + MAKE + "|s5|100||Midway change.")));
+
+    // Permission and sample changes disable a cached reply even while the helper remains open.
+    const auto cwd = fs::current_path();
+    Studio<Tones> studio(home / "cache");
+    CHECK(studio.open(home) == nullptr);
+    std::ostringstream captured;
+    auto *previous = std::cout.rdbuf(captured.rdbuf());
+    fs::remove(refs / "p5.consent.txt");
+    studio.say({"face-a-1", "p5", "Hello.", 100});
+    CHECK((probe(home, request) == Strings{"ready", "face-a-1 failed"})); // generic s5 only
+    grant("p5", other);
+    studio.say({"face-a-1", "p5", "Hello.", 100});
+    std::cout.rdbuf(previous);
+    fs::current_path(cwd);
+    CHECK(captured.str() == "face-a-1 failed\nface-a-1 failed\n");
+    for (int i = 0; i < 10; ++i)
+        grant("p" + std::to_string(i), wave);
+    CHECK((probe(home, "") == Strings{"ready", "assigned 01345679"}));
 }
 
 int main(int argc, char **argv)
@@ -124,8 +287,7 @@ int main(int argc, char **argv)
     CHECK(reference(std::string(MAX_REFERENCE_BYTES + 1, 'x')).samples.empty());
     CHECK(!has_pocket("missing-voice-test"));
     CHECK(local_reference("missing-voice-test", 5).samples.empty());
-    namespace fs = std::filesystem;
-    const fs::path dir = "test-voice-permission";
+    const auto dir = fs::canonical(fs::current_path()) / "test-voice-permission";
     if (fs::create_directory(dir)) {
         std::ofstream(dir / "s5.wav", std::ios::binary) << ref;
         CHECK(local_reference(dir, 5).samples.empty());
@@ -133,9 +295,11 @@ int main(int argc, char **argv)
         CHECK(local_reference(dir, 5).samples.empty());
         std::ofstream(dir / "s5.consent.txt") << PERMISSION << '\n';
         CHECK(local_reference(dir, 5).key == clip.key);
-        fs::remove(dir / "s5.wav");
-        fs::remove(dir / "s5.consent.txt");
-        fs::remove(dir);
+        assigned_voices(dir, ref);
+        if (fs::canonical(dir) == dir)
+            fs::remove_all(dir); // only the test directory created above
+        else
+            CHECK(false);
     } else {
         CHECK(false);
     }
@@ -146,6 +310,10 @@ int main(int argc, char **argv)
     CHECK(speech_marks(wav(speech, 24000)) == "0-1059,1970-3000");
     CHECK(speech_marks(wav(Sound(96000, 0.f), 24000)).empty());
     CHECK(speech_marks("bad").empty());
+
+    CHECK(assigned_slots("0") && assigned_slots("15") && assigned_slots("01345679"));
+    for (const char *invalid : {"", "2", "8", "13 ", "00", "91", "013456799", "failed", "p1", "15 failed"})
+        CHECK(!assigned_slots(invalid));
 
     // the plugin's words
     CHECK(text_of("\"say 1 s5 98 \\\"Hi\\\" it\\u2019s\\nme\"") == "say 1 s5 98 \"Hi\" it\u2019s me");

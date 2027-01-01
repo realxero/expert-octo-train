@@ -3,11 +3,12 @@
 // The plugin next to it starts it and writes one request per line, this answers one line per piece of speech:
 //     say <id> <voice> <pace in percent> <text>   ->   <id> <piece> <of how many> <file> <milliseconds>,  or  <id> failed
 //     drop                                        ->   forgets what was asked and not started yet
-// First of all it says "ready", or "off <why>" and ends. It ends as well when its input closes, which is when the game ends.
+// First of all it says "ready", optionally "assigned <digits>", or "off <why>" and ends. It also ends when its input closes.
 //
 //     lfr_voice --out <folder for the sounds> [--home <folder with words.txt and model>]
 //
 // The voices: s0 to s9 of Supertonic 3 (0 to 4 women, 5 to 9 men), k0 (woman) and k1 (man) of Kokoro, over the radio.
+// pN requires a specific permitted civilian sample, kept separate from the ordinary sN and kN choices.
 #include "sherpa_tts.h"
 #include "sound.hpp"
 #include "words.hpp"
@@ -78,6 +79,7 @@ void tell(const std::string &line)
     std::cout << line << '\n' << std::flush;
 }
 
+template<class Backend = Library>
 class Studio {
 public:
     explicit Studio(fs::path out) : out_(std::move(out)) {}
@@ -119,7 +121,8 @@ public:
             bool enabled = false;
             for (int i = 0; i < 10; ++i) {
                 profiles_[i] = local_reference("reference", i);
-                enabled = enabled || !profiles_[i].samples.empty();
+                assigned_[i] = local_reference("reference", i, 'p');
+                enabled = enabled || !profiles_[i].samples.empty() || !assigned_[i].samples.empty();
             }
             if (enabled) {
                 // Additional CPU model, separate from both the radio and the officer.
@@ -141,28 +144,51 @@ public:
         if (people_) lib_.destroy(people_);
     }
 
+    void ready() const
+    {
+        tell("ready");
+        if (!pocket_)
+            return;
+        std::string slots;
+        for (int i = 0; i < 10; ++i)
+            if (!assigned_[i].samples.empty())
+                slots += std::to_string(i);
+        if (!slots.empty())
+            tell("assigned " + slots);
+    }
+
     void say(const Ask &ask)
     {
-        const auto parts = pieces(ask.text);
-        const bool radio = ask.voice[0] == 'k';
-        const int number = ask.voice.size() == 2 && digit(ask.voice[1]) ? ask.voice[1] - '0' : -1;
-        if (number < 0 || !(radio ? number < 2 : ask.voice[0] == 's'))
+        if (ask.voice.size() != 2 || !digit(ask.voice[1]))
             return tell(ask.id + " failed");
+        const bool radio = ask.voice[0] == 'k', assigned = ask.voice[0] == 'p';
+        const int number = ask.voice[1] - '0';
+        if (radio ? number >= 2 : (!assigned && ask.voice[0] != 's'))
+            return tell(ask.id + " failed");
+        const auto &profile = assigned ? assigned_[number] : profiles_[number];
+        // Revoking a sample must also disable cached replies. A replacement needs a fresh start.
+        const bool eligible = !radio && civilian_id(ask.id) && civilian_slot(number) && pocket_ && !profile.samples.empty();
+        const auto current = [&] { return local_reference("reference", number, ask.voice[0]).samples == profile.samples; };
+        if (assigned && !eligible)
+            return tell(ask.id + " failed");
+        const auto parts = pieces(ask.text);
+        std::vector<std::string> pending;
         for (size_t i = 0; i < parts.size(); ++i) {
             const bool first = i == 0, last = i + 1 == parts.size();
             const auto key = std::string(MAKE) + "|" + ask.voice + "|" + std::to_string(ask.pace) + "|" +
                              (radio && first ? "<" : "") + (radio && last ? ">" : "") + "|" + parts[i];
             const float pace = static_cast<float>(ask.pace) / 100;
-            const auto &profile = profiles_[number];
             std::string name;
             uint32_t ms = 0;
-            if (!radio && pocket_ != nullptr && !profile.samples.empty()) {
+            if (eligible && current()) {
                 name = file_name(profile.key + key);
                 ms = known(name);
                 if (ms == 0)
-                    ms = make(name, parts[i], false, number, pace, first, last, &profile);
+                    ms = make(name, parts[i], false, number, pace, first, last, &profile, ask.voice[0]);
+                if (ms && !current())
+                    ms = 0;
             }
-            if (ms == 0) {
+            if (ms == 0 && !assigned) {
                 // Never save a fallback under a reference-voice key or reuse a previous profile.
                 name = file_name(key);
                 ms = known(name);
@@ -178,8 +204,14 @@ public:
                 if (!spans.empty() && result.size() + 1 + spans.size() <= 200)
                     result += " " + spans;
             }
-            tell(result);
+            // Never release a partial assigned line if a later piece cannot be generated.
+            if (assigned)
+                pending.push_back(std::move(result));
+            else
+                tell(result);
         }
+        for (const auto &result : pending)
+            tell(result);
     }
 
 private:
@@ -198,7 +230,7 @@ private:
     }
 
     uint32_t make(const std::string &name, const std::string &text, bool radio, int number, float pace, bool first, bool last,
-                  const Reference *profile)
+                  const Reference *profile, char bank = 's')
     {
         SherpaOnnxGenerationConfig how{};
         how.sid = number;
@@ -243,6 +275,9 @@ private:
             return 0;
         if (radio)
             lfr::radio(a, rate, first, last);
+        // A voice can be withdrawn or replaced while generation is in progress.
+        if (profile && local_reference("reference", number, bank).samples != profile->samples)
+            return 0;
         const std::string bytes = wav(a, rate);
         // under another name first: nobody plays half a file
         const fs::path part = out_ / "part.tmp";
@@ -287,21 +322,22 @@ private:
     }
 
     fs::path out_;
-    Library lib_;
+    Backend lib_;
     Words words_;
-    std::array<Reference, 10> profiles_;
+    std::array<Reference, 10> profiles_, assigned_;
     const SherpaOnnxOfflineTts *people_ = nullptr, *dispatch_ = nullptr, *pocket_ = nullptr;
     uint64_t written_ = 0;
 };
 
+template<class Backend = Library>
 int run(const fs::path &home, const fs::path &out)
 {
-    Studio studio(fs::absolute(out));
+    Studio<Backend> studio(fs::absolute(out));
     if (const char *why = studio.open(fs::absolute(home)); why != nullptr) {
         tell(std::string("off ") + why);
         return 1;
     }
-    tell("ready");
+    studio.ready();
     std::mutex lock;
     std::condition_variable news;
     std::deque<Ask> asked;
@@ -342,6 +378,7 @@ int run(const fs::path &home, const fs::path &out)
 
 } // namespace
 
+#ifndef LFR_VOICE_TEST
 #ifdef _WIN32
 int wmain(int argc, wchar_t **argv)
 #else
@@ -365,3 +402,4 @@ int main(int argc, char **argv)
 #endif
     return run(home, out);
 }
+#endif

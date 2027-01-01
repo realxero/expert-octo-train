@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,9 @@ class LocalUpdate(unittest.TestCase):
             "vise.ini": b"fixture", self.loader: b'old require("lfr/core/state")', self.save: b'{"setting":1}',
             "scripts/lfr/sirens/custom.wav": b"custom sound", "plugins/lfr_lamps.asi": b"old lights",
             "plugins/lfr_voice/model/voice.bin": b"voice", "mods.json": b"some other mod",
+            "plugins/lfr_voice/model/reference/p1.wav": b"private sample placeholder",
+            "plugins/lfr_voice/model/reference/p1.consent.txt": b"private marker",
+            "plugins/lfr_voice/model/pocket/encoder.onnx": b"optional model",
             "scripts/lib/lfr/core/state.luau": b"old state", "scripts/unrelated.luau": b"preserve",
             "scripts/.data/another.json": b"unrelated", "plugins/lfr_voice/reference.wav": b"reference",
         }
@@ -169,6 +173,11 @@ class LocalUpdate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "redirected"):
             self.update(install=True)
         self.assertEqual(self.state(), self.before)
+
+    @unittest.skipUnless(sys.platform == "win32" and shutil.which("pwsh"), "PowerShell 7 on Windows")
+    def test_voice_repair_preserves_personal_material(self):
+        subprocess.run([shutil.which("pwsh"), "-NoProfile", "-NonInteractive", "-File",
+                        str(ROOT / "tests/voice-setup.ps1"), "-Scratch", str(self.work)], check=True, timeout=45)
 
     @unittest.skipUnless(sys.platform == "win32", "Windows process listing")
     def test_windows_game_guard(self):

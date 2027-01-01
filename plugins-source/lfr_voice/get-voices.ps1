@@ -2,6 +2,60 @@
 #
 # Everything comes from the npm registry, in the exact versions this was tested with, and is thrown away when a single byte
 # is different. Nothing of it runs here. What it is and its licenses: NOTICE.md.
+# Complete a verified download one stock file at a time. A missing done.txt
+# can mean this is a repair, or that personal voices were prepared first.
+# No folder under model is ever deleted. Publish the marker last so an
+# interrupted copy can be retried with the existing verified downloads.
+function Get-LfrVoiceDirectory([string]$ParentFolder, [string]$Leaf) {
+    $parentPath = (Get-Item -Force -LiteralPath $ParentFolder -ErrorAction Stop).FullName
+    $childPath = [IO.Path]::GetFullPath((Join-Path $parentPath $Leaf))
+    if ([IO.Path]::GetDirectoryName($childPath) -ne $parentPath -or [IO.Path]::GetFileName($childPath) -ne $Leaf) {
+        throw 'Unexpected voice folder'
+    }
+    $null = [IO.Directory]::CreateDirectory($childPath)
+    $item = Get-Item -Force -LiteralPath $childPath -ErrorAction Stop
+    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw "Keep $Leaf in a regular folder. No link will be replaced."
+    }
+    return $item.FullName
+}
+
+function Complete-LfrStockVoices([string]$HomeFolder, [string[]]$SupertonicFiles) {
+    $source = Get-LfrVoiceDirectory $HomeFolder 'model-new'
+    $target = Get-LfrVoiceDirectory $HomeFolder 'model'
+    $plan = foreach ($part in @('supertonic', 'kokoro', 'root')) {
+        $from = if ($part -eq 'root') { $source } else { Get-LfrVoiceDirectory $source $part }
+        $to = if ($part -eq 'root') { $target } else { Get-LfrVoiceDirectory $target $part }
+        $files = switch ($part) {
+            'supertonic' { $SupertonicFiles; 'README.md' }
+            'kokoro' { 'model.onnx'; 'voices.bin'; 'tokens.txt' }
+            'root' { 'onnxruntime.dll'; 'sherpa-onnx-c-api.dll'; 'done.txt' }
+        }
+        foreach ($file in $files) {
+            if ($file -notmatch '^[a-z0-9_-]+\.[a-z0-9]+$') { throw 'Unexpected voice filename' }
+            $inputPath = Join-Path $from $file
+            $outputPath = Join-Path $to $file
+            $inputItem = Get-Item -LiteralPath $inputPath -Force -ErrorAction Stop
+            if ($inputItem.PSIsContainer -or $inputItem.Length -eq 0 -or ($inputItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "Incomplete voice file $file"
+            }
+            if (Test-Path -LiteralPath $outputPath) {
+                $outputItem = Get-Item -LiteralPath $outputPath -Force -ErrorAction Stop
+                if ($outputItem.PSIsContainer -or ($outputItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw "Cannot replace $file"
+                }
+            }
+            [pscustomobject]@{ Source = $inputPath; Destination = $outputPath }
+        }
+    }
+    foreach ($file in $plan) {
+        Move-Item -LiteralPath $file.Source -Destination $file.Destination -Force -ErrorAction Stop
+    }
+}
+
+# Dot-sourcing provides only the file operations for the offline fixture.
+if ($MyInvocation.InvocationName -eq '.') { return }
+
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # Windows PowerShell downloads many times slower while it draws a bar
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -42,9 +96,10 @@ function Get-Varint([int]$n) { while ($n -gt 127) { [byte](($n -band 127) -bor 1
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $model = Join-Path $here 'model'
 if (Test-Path -LiteralPath (Join-Path $model 'done.txt')) { Write-Host 'The voices are already here.'; exit 0 }
-$work = Join-Path $here 'download'
-$new = Join-Path $here 'model-new'
-$null = New-Item -ItemType Directory -Force $work, (Join-Path $new 'supertonic'), (Join-Path $new 'kokoro')
+$work = Get-LfrVoiceDirectory $here 'download'
+$new = Get-LfrVoiceDirectory $here 'model-new'
+$null = Get-LfrVoiceDirectory $new 'supertonic'
+$null = Get-LfrVoiceDirectory $new 'kokoro'
 
 try {
     $i = 0
@@ -57,8 +112,7 @@ try {
             Invoke-WebRequest -UseBasicParsing -Uri "https://registry.npmjs.org/$($p.name)/-/$($p.file)" -OutFile $tgz
         }
         Assert-Sha $tgz $p.sha
-        $to = Join-Path $work $p.file.Replace('.tgz', '')
-        $null = New-Item -ItemType Directory -Force $to
+        $to = Get-LfrVoiceDirectory $work ($p.file.Replace('.tgz', ''))
         & $tar -xzf $tgz -C $to
         if ($LASTEXITCODE) { throw "$($p.file) could not be unpacked" }
     }
@@ -106,9 +160,15 @@ try {
     Copy-Item -LiteralPath (Join-Path $here 'tokens.txt') -Destination (Join-Path $new 'kokoro/tokens.txt')
 
     [IO.File]::WriteAllText((Join-Path $new 'done.txt'), "1`n")
-    if (Test-Path -LiteralPath $model) { Remove-Item -Recurse -Force -LiteralPath $model } # one without done.txt
-    Move-Item -LiteralPath $new -Destination $model
-    Remove-Item -Recurse -Force -LiteralPath $work
+    Complete-LfrStockVoices $here @($supertonic | ForEach-Object { $_.file })
+    # Only clean the download scratch folder when every top-level entry
+    # belongs to this downloader. Preserve any unexpected local material.
+    $known = @($packages | ForEach-Object { $_.file; $_.file.Replace('.tgz', '') })
+    $verified = Get-LfrVoiceDirectory $here 'download'
+    if ($verified -eq $work -and -not (Get-ChildItem -LiteralPath $verified -Force | Where-Object { $_.Name -notin $known }) -and
+        -not (Get-ChildItem -LiteralPath $verified -Force -Recurse -Attributes ReparsePoint)) {
+        Remove-Item -Recurse -Force -LiteralPath $verified
+    }
     Write-Host 'Done. People and dispatch speak the next time you go on duty.'
 } catch {
     Write-Host "That did not work: $($_.Exception.Message)"
